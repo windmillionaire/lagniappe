@@ -11,6 +11,7 @@ import {
 	type StoredOfflineMutation,
 	setOfflineMutation,
 } from "./offline.ts";
+import { offlineHeaders } from "./offlineOwner.ts";
 import { request } from "./request.ts";
 import { withTransition } from "./transitions.ts";
 
@@ -500,6 +501,16 @@ export class OfflineQueue {
 
 	async _replayRecord(record: OfflineMutationRecord): Promise<ReplayResult> {
 		const response = await this._send(record);
+		if (
+			record.kind === "task" &&
+			record.action === "complete" &&
+			response?.status === 409 &&
+			response.code === "stale_occurrence"
+		) {
+			// Reapplying this command to the new occurrence would complete it.
+			await this.cancel(record.id);
+			return { state: REPLAY_RESULT.COMPLETED };
+		}
 		if (response?.conflict_kind === "lock" || response?.already_running) {
 			return { state: REPLAY_RESULT.BLOCKED };
 		}
@@ -721,16 +732,20 @@ export class OfflineQueue {
 	}
 
 	async _send(record: OfflineMutationRecord) {
+		const headers = offlineHeaders();
 		if (record.method === "DELETE")
-			return request.delete<ReplayResponseFields>(record.route);
+			return request.delete<ReplayResponseFields>(record.route, undefined, {
+				requestHeaders: headers,
+			});
 
 		const data = formDataFromRecord(record);
 		if (record.method === "PUT") {
 			return request.put<ReplayResponseFields>(record.route, data, {
+				requestHeaders: headers,
 				acknowledgeEntities: false,
 			});
 		}
-		return request.post<ReplayResponseFields>(record.route, data);
+		return request.post<ReplayResponseFields>(record.route, data, { headers });
 	}
 
 	async _finalize(record: OfflineMutationRecord, response: RequestResult) {

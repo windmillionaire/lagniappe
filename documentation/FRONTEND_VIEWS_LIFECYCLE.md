@@ -134,6 +134,13 @@ a request. Deferred forms are online-only.
 
 ## Create
 
+The shell holds its per-form submission guard until the create request and
+its response handling finish. For a report, this covers queueing the job.
+The user can keep editing while the request is pending. The report widget
+captures the form before upload preparation and resets it only if the
+instructions, selected files, and auto-execute setting still match. A changed
+draft keeps its local files and discards upload tokens used by the queued job.
+
 For an ordinary POST:
 
 1. `request.post()` obtains the response;

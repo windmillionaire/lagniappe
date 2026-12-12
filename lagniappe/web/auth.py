@@ -411,6 +411,11 @@ def _load_request_context(entity_identifier=None, *, context_keys=(), context_en
         )
 
     if user.is_authenticated:
+        # The session cookie can change in a different tab between queuing an
+        # offline edit and replaying it, including during a CSRF refresh.
+        offline_owner = request.headers.get("X-Lagniappe-Offline-Owner")
+        if offline_owner is not None and (not offline_owner or offline_owner != user.hash):
+            abort(403, "Offline work belongs to a different account.")
         if isinstance(entity, (Entities.TASK, Entities.FILE)):
             Entities.fetch(
                 entity,

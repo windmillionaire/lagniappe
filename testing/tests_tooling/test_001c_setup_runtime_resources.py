@@ -362,8 +362,8 @@ def test_security_cli_configures_and_optionally_deploys_redis_tls(monkeypatch):
 def _install_cloud_module(monkeypatch, name, module):
     google = sys.modules.get("google") or types.ModuleType("google")
     cloud = sys.modules.get("google.cloud") or types.ModuleType("google.cloud")
-    google.cloud = cloud
-    setattr(cloud, name, module)
+    monkeypatch.setattr(google, "cloud", cloud, raising=False)
+    monkeypatch.setattr(cloud, name, module, raising=False)
     monkeypatch.setitem(sys.modules, "google", google)
     monkeypatch.setitem(sys.modules, "google.cloud", cloud)
     monkeypatch.setitem(sys.modules, f"google.cloud.{name}", module)
@@ -372,7 +372,7 @@ def _install_cloud_module(monkeypatch, name, module):
 def _install_api_core_exceptions(monkeypatch, not_found):
     api_core = sys.modules.get("google.api_core") or types.ModuleType("google.api_core")
     exceptions = types.SimpleNamespace(NotFound=not_found)
-    api_core.exceptions = exceptions
+    monkeypatch.setattr(api_core, "exceptions", exceptions, raising=False)
     monkeypatch.setitem(sys.modules, "google.api_core", api_core)
     monkeypatch.setitem(sys.modules, "google.api_core.exceptions", exceptions)
 

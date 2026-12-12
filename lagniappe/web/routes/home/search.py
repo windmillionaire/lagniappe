@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
 
+from functools import partial
 import math
 
 from flask import abort, g, request
@@ -150,7 +151,6 @@ def index(kind: str) -> ResponseReturnValue:
     g.NO_CACHE = True
     if kind == "administrator" and not current_user.is_owner:
         abort(403)
-    preloaded_hashes = set(request.values.getlist("preload"))
     query = request.values.get("q", "")
     browse = request.values.get("browse") == "true" and kind in {
         "category",
@@ -162,53 +162,46 @@ def index(kind: str) -> ResponseReturnValue:
     if len(query) < 1 and not browse:
         return responses.index_results([])
 
-    search_kind = "user" if kind == "administrator" else kind
-    if kind != "internal":
-        search_results = cache.kind_search(
-            query,
-            search_kind,
-            _search_restrictions(kind),
-            current_user.properties.restrictions.belongs_to,
+    restrictions = _search_restrictions(kind)
+    belongs_to = current_user.properties.restrictions.belongs_to
+    if kind == "internal":
+        search = partial(cache.entity_search, restrictions=restrictions, belongs_to=belongs_to)
+    else:
+        search = partial(
+            cache.kind_search,
+            kind="user" if kind == "administrator" else kind,
+            restrictions=restrictions,
+            belongs_to=belongs_to,
             form_type=request.values.get("form-type"),
             models=request.values.get("models") != "false",
             include_users=request.values.get("include-users") != "false",
         )
-    else:
-        search_results = cache.entity_search(
-            query,
-            _search_restrictions(kind),
-            current_user.properties.restrictions.belongs_to,
-        )
 
-    search_results = collaboration.collaboration_user_results(
-        search_results,
+    results = search(query)
+    has_matches = bool(results)
+    hashes = dict.fromkeys(value for value in request.values.getlist("preload") if value)
+    selected = {value: rank for rank, value in enumerate(hashes)}
+    if selected:
+        # Ignore the typed text for prior selections, but keep every access filter.
+        missing = selected.keys() - {row["details"].get("hash") for row in results}
+        if missing:
+            results.extend(search("", only_hashes=missing))
+
+    results = collaboration.collaboration_user_results(
+        results,
         query,
         request.values.get("permission", ""),
         authenticated_user(),
         document_identifier=request.values.get("document"),
+        selected_hashes=selected.keys(),
     )
     if kind == "administrator":
-        search_results = _administrator_results(search_results)
+        results = _administrator_results(results)
 
-    if preloaded_hashes:
-        results = [
-            {"id": r["id"], "name": r["name"], "kind": r["kind"], "details": r}
-            for r in cache.get_details_by_hash(preloaded_hashes).values()
-            if "id" in r and "kind" in r and "name" in r
-        ]
-    else:
-        results = []
+    if selected:
+        results.sort(key=lambda row: selected.get(row["details"].get("hash"), len(selected)))
 
-    real_result_count = len(search_results)
-
-    for r in search_results:
-        if r["details"].get("hash") not in preloaded_hashes:
-            results.append(r)
-
-    create_command = (
-        _quick_create_command(kind, query) if real_result_count == 0 else None
-    )
-
+    create_command = None if has_matches else _quick_create_command(kind, query)
     return responses.index_results(results, create_command=create_command)
 
 

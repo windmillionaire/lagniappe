@@ -68,6 +68,8 @@ IMAGE_STYLE_PROPERTIES = {
     "margin-right",
     "width",
 }
+TEXT_ALIGN_TAGS = frozenset({"p", "h1", "h2", "h3", "h4", "h5", "h6"})
+SAFE_TEXT_ALIGN_VALUES = frozenset({"left", "center", "right", "justify"})
 MAX_IMAGE_TEXT_ATTRIBUTE = 500
 _RESERVED_HEADING_IDS = frozenset({"main", "content", "token"})
 
@@ -93,9 +95,27 @@ def _canonical_code_language_class(value):
     return None
 
 
+def _canonical_text_align_style(value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    align: str | None = None
+    for declaration in value.split(";"):
+        if ":" not in declaration:
+            continue
+        name, raw_value = declaration.split(":", 1)
+        if name.strip().lower() != "text-align":
+            continue
+        candidate = raw_value.strip().lower()
+        if candidate in SAFE_TEXT_ALIGN_VALUES:
+            align = candidate
+    return f"text-align: {align}" if align else None
+
+
 def _filter_narrow_attribute(tag, attribute, value):
     if tag == "code" and attribute == "class":
         return _canonical_code_language_class(value)
+    if tag in TEXT_ALIGN_TAGS and attribute == "style":
+        return _canonical_text_align_style(value)
     if attribute not in {"colspan", "rowspan"}:
         return value
     try:
@@ -103,6 +123,12 @@ def _filter_narrow_attribute(tag, attribute, value):
     except (TypeError, ValueError):
         return None
     return str(span) if 1 < span <= 100 else None
+
+
+def _filter_rich_attribute(tag, attribute, value):
+    if tag in {"img", "figure"} and attribute == "style":
+        return _canonical_image_style(value)
+    return _filter_narrow_attribute(tag, attribute, value)
 
 
 _TAG_ATTRIBUTE_VALUES = {
@@ -127,6 +153,7 @@ _NARROW_ATTRIBUTES = {
     "code": {"class"},
     "td": {"colspan", "rowspan"},
     "th": {"colspan", "rowspan"},
+    **{tag: {"style"} for tag in TEXT_ALIGN_TAGS},
 }
 _NARROW_CLEANER = nh3.Cleaner(
     tags=NARROW_HTML_TAGS,
@@ -138,6 +165,7 @@ _NARROW_CLEANER = nh3.Cleaner(
     tag_attribute_values=_TAG_ATTRIBUTE_VALUES,
     url_schemes=SAFE_LINK_SCHEMES,
     url_relative="pass_through",
+    filter_style_properties={"text-align"},
 )
 _RICH_CLEANER = nh3.Cleaner(
     tags=NARROW_HTML_TAGS | {"figcaption", "figure", "img"},
@@ -148,13 +176,13 @@ _RICH_CLEANER = nh3.Cleaner(
         "figure": {"style"},
         "img": {"alt", "src", "style", "title"},
     },
-    attribute_filter=_filter_narrow_attribute,
+    attribute_filter=_filter_rich_attribute,
     strip_comments=True,
     link_rel="noopener noreferrer",
     tag_attribute_values=_TAG_ATTRIBUTE_VALUES,
     url_schemes=SAFE_LINK_SCHEMES,
     url_relative="pass_through",
-    filter_style_properties=IMAGE_STYLE_PROPERTIES,
+    filter_style_properties=IMAGE_STYLE_PROPERTIES | {"text-align"},
 )
 
 
@@ -524,33 +552,32 @@ def _canonical_image_style(value):
     return "; ".join(styles)
 
 
+def _resource_url_key(value: object) -> tuple[str, str, str] | None:
+    """Web URLs match by authority and path. Local references require their exact scheme."""
+    try:
+        url = urlsplit(str(value or ""))
+    except ValueError:
+        return None
+    if not url.path:
+        return None
+    if url.scheme in {"", "http", "https"}:
+        return ("", url.netloc, url.path)
+    if url.netloc or url.query or url.fragment:
+        return None
+    return (url.scheme, "", url.path)
+
+
 def _same_resource_url(source, target):
-    source_url = urlsplit(str(source or ""))
-    target_url = urlsplit(str(target or ""))
-    if not source_url.path or source_url.path != target_url.path:
-        return False
-    source_web = source_url.scheme in {"", "http", "https"}
-    target_web = target_url.scheme in {"", "http", "https"}
-    if not source_web or not target_web:
-        return (
-            source_url.scheme == target_url.scheme
-            and not source_url.netloc
-            and not target_url.netloc
-            and not source_url.query
-            and not target_url.query
-            and not source_url.fragment
-            and not target_url.fragment
-        )
-    if source_url.netloc or target_url.netloc:
-        return bool(source_url.netloc and source_url.netloc == target_url.netloc)
-    return True
+    key = _resource_url_key(source)
+    return key is not None and key == _resource_url_key(target)
 
 
-def _resolve_image_source(src, image_sources):
-    for original, rewritten in image_sources:
-        if _same_resource_url(src, original):
-            return rewritten
-    return None
+def _image_source_index(image_sources: Iterable[tuple[str, str]] | None) -> dict[tuple[str, str, str], str]:
+    sources = {}
+    for original, rewritten in image_sources or ():
+        if key := _resource_url_key(original):
+            sources.setdefault(key, rewritten)
+    return sources
 
 
 def _is_sole_in_paragraph(node):
@@ -583,19 +610,13 @@ def _bounded_caption_text(node):
 
 def _prepare_owned_images(content, image_sources):
     soup = BeautifulSoup(content, "html.parser")
-    sources = list(image_sources or [])
+    sources = _image_source_index(image_sources)
     figures_with_images = {
         id(figure) for figure in soup.find_all("figure") if figure.find("img")
     }
     for image in list(soup.find_all("img")):
-        match = next(
-            (
-                rewritten
-                for original, rewritten in sources
-                if _same_resource_url(image.get("src"), original)
-            ),
-            None,
-        )
+        key = _resource_url_key(image.get("src"))
+        match = sources.get(key) if key is not None else None
         if not match:
             image.decompose()
             continue
@@ -671,11 +692,12 @@ def _retain_original_images(
         if original_html
         else []
     )
-    sources = list(image_sources or [])
+    sources = _image_source_index(image_sources)
     soup = BeautifulSoup(content, "html.parser")
     for image in list(soup.find_all("img")):
         raw_src = image.get("src")
-        resolved_src = _resolve_image_source(raw_src, sources) if sources else None
+        key = _resource_url_key(raw_src)
+        resolved_src = sources.get(key) if key is not None else None
         matched_original = None
         for index, original in enumerate(originals):
             orig_src = original.get("src")
@@ -803,19 +825,39 @@ def _heading_slug(text: str) -> str:
     return slug[:64].strip("-") or "section"
 
 
+def public_toc_headings(soup: BeautifulSoup) -> list:
+    """Return top-level H1–H3 tags eligible for public anchors and ToC.
+
+    Omits a sole opening ``<h1>`` title when lower-level headings provide the
+    section outline, while retaining ``<h1>`` headings whenever a document uses
+    multiple ``<h1>`` sections, has only ``<h1>`` headings, or places an
+    ``<h1>`` after another heading.
+    """
+    candidates = [
+        tag
+        for tag in soup.find_all(["h1", "h2", "h3"])
+        if tag.find_parent("details") is None
+        and " ".join(tag.get_text(" ", strip=True).split())
+    ]
+    if not candidates:
+        return []
+    h1_tags = [tag for tag in candidates if tag.name == "h1"]
+    if len(h1_tags) == 1 and candidates[0] is h1_tags[0] and len(candidates) > 1:
+        return candidates[1:]
+    return candidates
+
+
 def _add_public_heading_anchors(content: str) -> str:
-    """Stamp deterministic, non-reserved anchor IDs onto top-level H2/H3 tags."""
-    if not content or ("<h2" not in content and "<h3" not in content):
+    """Stamp deterministic, non-reserved anchor IDs onto public ToC headings."""
+    if not content or (
+        "<h1" not in content and "<h2" not in content and "<h3" not in content
+    ):
         return content
     soup = BeautifulSoup(content, "html.parser")
     used_ids: set[str] = set(_RESERVED_HEADING_IDS)
     mutated = False
-    for tag in soup.find_all(["h2", "h3"]):
-        if tag.find_parent("details") is not None:
-            continue
+    for tag in public_toc_headings(soup):
         text = " ".join(tag.get_text(" ", strip=True).split())
-        if not text:
-            continue
         base_slug = _heading_slug(text)
         candidate = base_slug
         counter = 2

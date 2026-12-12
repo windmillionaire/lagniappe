@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import esmock from "esmock";
 import {
@@ -16,6 +17,173 @@ function deferred() {
 	});
 	return { promise, resolve, reject };
 }
+
+function setupSorting(t, headers, rows) {
+	return mountSorting(
+		t,
+		`<table><thead><tr>${headers}</tr><tr data-widget="TableSorting"></tr></thead><tbody>${rows}</tbody></table>`,
+	);
+}
+
+async function mountSorting(t, table) {
+	createBrowser(t);
+	const { TableSorting } = await esmock.strict(
+		"../../src/script/widgets/tables/sorting.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (commit) => {
+					commit();
+					return Promise.resolve();
+				},
+			},
+		},
+	);
+	document.body.innerHTML = `<main>${table}</main>`;
+	const view = {
+		elt: document.querySelector("main"),
+		hash: "sort-probe",
+		mobile: false,
+	};
+	const component = {
+		elt: document.querySelector("table"),
+		preload: () => [],
+		render: () => {},
+	};
+	const sorting = new TableSorting({
+		view,
+		component,
+		target: document.querySelector("[data-widget=TableSorting]"),
+	});
+	t.after(() => sorting.destroy());
+	sorting.init();
+	function toggle(column) {
+		const button = document.querySelector(`th[data-column="${column}"] button`);
+		view.elt.dispatchEvent(
+			new CustomEvent("toggle-column-filter", { detail: { column, button } }),
+		);
+	}
+	function visibleKeys() {
+		return Array.from(document.querySelectorAll("tbody tr[data-key]"))
+			.filter((row) => row.dataset.visible !== "false")
+			.map((row) => row.dataset.key);
+	}
+	return { sorting, toggle, visibleKeys };
+}
+
+// test_019_table_renderer_parity_http.py verifies this fixture against the renderer.
+async function checkRenderedSort(t, column, ascending) {
+	const table = readFileSync(
+		new URL("../fixtures/table_sort_rows.html", import.meta.url),
+		"utf8",
+	);
+	const { toggle, visibleKeys } = await mountSorting(t, table);
+	const original = ["morning", "blank", "evening", "midnight"];
+	assert.deepEqual(visibleKeys(), original);
+	toggle(column);
+	const select = (value) =>
+		document.querySelector(`input[name="${column}"][value="${value}"]`).click();
+	select("asc");
+	assert.deepEqual(visibleKeys(), ascending);
+	select("desc");
+	assert.deepEqual(visibleKeys(), ascending.toReversed());
+	select("none");
+	assert.deepEqual(visibleKeys().sort(), original.toSorted());
+}
+
+test("test_rendered_numeric_sort_keeps_zero_and_compares_numbers", async (t) =>
+	checkRenderedSort(t, "f-num", ["evening", "midnight", "morning"]));
+
+test("test_rendered_time_sort_distinguishes_midnight_from_blank", async (t) =>
+	checkRenderedSort(t, "f-time", ["midnight", "morning", "evening"]));
+
+async function sortedRowKeys(t, type, values) {
+	const { toggle, visibleKeys } = await setupSorting(
+		t,
+		`<th data-column="val" data-ordering="${type}"><button data-toggle="filter">Sort</button></th>`,
+		values
+			.map(
+				(v, i) =>
+					`<tr data-key="${i}"><td data-column="val" data-sort-value='${JSON.stringify(v)}'>${v}</td></tr>`,
+			)
+			.join(""),
+	);
+	toggle("val");
+	document.querySelector('input[value="asc"]').click();
+	return visibleKeys();
+}
+
+test("test_sort_keeps_numeric_zero", async (t) => {
+	assert.deepEqual(await sortedRowKeys(t, "numeric", [3, 0, 1]), [
+		"1",
+		"2",
+		"0",
+	]);
+});
+test("test_sort_orders_serialized_time", async (t) => {
+	assert.deepEqual(
+		await sortedRowKeys(t, "time", [
+			"1900-01-01T12:00:00",
+			"1900-01-01T09:00:00",
+			"1900-01-01T00:00:00",
+			null,
+		]),
+		["2", "1", "0"],
+	);
+});
+
+async function filteredDueDates(t, preopen = false) {
+	const controls = await setupSorting(
+		t,
+		`<th data-column="assigned_to" data-ordering="categorical"><button data-toggle="filter">Assignee</button></th>
+		<th data-column="due_date" data-ordering="date"><button data-toggle="filter">Due date</button></th>`,
+		`<tr data-key="late"><td data-column="assigned_to" data-sort-value='{"a":"A"}'></td><td data-column="due_date" data-sort-value="30"></td></tr>
+		<tr data-key="early"><td data-column="assigned_to" data-sort-value='{"b":"B"}'></td><td data-column="due_date" data-sort-value="10"></td></tr>
+		<tr data-key="middle"><td data-column="assigned_to" data-sort-value='{"a":"A"}'></td><td data-column="due_date" data-sort-value="20"></td></tr>
+		<tr data-key="undated"><td data-column="assigned_to" data-sort-value='{"b":"B"}'></td><td data-column="due_date"></td></tr>`,
+	);
+	const { toggle, visibleKeys } = controls;
+	if (preopen) toggle("due_date");
+	toggle("assigned_to");
+	document.querySelector('input[name="a"]').click();
+	assert.deepEqual(visibleKeys(), ["late", "middle"]);
+	toggle("due_date");
+	document.querySelector('input[value="asc"]').click();
+	assert.deepEqual(visibleKeys(), ["middle", "late"]);
+	return controls;
+}
+
+test("test_clear_filter_restores_rows_when_date_sort_first_opens_while_filtered", async (t) => {
+	const { toggle, visibleKeys } = await filteredDueDates(t);
+	toggle("assigned_to");
+	assert.deepEqual(visibleKeys(), ["early", "middle", "late"]);
+	toggle("due_date");
+	assert.deepEqual(visibleKeys().sort(), [
+		"early",
+		"late",
+		"middle",
+		"undated",
+	]);
+});
+
+test("test_clear_filter_restores_rows_after_sort_cache_refresh", async (t) => {
+	const { sorting, toggle, visibleKeys } = await filteredDueDates(t, true);
+	sorting.refreshRows();
+	assert.deepEqual(visibleKeys(), ["middle", "late"]);
+	toggle("assigned_to");
+	assert.deepEqual(visibleKeys(), ["early", "middle", "late"]);
+});
+
+test("test_clear_filter_restores_rows_after_categorical_cell_edit", async (t) => {
+	const { sorting, toggle, visibleKeys } = await filteredDueDates(t, true);
+	const cell = document.querySelector(
+		'tr[data-key="middle"] td[data-column="assigned_to"]',
+	);
+	cell.dataset.sortValue = '{"b":"B"}';
+	sorting.updateCell(cell);
+	assert.deepEqual(visibleKeys(), ["late"]);
+	toggle("assigned_to");
+	assert.deepEqual(visibleKeys(), ["early", "middle", "late"]);
+});
 
 function rowHtml(key, name = "Original") {
 	return (
@@ -1863,18 +2031,57 @@ test("test_index_table_lazy_continuation_chunks_retry_snapshot_and_refresh_guard
 		);
 
 		// 5. Load all drains remaining chunks with a single commit notification and removes bar.
-		responses.set("/categories/c1/rows?cursor=c3", {
-			status: 200,
-			body:
-				'<tr lp-entity data-key="p4"><td>Delta 4</td></tr>' +
-				'<tr lp-load data-route="/categories/c1/rows?cursor=c4" data-lazy="true" class="hidden"></tr>',
+		const scans = t.mock.method(tbody, "querySelectorAll");
+		const progress = [];
+		const recordProgress = () => {
+			progress.push({
+				status: viewElt.querySelector("[data-role='continuation-status']")
+					.textContent,
+				label: viewElt.querySelector("[data-role='table-row-count']")
+					.textContent,
+				scans: scans.mock.callCount(),
+			});
+		};
+		responses.set("/categories/c1/rows?cursor=c3", () => {
+			recordProgress();
+			return {
+				status: 200,
+				body:
+					'<tr lp-entity data-key="p4"><td>Delta 4</td></tr>' +
+					'<tr lp-entity data-key="p4"><td>Duplicate</td></tr>' +
+					'<tr lp-load data-route="/categories/c1/rows?cursor=c4" data-lazy="true" class="hidden"></tr>',
+			};
 		});
-		responses.set("/categories/c1/rows?cursor=c4", {
-			status: 200,
-			body: '<tr lp-entity data-key="p5"><td>Epsilon 5</td></tr>',
+		responses.set("/categories/c1/rows?cursor=c4", () => {
+			recordProgress();
+			// A row arrived locally while the next request was in flight.
+			tbody.insertAdjacentHTML(
+				"beforeend",
+				'<tr lp-entity data-key="p5"><td>Local edit</td></tr>',
+			);
+			return {
+				status: 200,
+				body: '<tr lp-entity data-key="p5"><td>Epsilon 5</td></tr>',
+			};
 		});
 		const commitsBefore = commitEvents;
 		assert.equal(await indexTable.loadAllRows(), true);
+		assert.deepEqual(
+			progress.map(({ status, label }) => [status, label]),
+			[
+				["Loading remaining pages… (3 loaded)", "3+ pages"],
+				["Loading remaining pages… (4 loaded)", "4+ pages"],
+			],
+		);
+		assert.ok(
+			progress[1].scans - progress[0].scans <= 1,
+			"Progress should reuse the duplicate check's scan of loaded rows",
+		);
+		assert.equal(tbody.lastElementChild.textContent, "Local edit");
+		assert.equal(
+			viewElt.querySelector("[data-role='table-row-count']").textContent,
+			"5 pages",
+		);
 		assert.equal(commitEvents, commitsBefore + 1);
 		assert.equal(indexTable.hasMore, false);
 		assert.equal(
@@ -2155,8 +2362,10 @@ test("test_index_table_back_to_top_button_scroll_focus_and_cleanup", async (t) =
 
 		// Respects prefers-reduced-motion: reduce and resets inner table-scroll container too.
 		reducedMotion = true;
+		const scans = t.mock.method(tbody, "querySelectorAll");
 		scrollWrapper.scrollTop = 240;
 		scrollWrapper.dispatchEvent(new window.Event("scroll"));
+		assert.equal(scans.mock.callCount(), 0, "Scrolling must not scan all rows");
 		assert.equal(button.dataset.visible, "true");
 		button.click();
 		assert.deepEqual(containerScrollCalls.at(-1), { top: 0, behavior: "auto" });
@@ -2177,8 +2386,13 @@ test("test_index_table_back_to_top_button_scroll_focus_and_cleanup", async (t) =
 		assert.equal(button.tabIndex, -1);
 		assert.equal(document.activeElement, sentinel);
 
-		// Single-row tables keep the button hidden even if scrolled.
+		// Neither placeholder rows nor rows of an expanded table count.
 		tbody.querySelector("tr[data-key='p2']").remove();
+		tbody.insertAdjacentHTML(
+			"afterbegin",
+			'<tr data-role="empty" hidden></tr>' +
+				'<tr data-embedded="true"><td><table><tbody><tr lp-entity></tr></tbody></table></td></tr>',
+		);
 		ioCallback([
 			{
 				isIntersecting: false,
@@ -2186,6 +2400,9 @@ test("test_index_table_back_to_top_button_scroll_focus_and_cleanup", async (t) =
 			},
 		]);
 		assert.equal(button.dataset.visible, "false");
+		tbody.insertAdjacentHTML("beforeend", '<tr lp-entity data-key="p3"></tr>');
+		scrollWrapper.dispatchEvent(new window.Event("scroll"));
+		assert.equal(button.dataset.visible, "true");
 	} finally {
 		indexTable.destroy();
 	}

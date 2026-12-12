@@ -1162,6 +1162,9 @@ def test_cancel_report_generation_restores_terminal_view(get_admin, get_user, re
         user.go(Report.for_entity(user, report))
         other_tab = user.page.context.new_page()
         other_tab.goto(user.page.url)
+        expect(other_tab.locator(Report.VIEW)).to_have_attribute(
+            "initialized", "", timeout=15_000
+        )
         expect(other_tab.locator(Report.VIEW)).to_have_attribute("data-pending", "true")
         user.page.get_by_role("button", name="Cancel", exact=True).click()
         view = user.locate(Report.VIEW)
@@ -1172,7 +1175,10 @@ def test_cancel_report_generation_restores_terminal_view(get_admin, get_user, re
             expect(view).to_contain_text("Original saved response")
         else:
             expect(view.get_by_role("button", name="Retry generation", exact=True)).to_be_visible()
-        expect(other_tab.locator(Report.VIEW)).to_have_attribute("data-pending", "false")
+        # A 4s operation poll can overlap cancellation. The next poll is 8s later.
+        expect(other_tab.locator(Report.VIEW)).to_have_attribute(
+            "data-pending", "false", timeout=15_000
+        )
         user.page.reload()
         expect(user.locate(Report.VIEW)).to_have_attribute("data-pending", "false")
         persisted_job = Entities.fetch_one(job.urlsafe_key, request=Fetch.direct())

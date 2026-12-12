@@ -503,14 +503,12 @@ def page_tasks(page: _Keyed) -> list[Entity]:
 
 
 def page_tasks_with_history(page: _Keyed) -> list[Entity]:
-    """Fetch Task and TaskHistory rows whose owning ``page`` is this Page."""
+    """Fetch tasks currently owned by the page and their complete history."""
     f = Filter().eq("type", "task").eq("page", page.key)
     tasks = Query(KINDS.instances).filter(f).fetch_all()
-
-    h = Filter().eq("type", "task_history").eq("page", page.key)
-    history = Query(KINDS.history).filter(h).fetch_all()
-
-    return tasks + history
+    # A snapshot records the page at completion. Its task ancestor owns it
+    # even after the task moves to another page.
+    return tasks + [row for task in tasks for row in task_history(task)]
 
 
 def user_task_count(page: _Keyed) -> int:
@@ -650,9 +648,14 @@ def form_users(*forms: _Keyed) -> list[Entity]:
     return list(parents.values()) + entities(list(project_keys))
 
 
+def iter_form_instance_users(form_key: Key) -> Iterator[Entity]:
+    """Stream instances referencing a form in Datastore query order."""
+    return Query(KINDS.instances).filter(Filter().eq("form", form_key)).fetch_iter()
+
+
 def form_instance_users(form_key: Key) -> list[Entity]:
     """Fetch all instances that reference a given form."""
-    return Query(KINDS.instances).filter(Filter().eq("form", form_key)).fetch_all()
+    return list(iter_form_instance_users(form_key))
 
 
 # --- Activity ---

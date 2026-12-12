@@ -289,6 +289,8 @@ def capture_assets(
                 source,
                 context.bucket,
                 destination_name,
+                source_generation=int(asset["generation"]),
+                if_source_generation_match=int(asset["generation"]),
                 if_generation_match=0,
             )
             destination = copied or context.bucket.blob(destination_name)

@@ -210,8 +210,9 @@ test("test_migration_notice_survives_form_replacement_and_discard", async (t) =>
 test("test_offline_database_upgrade_discards_legacy_activity_records", async (t) => {
 	createBrowser(t, { formData: "native" });
 	const factory = installIndexedDB(t);
+	document.head.innerHTML = '<meta name="offline-owner" content="account">';
 	const legacy = await new Promise((resolve, reject) => {
-		const request = factory.open("offline-db", 3);
+		const request = factory.open("offline-db:account", 3);
 		request.onupgradeneeded = () => {
 			request.result.createObjectStore("sync", { keyPath: "sync_id" });
 			request.result.createObjectStore("activity", { keyPath: "id" });
@@ -231,7 +232,7 @@ test("test_offline_database_upgrade_discards_legacy_activity_records", async (t)
 	);
 	assert.deepEqual(await getOfflineMutations(), []);
 	const upgraded = await new Promise((resolve, reject) => {
-		const request = factory.open("offline-db", 5);
+		const request = factory.open("offline-db:account", 5);
 		request.onsuccess = () => resolve(request.result);
 		request.onerror = () => reject(request.error);
 	});

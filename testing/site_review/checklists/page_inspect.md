@@ -29,7 +29,7 @@
 > **Deployed-Site-Only Checks:**
 > - [ ] Real GCS Storage Backups listing, cursor pagination (`Load more storage backups`), backup preview, and expired-backup error message (`assets/editor.py:L319-348`, `options/documentHistory.ts:L143-183`)
 > - [ ] Live Gemini/AI text generation (`assets/editor.py:L225-262`, `options/generateText.ts`), AI image generation in Document & Page Photo (`assets/editor.py:L168-187`, `assets/page.py:L78-107`), Deferred AI Form Autofill (`pages/main.py:L358-383`, `tasks/main.py:L535-589`, `forms/reviewBar.ts`), and AI `Monthly`/`Yearly`/`Periodic` task repeat parsing (`tasks/main.py:L555-563`)
-> - [ ] Real multi-user Document real-time sync updates, `UserManager` presence colors (`editor/users.ts`), `FlashRemoteChanges` author fade highlights (`extensions/remote.ts`), `DocumentVersions.beforeSync` recovery pin (`editor/versions.ts:L105-146`), and `@mention` notification delivery (`extensions/mention.ts`)
+> - [ ] Real multi-user Document real-time sync updates, `UserManager` author colors (`editor/users.ts`), `FlashRemoteChanges` author fade highlights (`extensions/remote.ts`), `DocumentVersions.beforeSync` recovery pin (`editor/versions.ts:L105-146`), and `@mention` notification delivery (`extensions/mention.ts`)
 > - [ ] Production External Agent API (`CONFIG.EXTERNAL_AI_ENABLED`, `/users/me/api-key` rate-limiting & `/oauth/connection` link, `users/api_key.py:L23-87`, `pages/info.html:L104-115`), GCS direct uploads, and Service Worker offline replay (`Offline page update synced.` notification, `pages/main.py:L269-278`)
 
 > [!NOTE]

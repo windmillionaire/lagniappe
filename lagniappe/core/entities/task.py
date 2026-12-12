@@ -1,7 +1,7 @@
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Self, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, Self, TypedDict, cast
 
-from datetime import date, datetime, UTC
+from datetime import datetime, UTC
 import hashlib
 from uuid import uuid4
 import json
@@ -27,9 +27,11 @@ from ..properties import (
     task_scheduling,
     form_submission,
 )
+from ..properties.form_inputs import NumberInput
 from .entity import Entity, EntityProperties
 from . import Entities
 from lagniappe.core.tools.database import get as database_get
+from lagniappe.core.tools.database import task_history
 from lagniappe.core.tools.database import utility as database_utility
 from ..tools.tasks import scheduling
 from lagniappe.core.tools.forms.definitions import (
@@ -77,17 +79,6 @@ class TaskData(TypedDict, total=False):
     assigned_to: Page | User | None
     asset_files: list[File] | None
     submission: object
-
-
-def _history_sort_key(completed_on: object, created: object) -> tuple[datetime, datetime]:
-    def _normalize(value: object) -> datetime:
-        if isinstance(value, datetime):
-            return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-        if isinstance(value, date):
-            return datetime(value.year, value.month, value.day, tzinfo=UTC)
-        return datetime.min.replace(tzinfo=UTC)
-
-    return (_normalize(completed_on), _normalize(created))
 
 
 class Task(AssetMixin, SubmitterMixin, Entity):
@@ -160,6 +151,7 @@ class Task(AssetMixin, SubmitterMixin, Entity):
                 "submission",
                 "pre_migration",
                 "form_change_receipt",
+                "completion_receipt",
                 "completed_submission",
                 "default_submission",
                 "description",
@@ -319,31 +311,21 @@ class Task(AssetMixin, SubmitterMixin, Entity):
     def history(self) -> list[TaskHistory]:
         return sorted(
             self.load_history(*database_get.task_history(self)),
-            key=lambda h: _history_sort_key(h.completed_on, h.created),
+            key=lambda h: task_history.sort_key(h.completed_on, h.created),
             reverse=True,
         )
 
     def history_page(
-        self, *, page: int = 1, page_size: int = 10
-    ) -> tuple[list[TaskHistory], int, int, int]:
-        """Load one newest-first page of history snapshots without hydrating older pages."""
-        rows = sorted(
-            database_get.task_history(self),
-            key=lambda row: _history_sort_key(
-                row.get("completed_on"), row.get("created")
-            ),
-            reverse=True,
+        self, *, page: int = 1, page_size: int = 10,
+        cursor: task_history.HistoryCursor | None = None,
+    ) -> tuple[list[TaskHistory], task_history.HistoryPagination]:
+        """Load related forms and attachments only for the selected snapshots."""
+        if self.key is None:
+            return [], task_history.HistoryPagination(0, 1, 1)
+        rows, pagination = task_history.fetch_page(
+            self.key, page=page, page_size=page_size, cursor=cursor,
         )
-        total = len(rows)
-        total_pages = max(1, (total + page_size - 1) // page_size)
-        current_page = max(1, min(page, total_pages))
-        start = (current_page - 1) * page_size
-        hydrated = sorted(
-            self.load_history(*rows[start : start + page_size]),
-            key=lambda h: _history_sort_key(h.completed_on, h.created),
-            reverse=True,
-        )
-        return hydrated, total, current_page, total_pages
+        return self.load_history(*rows), pagination
 
     def load_history(self, *records: Row | None) -> list[TaskHistory]:
         """Load snapshots with their live Task and current attachment owners."""
@@ -407,12 +389,49 @@ class Task(AssetMixin, SubmitterMixin, Entity):
         """Return visible required fields that have no value."""
         submission = self.properties.submission
         incomplete = [
-            s for s in submission.fields.values() if s.required and not s.value
+            field
+            for field in submission.fields.values()
+            if field.required
+            and (field.value is None if isinstance(field, NumberInput) else not field.value)
         ]
         if not incomplete:
             return []
 
         return [s for s in incomplete if submission.is_visible(s.id)]
+
+    @property
+    def completion_receipt(self) -> str:
+        return str(self.db.get("completion_receipt") or "")
+
+    def stage_completion_request(
+        self, *, actor: User, operation_id: str, expected_occurrence: str
+    ) -> Literal["ready", "replay", "stale"]:
+        """Fence the displayed occurrence and save one receipt with the next completion."""
+        from ..tools.forms.review import stage_loaded_state_guard
+
+        if not operation_id and not expected_occurrence and not self.schedule:
+            # Older clients can still complete a one-off task.
+            return "ready"
+        if not operation_id or not expected_occurrence:
+            return "stale"
+
+        operation = hashlib.sha256(f"{actor.urlsafe_key}\0{operation_id}".encode()).hexdigest()
+        receipt = f"{operation}:{expected_occurrence}"
+        if self.completion_receipt == receipt:
+            return "replay"
+        if (
+            self.completed
+            or expected_occurrence != self.fingerprint
+            or self.completion_receipt.startswith(f"{operation}:")
+        ):
+            return "stale"
+
+        # A near-term recurrence can be open both before and after a concurrent
+        # completion. Compare the loaded revision inside the history transaction.
+        if not stage_loaded_state_guard(self):
+            return "stale"
+        self.db["completion_receipt"] = receipt
+        return "ready"
 
     def complete(self, *, user: FieldUser = None, history_key: Key | None = None) -> None:
         if self.completed:

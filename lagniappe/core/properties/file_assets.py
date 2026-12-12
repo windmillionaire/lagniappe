@@ -1,8 +1,9 @@
+import json
 from typing import TYPE_CHECKING, Any, NotRequired, Protocol, TypedDict, cast
 
 if TYPE_CHECKING:
     from werkzeug.datastructures import FileStorage
-    from ..definitions.asset import FileAsset as StoredFile, TextAsset as StoredText
+    from ..definitions.asset import FileAsset as StoredFile, JSONAsset, JSONValue, TextAsset as StoredText
     from .file_options import Extract
     from ..entities.file import File
     from ..entities.ingress import Ingress
@@ -14,6 +15,8 @@ from ..mixins import CacheMixin
 from ..definitions import (
     FileConsumer,
     FileConsumerLimitError,
+    INGRESS_BATCH_SIZE,
+    MutationIntent,
     enforce_file_consumer,
 )
 from ..tools.files import constants as file_constants
@@ -240,22 +243,23 @@ class Rows(AssetProperty["Ingress"]):
     _asset_type = "json"
 
 
-class Results(AssetProperty["Ingress", "list[dict[str, Any] | None]", "list[dict[str, Any] | None] | None"]):
-    """Import results for an ingress file. Stored as a JSON asset.
+type ResultSlots = list[dict[str, Any] | None]
 
-    Each result dict contains the row data, created entity details,
-    and any warnings or errors from validation.
 
-    Get:
-        value (list[dict]): Import result dicts (defaults to []).
-    """
+class Results(AssetProperty["Ingress", ResultSlots, ResultSlots | None]):
+    """Committed results in order: legacy prefix, sealed blocks, pending rows."""
 
     _id = "results"
     _asset_type = "json"
-    _asset: list[dict[str, Any] | None]
+    _asset: ResultSlots
+    _TAIL_BYTES = 64 * 1024
+    # Allow for keys, timestamps and other properties below Datastore's 1 MiB limit.
+    _JSON_BUDGET = 1024 * 1024 - 32 * 1024
+    _PART = "results_part_"
+    _GROUP = "results_group_"
 
     @property
-    def value(self) -> list[dict[str, Any] | None]:
+    def value(self) -> ResultSlots:
         slots = self.slots
         if self.entity.db.get("ingress_format") != 1:
             return slots
@@ -266,26 +270,106 @@ class Results(AssetProperty["Ingress", "list[dict[str, Any] | None]", "list[dict
         return [result for result in slots[:cursor] if result is not None]
 
     @value.setter
-    def value(self, value: list[dict[str, Any] | None] | None) -> None:
+    def value(self, value: ResultSlots | None) -> None:
         self.save_slots(value or [])
 
     @property
-    def slots(self) -> list[dict[str, Any] | None]:
-        """Return all written result slots, including uncommitted tail slots."""
+    def slots(self) -> ResultSlots:
+        """Materialize the full list only for presentation or explicit edits."""
         if getattr(self, "_asset", UNSET) is not UNSET:
             return self._asset
 
         stored_asset = self._stored_asset()
-        if stored_asset:
-            self._asset = cast("list[dict[str, Any] | None]", stored_asset.get() or [])
+        slots = cast(ResultSlots, stored_asset.get() or []) if stored_asset else []
+        prefix = self.entity.get_process("execution").get("result_prefix")
+        if isinstance(prefix, int):
+            slots = slots[:prefix]
+        for kind in (self._GROUP, self._PART):
+            slots.extend(self._read_blocks(self._names(kind)))
+        slots.extend(self._tail())
+        self._asset = slots
+        return slots
+
+    def _tail(self) -> ResultSlots:
+        return json.loads(cast(str, self.entity.db.get("result_tail", "[]")))
+
+    def _names(self, prefix: str) -> list[str]:
+        return sorted(name for name in self.entity.assets if name.startswith(prefix))
+
+    def _read_blocks(self, names: list[str]) -> ResultSlots:
+        rows: ResultSlots = []
+        for name in names:
+            asset = self.entity.get_asset(name)
+            block = asset.get() if asset else None
+            if not isinstance(block, list):
+                raise ValueError(f"Missing or invalid import result block {name}")
+            rows.extend(cast(ResultSlots, block))
+        return rows
+
+    def _retire(self, names: list[str]) -> None:
+        """Remove descriptors now, and isolated blobs only after a successful save."""
+        if not names:
+            return
+        self.entity.add_mutation_intents(*(
+            MutationIntent.delete_blob(
+                self.entity.assets.pop(name)["path"], "private", reason="retire-ingress-results",
+            )
+            for name in names
+        ))
+        self.entity.db["assets"] = json.dumps(self.entity.assets)
+
+    def _tail_budget(self) -> int:
+        # These persisted JSON fields and the tail all use ASCII escaping.
+        used = sum(
+            len(cast(str, self.entity.db.get(key, "")))
+            for key in ("workflow", "execution", "assets")
+        )
+        return min(self._TAIL_BYTES, self._JSON_BUDGET - used)
+
+    def stage(self, result: dict[str, Any], cursor: int, *, complete: bool) -> JSONAsset | None:
+        """Prepare a single row for the same guarded commit as its domain writes."""
+        entity = self.entity
+        if self.id in entity.assets:
+            # Older workers could write ahead of the cursor in the single asset.
+            entity.get_process("execution").setdefault("result_prefix", cursor)
+        rows = self._tail()
+        rows.append(result)
+        block = None
+        if (
+            not complete
+            and len(rows) < INGRESS_BATCH_SIZE
+            and len(encoded := json.dumps(rows)) < self._tail_budget()
+        ):
+            entity.db["result_tail"] = encoded
         else:
+            # Fold every 25th block into a group so progress views need fewer
+            # downloads. Each sealed part is merged at most once.
+            parts = self._names(self._PART)
+            merge = len(parts) >= INGRESS_BATCH_SIZE - 1
+            prefix = self._GROUP if merge else self._PART
+            if merge:
+                rows = self._read_blocks(parts) + rows
+            block = entity.save_asset(
+                cast("JSONValue", rows), f"{prefix}{cursor + 1:012d}", "json", isolated=True,
+            )
+            if block is None:
+                raise RuntimeError("Could not save import results")
+            if merge:
+                self._retire(parts)
+            entity.db.pop("result_tail", None)
+
+        if cursor == 0:
             self._asset = []
+        if getattr(self, "_asset", UNSET) is not UNSET:
+            self._asset[cursor:] = [result]
+        return block
 
-        return self._asset
-
-    def save_slots(self, value: list[dict[str, Any] | None]) -> None:
-        """Write indexed result slots before the cursor transaction publishes them."""
+    def save_slots(self, value: ResultSlots) -> None:
+        """Replace the list on reset or pruning, including any pending results."""
         self._store_asset_value(value)
+        self._retire(self._names(self._GROUP) + self._names(self._PART))
+        self.entity.db.pop("result_tail", None)
+        self.entity.get_process("execution").pop("result_prefix", None)
         self._asset = value or []
 
     def save(self) -> None:

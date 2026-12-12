@@ -1,6 +1,6 @@
 # Form and Offline Synchronization
 
-Ordinary forms do not send field patches or register collaborative presence.
+Ordinary forms submit explicit saves and do not send field patches.
 They use durable entity revisions for external-edit detection and explicit
 IndexedDB commands for opted-in offline submissions.
 
@@ -25,6 +25,20 @@ route and delegates normalized comparison to `EditReconciler`:
 Inactive forms retain their baseline and catch up when activated. Overlapping
 probes are serialized by marker and revision. See
 [FRONTEND_VIEWS_RECONCILIATION.md](FRONTEND_VIEWS_RECONCILIATION.md#watched-forms).
+
+## Account ownership
+
+The signed-in layout renders the account hash in the `offline-owner` meta
+element. Both document edits and queued form mutations live in a separate
+`offline-db:<account hash>` IndexedDB database for that account. Startup
+discovery, replay and cleanup use the same database. Without a rendered owner
+the client reads no pending work and refuses writes. The old unscoped
+`offline-db` remains untouched because its records have no reliable owner.
+
+Queued requests and document writes send `X-Lagniappe-Offline-Owner`.
+The server compares it with the authenticated user before handling the write.
+A stale tab cannot replay work after a different account signs in. Returning
+to the original account makes its pending work available again.
 
 ## OfflineQueue
 
@@ -59,6 +73,12 @@ deduplicate retries via `offline-id` (`Task.save_idempotent()`), matching
 persisted command's values and schema, not the newly rendered saved form.
 If the form mounts after replay found the conflict, it receives the retained
 conflict when it initializes.
+
+Home task completions persist the operation ID and displayed Task fingerprint
+in the queued form data. Every retry sends the same pair. A `409`
+`stale_occurrence` cancels only that command and allows later commands to run.
+The mounted Home list tells the user to review the current task. Never rebase
+a completion onto a different occurrence.
 
 After acceptance (minimal `{"ok": true}` + `X-Lagniappe-Entity-Revisions` + sync
 notification for Page and Task updates), the queue removes the IndexedDB record

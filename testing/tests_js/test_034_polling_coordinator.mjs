@@ -201,25 +201,15 @@ test("test_polling_coordinator_batches_due_subscriptions_and_applies_results", a
 	for (let attempt = 0; attempt < 10 && !releasePollResponse; attempt += 1)
 		await Promise.resolve();
 	assert.ok(releasePollResponse);
-	const closePresence = coordinator.closeDocuments([
-		"one:document",
-		"one:document",
-	]);
-	assert.equal(
-		calls.some((call) => call.body.closed_documents?.length),
-		false,
-	);
 	const handledBefore = handled.length;
 	const revisionBefore = coordinator.get("entity:one").revision;
 	currentView.hidden = true;
 	releasePollResponse();
 	await activePoll;
-	await closePresence;
 	assert.equal(handled.length, handledBefore);
 	assert.equal(coordinator.get("entity:one").revision, revisionBefore);
 	currentView.hidden = false;
-	assert.equal(calls.length, 5);
-	assert.deepEqual(calls[4].body.closed_documents, ["one:document"]);
+	assert.equal(calls.length, 4);
 	coordinator.destroy();
 	assert.equal(coordinator.subscriptions.size, 0);
 });
@@ -569,7 +559,6 @@ test("test_polling_coordinator_captures_and_isolates_contract_failures", async (
 							payload: {
 								generation: "generation-one",
 								revision: 1,
-								presence_digest: "presence-one",
 							},
 						};
 					}
@@ -596,7 +585,6 @@ test("test_polling_coordinator_captures_and_isolates_contract_failures", async (
 		sync_id: "invalid:document",
 		generation: null,
 		revision: 0,
-		presence_digest: null,
 		fingerprint: "must-not-be-sent",
 	});
 	assert.equal(coordinator.get("document:invalid:document"), null);
@@ -624,7 +612,6 @@ test("test_polling_coordinator_captures_and_isolates_contract_failures", async (
 			sync_id: "one:document",
 			generation: null,
 			revision: 0,
-			presence_digest: null,
 		},
 		{ onResult: (result) => handled.push(result) },
 	);
@@ -639,19 +626,14 @@ test("test_polling_coordinator_captures_and_isolates_contract_failures", async (
 		({ type }) => type === "document",
 	);
 	assert.equal(Object.hasOwn(documentBody, "fingerprint"), false);
-	assert.equal(documentBody.presence_digest, null);
+	assert.equal(Object.hasOwn(documentBody, "presence_digest"), false);
+	assert.equal(Object.hasOwn(calls[0], "closed_documents"), false);
 	mode = "missing-document";
 	const second = await coordinator.trigger();
 	assert.equal(
 		second.find(({ id }) => id === "document:one:document")?.status,
 		"error",
 	);
-	await coordinator.closeDocuments([
-		"one:document",
-		"one:document",
-		"not-a-document",
-	]);
-	assert.deepEqual(calls.at(-1).closed_documents, ["one:document"]);
 	mode = "rejected";
 	await coordinator.trigger("entity:one");
 	const contexts = captured.map(({ details }) => details?.context);
@@ -683,11 +665,10 @@ test("test_polling_coordinator_treats_failed_transport_as_retryable", async (t) 
 		{ onResult: (result) => results.push(result) },
 	);
 	await coordinator.trigger();
-	await coordinator.closeDocuments(["one:document"]);
 	assert.equal(captured, 0);
 	assert.equal(results.length, 1);
 	assert.equal(results[0].status, "error");
-	assert.equal(calls.length, 2);
+	assert.equal(calls.length, 1);
 	assert.equal(
 		calls.every(
 			({ url, options }) =>
@@ -696,7 +677,6 @@ test("test_polling_coordinator_treats_failed_transport_as_retryable", async (t) 
 		true,
 	);
 	assert.notEqual(calls[0].options.keepalive, true);
-	assert.equal(calls[1].options.keepalive, true);
 });
 
 test("test_polling_coordinator_bypass_ping_unblocks_initial_document_poll", async (t) => {
@@ -722,7 +702,6 @@ test("test_polling_coordinator_bypass_ping_unblocks_initial_document_poll", asyn
 									mode: "snapshot",
 									generation: "gen-1",
 									revision: 1,
-									presence_digest: "p1",
 									ydoc: "abc",
 									updates: [],
 								}
@@ -744,7 +723,6 @@ test("test_polling_coordinator_bypass_ping_unblocks_initial_document_poll", asyn
 			sync_id: "one:document",
 			generation: null,
 			revision: 0,
-			presence_digest: null,
 		},
 		{ onResult: (result) => results.push(result) },
 	);

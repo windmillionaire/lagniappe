@@ -1,4 +1,3 @@
-import { analytics } from "../shared/analytics.ts";
 import { request } from "../shared/request.ts";
 import type { IdentityPlatformClient, IdentityUser } from "./identity.ts";
 
@@ -98,11 +97,6 @@ async function handleIdentityUser(user: IdentityUser, form: IdentityLoginForm) {
 	}
 
 	if (results?.success && results.redirect) {
-		analytics.tag("login", {
-			page_title: "Login",
-			path: window.location.pathname,
-			user_email: user.email,
-		});
 		window.location.href = results.redirect;
 	} else if (results?.requires_verification) {
 		try {

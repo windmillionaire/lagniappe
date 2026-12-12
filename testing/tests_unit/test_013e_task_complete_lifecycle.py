@@ -110,6 +110,8 @@ def test_task_complete_raises_when_required_submission_missing(field_label, expe
 @pytest.mark.parametrize(
     "field_type,required,value,can_complete",
     [
+        ("number", True, 0.0, True),
+        ("number", True, None, False),
         ("radio", True, "no", True),
         ("select", True, "no", True),
         ("radio", True, None, False),

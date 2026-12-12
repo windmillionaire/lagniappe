@@ -46,7 +46,7 @@ from installer.data_lifecycle.provider import (
     validate_database_id,
 )
 from installer.data_lifecycle.recovery_set import capture_assets, inventory_database
-from installer.data_lifecycle.staging import portable_records, stage_database
+from installer.data_lifecycle.staging import _query_pages, portable_records, stage_database
 from installer.data_lifecycle.state import ArchiveState, LifecycleCheckpoint, secure_directory
 from installer.data_lifecycle.validation import file_descriptor, validate_archive
 from installer.errors import ProviderNotFound, ProviderTimeout
@@ -182,7 +182,9 @@ class _Bucket:
     def list_blobs(self, prefix):
         return [blob for name, blob in sorted(self.blobs.items()) if name.startswith(prefix) and blob._exists]
 
-    def copy_blob(self, source, destination_bucket, destination_name, **_kwargs):
+    def copy_blob(self, source, destination_bucket, destination_name, **kwargs):
+        assert kwargs["source_generation"] == int(source.generation)
+        assert kwargs["if_source_generation_match"] == int(source.generation)
         copied = _Blob(
             destination_name,
             source.payload,
@@ -938,6 +940,22 @@ class _ScanClient:
         return _Query(self.rows.get((namespace or "", kind), []))
 
 
+def test_recovery_scan_follows_short_and_empty_pages_with_snapshot():
+    snapshot = datetime(2026, 1, 1, tzinfo=UTC)
+    pages = {None: ([1], b"a"), b"a": ([], b"b"), b"b": ([2], None)}
+
+    def fetch(*, limit, start_cursor, read_time):
+        assert limit == 250 and read_time == snapshot
+        rows, token = pages[start_cursor]
+        return SimpleNamespace(pages=iter([rows]), next_page_token=token)
+
+    query = SimpleNamespace(fetch=fetch)
+    assert list(_query_pages(query, read_time=snapshot)) == [[1], [2]]
+    pages[b"b"] = ([], b"a")
+    with pytest.raises(DataLifecycleError, match="repeated"):
+        list(_query_pages(query, read_time=snapshot))
+
+
 def test_recovery_inventory_uses_one_read_time_and_requires_asset_generations():
     snapshot = datetime(2026, 8, 24, 12, tzinfo=UTC)
     page = _entity(
@@ -964,6 +982,43 @@ def test_recovery_inventory_uses_one_read_time_and_requires_asset_generations():
     page["assets"]["document"].pop("generation")
     with pytest.raises(DataLifecycleError, match="generation is missing"):
         inventory_database(_ScanClient(rows), snapshot_time=snapshot)
+
+
+def test_recovery_inventory_keeps_both_owners_across_an_empty_page():
+    snapshot = datetime(2026, 8, 24, 12, tzinfo=UTC)
+    first, last = [
+        _entity(
+            Key("instances", name, project=PROJECT_ID),
+            type="page",
+            assets={"document": {"path": "shared.html", "generation": "7"}},
+        )
+        for name in ("first", "last")
+    ]
+    pages = {
+        "__namespace__": {None: ([], None)},
+        "__kind__": {
+            None: ([_entity(Key("__kind__", "instances", project=PROJECT_ID))], None)
+        },
+        "instances": {None: ([first], b"a"), b"a": ([], b"b"), b"b": ([last], None)},
+    }
+
+    def query(kind, namespace=None):
+        def fetch(*, limit, start_cursor, read_time):
+            assert read_time == snapshot
+            rows, token = pages[kind][start_cursor]
+            return SimpleNamespace(pages=iter([rows]), next_page_token=token)
+
+        return SimpleNamespace(keys_only=lambda: None, fetch=fetch)
+
+    inventory, assets = inventory_database(
+        SimpleNamespace(query=query), snapshot_time=snapshot
+    )
+    assert inventory["entity_count"] == 2
+    [shared] = assets
+    assert shared["owners"] == [
+        {"key": encode_urlsafe_key(page.key), "name": "document"}
+        for page in (first, last)
+    ]
 
 
 def test_recovery_inventory_includes_uploaded_file_asset_generations():
@@ -3058,11 +3113,9 @@ def test_target_validation_requires_owner_and_reserved_models():
         )
 
 
-@pytest.mark.parametrize("cache_failure", [False, True], ids=["success", "cache-retry"])
-def test_in_place_restore_is_confirmed_resumable_and_has_no_rollback(
-    monkeypatch, tmp_path, capsys, cache_failure
-):
-    """The released restore is resumable and has no automatic rollback path."""
+@pytest.fixture
+def in_place_restore(monkeypatch, tmp_path):
+    """Run restore orchestration against local journals and simulated providers."""
     plan = {
         "restore_id": "restore-id",
         "backup_id": BACKUP_ID,
@@ -3103,11 +3156,15 @@ def test_in_place_restore_is_confirmed_resumable_and_has_no_rollback(
         database_id = "(default)"
         recovery_bucket = BUCKET
         application_version = "0.3.0"
+        create_scheduled_uncomplete_task = ProviderContext.create_scheduled_uncomplete_task
 
         def __init__(self):
             self.calls = []
             self.versions = {"current"}
             self.bucket = _Bucket()
+            self.cache_failure = False
+            self.tasks = {}
+            self.database = _ScanClient({})
 
         def version_exists(self, version):
             return version in self.versions
@@ -3142,9 +3199,12 @@ def test_in_place_restore_is_confirmed_resumable_and_has_no_rollback(
 
         def purge_queue(self, queue, location):
             self.calls.append(("purge", queue, location))
+            self.tasks.clear()
 
         def wait_for_empty_queue(self, queue, location):
             self.calls.append(("empty", queue, location))
+            if self.tasks:
+                raise ProviderTimeout("Paused queue still contains tasks")
 
         def start_clone(self, database, *, snapshot_time):
             self.calls.append(("clone", database, snapshot_time))
@@ -3159,11 +3219,11 @@ def test_in_place_restore_is_confirmed_resumable_and_has_no_rollback(
 
         def datastore_client(self, database):
             self.calls.append(("client", database))
-            return object()
+            return self.database
 
         def invalidate_cache(self):
             self.calls.append(("invalidate-cache",))
-            if cache_failure:
+            if self.cache_failure:
                 raise OSError("cache unavailable")
 
         def disable_database_delete_protection(self, database):
@@ -3216,15 +3276,26 @@ def test_in_place_restore_is_confirmed_resumable_and_has_no_rollback(
         context.calls.append(("validate",))
         return {"owners": 1, "reserved_models": 2}
 
+    monkeypatch.setattr(restore_in_place, "validate_restored_database", validate)
+    checkpoint = LifecycleCheckpoint(
+        PROJECT_ID, ["restore", BACKUP_ID], state_root=tmp_path / "restore-state"
+    )
+    return plan, context, checkpoint
+
+
+@pytest.mark.parametrize("cache_failure", [False, True], ids=["success", "cache-retry"])
+def test_in_place_restore_is_confirmed_resumable_and_has_no_rollback(
+    monkeypatch, tmp_path, capsys, cache_failure, in_place_restore
+):
+    """The released restore is resumable and has no automatic rollback path."""
+    plan, context, checkpoint = in_place_restore
+    context.cache_failure = cache_failure
+
     def reconcile(*_args, **_kwargs):
         context.calls.append(("reconcile-tasks",))
         return {"queued": 1, "backfilled": 0}
 
-    monkeypatch.setattr(restore_in_place, "validate_restored_database", validate)
     monkeypatch.setattr(restore_in_place, "reconcile_scheduled_uncomplete_tasks", reconcile)
-    checkpoint = LifecycleCheckpoint(
-        PROJECT_ID, ["restore", BACKUP_ID], state_root=tmp_path / "restore-state"
-    )
     with pytest.raises(DataLifecycleError, match="confirmation"):
         restore_module.restore_backup(
             BACKUP_ID,
@@ -3255,7 +3326,7 @@ def test_in_place_restore_is_confirmed_resumable_and_has_no_rollback(
         assert ("delete", "lag-safety-test") not in context.calls
         assert confirmation_prompts == ["? Confirm restore [Type RESTORE to continue] "]
         confirmation_prompts.clear()
-        cache_failure = False
+        context.cache_failure = False
 
     restored = restore_module.restore_backup(
         BACKUP_ID,
@@ -3309,6 +3380,107 @@ def test_in_place_restore_is_confirmed_resumable_and_has_no_rollback(
     ) == plan
     assert recovered_checkpoint.load()["status"] == "complete"
     assert context.calls == calls
+
+
+def test_restore_retries_unverified_purge_before_selecting_safety_point(
+    monkeypatch, in_place_restore
+):
+    plan, context, checkpoint = in_place_restore
+    options = {"context": context, "checkpoint": checkpoint, "confirmation": lambda _: "RESTORE"}
+    purge = context.purge_queue
+
+    def delayed_purge(queue, location):
+        purge(queue, location)
+        context.tasks["old"] = "still pending"
+
+    with monkeypatch.context() as patch:
+        patch.setattr(context, "purge_queue", delayed_purge)
+        with pytest.raises(ProviderTimeout):
+            restore_module.restore_backup(BACKUP_ID, **options)
+    state = checkpoint.load()
+    assert state["queue_purged"] is True
+    assert not state.get("queue_purge_verified")
+    assert not state.get("safety_snapshot_time")
+
+    context.tasks.clear()
+    with monkeypatch.context() as patch:
+        def interrupt_before_snapshot(_context):
+            raise OSError("No safety point yet")
+
+        patch.setattr(restore_in_place, "_safety_snapshot_time", interrupt_before_snapshot)
+        with pytest.raises(OSError, match="No safety point yet"):
+            restore_module.restore_backup(BACKUP_ID, **options)
+    assert checkpoint.load()["queue_purge_verified"] is True
+    journal = restore_in_place._remote_restore_for_backup(context, BACKUP_ID)
+    assert journal["state"]["queue_purge_verified"] is True
+    assert not journal["state"].get("safety_snapshot_time")
+
+    assert restore_module.restore_backup(BACKUP_ID, **options) == plan
+    assert context.calls.count(("purge", plan["queue"], plan["queue_location"])) == 1
+    assert context.calls.count(("empty", plan["queue"], plan["queue_location"])) == 2
+
+
+@pytest.mark.parametrize("resume_from", ["local", "remote", "older-journal"])
+def test_restore_resume_preserves_recreated_tasks(
+    monkeypatch, tmp_path, in_place_restore, resume_from
+):
+    from google.api_core.exceptions import AlreadyExists
+    from google.cloud.tasks_v2 import CloudTasksClient
+
+    plan, context, checkpoint = in_place_restore
+    task = _entity(
+        Key("instances", "scheduled", project=PROJECT_ID),
+        type="task",
+        completed=True,
+        schedule={"frequency": "weekly"},
+        scheduled_uncomplete_token="token",
+        scheduled_uncomplete_at=datetime(2026, 8, 24, 12, tzinfo=UTC),
+    )
+    context.database = _ScanClient({("", "instances"): [task]})
+
+    def create_task(*, request):
+        delivery = request["task"]
+        if delivery["name"] in context.tasks:
+            raise AlreadyExists("Delivery already scheduled")
+        context.tasks[delivery["name"]] = delivery
+        # Simulate an interruption after acceptance but before the journal update.
+        raise OSError("Lost task creation response")
+
+    context.cloud_tasks_client = SimpleNamespace(
+        queue_path=CloudTasksClient.queue_path,
+        task_path=CloudTasksClient.task_path,
+        create_task=create_task,
+    )
+    with pytest.raises(OSError, match="Lost task creation response"):
+        restore_module.restore_backup(
+            BACKUP_ID, context=context, checkpoint=checkpoint, confirmation=lambda _: "RESTORE"
+        )
+    assert len(context.tasks) == 1
+    scheduled = dict(context.tasks)
+    assert not checkpoint.load().get("scheduled_tasks_reconciled")
+
+    if resume_from != "local":
+        if resume_from == "older-journal":
+            journal = restore_in_place._remote_restore_for_backup(context, BACKUP_ID)
+            journal["state"].pop("queue_purge_verified", None)
+            name = next(name for name in context.bucket.blobs if name.endswith("/journal.json"))
+            context.upload_json_replace(name, journal)
+        checkpoint = LifecycleCheckpoint(
+            PROJECT_ID, ["restore", BACKUP_ID], state_root=tmp_path / "fresh-checkout"
+        )
+        monkeypatch.setattr(restore_in_place, "LifecycleCheckpoint", lambda *_a, **_kw: checkpoint)
+
+    restore_module.restore_backup(
+        BACKUP_ID, context=context, confirmation=lambda _: "RESTORE",
+        checkpoint=checkpoint if resume_from == "local" else None,
+    )
+    assert context.tasks == scheduled
+    assert context.calls.count(("purge", plan["queue"], plan["queue_location"])) == 1
+    assert context.calls.count(("empty", plan["queue"], plan["queue_location"])) == 1
+    assert ("traffic", plan["original_traffic"], "random") in context.calls
+    assert ("resume-queue", plan["queue"], plan["queue_location"]) in context.calls
+    assert ("resume-scheduler", plan["reconciler"], plan["queue_location"]) in context.calls
+    assert checkpoint.load()["status"] == "complete"
 
 
 def test_lifecycle_cli_routes_nested_commands_and_read_only_boundaries():

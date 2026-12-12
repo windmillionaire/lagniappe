@@ -24,7 +24,7 @@ from lagniappe.core.tools.database import assets as database_assets
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.files.artifacts import artifact_etag
 from lagniappe.core.tools.files.constants import MAX_ARTIFACT_BYTES
-from lagniappe.core.tools.site import public_pages as public_page_service
+from lagniappe.core.tools.site import public_files
 from lagniappe.web.auth import (
     authenticated_user,
     abort_public_user_action,
@@ -152,7 +152,7 @@ def _apply_file_visibility(
         remove_uploaded = form.get("remove-preview-image") == "true"
         preview = None if is_image else (form.get("preview-image-asset") or None)
         existing_preview_def = file.assets.get(
-            public_page_service.FILE_PREVIEW_ASSET_NAME
+            public_files.FILE_PREVIEW_ASSET_NAME
         )
         existing_preview_blob = (
             (
@@ -175,7 +175,7 @@ def _apply_file_visibility(
             prepared_preview.seek(0)
             saved_asset = file.save_asset(
                 prepared_preview,
-                public_page_service.FILE_PREVIEW_ASSET_NAME,
+                public_files.FILE_PREVIEW_ASSET_NAME,
                 "image",
                 visibility="private",
                 isolated=True,
@@ -189,18 +189,18 @@ def _apply_file_visibility(
             staged_blob = (saved_asset.path, saved_asset.visibility.value)
             if existing_preview_blob and existing_preview_blob[0] != saved_asset.path:
                 replaced_blob = existing_preview_blob
-            preview = public_page_service.FILE_PREVIEW_ASSET_REF
+            preview = public_files.FILE_PREVIEW_ASSET_REF
         elif remove_uploaded and existing_preview_blob:
-            file.assets.pop(public_page_service.FILE_PREVIEW_ASSET_NAME, None)
+            file.assets.pop(public_files.FILE_PREVIEW_ASSET_NAME, None)
             file.db["assets"] = json.dumps(file.assets)
             replaced_blob = existing_preview_blob
-            if preview == public_page_service.FILE_PREVIEW_ASSET_REF:
+            if preview == public_files.FILE_PREVIEW_ASSET_REF:
                 preview = None
 
         if not is_image and preview:
             valid_previews = {
                 choice["name"]
-                for choice in public_page_service.file_preview_images(file)
+                for choice in public_files.file_preview_images(file)
             }
             if preview not in valid_previews:
                 _delete_blob_quietly(staged_blob)
@@ -258,7 +258,7 @@ def visibility(
     prepared_preview = None
     if raw_upload is not None and getattr(raw_upload, "filename", ""):
         try:
-            prepared_preview = public_page_service.prepare_file_preview_upload(raw_upload)
+            prepared_preview = public_files.prepare_file_preview_upload(raw_upload)
         except ValidationError as error:
             return responses.error(error)
 
@@ -333,7 +333,7 @@ def public_preview(public_id: str) -> ResponseReturnValue:
     file = _fetch_public_file(public_id)
     if not file:
         abort(404)
-    resolved = public_page_service.resolve_file_preview_image(file)
+    resolved = public_files.resolve_file_preview_image(file)
     if resolved is None:
         abort(404)
     return responses.public_binary_asset(resolved.asset, resolved.content_type)

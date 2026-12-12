@@ -117,11 +117,11 @@ A post-commit Redis or Storage failure never rolls back or obscures the durable
 result. Callers must inspect and report post-commit errors when their workflow
 needs them.
 
-Cascade ownership is domain-specific. Category deletion owns its Pages; Page
-deletion owns its Tasks, TaskHistory, Files, and Filters; Project deletion owns
-its ModelTasks and orphaned Forms. Non-owning references are not rewritten by
-an unrelated delete unless the mutation contract declares that survivor
-effect.
+Category deletion cascades to its Pages. Page deletion removes its current
+Tasks, directly owned Files, and Filters. Each deleted Task takes its full
+history with it, including snapshots recorded on earlier Pages. Project deletion
+removes its ModelTasks and orphaned Forms. Non-owning references are preserved
+unless the mutation contract declares a survivor repair.
 
 Category deletion preserves Pages that still belong to another Category and
 deletes those with no remaining Category. Decide this before removing the

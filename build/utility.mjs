@@ -77,6 +77,7 @@ const COMBOBOX_MODULES = new Set([
 // Keep optional toolbar forms in their lazy modules.
 const DOCUMENT_MODULES = new Set([
 	"elements/editor/collaborative.mjs",
+	"elements/editor/drafts.mjs",
 	"elements/editor/readCache.mjs",
 	"elements/editor/versions.mjs",
 	"elements/editor/editor.mjs",

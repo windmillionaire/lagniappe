@@ -29,7 +29,7 @@ from lagniappe.core.tools.deferred_jobs.locks import (
     DOCUMENT_AI_LOCK_SCOPE,
     deferred_job_lock_key,
 )
-from lagniappe.core.tools.site import public_pages as public_page_service
+from lagniappe.core.tools.site import public_documents
 from lagniappe.core.tools.auth.references import (
     SubmittedReferenceResolver,
     UNAVAILABLE_REFERENCE_ERROR,
@@ -676,7 +676,7 @@ def _apply_page_visibility(
         preview = form.get("preview-image-asset") or None
         directory_category = form.get("directory-category") or None
         valid_images = {
-            image.name for image in public_page_service.document_images(page)
+            image.name for image in public_documents.document_images(page)
         }
         if preview and preview not in valid_images:
             return public_visibility.VisibilityApplyResult(
@@ -786,7 +786,7 @@ def public_image(public_id: str, asset_name: str) -> ResponseReturnValue:
     asset = page.get_asset(asset_key)
     if not isinstance(asset, ImageAsset):
         abort(404)
-    if asset_key not in public_page_service.document_image_names(page):
+    if asset_key not in public_documents.document_image_names(page):
         abort(404)
 
     return responses.public_binary_asset(asset, asset.content_type)

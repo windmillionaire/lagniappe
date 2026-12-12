@@ -20,7 +20,10 @@ from lagniappe.core.entities.category import UNCATEGORIZED_PAGES_NAME
 from lagniappe.core.tools import cache as cache_store
 from lagniappe.core.tools.ai import external_api
 from lagniappe.core.tools.auth import agent_api as agent_auth
+from lagniappe.core.tools.cache import details as cache_details
+from lagniappe.core.tools.cache import query as cache_query
 from lagniappe.core.tools.cache import restrictions as restriction_worker
+from lagniappe.core.tools.cache.keys import Search
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import utility as database_utility
 from lagniappe.core.tools.email.notifications import presence
@@ -234,6 +237,108 @@ def test_category_search_permission_filter_returns_editable_categories(
     html = response.get_json()["results"]
     assert allowed.name in html
     assert denied.name not in html
+
+
+# @template nav.html::index_results
+def test_preselected_categories_require_current_edit_access(
+    monkeypatch: pytest.MonkeyPatch,
+    authenticated_http_client,
+):
+    permissions = {"catkeep": "EDIT", "catmatch": "EDIT", "catold": "VIEW"}
+    user = _make_user(
+        monkeypatch,
+        entity_id=205,
+        name="Category Editor",
+        email="editor@example.test",
+        permissions=permissions,
+        groups=[{"name": "Editors", "hash": "grpedit", "permissions": permissions}],
+    )
+    details = {
+        key: {"hash": key, "id": f"id-{key}", "name": name, "kind": "category"}
+        for key, name in (
+            ("catkeep", "Still editable"),
+            ("catmatch", "Matching category"),
+            ("catold", "Former selection"),
+        )
+    }
+    restrictions = MockRestrictions(kind_overrides=details)
+
+    def search(query):
+        if query._ids:
+            assert set(query._ids) == {
+                Search.category.value.format("id-catkeep"),
+                Search.category.value.format("id-catold"),
+            }
+            assert "@name:" not in query.query_string()
+            assert "catkeep" in query.query_string() and "catold" not in query.query_string()
+            key = "catkeep"
+        else:
+            assert "@name:Matching" in query.query_string()
+            key = "catmatch"
+        row = details[key]
+        doc = SimpleNamespace(
+            id=Search.category.value.format(row["id"]),
+            kind="category",
+            name=row["name"],
+            details_key=key,
+        )
+        return SimpleNamespace(docs=[doc])
+
+    monkeypatch.setattr(cache_query.cache, "search", search)
+    monkeypatch.setattr(cache_details, "_load_cached_details", restrictions.get_details_by_hash)
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *_args, **_kw: (user, None))
+    with restrictions.patch_cache():
+        response = authenticated_http_client(user).get(
+            "/l/search-index/category",
+            query_string={
+                "q": "Matching",
+                "permission": "edit",
+                "preload": ["catold", "catkeep", "catkeep", "catmatch"],
+            },
+        )
+    assert response.status_code == 200
+    html = response.get_json()["results"]
+    assert "Former selection" not in html and "id-catold" not in html
+    assert html.count('data-id="id-catkeep"') == 1
+    assert html.count('data-id="id-catmatch"') == 1
+    assert html.index("Still editable") < html.index("Matching category")
+
+
+# @template nav.html::index_results
+def test_preselected_administrators_must_still_be_eligible(monkeypatch, authenticated_http_client):
+    owner = _make_user(
+        monkeypatch, entity_id=210, name="Site Owner", email="owner@example.test",
+        owner=True, admin=True,
+    )
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *_args, **_kw: (owner, None))
+    details = {
+        key: {"hash": key, "name": key, "kind": "user", "id": f"id-{key}"}
+        for key in ("Eligible", "Promoted", "Public")
+    }
+    pages = {}
+    for key, detail in details.items():
+        page = SimpleNamespace(
+            urlsafe_key=detail["id"],
+            user=SimpleNamespace(is_admin=key == "Promoted", is_public=key == "Public"),
+        )
+        pages[page.urlsafe_key] = page
+
+    def search(query, *, kind, only_hashes=(), **_kwargs):
+        assert kind == "user"
+        return [{**details[key], "details": details[key]} for key in only_hashes]
+
+    monkeypatch.setattr(cache_store, "kind_search", search)
+    monkeypatch.setattr(Entities, "PAGE", SimpleNamespace)
+    monkeypatch.setattr(Entities, "fetch", lambda *ids, **_kw: [pages[key] for key in ids])
+    with MockRestrictions(kind_overrides=details).patch_cache():
+        response = authenticated_http_client(owner).get(
+            "/l/search-index/administrator",
+            query_string={"q": "other", "preload": list(details)},
+        )
+    assert response.status_code == 200
+    html = response.get_json()["results"]
+    assert "id-Eligible" in html
+    assert "id-Promoted" not in html and "id-Public" not in html
 
 
 def test_page_quick_create_uses_visible_uncategorized_pages_category(

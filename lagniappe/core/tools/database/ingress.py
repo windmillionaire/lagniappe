@@ -105,7 +105,6 @@ def update_ingress_status(
         }
 
 
-@retry_aborted
 def commit_ingress_row(
     identifier: Identifier,
     expected_cursor: int,
@@ -113,7 +112,22 @@ def commit_ingress_row(
     writes: Iterable[tuple[DomainEntity, Iterable[str] | None]],
     now: datetime,
 ) -> RowCommit:
-    """Commit one planned row and advance its ingress cursor atomically."""
+    """Freeze the row plan once so a transaction retry can replay every write."""
+    planned = tuple(
+        (entity, tuple(mask) if mask is not None else None)
+        for entity, mask in writes
+    )
+    return _commit_ingress_row(identifier, expected_cursor, ingress_entity, planned, now)
+
+
+@retry_aborted
+def _commit_ingress_row(
+    identifier: Identifier,
+    expected_cursor: int,
+    ingress_entity: DomainEntity,
+    writes: tuple[tuple[DomainEntity, tuple[str, ...] | None], ...],
+    now: datetime,
+) -> RowCommit:
     key = _ingress_key(identifier)
     if key is None:
         return {"committed": False, "reason": "missing"}

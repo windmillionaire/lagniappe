@@ -80,13 +80,12 @@ test("test_document_reads_retain_snapshots_and_deltas_without_pending_work", asy
 	});
 	await cache.accept({
 		mode: "delta",
-		users: [{ hash: "other" }],
 		updates: [],
 	});
 	assert.equal(
 		(await cache.read()).markup,
 		"",
-		"presence does not replace content",
+		"an empty delta does not replace content",
 	);
 });
 

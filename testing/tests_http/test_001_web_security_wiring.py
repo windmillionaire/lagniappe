@@ -1,7 +1,7 @@
 """Direct contracts for web startup, CSRF, authentication, and headers."""
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 import io
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -281,6 +281,53 @@ def test_csrf_exempt_surfaces_reach_replacement_authentication_gates(
     assert google_response.status_code == 400
     assert "No credential provided" in google_response.get_data(as_text=True)
     assert google_response.headers.get("X-Lagniappe-CSRF") is None
+
+
+@pytest.mark.parametrize(("reason", "status"), [("active", 503), ("terminal", 204)])
+def test_resend_webhook_retries_only_unfinished_duplicates(monkeypatch, reason, status):
+    from svix.webhooks import Webhook
+
+    from lagniappe.core.tools.database import ai_email as email_database
+    from lagniappe.core.tools.email import ai as ai_email
+
+    secret = "whsec_dGVzdC1zZWNyZXQ="
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(
+        CONFIG,
+        "AI_EMAIL_CONFIG",
+        {
+            "enabled": True,
+            "resend": {
+                "webhookSecret": secret,
+                "inboundApiKey": "re_test_inbound",
+                "sendingApiKey": "re_test_send",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        email_database,
+        "claim_ai_email_event",
+        lambda *_args: {"claimed": False, "reason": reason},
+    )
+    monkeypatch.setattr(
+        ai_email,
+        "ResendAIEmailClient",
+        lambda *_args: pytest.fail("A duplicate must not retrieve the email again"),
+    )
+    body = '{"type":"email.received","data":{"email_id":"email-1"}}'
+    now = datetime.now(UTC)
+    response = _open_request(
+        "POST",
+        "/webhooks/resend/ai-email",
+        data=body,
+        headers={
+            "svix-id": "event-1",
+            "svix-timestamp": str(int(now.timestamp())),
+            "svix-signature": Webhook(secret).sign("event-1", now, body),
+        },
+    )
+    assert response.status_code == status
+    assert response.data == b""
 
 
 def test_flask_security_configuration_and_session_cookie_attributes():
@@ -1430,6 +1477,8 @@ def test_offline_home_and_page_note_replay_deduplicates_by_offline_id(
     from lagniappe.core import exceptions as core_exceptions
     from lagniappe.core import mutations as core_mutations
     from lagniappe.core.entities import note as note_module
+    from lagniappe.core.tools import cache
+    from lagniappe.core.tools.database import assets as database_assets
     from lagniappe.core.tools.database import utility as database_utility
     from lagniappe.web import auth
     from lagniappe.web.routes.home import main as home_main
@@ -1451,8 +1500,20 @@ def test_offline_home_and_page_note_replay_deduplicates_by_offline_id(
     page = Entities.PAGE(page_row)
     page.allowed = lambda *_a, **_kw: True
 
-    stored: dict[Key, object] = {}
+    stored: dict[Key, note_module.Note] = {}
     writes = []
+    uploads = []
+    blobs = {}
+
+    def save_photo(content, path, content_type, visibility):
+        uploads.append(path)
+        data = content.read()
+        blobs[path] = (str(len(uploads)), data)
+        return SimpleNamespace(size=len(data), generation=len(uploads))
+
+    def read_photo(path, visibility, *, generation):
+        current = blobs.get(path)
+        return current[1] if current and current[0] == generation else None
 
     def fake_named_key(kind, identifier, parent=None):
         parent_key = getattr(parent, "key", parent)
@@ -1477,6 +1538,10 @@ def test_offline_home_and_page_note_replay_deduplicates_by_offline_id(
     monkeypatch.setattr(auth, "authenticated_user", lambda: actor)
     monkeypatch.setattr(home_main, "authenticated_user", lambda: actor)
     monkeypatch.setattr(page_notes_route, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(cache, "check_hash", lambda _hash: False)
+    monkeypatch.setattr(database_assets, "save_file", save_photo)
+    monkeypatch.setattr(database_assets, "download_file", read_photo)
+    monkeypatch.setattr(database_assets, "delete_file", lambda path, visibility: blobs.pop(path))
     monkeypatch.setattr(database_utility, "create_named_key", fake_named_key)
     monkeypatch.setattr(
         database_utility, "create_entity", lambda key: Entity(key=key)
@@ -1507,12 +1572,21 @@ def test_offline_home_and_page_note_replay_deduplicates_by_offline_id(
         "offline": "True",
         "offline-id": "client-note-uuid-1",
     }
-    first = client.post("/l/activity/notes", data=payload, headers=headers)
-    second = client.post("/l/activity/notes", data=payload, headers=headers)
+
+    def post_home_note():
+        return client.post(
+            "/l/activity/notes",
+            data={**payload, "note-file": (io.BytesIO(b"queued photo"), "note.jpg")},
+            headers=headers,
+        )
+
+    first = post_home_note()
+    second = post_home_note()
     assert first.status_code == 200
     assert second.status_code == 200
     assert first.text == second.text
     assert len(writes) == 1
+    assert len(uploads) == 1
 
     # Concurrent race where initial pre-read misses still deduplicates via MutationConflict.
     race_key = note_module.Note.offline_key(actor, actor, "home", "client-note-uuid-1")
@@ -1525,11 +1599,16 @@ def test_offline_home_and_page_note_replay_deduplicates_by_offline_id(
         return stored.get(identifier)
 
     monkeypatch.setattr(Entities, "fetch_one", racy_fetch_one)
-    raced = client.post("/l/activity/notes", data=payload, headers=headers)
+    raced = post_home_note()
     assert raced.status_code == 200
     assert raced.text == first.text
     assert race_key in stored
     assert len(writes) == 1
+    # A new reader must still resolve the committed generation after conflict cleanup.
+    saved_photo = note_module.Note(stored[race_key].db).photo
+    assert saved_photo.get() == b"queued photo"
+    assert len(uploads) == 2 and uploads[0] != uploads[1]
+    assert set(blobs) == {saved_photo.path}
 
     # Page note offline replay is equally idempotent and isolated from Home notes.
     monkeypatch.setattr(Entities, "fetch_one", fake_fetch_one)

@@ -596,7 +596,6 @@ test("test_sync_manager_pull_updates_document_while_window_blurred_and_auto_hide
 	const clock = useClock(t);
 	const esmock = (await import("esmock")).default;
 
-	const closed = [];
 	let syncedPayload = null;
 	const widget = {
 		syncId: "page-1:document",
@@ -667,9 +666,6 @@ test("test_sync_manager_pull_updates_document_while_window_blurred_and_auto_hide
 			update() {},
 			subscribe: () => () => {},
 			trigger: async () => [],
-			closeDocuments: async (ids) => {
-				closed.push(...ids);
-			},
 		},
 	};
 	const manager = new SyncManager(view);
@@ -677,11 +673,6 @@ test("test_sync_manager_pull_updates_document_while_window_blurred_and_auto_hide
 	assert.equal(pulled, true);
 	assert.equal(syncedPayload?.generation, "gen-2");
 	assert.equal(syncedPayload?.revision, 9);
-	assert.deepEqual(
-		closed,
-		["page-1:document"],
-		"Blurred one-shot pull should release presence immediately",
-	);
 	assert.equal(manager._cursors.get("page-1:document")?.revision, 9);
 
 	// AI status auto-hides quiet success text cleanly.

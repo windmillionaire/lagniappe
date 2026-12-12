@@ -4,7 +4,8 @@ import type {
 	SyncUpdate,
 } from "../types/sync";
 
-const DB_NAME = "offline-db";
+import { offlineDatabaseName } from "./offlineOwner.ts";
+
 const DB_VERSION = 5;
 const SYNC_STORE = "sync";
 const MUTATION_STORE = "mutations";
@@ -17,7 +18,12 @@ export interface StoredOfflineMutation extends Record<string, unknown> {
 
 function openDB() {
 	return new Promise<IDBDatabase>((resolve, reject) => {
-		const request = indexedDB.open(DB_NAME, DB_VERSION);
+		const name = offlineDatabaseName();
+		if (!name) {
+			reject(new Error("Offline storage requires a signed-in account."));
+			return;
+		}
+		const request = indexedDB.open(name, DB_VERSION);
 		request.onerror = () => reject(request.error);
 		request.onsuccess = () => resolve(request.result);
 		request.onupgradeneeded = (event) => {
@@ -172,7 +178,6 @@ function isStoredSyncRecord(value: unknown): value is PersistedSyncRecord {
 		isOptionalText(value.ydoc) &&
 		isOptionalText(value.html) &&
 		isOptionalText(value.generation) &&
-		isOptionalText(value.presence_digest) &&
 		isOptionalText(value.fingerprint) &&
 		(value.revision === undefined ||
 			value.revision === null ||
@@ -188,12 +193,39 @@ function isStoredSyncRecord(value: unknown): value is PersistedSyncRecord {
 	);
 }
 
-export function updateSyncRecord(record: SyncUpdate) {
-	const timestamp = Date.now();
+function matchesReplay(stored: unknown, expected: PersistedSyncRecord) {
+	return (
+		isStoredSyncRecord(stored) &&
+		stored.timestamp === expected.timestamp &&
+		stored.ydoc === expected.ydoc &&
+		stored.update === expected.update
+	);
+}
+
+export function updateSyncRecord(
+	record: SyncUpdate,
+	expected?: PersistedSyncRecord,
+	combine?: (
+		stored: PersistedSyncRecord,
+		incoming: SyncUpdate,
+	) => SyncUpdate | null,
+) {
 	return withTransaction(SYNC_STORE, "readwrite", async (tx) => {
 		const store = tx.objectStore(SYNC_STORE);
 		const stored = await promisify<unknown>(store.get(record.sync_id));
+		if (expected && !matchesReplay(stored, expected)) return;
+		// Resolve concurrent edits while this transaction still owns the record.
+		if (!expected && combine && isStoredSyncRecord(stored)) {
+			const combined = combine(stored, record);
+			if (!combined) return;
+			record = combined;
+		}
 		const existing = isStoredRecord(stored) ? stored : null;
+		// Distinguish overlapping writes even when two tabs save in the same millisecond.
+		const timestamp = Math.max(
+			Date.now(),
+			typeof existing?.timestamp === "number" ? existing.timestamp + 1 : 0,
+		);
 		const merged = existing
 			? {
 					...existing,
@@ -209,11 +241,12 @@ export function updateSyncRecord(record: SyncUpdate) {
 }
 
 async function hasOfflineDatabase() {
-	if (!globalThis.indexedDB) return false;
+	const database = offlineDatabaseName();
+	if (!database || !globalThis.indexedDB) return false;
 	if (typeof globalThis.indexedDB.databases !== "function") return true;
 	try {
 		const databases = await globalThis.indexedDB.databases();
-		return databases.some(({ name }) => name === DB_NAME);
+		return databases.some(({ name }) => name === database);
 	} catch {
 		return true;
 	}
@@ -264,9 +297,22 @@ export async function getAllOfflineRecords() {
 	);
 }
 
-export function deleteSyncRecord(sync_id: string) {
+export function deleteSyncRecord(
+	sync_id: string,
+	expected?: PersistedSyncRecord | ((stored: PersistedSyncRecord) => boolean),
+) {
 	return withTransaction(SYNC_STORE, "readwrite", async (tx) => {
-		await promisify(tx.objectStore(SYNC_STORE).delete(sync_id));
+		const store = tx.objectStore(SYNC_STORE);
+		// Check the current draft and delete it in one transaction.
+		if (expected) {
+			const current = await promisify<unknown>(store.get(sync_id));
+			if (current === undefined) return true;
+			if (typeof expected === "function") {
+				if (!isStoredSyncRecord(current) || !expected(current)) return false;
+			} else if (!matchesReplay(current, expected)) return false;
+		}
+		await promisify(store.delete(sync_id));
+		return true;
 	});
 }
 
@@ -285,6 +331,8 @@ export function setOfflineMutation<T extends { id: string }>(record: T) {
 }
 
 export function getOfflineMutations() {
+	if (!offlineDatabaseName())
+		return Promise.resolve<StoredOfflineMutation[]>([]);
 	return withTransaction(MUTATION_STORE, "readonly", async (tx) => {
 		const records = await promisify<unknown[]>(
 			tx.objectStore(MUTATION_STORE).getAll(),

@@ -15,7 +15,7 @@ interface DocumentIdentity {
 
 export type DocumentCursor = Pick<
 	PollDescriptor<"document">,
-	"generation" | "revision" | "presence_digest"
+	"generation" | "revision"
 >;
 
 export interface SyncMention {
@@ -31,10 +31,16 @@ export interface DocumentUpdateContent {
 	mentions?: SyncMention[] | null;
 }
 
+export type DocumentCheckpoint =
+	| {
+			status: "ready";
+			payload: DocumentUpdateContent & { ydoc: string; html: string };
+	  }
+	| { status: "unchanged" | "unavailable" | "busy" };
+
 interface DocumentUpdate extends DocumentIdentity, DocumentUpdateContent {
 	generation?: string | null;
 	revision?: number | null;
-	presence_digest?: string | null;
 	touch_parent?: boolean;
 }
 
@@ -47,7 +53,7 @@ export interface PersistedSyncRecord extends DocumentUpdate {
 	timestamp?: number;
 }
 
-interface SyncAcknowledgement {
+export interface SyncAcknowledgement {
 	sync_id: string;
 	generation: string | null;
 	revision: number;
@@ -111,7 +117,9 @@ export interface SyncWidget {
 	remote: DocumentState | null;
 	offlineRecord: PersistedSyncRecord | null;
 	readCache?: DocumentReadCache;
-	readonly saveData: DocumentUpdateContent | null;
+	checkpoint(mode: "save" | "replay"): DocumentCheckpoint;
+	readonly _versionBusy?: boolean;
+	resumeReplay?: () => Promise<void>;
 	readonly syncData: DocumentUpdateContent | null;
 	_packageState?(): string | null;
 	init(): void | Promise<void>;
@@ -129,18 +137,18 @@ export interface SyncView {
 	PollingCoordinator?:
 		| (Pick<
 				PollingCoordinator,
-				| "get"
-				| "update"
-				| "subscribe"
-				| "trigger"
-				| "closeDocuments"
-				| "clientId"
+				"get" | "update" | "subscribe" | "trigger" | "clientId"
 		  > &
 				Partial<Pick<PollingCoordinator, "enqueue">>)
 		| null;
 }
 
 export interface SyncSendOptions {
+	replay?: {
+		generation: number;
+		records: ReadonlyMap<string, PersistedSyncRecord>;
+		headless: ReadonlyMap<string, SyncWidget>;
+	};
 	keepalive?: boolean;
 	touchSyncIds?: Iterable<string>;
 }

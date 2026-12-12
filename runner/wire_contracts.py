@@ -93,8 +93,6 @@ def render_poll() -> str:
 
     models = (
         documents.DocumentAuthor,
-        documents.DocumentReader,
-        documents.PresentReader,
         documents.DocumentDelta,
         documents.DocumentPoll,
         JobStatus,

@@ -44,7 +44,7 @@ from lagniappe.web.auth import (
     permission,
     require_ai_access,
 )
-from lagniappe.web.pagination import pagination_options
+from lagniappe.web.pagination import HistoryLinks, pagination_options
 from lagniappe.web import responses
 from lagniappe.web import direct_uploads
 from lagniappe.web import deferred_autofill
@@ -681,9 +681,12 @@ def history(
 ) -> ResponseReturnValue:
     task = kwargs["entity"]
     requested_page = request.args.get("page", 1, type=int) or 1
-    records, total, page, total_pages = task.history_page(
-        page=requested_page, page_size=HISTORY_PAGE_SIZE
+    links = HistoryLinks(current_user.urlsafe_key, task.urlsafe_key, HISTORY_PAGE_SIZE)
+    records, info = task.history_page(
+        page=requested_page, page_size=HISTORY_PAGE_SIZE,
+        cursor=links.decode(requested_page, request.args.get("cursor")),
     )
+    total, page, total_pages = info.total, info.page, info.total_pages
     groups = [
         {**group, "index": index.TaskHistoryIndex(entity=group["records"][0])}
         for group in history_groups(records)
@@ -698,12 +701,18 @@ def history(
         "start": start,
         "end": end,
         "prev_url": (
-            url_for("tasks.history", key=task.urlsafe_key, page=page - 1)
+            url_for(
+                "tasks.history", key=task.urlsafe_key, page=page - 1,
+                cursor=links.encode(page - 1, info.previous),
+            )
             if page > 1
             else None
         ),
         "next_url": (
-            url_for("tasks.history", key=task.urlsafe_key, page=page + 1)
+            url_for(
+                "tasks.history", key=task.urlsafe_key, page=page + 1,
+                cursor=links.encode(page + 1, info.following),
+            )
             if page < total_pages
             else None
         ),
@@ -834,6 +843,16 @@ def patch(
     )
 
 
+def _stale_occurrence() -> ResponseReturnValue:
+    return responses.json_response(
+        {
+            "code": "stale_occurrence",
+            "error": "This task changed. Refresh and check the current task before completing it.",
+        },
+        status=409,
+    )
+
+
 @tasks.route("/<key>/complete", methods=["PUT"])
 @permission(Resource.TASK, Action.EDIT)
 def complete(
@@ -844,23 +863,43 @@ def complete(
         request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
     )
     completed = request.form.get("completed") == "true"
-
-    if completed and task.form:
-        locked = deferred_autofill.locked_response(task, request.form)
-        if locked:
-            return locked
+    expected = request.form.get("expected_occurrence", "")
+    operation_id = request.form.get("operation_id", "").strip()
 
     try:
         if completed:
+            state = task.stage_completion_request(
+                actor=authenticated_user(), operation_id=operation_id, expected_occurrence=expected
+            )
+            if state == "replay":
+                return _home_task_response(task)
+            if state == "stale":
+                return _stale_occurrence()
+            if task.form:
+                locked = deferred_autofill.locked_response(task, request.form)
+                if locked:
+                    return locked
             task.complete()
         else:
             task.uncomplete(
                 submission_source=request.form.get("completion_submission", "modified"),
             )
+        task.save()
+    except exceptions.MutationConflict as e:
+        if completed and operation_id and expected:
+            # Another request may have committed this operation after our read.
+            current = Entities.fetch_one(
+                task.key, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS)
+            )
+            if not isinstance(current, Entities.TASK) or not current.allowed(Action.EDIT):
+                abort(404)
+            if current.completion_receipt == task.completion_receipt:
+                return _home_task_response(current)
+            if current.fingerprint != expected:
+                return _stale_occurrence()
+        return responses.error(str(e))
     except (exceptions.TaskCompletionError, exceptions.ValidationError) as e:
         return responses.error(str(e))
-
-    task.save()
 
     return _home_task_response(task)
 

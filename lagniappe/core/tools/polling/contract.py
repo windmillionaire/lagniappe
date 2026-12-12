@@ -98,7 +98,6 @@ class DocumentDescriptor(TypedDict):
     key: str
     sync_id: str
     generation: str | None
-    presence_digest: str | None
     revision: int
 
 
@@ -185,7 +184,6 @@ class PollRequest:
     version: int
     client_id: str
     subscriptions: tuple[PollDescriptor, ...]
-    closed_documents: tuple[str, ...]
     notification_state: ClientNotificationState | None = None
 
 
@@ -269,7 +267,9 @@ def _descriptor(raw: object, index: int, identifiers: set[str]) -> PollDescripto
     if subscription_type not in POLL_TYPES:
         raise PollContractError(_field(path, "type"), "unsupported")
 
-    _fields(value, path, DESCRIPTOR_FIELDS[subscription_type])
+    # Older v1 tabs still send reader state. Validate and discard it at the boundary.
+    legacy = ("presence_digest",) if subscription_type == "document" else ()
+    _fields(value, path, DESCRIPTOR_FIELDS[subscription_type], legacy)
 
     revision_path = _field(path, "revision")
     normalized: PollDescriptor
@@ -277,6 +277,11 @@ def _descriptor(raw: object, index: int, identifiers: set[str]) -> PollDescripto
         revision = _revision_integer(value["revision"], revision_path)
         key = _string(value["key"], _field(path, "key"), maximum=MAX_POLL_KEY_LENGTH)
         if subscription_type == "document":
+            if "presence_digest" in value:
+                _string(
+                    value["presence_digest"], _field(path, "presence_digest"),
+                    maximum=MAX_POLL_STATE_TOKEN_LENGTH, nullable=True,
+                )
             normalized = {
                 "id": identifier,
                 "type": "document",
@@ -285,10 +290,6 @@ def _descriptor(raw: object, index: int, identifiers: set[str]) -> PollDescripto
                 "sync_id": _document_id(value["sync_id"], _field(path, "sync_id")),
                 "generation": _string(
                     value["generation"], _field(path, "generation"),
-                    maximum=MAX_POLL_STATE_TOKEN_LENGTH, nullable=True,
-                ),
-                "presence_digest": _string(
-                    value["presence_digest"], _field(path, "presence_digest"),
                     maximum=MAX_POLL_STATE_TOKEN_LENGTH, nullable=True,
                 ),
             }
@@ -349,7 +350,7 @@ def parse_poll_request(payload: object) -> PollRequest:
     _fields(
         value,
         "",
-        REQUEST_FIELDS, OPTIONAL_REQUEST_FIELDS,
+        REQUEST_FIELDS, (*OPTIONAL_REQUEST_FIELDS, "closed_documents"),
     )
 
     version = value["version"]
@@ -375,20 +376,20 @@ def parse_poll_request(payload: object) -> PollRequest:
         for index, descriptor in enumerate(subscriptions)
     )
 
-    closed = value["closed_documents"]
-    if not isinstance(closed, list):
-        raise PollContractError("closed_documents", "type")
-    if len(closed) > MAX_POLL_SUBSCRIPTIONS:
-        raise PollContractError("closed_documents", "limit")
-    closed_documents = []
-    closed_identifiers = set()
-    for index, raw in enumerate(closed):
-        path = f"closed_documents[{index}]"
-        sync_id = _document_id(raw, path)
-        if sync_id in closed_identifiers:
-            raise PollContractError(path, "duplicate")
-        closed_identifiers.add(sync_id)
-        closed_documents.append(sync_id)
+    # A close-only request from an older v1 tab is a no-op.
+    if "closed_documents" in value:
+        closed = value["closed_documents"]
+        if not isinstance(closed, list):
+            raise PollContractError("closed_documents", "type")
+        if len(closed) > MAX_POLL_SUBSCRIPTIONS:
+            raise PollContractError("closed_documents", "limit")
+        closed_identifiers = set()
+        for index, raw in enumerate(closed):
+            path = f"closed_documents[{index}]"
+            sync_id = _document_id(raw, path)
+            if sync_id in closed_identifiers:
+                raise PollContractError(path, "duplicate")
+            closed_identifiers.add(sync_id)
 
     notification_state = (
         _notification_state(value["notification_state"])
@@ -399,6 +400,5 @@ def parse_poll_request(payload: object) -> PollRequest:
         version=version,
         client_id=client_id,
         subscriptions=normalized,
-        closed_documents=tuple(closed_documents),
         notification_state=notification_state,
     )

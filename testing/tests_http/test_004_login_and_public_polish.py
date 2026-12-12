@@ -251,8 +251,8 @@ def test_demo_guest_login_enforces_read_only_guard_and_clean_logout(
         headers={"X-CSRFToken": token, "X-Lagniappe-Request": "true"},
         json={"version": 1, "client_id": "demo-client", "subscriptions": []},
     )
-    assert poll_response.status_code == 422
-    assert (poll_response.json or {}).get("code") == "invalid_poll_contract"
+    assert poll_response.status_code == 200
+    assert poll_response.get_json() == {"version": 1, "results": []}
 
     refresh_response = http_client.post(
         "/l/refresh",

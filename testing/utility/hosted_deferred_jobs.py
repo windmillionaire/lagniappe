@@ -90,7 +90,6 @@ def wait_for_hosted_job_transition(
                                 key,
                                 revision: afterRevision,
                             }],
-                            closed_documents: [],
                         }),
                     });
                     if (!response.ok) {

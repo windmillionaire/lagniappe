@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from flask_wtf.csrf import generate_csrf
@@ -14,9 +15,10 @@ from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import assets as database_assets
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.files.constants import ARTIFACT_MIMETYPE
-from lagniappe.core.tools.site import public_pages as public_page_service
+from lagniappe.core.tools.site import public_documents, public_pages as public_page_service
 from lagniappe.web import app as flask_app
 from lagniappe.web import auth as web_auth
+from lagniappe.web.routes.assets import main as asset_routes
 from lagniappe.web.routes.files import main as file_routes
 from lagniappe.web.routes.pages import main as page_routes
 from testing.utility.test_entities import TestEntities
@@ -339,6 +341,90 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     assert http_client.get("/files/public/art123/content").status_code == 404
 
 
+def test_published_file_redirects_only_ranges_above_the_clipped_limit(
+    monkeypatch: pytest.MonkeyPatch, http_client,
+):
+    content = b"abcdefghijklmnopqrstuvwx"
+    page, _, file, asset = _wire_page_and_file(
+        monkeypatch, mimetype="video/mp4", filename="sample.mp4", content=content,
+    )
+    file.db.update(public=True, public_id="sample", active=True)
+    asset.generation = "17"
+    monkeypatch.setattr(database_get, "public_files", lambda pid: [file])
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **kwargs: list(items))
+    monkeypatch.setattr(asset_routes, "LARGE_ASSET_BYTES", 8)
+    sign = Mock(return_value="https://storage.example.test/signed")
+    read = Mock(side_effect=lambda path, visibility, *, start, end, generation: content[start : end + 1])
+    monkeypatch.setattr(database_assets, "get_signed_url", sign)
+    monkeypatch.setattr(database_assets, "download_file", read)
+    path = "/files/public/sample/content"
+
+    for header in ("bytes=0-", "bytes=1-9", "bytes=-9"):
+        response = http_client.get(path, headers={"Range": header})
+        assert response.status_code == 302
+        assert response.location == sign.return_value
+        assert response.headers["Cache-Control"] == "no-store"
+        sign.assert_called_once_with(
+            asset.path, generation="17", response_type="video/mp4",
+            response_disposition='inline; filename="file.mp4"',
+        )
+        sign.reset_mock()
+
+    assert http_client.get(path, headers={"Range": "bytes=24-"}).status_code == 416
+    head = http_client.head(path, headers={"Range": "bytes=0-"})
+    assert head.status_code == 200 and head.content_length == len(content)
+    read.assert_not_called()
+
+    for header, start, end in (("bytes=0-7", 0, 7), ("bytes=16-99", 16, 23), ("bytes=-3", 21, 23)):
+        response = http_client.get(path, headers={"Range": header})
+        assert response.status_code == 206
+        assert response.data == content[start : end + 1]
+        assert response.headers["Content-Range"] == f"bytes {start}-{end}/{len(content)}"
+        read.assert_called_once_with(asset.path, "private", start=start, end=end, generation="17")
+        read.reset_mock()
+
+    page.db["restricted_to"] = ["admin"]
+    assert http_client.get(path, headers={"Range": "bytes=0-"}).status_code == 404
+    sign.assert_not_called()
+    read.assert_not_called()
+
+
+def test_large_range_checks_access_before_metadata_and_redirect(
+    monkeypatch: pytest.MonkeyPatch, http_client,
+):
+    page, _, file, asset = _wire_page_and_file(
+        monkeypatch, mimetype="video/mp4", filename="sample.mp4",
+    )
+    asset.size = None
+    asset.generation = "17"
+    reader = _make_actor()
+    reader.can_read = False
+    monkeypatch.setattr(type(page), "allowed", lambda self, action, user=None: user.can_read)
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *a, **kw: (reader, file))
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **kwargs: list(items))
+    size = Mock(return_value=40 * 1024 * 1024)
+    sign = Mock(return_value="https://storage.example.test/signed")
+    read = Mock()
+    monkeypatch.setattr(database_assets, "file_size", size)
+    monkeypatch.setattr(database_assets, "get_signed_url", sign)
+    monkeypatch.setattr(database_assets, "download_file", read)
+    path = f"/assets/{file.urlsafe_key}/file"
+    headers = {"Range": "bytes=0-"}
+
+    assert http_client.get(path, headers=headers).status_code == 403
+    size.assert_not_called()
+    sign.assert_not_called()
+    reader.can_read = True
+    response = http_client.get(path, headers=headers)
+    assert response.status_code == 302 and response.location == sign.return_value
+    size.assert_called_once_with(asset.path, "private", generation="17")
+    asset.visibility = "public"
+    response = http_client.get(path, headers=headers)
+    assert response.status_code == 302 and response.location == f"{asset.url}?generation=17"
+    sign.assert_called_once()
+    read.assert_not_called()
+
+
 def test_public_pdf_range_streaming_download_robots_and_directory_discovery(
     monkeypatch: pytest.MonkeyPatch,
     http_client,
@@ -364,7 +450,7 @@ def test_public_pdf_range_streaming_download_robots_and_directory_discovery(
     monkeypatch.setattr(
         database_assets,
         "download_file",
-        lambda path, visibility, start=None, end=None: (
+        lambda path, visibility, start=None, end=None, *, generation=None: (
             pdf_bytes[start : end + 1]
             if start is not None and end is not None
             else pdf_bytes
@@ -473,7 +559,7 @@ def test_file_and_page_views_lazy_load_publishing_settings_on_demand(
     actor.properties.page._value = page
 
     monkeypatch.setattr(
-        public_page_service,
+        public_documents,
         "document_images",
         lambda _p: pytest.fail("document_images() should not run on initial Page view"),
     )
@@ -501,7 +587,7 @@ def test_file_and_page_views_lazy_load_publishing_settings_on_demand(
         lambda **_kw: {"PUBLIC_PAGE_INDEXING": True},
     )
     monkeypatch.setattr(
-        public_page_service,
+        public_documents,
         "document_images",
         lambda _p: [],
     )
@@ -515,10 +601,10 @@ def test_file_and_page_views_lazy_load_publishing_settings_on_demand(
     assert "data-directory-categories=" in vis_body
 
     monkeypatch.setattr(
-        public_page_service,
+        public_documents,
         "document_images",
         lambda _p: [
-            public_page_service.DocumentImage(
+            public_documents.DocumentImage(
                 name="image_1",
                 url="/assets/page/image_1.png",
                 alt="Diagram 1",
@@ -738,7 +824,6 @@ def test_public_directory_defaults_badges_and_public_page_footer(
     from bs4 import BeautifulSoup
     from lagniappe import CONFIG
     from lagniappe.core.tools import cache as core_cache
-    from lagniappe.core.tools.files.html import SafeHTML
 
     snapshot = {
         "schema": 2,
@@ -836,10 +921,9 @@ def test_public_directory_defaults_badges_and_public_page_footer(
     page.db["active"] = True
     monkeypatch.setattr(database_get, "public_pages", lambda pid: [page] if pid == "pubdoc1" else [])
     monkeypatch.setattr(Entities, "fetch", lambda *items, **kwargs: list(items))
-    monkeypatch.setattr(
-        public_page_service,
-        "public_document_html",
-        lambda *_args, **_kwargs: (SafeHTML("<p>Hello world</p>"), []),
+    page.test_spec.update(
+        document="<p>Hello world</p>",
+        assets={"document": {"type": "html", "fingerprint": "footer-doc-v1"}},
     )
 
     monkeypatch.setattr(
@@ -864,7 +948,14 @@ def test_public_directory_defaults_badges_and_public_page_footer(
     )
     pub_off = http_client.get("/pages/public/pubdoc1")
     assert pub_off.status_code == 200
+    assert "Hello world" in pub_off.get_data(as_text=True)
     assert 'data-role="public-footer"' not in pub_off.get_data(as_text=True)
+
+    # Even a warm document must pass the live page checks on every request.
+    page.db["restricted_to"] = ["admin"]
+    assert http_client.get("/pages/public/pubdoc1").status_code == 404
+    page.db.update(restricted_to=[], public=False)
+    assert http_client.get("/pages/public/pubdoc1").status_code == 404
 
 
 def test_page_and_file_visibility_routes_persist_show_in_directory_independently(
@@ -890,7 +981,7 @@ def test_page_and_file_visibility_routes_persist_show_in_directory_independently
         "runtime_settings",
         lambda **_kwargs: {"PUBLIC_PAGE_INDEXING": True},
     )
-    monkeypatch.setattr(public_page_service, "document_images", lambda _p: [])
+    monkeypatch.setattr(public_documents, "document_images", lambda _p: [])
 
     with http_client.session_transaction() as sess, flask_app.test_request_context("/"):
         csrf_token = generate_csrf()
@@ -975,7 +1066,6 @@ def test_public_home_intro_links_atom_feed_and_public_page_toc(
     from bs4 import BeautifulSoup
     from lagniappe import CONFIG
     from lagniappe.core.tools import cache as core_cache
-    from lagniappe.core.tools.files.html import sanitize_public_document_html
 
     snapshot = {
         "schema": 3,
@@ -1096,18 +1186,7 @@ def test_public_home_intro_links_atom_feed_and_public_page_toc(
     )
 
     # Fewer than 3 headings: max-w-5xl measure, no ToC rendered.
-    monkeypatch.setattr(
-        public_page_service,
-        "public_document_html",
-        lambda *_args, **_kwargs: (
-            sanitize_public_document_html(
-                "<h2>One</h2><p>Alpha</p><h2>Two</h2><p>Beta</p>",
-                [],
-                heading_anchors=True,
-            ),
-            [],
-        ),
-    )
+    page.properties.document._html = "<h2>One</h2><p>Alpha</p><h2>Two</h2><p>Beta</p>"
     short_resp = http_client.get("/pages/public/tocdoc1")
     assert short_resp.status_code == 200
     short_html = short_resp.get_data(as_text=True)
@@ -1117,20 +1196,11 @@ def test_public_home_intro_links_atom_feed_and_public_page_toc(
     assert 'data-role="public-toc-mobile"' not in short_html
 
     # 3+ top-level H2/H3 headings (plus a heading inside <details> that must be skipped).
-    monkeypatch.setattr(
-        public_page_service,
-        "public_document_html",
-        lambda *_args, **_kwargs: (
-            sanitize_public_document_html(
-                "<h2>Intro</h2><p>First</p>"
-                "<h3>Details</h3><p>Second</p>"
-                "<h2>Details</h2><p>Third</p>"
-                "<details><summary>More</summary><h2>Hidden Heading</h2></details>",
-                [],
-                heading_anchors=True,
-            ),
-            [],
-        ),
+    page.properties.document._html = (
+        "<h2>Intro</h2><p>First</p>"
+        "<h3>Details</h3><p>Second</p>"
+        "<h2>Details</h2><p>Third</p>"
+        "<details><summary>More</summary><h2>Hidden Heading</h2></details>"
     )
     long_resp = http_client.get("/pages/public/tocdoc1")
     assert long_resp.status_code == 200
@@ -1147,11 +1217,40 @@ def test_public_home_intro_links_atom_feed_and_public_page_toc(
         (a.get("data-toc-target"), a.get("href"), a.get_text(strip=True))
         for a in desktop_toc.select("a[data-toc-target]")
     ]
+    assert [
+        (a.get("data-toc-target"), a.get("href"), a.get_text(strip=True))
+        for a in mobile_toc.select("a")
+    ] == toc_targets
     assert toc_targets == [
         ("intro", "#intro", "Intro"),
         ("details", "#details", "Details"),
         ("details-2", "#details-2", "Details"),
     ]
+
+    # Multi-H1 documents keep H1s in the ToC with relative indentation and preserve text-align.
+    page.properties.document._html = (
+        '<h1>Why Not React?</h1>'
+        '<blockquote><p style="text-align: right">— Neon</p></blockquote>'
+        '<h2>My Background</h2>'
+        '<h3>Early Days</h3>'
+        '<h1>The End</h1>'
+    )
+    multi_h1_resp = http_client.get("/pages/public/tocdoc1")
+    assert multi_h1_resp.status_code == 200
+    multi_soup = BeautifulSoup(multi_h1_resp.get_data(as_text=True), "html.parser")
+    quote_p = multi_soup.select_one("#content blockquote p")
+    assert quote_p is not None and quote_p.get("style") == "text-align:right"
+    multi_links = multi_soup.select('nav[data-role="public-toc"] a[data-toc-target]')
+    assert [(a.get("data-toc-target"), a.get_text(strip=True)) for a in multi_links] == [
+        ("why-not-react", "Why Not React?"),
+        ("my-background", "My Background"),
+        ("early-days", "Early Days"),
+        ("the-end", "The End"),
+    ]
+    assert "pl-3" in (multi_links[0].get("class") or [])
+    assert "pl-6" in (multi_links[1].get("class") or [])
+    assert "pl-8" in (multi_links[2].get("class") or [])
+    assert "pl-3" in (multi_links[3].get("class") or [])
     content = long_soup.select_one("#content")
     assert content is not None
     assert content.select_one("h2#intro") is not None
@@ -1274,7 +1373,6 @@ def test_public_slugs_serve_redirect_claim_preserve_private_and_release(
 ):
     from bs4 import BeautifulSoup
     from lagniappe.core.tools.database import public_slugs
-    from lagniappe.core.tools.files.html import sanitize_public_document_html
 
     page, _task, file, _asset = _wire_page_and_file(
         monkeypatch,
@@ -1300,15 +1398,7 @@ def test_public_slugs_serve_redirect_claim_preserve_private_and_release(
             "PUBLIC_PAGE_INDEXING": True,
         },
     )
-    monkeypatch.setattr(public_page_service, "document_images", lambda _p: [])
-    monkeypatch.setattr(
-        public_page_service,
-        "public_document_html",
-        lambda *_args, **_kwargs: (
-            sanitize_public_document_html("<p>Slugged article</p>", [], heading_anchors=True),
-            [],
-        ),
-    )
+    page.properties.document._html = "<p>Slugged article</p>"
 
     claims: dict[str, dict[str, object]] = {}
 
@@ -1539,10 +1629,10 @@ def test_public_file_preview_image_picker_upload_serving_and_fail_closed(
     page.assets["image_1"] = doc_asset.definition
     page.db["assets"] = json.dumps(page.assets)
     monkeypatch.setattr(
-        public_page_service,
+        public_documents,
         "document_images",
         lambda p: [
-            public_page_service.DocumentImage(
+            public_documents.DocumentImage(
                 name="image_1",
                 url="/assets/page/image_1.png",
                 alt="Chart preview",
@@ -1552,12 +1642,6 @@ def test_public_file_preview_image_picker_upload_serving_and_fail_closed(
             )
         ] if p is page else [],
     )
-    monkeypatch.setattr(
-        public_page_service,
-        "document_image_names",
-        lambda p: frozenset({"image_1"}) if p is page else frozenset(),
-    )
-
     actor = _make_actor(is_admin=True, can_publish=True)
     actor.authorization_fingerprint = "fp-admin"
     monkeypatch.setattr(web_auth, "authenticated_user", lambda: actor)
@@ -1619,10 +1703,27 @@ def test_public_file_preview_image_picker_upload_serving_and_fail_closed(
     assert preview_resp.status_code == 200
     assert preview_resp.mimetype == "image/png"
     assert preview_resp.data == doc_png_bytes
+    assert preview_resp.headers["Cache-Control"] == "public, max-age=300"
+    assert "Cookie" not in preview_resp.headers.get("Vary", "")
+    assert "Set-Cookie" not in preview_resp.headers
+    preview_etag = preview_resp.headers["ETag"]
+    assert preview_etag.startswith('"') and preview_etag.endswith('"')
+
+    preview_304 = http_client.get(
+        "/files/public/artprev1/preview",
+        headers={"If-None-Match": preview_etag},
+    )
+    assert preview_304.status_code == 304
+    assert preview_304.data == b""
+    assert preview_304.headers["ETag"] == preview_etag
+    assert preview_304.headers["Cache-Control"] == "public, max-age=300"
+    assert "Cookie" not in preview_304.headers.get("Vary", "")
 
     head_preview = http_client.head("/files/public/artprev1/preview")
     assert head_preview.status_code == 200
     assert head_preview.headers["Content-Length"] == str(len(doc_png_bytes))
+    assert head_preview.headers["ETag"] == preview_etag
+    assert head_preview.headers["Cache-Control"] == "public, max-age=300"
 
     # 3. Invalid custom upload (SVG) is rejected with 422.
     bad_upload = http_client.put(
@@ -1682,3 +1783,208 @@ def test_public_file_preview_image_picker_upload_serving_and_fail_closed(
     assert "public_preview" not in file.assets
     assert len(deleted_blobs) == 1
     assert http_client.get("/files/public/artprev1/preview").status_code == 404
+
+
+def test_public_image_lru_cache_etag_headers_and_revocation(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from lagniappe import CONFIG
+    from lagniappe.core.definitions.asset import ImageAsset
+    from lagniappe.core.tools import cache as core_cache
+    from lagniappe.core.tools.email.notifications import presence
+
+    page, _task, _file, _asset = _wire_page_and_file(monkeypatch)
+    page.db["public"] = True
+    page.db["public_id"] = "pubimg1"
+    page.db["active"] = True
+
+    img_v1 = b"\x89PNG\r\n\x1a\nv1-diagram-bytes"
+    img_v2 = b"\x89PNG\r\n\x1a\nv2-updated-diagram-bytes"
+    stored_blobs = {1001: img_v1, 1002: img_v2}
+    download_calls = []
+
+    def blob(path, *, generation=None):
+        def download_as_bytes():
+            download_calls.append((path, generation))
+            return stored_blobs[generation if generation is not None else 1002]
+
+        return SimpleNamespace(download_as_bytes=download_as_bytes)
+
+    monkeypatch.setattr(
+        database_assets, "DATA", SimpleNamespace(bucket=lambda _: SimpleNamespace(blob=blob))
+    )
+    monkeypatch.setattr(
+        database_get,
+        "public_pages",
+        lambda pid: [page] if pid == "pubimg1" else [],
+    )
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **_kw: list(items))
+    monkeypatch.setattr(
+        public_documents,
+        "document_image_names",
+        lambda p: frozenset({"image_1"}) if p is page else frozenset(),
+    )
+
+    doc_asset = ImageAsset(
+        {
+            "path": "page_image_1.png",
+            "visibility": "private",
+            "generation": "1001",
+            "fingerprint": "fp-v1",
+            "size": len(img_v1),
+        },
+        name="image_1",
+        entity=page,
+    )
+    page.test_spec["assets"] = {"image_1": doc_asset}
+
+    # First GET downloads from GCS and warms the in-process LRU with public caching headers.
+    first = http_client.get("/pages/public/pubimg1/images/image_1.png")
+    assert first.status_code == 200
+    assert first.mimetype == "image/png"
+    assert first.data == img_v1
+    assert first.headers["Cache-Control"] == "public, max-age=300"
+    assert "Cookie" not in first.headers.get("Vary", "")
+    assert "Set-Cookie" not in first.headers
+    etag_v1 = first.headers["ETag"]
+    assert etag_v1.startswith('"') and etag_v1.endswith('"')
+    assert download_calls == [("page_image_1.png", 1001)]
+
+    # Second GET hits the in-process LRU without downloading from GCS again.
+    second = http_client.get("/pages/public/pubimg1/images/image_1.png")
+    assert second.status_code == 200
+    assert second.data == img_v1
+    assert second.headers["ETag"] == etag_v1
+    assert second.headers["Cache-Control"] == "public, max-age=300"
+    assert len(download_calls) == 1
+
+    # Conditional GET (strong and weak ETag) short-circuits to 304 without downloading.
+    for validator in (etag_v1, f"W/{etag_v1}"):
+        not_modified = http_client.get(
+            "/pages/public/pubimg1/images/image_1.png",
+            headers={"If-None-Match": validator},
+        )
+        assert not_modified.status_code == 304
+        assert not_modified.data == b""
+        assert not_modified.headers["ETag"] == etag_v1
+        assert not_modified.headers["Cache-Control"] == "public, max-age=300"
+        assert "Cookie" not in not_modified.headers.get("Vary", "")
+    assert len(download_calls) == 1
+
+    # HEAD returns Content-Length, ETag, and public Cache-Control without downloading.
+    head_resp = http_client.head("/pages/public/pubimg1/images/image_1.png")
+    assert head_resp.status_code == 200
+    assert head_resp.data == b""
+    assert head_resp.headers["Content-Length"] == str(len(img_v1))
+    assert head_resp.headers["ETag"] == etag_v1
+    assert head_resp.headers["Cache-Control"] == "public, max-age=300"
+    assert len(download_calls) == 1
+
+    # Even when a signed-in visitor fetches a public image, session headers and
+    # notification state stay isolated from the publicly cacheable response.
+    notif_reads: list[str] = []
+    activity_calls: list[str] = []
+    monkeypatch.setattr(
+        core_cache,
+        "take_recorded_notification_state",
+        lambda key: (notif_reads.append(key), {"unread": 3})[1],
+    )
+    monkeypatch.setattr(
+        presence,
+        "record_site_activity",
+        lambda key: activity_calls.append(key),
+    )
+    signed_in_client = flask_app.test_client()
+    with signed_in_client.session_transaction() as sess:
+        sess.permanent = True
+        sess["_user_id"] = "admin@example.test"
+        sess[CONFIG.LOGIN_USER_KEY] = "user-key-1"
+    signed_in_resp = signed_in_client.get("/pages/public/pubimg1/images/image_1.png")
+    assert signed_in_resp.status_code == 200
+    assert signed_in_resp.headers["Cache-Control"] == "public, max-age=300"
+    assert "X-Lagniappe-Notification-State" not in signed_in_resp.headers
+    assert "Set-Cookie" not in signed_in_resp.headers
+    assert "Cookie" not in signed_in_resp.headers.get("Vary", "")
+    assert notif_reads == []
+    assert activity_calls == []
+
+    # Updating the blob version invalidates both the LRU key and ETag immediately.
+    doc_asset_v2 = ImageAsset(
+        {
+            "path": "page_image_1.png",
+            "visibility": "private",
+            "generation": "1002",
+            "fingerprint": "fp-v2",
+            "size": len(img_v2),
+        },
+        name="image_1",
+        entity=page,
+    )
+    page.test_spec["assets"] = {"image_1": doc_asset_v2}
+    updated = http_client.get(
+        "/pages/public/pubimg1/images/image_1.png",
+        headers={"If-None-Match": etag_v1},
+    )
+    assert updated.status_code == 200
+    assert updated.data == img_v2
+    assert updated.headers["ETag"] != etag_v1
+    assert download_calls == [("page_image_1.png", 1001), ("page_image_1.png", 1002)]
+
+    # Revoking public access or adding a restriction fails closed immediately, even when warm.
+    page.db["public"] = False
+    revoked_private = http_client.get("/pages/public/pubimg1/images/image_1.png")
+    assert revoked_private.status_code == 404
+    assert revoked_private.headers["Cache-Control"] == "private, no-cache"
+
+    page.db["public"] = True
+    page.db["restricted_to"] = ["admin"]
+    revoked_restricted = http_client.get("/pages/public/pubimg1/images/image_1.png")
+    assert revoked_restricted.status_code == 404
+    assert revoked_restricted.headers["Cache-Control"] == "private, no-cache"
+
+
+def test_public_binary_cache_bypasses_unversioned_assets(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from lagniappe.core.definitions.asset import ImageAsset
+
+    # Assets lacking both generation and fingerprint bypass the LRU and omit ETag.
+    page, _task, _file, _asset = _wire_page_and_file(monkeypatch)
+    page.db["public"] = True
+    page.db["public_id"] = "pubimg2"
+    page.db["active"] = True
+    downloads = 0
+
+    def fake_download(_path: str, _visibility: str) -> bytes:
+        nonlocal downloads
+        downloads += 1
+        return f"raw-v{downloads}".encode()
+
+    monkeypatch.setattr(database_assets, "download_file", fake_download)
+    monkeypatch.setattr(
+        database_get,
+        "public_pages",
+        lambda pid: [page] if pid == "pubimg2" else [],
+    )
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **_kw: list(items))
+    monkeypatch.setattr(
+        public_documents,
+        "document_image_names",
+        lambda p: frozenset({"image_1"}) if p is page else frozenset(),
+    )
+    unversioned = ImageAsset(
+        {"path": "unversioned.png", "visibility": "private"},
+        name="image_1",
+        entity=page,
+    )
+    page.test_spec["assets"] = {"image_1": unversioned}
+
+    r1 = http_client.get("/pages/public/pubimg2/images/image_1.png")
+    r2 = http_client.get("/pages/public/pubimg2/images/image_1.png")
+    assert r1.status_code == 200 and r1.data == b"raw-v1"
+    assert r2.status_code == 200 and r2.data == b"raw-v2"
+    assert r1.headers["Cache-Control"] == "public, max-age=300"
+    assert "ETag" not in r1.headers
+    assert downloads == 2

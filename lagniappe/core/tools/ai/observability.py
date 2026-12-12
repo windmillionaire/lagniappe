@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 from .constants import THINKING_LEVELS
 from .function_definitions.output_schemas import OUTPUT_SCHEMAS
 from lagniappe import CONFIG
+from lagniappe.core.properties.deferred_job_lifecycle import TERMINAL_STATUSES
 from lagniappe.core.tools.database import analytics as analytics_database
 
 
@@ -727,7 +728,9 @@ def reconcile_generation_records(records: Iterable[Mapping[str, object]], operat
             if isinstance(created, datetime) and created.tzinfo is None:
                 created = created.replace(tzinfo=UTC)
             expired = isinstance(created, datetime) and now - created >= timedelta(minutes=10)
-            stopped = job.get("status") in {"complete", "failed", "cancelled", "superseded"}
+            # Use durable job states and keep accepting the older "complete" label.
+            status = job.get("status")
+            stopped = status in TERMINAL_STATUSES or status == "complete"
             replaced = _counter(job.get("attempt")) > _counter(item.get("deferred_job_attempt"))
             if expired or stopped or replaced:
                 item.update(state="interrupted", active_provider_stage="interrupted", success=False, terminal_error_category="interrupted", terminal_error_class="interrupted")

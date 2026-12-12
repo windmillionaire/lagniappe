@@ -338,6 +338,12 @@ export class BaseUpload extends Widget {
 			.join("|");
 	}
 
+	clearDirectUploads() {
+		this.directUploads = [];
+		this.directUploadSignature = null;
+		this.directUploadSelectionSignature = null;
+	}
+
 	applyDirectUploads<T extends Pick<FormData, "delete" | "set">>(data: T): T {
 		if (!this.directUploads?.length) return data;
 
@@ -374,9 +380,7 @@ export class BaseUpload extends Widget {
 	async prepareSubmit({ route = null }: { route?: string | null } = {}) {
 		const files = Array.from(this.fileInput?.element?.files || []);
 		if (!files.length) {
-			this.directUploads = [];
-			this.directUploadSignature = null;
-			this.directUploadSelectionSignature = null;
+			this.clearDirectUploads();
 			return true;
 		}
 		if (typeof this.maxFiles === "number" && files.length > this.maxFiles) {
@@ -502,9 +506,7 @@ export class BaseUpload extends Widget {
 		}
 		dataTransfer.items.add(processed);
 		this.fileInput.element.files = dataTransfer.files;
-		this.directUploads = [];
-		this.directUploadSignature = null;
-		this.directUploadSelectionSignature = null;
+		this.clearDirectUploads();
 		this.uploadMenu?.create();
 
 		this.hideError();
@@ -545,9 +547,7 @@ export class BaseUpload extends Widget {
 			existingCount + selected.length > this.maxFiles
 		) {
 			if (options.preserveExisting === false) {
-				this.directUploads = [];
-				this.directUploadSignature = null;
-				this.directUploadSelectionSignature = null;
+				this.clearDirectUploads();
 				this.fileInput?.clear();
 				this.dropzone?.clear();
 			}
@@ -697,9 +697,7 @@ export class BaseUpload extends Widget {
 	}
 
 	reset() {
-		this.directUploads = [];
-		this.directUploadSignature = null;
-		this.directUploadSelectionSignature = null;
+		this.clearDirectUploads();
 		this.fileInput?.clear();
 		this.mimeType?.clear();
 		this.dropzone?.clear();

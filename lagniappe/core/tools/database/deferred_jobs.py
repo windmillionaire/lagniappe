@@ -454,7 +454,9 @@ def create_deferred_job_if_absent(
         if isinstance(raw, _IndexedRow):
             raw.exclude_from_indexes = set(entity.exclude_from_index)
 
-    prepared_writes = list(writes)
+    prepared_writes = [
+        (entity, tuple(mask) if mask is not None else None) for entity, mask in writes
+    ]
     prepared_guards = list(guards)
 
     @retry_aborted
@@ -502,7 +504,12 @@ def create_deferred_job_if_absent(
                 if lock is not None:
                     result["lock"] = lock.db
                 return result
-            from .utility import check_mutation_guards, _put_mutation
+            from .utility import (
+                _advances_site_fingerprint,
+                _put_mutation,
+                check_mutation_guards,
+                update_site_fingerprints,
+            )
 
             check_mutation_guards(transaction, prepared_guards)
             scheduler_control = _update_deferred_job_scheduler_tracking(
@@ -527,6 +534,14 @@ def create_deferred_job_if_absent(
                 if isinstance(raw, _IndexedRow):
                     raw.exclude_from_indexes = set(entity.exclude_from_index)
                 _put_mutation(transaction, raw, mask)
+            # Adapter writes replace ordinary entity saves. Publish the same
+            # collection changes in this commit, never on a rejected claim.
+            changed = [
+                entity.db for entity, mask in prepared_writes
+                if _advances_site_fingerprint(entity, mask)
+            ]
+            for fingerprint in update_site_fingerprints(*changed):
+                transaction.put(fingerprint)
             result: JobCreate = {
                 "created": True,
                 "reason": "created",

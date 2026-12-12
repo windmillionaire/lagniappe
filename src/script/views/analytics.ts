@@ -14,6 +14,8 @@ interface RunDiagnostic {
 
 export default class Analytics extends ShellView {
 	declare _analyticsToggle?: EventListener;
+	declare _analyticsKeydown?: EventListener;
+	declare _analyticsBeforeMatch?: EventListener;
 
 	async init() {
 		await super.init();
@@ -29,17 +31,229 @@ export default class Analytics extends ShellView {
 			};
 			this.elt.addEventListener("toggle", this._analyticsToggle, true);
 		}
+		if (!this._analyticsKeydown) {
+			this._analyticsKeydown = (event) => {
+				this._onKeydown(event as KeyboardEvent);
+			};
+			this.elt.addEventListener("keydown", this._analyticsKeydown);
+		}
+		if (!this._analyticsBeforeMatch) {
+			this._analyticsBeforeMatch = (event) => {
+				const target = event.target as Element | null;
+				const panel = target?.closest?.<HTMLElement>(
+					"[data-role='analytics-panel'][data-tab-panel]",
+				);
+				const tabId = panel?.dataset.tabPanel;
+				if (tabId) {
+					void this._selectTab(tabId, { focus: false, syncUrl: true });
+				}
+			};
+			this.elt.addEventListener(
+				"beforematch",
+				this._analyticsBeforeMatch,
+				true,
+			);
+		}
 		return this;
 	}
 
 	destroy() {
-		if (this._analyticsToggle)
+		if (this._analyticsToggle) {
 			this.elt.removeEventListener("toggle", this._analyticsToggle, true);
+		}
+		if (this._analyticsKeydown) {
+			this.elt.removeEventListener("keydown", this._analyticsKeydown);
+		}
+		if (this._analyticsBeforeMatch) {
+			this.elt.removeEventListener(
+				"beforematch",
+				this._analyticsBeforeMatch,
+				true,
+			);
+		}
 		super.destroy();
+	}
+
+	_tabs(): HTMLButtonElement[] {
+		return Array.from(
+			this.elt.querySelectorAll<HTMLButtonElement>(
+				"[data-role='analytics-tab'][data-tab]",
+			),
+		);
+	}
+
+	_panels(): HTMLElement[] {
+		return Array.from(
+			this.elt.querySelectorAll<HTMLElement>(
+				"[data-role='analytics-panel'][data-tab-panel]",
+			),
+		);
+	}
+
+	_onKeydown(event: KeyboardEvent) {
+		const target = event.target as Element | null;
+		const tab = target?.closest?.<HTMLButtonElement>(
+			"[data-role='analytics-tab'][data-tab]",
+		);
+		if (!tab || !this.elt.contains(tab)) return;
+		const tabs = this._tabs();
+		if (tabs.length < 2) return;
+		const currentIndex = tabs.indexOf(tab);
+		if (currentIndex < 0) return;
+
+		let nextIndex = -1;
+		if (event.key === "ArrowRight") {
+			nextIndex = (currentIndex + 1) % tabs.length;
+		} else if (event.key === "ArrowLeft") {
+			nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+		} else if (event.key === "Home") {
+			nextIndex = 0;
+		} else if (event.key === "End") {
+			nextIndex = tabs.length - 1;
+		}
+		if (nextIndex < 0) return;
+
+		event.preventDefault();
+		const nextTab = tabs[nextIndex];
+		const nextId = nextTab?.dataset.tab;
+		if (nextId) {
+			void this._selectTab(nextId, { focus: true, syncUrl: true });
+		}
+	}
+
+	async _selectTab(
+		tabId: string,
+		{
+			focus = false,
+			syncUrl = true,
+		}: { focus?: boolean; syncUrl?: boolean } = {},
+	) {
+		const tabs = this._tabs();
+		const panels = this._panels();
+		const selectedTab = tabs.find(
+			(candidate) => candidate.dataset.tab === tabId,
+		);
+		const selectedPanel = panels.find(
+			(panel) => panel.dataset.tabPanel === tabId,
+		);
+		if (!selectedTab || !selectedPanel) return;
+
+		await withTransition(
+			() => {
+				this.elt.dataset.activeTab = tabId;
+				for (const tab of tabs) {
+					const active = tab === selectedTab;
+					tab.setAttribute("aria-selected", active ? "true" : "false");
+					tab.tabIndex = active ? 0 : -1;
+					tab.toggleAttribute("focusgroupstart", active);
+				}
+				for (const panel of panels) {
+					if (panel === selectedPanel) {
+						panel.removeAttribute("hidden");
+					} else {
+						// Only loaded panels can participate in Find after init.
+						panel.setAttribute(
+							"hidden",
+							panel.dataset.loaded === "true" ? "until-found" : "",
+						);
+					}
+				}
+				for (const link of this.elt.querySelectorAll<HTMLAnchorElement>(
+					"[data-role='analytics-period-link']",
+				)) {
+					try {
+						const url = new URL(link.href, window.location.origin);
+						url.searchParams.set("tab", tabId);
+						link.href = `${url.pathname}${url.search}`;
+					} catch {
+						// Ignore malformed links.
+					}
+				}
+			},
+			{ label: "analytics:select-tab" },
+		);
+
+		if (this._destroyed || this.elt.dataset.activeTab !== tabId) return;
+		if (selectedPanel.dataset.loaded !== "true") {
+			void this._loadPanel(selectedPanel);
+		}
+		selectedTab.scrollIntoView?.({
+			block: "nearest",
+			inline: "nearest",
+		});
+		if (focus) selectedTab.focus();
+
+		if (syncUrl && typeof window.history?.replaceState === "function") {
+			try {
+				const url = new URL(window.location.href);
+				url.searchParams.set("tab", tabId);
+				window.history.replaceState(
+					window.history.state,
+					"",
+					`${url.pathname}${url.search}${url.hash}`,
+				);
+			} catch {
+				// Ignore history updates in non-standard environments.
+			}
+		}
+	}
+
+	async _loadPanel(panel: HTMLElement) {
+		const route = panel.dataset.route;
+		if (!route || panel.hasAttribute("aria-busy")) return;
+
+		panel.setAttribute("aria-busy", "true");
+		delete panel.dataset.loaded;
+		const status = document.createElement("p");
+		status.setAttribute("role", "status");
+		status.textContent = "Loading analytics…";
+		panel.replaceChildren(status);
+		try {
+			const response = await request.get(route, null, {
+				replaceErrorPage: false,
+			});
+			if (this._destroyed || !this.elt.contains(panel)) return;
+			const source =
+				response?.ok && response.html
+					? response.html.getElementById(panel.id)
+					: null;
+			if (source?.dataset.loaded !== "true" || source.dataset.route !== route) {
+				throw new Error("Missing analytics panel");
+			}
+			// A late response may fill its own panel, never select it.
+			panel.replaceChildren(...source.childNodes);
+			panel.dataset.loaded = "true";
+			if (panel.hasAttribute("hidden")) {
+				panel.setAttribute("hidden", "until-found");
+			}
+		} catch {
+			status.textContent = "Unable to load this tab. ";
+			const retry = document.createElement("button");
+			retry.type = "button";
+			retry.className = "font-semibold underline";
+			retry.textContent = "Retry";
+			retry.addEventListener("click", () => void this._loadPanel(panel));
+			status.append(retry);
+		} finally {
+			panel.removeAttribute("aria-busy");
+		}
 	}
 
 	_click(event: MouseEvent) {
 		const target = event.target as Element | null;
+		const tabButton = target?.closest?.<HTMLButtonElement>(
+			"[data-role='analytics-tab'][data-tab]",
+		);
+		if (tabButton && this.elt.contains(tabButton)) {
+			event.preventDefault();
+			event.stopPropagation();
+			const tabId = tabButton.dataset.tab;
+			if (tabId) {
+				void this._selectTab(tabId, { focus: true, syncUrl: true });
+			}
+			return;
+		}
+
 		const copyButton = target?.closest?.<HTMLButtonElement>(
 			"[data-role='ai-run-copy']",
 		);
@@ -144,7 +358,10 @@ export default class Analytics extends ShellView {
 
 	async _clearRecords(button: HTMLButtonElement) {
 		const route = button.dataset.route;
-		if (button.disabled || !route) return;
+		const tabPanel = button.closest<HTMLElement>(
+			"[data-role='analytics-panel']",
+		);
+		if (button.disabled || !route || !tabPanel) return;
 
 		const panel = button.closest<HTMLElement>(
 			"[data-role='analytics-retention-panel']",
@@ -168,7 +385,15 @@ export default class Analytics extends ShellView {
 			return;
 		}
 
-		const refreshedPanel = await this._refreshDashboard(dataset);
+		await this._loadPanel(tabPanel);
+		const retention = tabPanel.querySelector<HTMLDetailsElement>(
+			"[data-role='analytics-retention']",
+		);
+		if (!retention) return;
+		retention.open = true;
+		const refreshedPanel = retention.querySelector<HTMLElement>(
+			"[data-role='analytics-retention-panel']",
+		);
 		const datasetLabel = dataset === "ai" ? "AI generation" : "analytics";
 		this._setRetentionStatus(
 			refreshedPanel,
@@ -192,31 +417,5 @@ export default class Analytics extends ShellView {
 		status.dataset.kind = kind;
 		status.dataset.visible = "true";
 		status.textContent = message;
-	}
-
-	async _refreshDashboard(dataset: string) {
-		const response = await request.get(
-			`${window.location.pathname}${window.location.search}`,
-		);
-		const html = response?.html;
-		if (!response?.ok || !html) return null;
-		const view = html.querySelector("[lp-view][data-kind='analytics']");
-		if (!view) return null;
-
-		let panel: HTMLElement | null | undefined;
-		await withTransition(
-			() => {
-				this.elt.innerHTML = view.innerHTML;
-				const retention = this.elt.querySelector<HTMLDetailsElement>(
-					`[data-role='analytics-retention'][data-dataset='${dataset}']`,
-				);
-				panel = retention?.querySelector<HTMLElement>(
-					"[data-role='analytics-retention-panel']",
-				);
-				if (retention) retention.open = true;
-			},
-			{ label: "analytics:refresh-dashboard" },
-		);
-		return panel || null;
 	}
 }

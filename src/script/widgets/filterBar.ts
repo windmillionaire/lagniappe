@@ -144,6 +144,7 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 	declare _savedFilters: SavedFilterItem[] | null;
 	declare _savedLoadError: string | null;
 	declare _savedContracts: Set<string>;
+	declare _savingContracts: Set<string>;
 	declare _saveButtonLabel: string;
 	declare _savedLoading: boolean;
 	declare _openPopover: "saved" | "add" | null;
@@ -189,6 +190,7 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		this._savedFilters = null;
 		this._savedLoadError = null;
 		this._savedContracts = new Set();
+		this._savingContracts = new Set();
 		this._saveButtonLabel =
 			this.saveButton?.textContent?.trim() || "Save filter";
 		this._savedLoading = false;
@@ -984,10 +986,13 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		await this._runFilter();
 	}
 
-	_currentContractSignature(): string {
-		return contractSignature(
-			this._chips.map((chip) => JSON.parse(chip.definition) as unknown),
-		);
+	_currentContract() {
+		return {
+			version: 1,
+			conditions: this._chips.map(
+				(chip) => JSON.parse(chip.definition) as unknown,
+			),
+		};
 	}
 
 	_rebuildSavedContracts() {
@@ -1046,29 +1051,28 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		if (!hasChips) {
 			this.matchStatus.textContent = "";
 		}
-		if (this.saveButton) {
-			const alreadySaved =
-				hasChips && this._savedContracts.has(this._currentContractSignature());
-			if (alreadySaved) {
-				this.saveButton.disabled = true;
-				this.saveButton.replaceChildren(
-					createIcon("check", "icon-xs"),
-					document.createTextNode("Saved"),
-				);
-			} else {
-				this.saveButton.disabled = false;
-				this.saveButton.textContent = this._saveButtonLabel;
-			}
+		this._syncSaveButton();
+	}
+
+	_syncSaveButton(signature?: string) {
+		if (!this.saveButton) return;
+		const current =
+			signature ?? contractSignature(this._currentContract().conditions);
+		const saved = this._chips.length > 0 && this._savedContracts.has(current);
+		const saving = this._savingContracts.has(current);
+		this.saveButton.disabled = saved || saving;
+		if (saved) {
+			this.saveButton.replaceChildren(
+				createIcon("check", "icon-xs"),
+				document.createTextNode("Saved"),
+			);
+		} else {
+			this.saveButton.textContent = saving ? "Saving…" : this._saveButtonLabel;
 		}
 	}
 
 	get contract() {
-		return JSON.stringify({
-			version: 1,
-			conditions: this._chips.map(
-				(chip) => JSON.parse(chip.definition) as unknown,
-			),
-		});
+		return JSON.stringify(this._currentContract());
 	}
 
 	get route(): string | null {
@@ -1133,42 +1137,40 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 	}
 
 	async saveCurrentFilter() {
+		if (!this._chips.length || !this.saveButton) return;
+		const contract = this._currentContract();
+		const signature = contractSignature(contract.conditions);
 		if (
-			!this._chips.length ||
-			!this.saveButton ||
-			this._savedContracts.has(this._currentContractSignature())
+			this._savedContracts.has(signature) ||
+			this._savingContracts.has(signature)
 		) {
 			return;
 		}
-		this.saveButton.disabled = true;
-		this.saveButton.textContent = "Saving…";
+		this._savingContracts.add(signature);
+		this._syncSaveButton(signature);
 
 		try {
 			const data = new FormData();
-			data.append("contract", this.contract);
+			data.append("contract", JSON.stringify(contract));
 			data.append("format", "bar");
 			const response = await request.post<SavedFilterBarCreateResponse>(
 				this.endpoints.save,
 				data,
 			);
-			if (response?.ok) {
-				if (response.fingerprint) {
-					this.view.elt.dataset.fingerprint = response.fingerprint;
-				}
-				const sig = this._currentContractSignature();
-				if (response.filter && this._savedFilters !== null) {
-					this._savedFilters = [response.filter, ...this._savedFilters];
-					this._rebuildSavedContracts();
-				}
-				this._savedContracts.add(sig);
-				this._syncBarActions();
-				return;
+			if (!response?.ok || this._destroyed) return;
+			if (response.fingerprint) {
+				this.view.elt.dataset.fingerprint = response.fingerprint;
 			}
-			this.saveButton.textContent = this._saveButtonLabel;
-			this.saveButton.disabled = false;
+			if (response.filter && this._savedFilters !== null) {
+				this._savedFilters = [response.filter, ...this._savedFilters];
+				this._rebuildSavedContracts();
+			}
+			this._savedContracts.add(signature);
 		} catch {
-			this.saveButton.textContent = this._saveButtonLabel;
-			this.saveButton.disabled = false;
+			// Leave the submitted conditions available for retry.
+		} finally {
+			this._savingContracts.delete(signature);
+			if (!this._destroyed) this._syncSaveButton();
 		}
 	}
 

@@ -210,3 +210,11 @@ def test_collaboration_search_excludes_self_owner_and_stale_rows(monkeypatch):
         "allowed-page",
         "denied-page",
     ]
+    selected = {"owner-hash"}
+    owner_results = collaboration.collaboration_user_results(
+        [], "unrelated", "message", actor, selected_hashes=selected
+    )
+    assert [row["id"] for row in owner_results] == ["owner-page"]
+    assert collaboration.collaboration_user_results(
+        [], "unrelated", "assign", actor, selected_hashes=selected
+    ) == []

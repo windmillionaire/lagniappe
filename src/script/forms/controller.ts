@@ -682,6 +682,7 @@ export class FormController {
 		this.setSubmitButton({
 			message: "submitting",
 			icon: "spinner",
+			disabled: this.submitButton.disabled,
 		});
 		this.hideError();
 	}

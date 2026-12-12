@@ -38,11 +38,16 @@ installation fields.
 ## Inbound boundary
 
 The webhook verifies the untouched request body, signature, and five-minute
-timestamp window before processing the event. The runtime then retrieves and
-normalizes the message through Resend, matches one exact stored User email, and
-claims a deterministic replay record. It does not store raw webhook payloads,
+timestamp window before processing the event. It claims a five-minute lease
+on the event before retrieving the message through Resend, normalizing it,
+and matching one exact stored User email. It does not store raw webhook payloads,
 raw provider headers, full mail, signed attachment URLs, or authentication
 headers.
+
+A duplicate delivery during an active lease receives HTTP 503 so Resend can
+retry. If the worker stops before handoff, a later delivery can reclaim the
+event after the lease expires. Accepted, rejected, and ignored events receive
+HTTP 204 on redelivery without repeating the work.
 
 Inbound sender matching identifies the report owner but does not create a
 browser session. Report creation remains owner-scoped and rate-limited, AI tier

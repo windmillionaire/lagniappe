@@ -7,7 +7,7 @@ contracts, and bulk-delete ownership checks run without Chromium or live cloud I
 
 from __future__ import annotations
 
-from datetime import datetime, UTC
+from datetime import datetime, timedelta, timezone, UTC
 from io import BytesIO
 import json
 from types import SimpleNamespace
@@ -433,6 +433,9 @@ def test_analytics_ai_operation_diagnostics_and_clear_all(
     # Non-admin receives 403 on diagnostics and AI clear.
     viewer_client = authenticated_http_client(non_admin)
     viewer_token = _csrf_token(viewer_client)
+    assert viewer_client.get(
+        "/analytics/?period=7d&tab=ai", headers={"X-Lagniappe-Request": "true"},
+    ).status_code == 403
     viewer_diag = viewer_client.get(
         f"/analytics/ai/operations/{measured_job_id}.json",
         headers={"X-Lagniappe-Request": "true"},
@@ -468,6 +471,22 @@ def test_analytics_ai_operation_diagnostics_and_clear_all(
     assert measured_data["ai_generations"][0]["calls_per_round"] == [1, 3]
     assert "must not be exported" not in str(measured_data)
 
+    # The job succeeded, but its last telemetry write was lost. Remove the
+    # orphaned attempt from the live table and mark it interrupted in JSON.
+    operations[0].update(type="report-ai", attempt=1)
+    ai_records[0].update(
+        state="running", deferred_job_type="report-ai", deferred_job_attempt=1,
+    )
+    ai_view = owner_client.get("/analytics/?tab=ai")
+    assert ai_view.status_code == 200
+    ai_soup = BeautifulSoup(ai_view.data, "html.parser")
+    assert ai_soup.select_one('[data-role="ai-run"][data-operation-status="succeeded"]')
+    inflight = ai_soup.select_one('[data-role="ai-inflight"]')
+    assert inflight is not None and "No AI generations are currently in flight" in _normalize_text(inflight)
+    exported = owner_client.get(f"/analytics/ai/operations/{measured_job_id}.json").get_json()
+    assert exported["operation"]["status"] == "succeeded"
+    assert exported["ai_generations"][0]["state"] == "interrupted"
+
     missing_resp = owner_client.get("/analytics/ai/operations/missing-job.json")
     assert missing_resp.status_code == 404
 
@@ -483,6 +502,415 @@ def test_analytics_ai_operation_diagnostics_and_clear_all(
     assert ai_clear_calls == [None]
     assert job_clear_calls == [None]
     deleted_activity.assert_not_called()
+
+
+def test_analytics_track_enriches_geo_ua_daily_hash_and_clamps_engagement(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    """POST /analytics/track enriches coarse geo/UA/daily hash without storing PII and clamps metrics."""
+    monkeypatch.setattr(CONFIG, "ANALYTICS", True)
+    saved_events: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        analytics_database,
+        "create_event",
+        lambda data: saved_events.append(dict(data)),
+    )
+    monkeypatch.setattr(analytics_routes, "load_session_user_root", lambda: None)
+
+    token = _csrf_token(http_client)
+    ua = (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+    )
+    headers = {
+        "X-CSRFToken": token,
+        "X-Lagniappe-Request": "true",
+        "X-AppEngine-Country": "US",
+        "X-AppEngine-Region": "ca",
+        "X-Forwarded-For": "203.0.113.42, 10.0.0.1",
+        "User-Agent": ua,
+    }
+    resp = http_client.post(
+        "/analytics/track",
+        json={
+            "action": "public_view",
+            "path": "/public/why-not-react",
+            "query": "?utm_source=hn",
+            "page_title": "Why Not React?",
+            "referrer": "https://news.ycombinator.com/item?id=12345",
+            "color_scheme": "dark",
+            "viewport": "desktop",
+            "read_seconds": 145,
+            "scroll_depth": 140,
+            "ttfb_ms": 85,
+            "lcp_ms": 420,
+            "toc_clicks": 2,
+            "outbound_clicks": 1,
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    assert len(saved_events) == 1
+    event = saved_events[0]
+    assert event["country"] == "US"
+    assert event["region"] == "ca"
+    assert event["device_type"] == "Desktop"
+    assert event["browser"] == "Chrome"
+    assert event["os_family"] == "macOS"
+    assert event["color_scheme"] == "dark"
+    assert event["viewport"] == "desktop"
+    assert event["read_seconds"] == 145
+    assert event["scroll_depth"] == 100
+    assert event["ttfb_ms"] == 85
+    assert event["lcp_ms"] == 420
+    assert event["toc_clicks"] == 2
+    assert event["outbound_clicks"] == 1
+    assert isinstance(event["visitor_hash"], str) and len(event["visitor_hash"]) == 16
+    assert "203.0.113.42" not in str(event)
+    assert "AppleWebKit" not in str(event)
+
+    # Same IP + UA on the same day produces the same daily hash; a different IP does not.
+    http_client.post(
+        "/analytics/track",
+        json={"action": "public_view", "path": "/public/why-not-react"},
+        headers=headers,
+    )
+    http_client.post(
+        "/analytics/track",
+        json={"action": "public_view", "path": "/public/why-not-react"},
+        headers={**headers, "X-Forwarded-For": "198.51.100.7"},
+    )
+    assert saved_events[1]["visitor_hash"] == saved_events[0]["visitor_hash"]
+    assert saved_events[2]["visitor_hash"] != saved_events[0]["visitor_hash"]
+
+
+def test_analytics_create_event_indexes_only_created(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Datastore analytics writes exclude all non-created fields from indexes."""
+    created_calls: list[tuple[object, tuple[str, ...]]] = []
+
+    class _FakeEntity(dict):
+        pass
+
+    class _FakeDatastore:
+        def key(self, kind):
+            return datastore.Key(kind, project="test-project")
+
+        def allocate_ids(self, incomplete_key, count):
+            return [datastore.Key(incomplete_key.kind, 42, project="test-project")] * count
+
+        def entity(self, *, key, exclude_from_indexes=()):
+            created_calls.append((key, tuple(exclude_from_indexes)))
+            return _FakeEntity()
+
+        def put(self, entity):
+            return entity
+
+    monkeypatch.setattr(
+        analytics_database,
+        "DATA",
+        SimpleNamespace(datastore=_FakeDatastore()),
+    )
+    analytics_database.create_event(
+        {
+            "created": datetime.now(UTC),
+            "action": "public_view",
+            "path": "/public/why-not-react",
+            "referrer": "https://news.ycombinator.com/",
+            "read_seconds": 120,
+        }
+    )
+
+    assert len(created_calls) == 1
+    excluded = set(created_calls[0][1])
+    assert "created" not in excluded
+    assert {"urlsafe_key", "action", "path", "referrer", "read_seconds"}.issubset(excluded)
+
+
+@pytest.mark.parametrize("period,days", [("today", 1), ("7d", 7), ("30d", 30)])
+def test_analytics_timeline_uses_query_calendar_days_and_only_views(period, days):
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    start = now.replace(hour=0) - timedelta(days=days - 1)
+    assert analytics_routes._period_start(period, now) == start
+    assert analytics_routes._period_start(period, now.replace(hour=0)) == start
+    events = [
+        {"action": "public_view", "created": start},
+        {"action": "login", "created": start + timedelta(minutes=1)},
+        {"action": "view", "created": now},
+    ]
+    dashboard = analytics_routes._dashboard(events, period=period, now=now)
+    assert dashboard["timeline"][0]["public_count"] == 1
+    assert sum(row["count"] for row in dashboard["timeline"]) == 2
+    timeline, _ = analytics_routes._build_timeline(events, "all", now)
+    assert sum(row["count"] for row in timeline) == 2
+
+
+def test_analytics_non_view_actions_only_contribute_to_activity():
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    events = [
+        {
+            "action": action,
+            "created": now,
+            "route_prefix": "pages",
+            "path": "/pages/edited",
+            "visitor_hash": "editor",
+            "referrer": "https://external.example/",
+            "read_seconds": 92,
+            "scroll_depth": 80,
+            "ttfb_ms": 200,
+            "lcp_ms": 500,
+            "toc_clicks": 2,
+            "outbound_clicks": 1,
+        }
+        for action in ("create", "update", "delete")
+    ]
+    dashboard = analytics_routes._dashboard(events, period="today", now=now)
+    assert dashboard["total"] == 3
+    assert [(g["prefix"], g["count"]) for g in dashboard["groups"]] == [("pages", 3)]
+    assert dashboard["page_views"] == dashboard["public_views"] == 0
+    assert dashboard["timeline_max"] == 0
+    assert dashboard["avg_daily_visitors"] == 0
+    assert dashboard["top_pages"] == []
+    assert dashboard["top_referrers"] == []
+    assert dashboard["engagement"]["samples"] == 0
+    assert dashboard["engagement"]["toc_clicks"] == 0
+    assert dashboard["engagement"]["outbound_clicks"] == 0
+    assert dashboard["performance"]["samples"] == 0
+
+
+def test_analytics_legacy_views_match_summary_timeline_and_rankings():
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    page = {"created": now, "path": "/pages/example"}
+    events = [page, {**page, "action": ""}, {**page, "action": "public_view"}]
+    dashboard = analytics_routes._dashboard(events, period="today", now=now)
+    assert dashboard["page_views"] == 2
+    assert dashboard["public_views"] == 1
+    assert dashboard["timeline"][12]["count"] == 3
+    assert dashboard["timeline"][12]["public_count"] == 1
+    assert dashboard["top_pages"][0]["count"] == 3
+
+
+@pytest.mark.parametrize("period,days", [("today", 1), ("7d", 7), ("30d", 30)])
+def test_analytics_daily_hashes_count_once_per_day_and_page(period, days):
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    events = [
+        {
+            "action": "public_view",
+            "created": now - timedelta(days=offset),
+            "visitor_hash": f"daily-{offset}",
+            "path": path,
+        }
+        for offset in range(days)
+        for path in ("/daily", "/daily", "/other")
+    ]
+    dashboard = analytics_routes._dashboard(events, period=period, now=now)
+    assert dashboard["avg_daily_visitors"] == 1
+    assert [page["avg_daily_visitors"] for page in dashboard["top_pages"]] == [1, 1]
+
+
+def test_analytics_visitor_averages_include_quiet_days_and_use_utc():
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    first = datetime(2026, 12, 8, 1, tzinfo=UTC)
+    view = {"action": "view", "user_hash": "legacy", "path": "/one"}
+    events = [
+        {**view, "created": first},
+        {**view, "created": first.astimezone(timezone(timedelta(hours=-8)))},
+        {**view, "created": first + timedelta(days=1)},
+        {**view, "created": first, "path": "/two"},
+        {"action": "login", "user_hash": "login-only", "created": now},
+        {"action": "view", "created": now, "path": "/one"},
+        {"action": "view", "visitor_hash": "undated", "path": "/one"},
+    ]
+    week = analytics_routes._dashboard(events, period="7d", now=now)
+    assert week["avg_daily_visitors"] == 2 / 7
+    assert [page["avg_daily_visitors"] for page in week["top_pages"]] == [2 / 7, 1 / 7]
+    assert week["known_users"] == 2
+    history = analytics_routes._dashboard(events, period="all", now=now)
+    assert history["avg_daily_visitors"] == 2 / 4
+    assert analytics_routes._dashboard([], period="all", now=now)["avg_daily_visitors"] == 0
+
+
+def test_analytics_visitor_averages_at_query_limit_require_a_complete_period():
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    limit = analytics_routes.QUERY_LIMIT
+    events = [{"action": "view", "visitor_hash": "same", "created": now}] * limit
+    complete = analytics_routes._dashboard(events, period="today", now=now, exact_total=limit)
+    assert complete["avg_daily_visitors"] == 1
+    assert not complete["limited"]
+    for total in (None, limit + 1):
+        sample = analytics_routes._dashboard(events, period="today", now=now, exact_total=total)
+        assert sample["limited"]
+        assert sample["avg_daily_visitors"] is None
+        assert sample["top_pages"][0]["avg_daily_visitors"] is None
+
+
+# @template analytics/index.html::site_activity
+# @template analytics/index.html::top_pages
+def test_analytics_dashboard_tabs_engagement_referrers_timeline_and_exact_count(
+    monkeypatch: pytest.MonkeyPatch,
+    authenticated_http_client,
+):
+    """GET /analytics/ renders tabs, engagement/RUM metrics, referrers, audience, and exact totals."""
+    _patch_entity_keys(monkeypatch)
+    owner = _make_user()
+    monkeypatch.setattr(CONFIG, "ANALYTICS", True)
+    monkeypatch.setattr(CONFIG, "AI_OBSERVABILITY", True)
+    monkeypatch.setattr(
+        database_utility,
+        "site_fingerprints",
+        lambda paths, **_kw: {path: "site-fp-1" for path in paths},
+    )
+    jobs = Mock(return_value=[])
+    summaries = Mock(return_value=[])
+    monkeypatch.setattr(DeferredJobs, "recent", jobs)
+    monkeypatch.setattr(analytics_database, "ai_observability_records", summaries)
+
+    now = datetime.now(UTC)
+    sample_events = [
+        {
+            "created": now,
+            "action": "public_view",
+            "route_prefix": "public",
+            "path": "/public/why-not-react",
+            "page_title": "Why Not React?",
+            "referrer": "https://news.ycombinator.com/item?id=99",
+            "visitor_hash": "vis-1",
+            "country": "US",
+            "device_type": "Desktop",
+            "browser": "Chrome",
+            "color_scheme": "dark",
+            "read_seconds": 180,
+            "scroll_depth": 95,
+            "ttfb_ms": 60,
+            "lcp_ms": 380,
+            "toc_clicks": 2,
+            "outbound_clicks": 1,
+        },
+        {
+            "created": now,
+            "action": "public_view",
+            "route_prefix": "public",
+            "path": "/public/why-not-react",
+            "page_title": "Why Not React?",
+            "referrer": "",
+            "query": "?utm_source=lobsters",
+            "visitor_hash": "vis-2",
+            "country": "GB",
+            "device_type": "Mobile",
+            "browser": "Safari",
+            "color_scheme": "light",
+            "read_seconds": 60,
+            "scroll_depth": 40,
+            "ttfb_ms": 140,
+            "lcp_ms": 700,
+        },
+    ]
+    events = Mock(return_value=sample_events)
+    monkeypatch.setattr(analytics_database, "events", events)
+
+    owner_client = authenticated_http_client(owner)
+
+    # The initial request renders only Site Activity. No hidden AI work or text.
+    resp = owner_client.get("/analytics/")
+    assert resp.status_code == 200
+    events.assert_called_once()
+    jobs.assert_not_called()
+    summaries.assert_not_called()
+    soup = BeautifulSoup(resp.get_data(as_text=True), "html.parser")
+    assert soup.select_one('meta[name="offline-owner"]')["content"] == owner.hash
+    tablist = soup.select_one('[role="tablist"][data-role="analytics-tabs"]')
+    assert tablist is not None
+    activity_tab = soup.select_one('[data-role="analytics-tab"][data-tab="activity"]')
+    ai_tab = soup.select_one('[data-role="analytics-tab"][data-tab="ai"]')
+    assert activity_tab is not None and activity_tab.get("aria-selected") == "true"
+    assert ai_tab is not None and ai_tab.get("aria-selected") == "false"
+
+    activity_panel = soup.select_one('[data-role="analytics-panel"][data-tab-panel="activity"]')
+    ai_panel = soup.select_one('[data-role="analytics-panel"][data-tab-panel="ai"]')
+    assert activity_panel is not None and not activity_panel.has_attr("hidden")
+    assert activity_panel["data-loaded"] == "true"
+    assert ai_panel is not None and ai_panel.get("hidden") == ""
+    assert not ai_panel.get_text(strip=True) and ai_panel.find() is None
+    assert ai_panel["data-route"] == "/analytics/?period=7d&tab=ai"
+    assert ai_tab["aria-controls"] == ai_panel["id"]
+
+    body_text = _normalize_text(activity_panel)
+    assert "Average Daily Unique Visitors 0.29" in body_text
+    assert "0.29 avg daily unique visitors" in body_text
+    assert "Views Over Time" in body_text
+    assert "Reading Engagement" in body_text
+    assert "2m" in body_text
+    assert "68%" in body_text
+    assert "Real-User Speed" in body_text
+    assert "news.ycombinator.com" in body_text
+    assert "lobsters" in body_text
+    assert "United States" in body_text
+    assert "United Kingdom" in body_text
+    assert "Desktop" in body_text
+    assert "Chrome" in body_text
+    assert "Dark" in body_text
+
+    # ?tab=ai selects AI Observability tab and preserves tab in period links.
+    events.reset_mock()
+    ai_resp = owner_client.get("/analytics/?tab=ai&period=30d")
+    assert ai_resp.status_code == 200
+    events.assert_not_called()
+    jobs.assert_called_once_with(limit=100)
+    summaries.assert_called_once()
+    ai_soup = BeautifulSoup(ai_resp.get_data(as_text=True), "html.parser")
+    assert (
+        ai_soup.select_one('[data-role="analytics-tab"][data-tab="ai"]').get("aria-selected")  # type: ignore[union-attr]
+        == "true"
+    )
+    inactive = ai_soup.select_one('[data-tab-panel="activity"]')
+    assert inactive is not None and inactive.get("hidden") == ""
+    assert inactive.find() is None and not inactive.get_text(strip=True)
+    assert inactive["data-route"] == "/analytics/?period=30d&tab=activity"
+    assert ai_soup.select_one('[data-tab-panel="ai"][data-loaded="true"] [data-role="ai-observability"]')
+    period_links = [
+        str(link.get("href") or "")
+        for link in ai_soup.select('[data-role="analytics-period-link"]')
+    ]
+    assert period_links and all("tab=ai" in href for href in period_links)
+
+    # Single-feature installations ignore requests for a disabled tab.
+    monkeypatch.setattr(CONFIG, "AI_OBSERVABILITY", False)
+    single_resp = owner_client.get("/analytics/?tab=ai")
+    assert single_resp.status_code == 200
+    single_soup = BeautifulSoup(single_resp.get_data(as_text=True), "html.parser")
+    assert single_soup.select_one('[data-role="analytics-tabs"]') is None
+    assert single_soup.select_one('[data-role="analytics-summary"]') is not None
+    assert single_soup.select_one('[data-tab-panel="ai"]') is None
+    jobs.assert_called_once()
+    summaries.assert_called_once()
+
+    # When raw fetch hits QUERY_LIMIT, count_events supplies the true total.
+    monkeypatch.setattr(
+        analytics_database,
+        "events",
+        lambda **_kw: [sample_events[0]] * analytics_routes.QUERY_LIMIT,
+    )
+    monkeypatch.setattr(analytics_database, "count_events", lambda **_kw: 4321)
+    capped_resp = owner_client.get("/analytics/")
+    assert capped_resp.status_code == 200
+    capped_text = _normalize_text(BeautifulSoup(capped_resp.get_data(as_text=True), "html.parser"))
+    assert "4,321" in capped_text
+    assert "Showing breakdowns from the latest 1,000 of 4,321 events for this period." in capped_text
+    assert "Daily visitor averages require the full period." in capped_text
+    assert "Average Daily Unique Visitors —" in capped_text
+    assert "avg daily unique visitors" not in capped_text
+
+    monkeypatch.setattr(CONFIG, "AI_OBSERVABILITY", True)
+    monkeypatch.setattr(CONFIG, "ANALYTICS", False)
+    ai_only = owner_client.get("/analytics/?tab=activity")
+    assert ai_only.status_code == 200
+    assert b'data-role="ai-observability"' in ai_only.data
+    assert b'data-role="analytics-tabs"' not in ai_only.data
+    assert b'data-tab-panel="activity"' not in ai_only.data
+    monkeypatch.setattr(CONFIG, "AI_OBSERVABILITY", False)
+    assert owner_client.get("/analytics/?tab=ai").status_code == 404
 
 
 def test_manual_security_section_renders_expected_guidance(
@@ -760,6 +1188,28 @@ def test_create_category_hides_form_picker_without_forms_view(
 # ---------------------------------------------------------------------------
 # 002i_home_activity downshift
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("owner", ["other-account", ""])
+def test_offline_replay_rejects_changed_session_before_note_write(
+    monkeypatch, authenticated_http_client, owner
+):
+    _patch_entity_keys(monkeypatch)
+    user = _make_user()
+    client = authenticated_http_client(user)
+    save_note = Mock(side_effect=AssertionError("Cannot write another user's note"))
+    monkeypatch.setattr(Entities.NOTE, "save_idempotent", save_note)
+    response = client.post(
+        "/l/activity/notes",
+        data={"body": "Private", "visibility": "private", "offline": "True"},
+        headers={
+            "X-CSRFToken": _csrf_token(client),
+            "X-Lagniappe-Request": "true",
+            "X-Lagniappe-Offline-Owner": owner,
+        },
+    )
+    assert response.status_code == 403
+    save_note.assert_not_called()
 
 
 def test_home_note_shared_visibility_post_rejects_non_site_editor(

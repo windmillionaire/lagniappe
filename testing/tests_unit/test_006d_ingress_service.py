@@ -16,6 +16,7 @@ from lagniappe.core.definitions import (
     IngressStage,
     IngressTransitionError,
 )
+from lagniappe.core.entities import Entities
 from lagniappe.core.properties.file_ingress import Stage
 from lagniappe.core.tools import ingress as ingress_tools
 from lagniappe.core.tools.database import ingress as database_ingress
@@ -332,13 +333,16 @@ class FakeTransaction:
         return self
 
     def __exit__(self, exc_type, *_args):
-        if exc_type is None:
-            if self.fail_commit:
-                raise RuntimeError("commit unavailable")
-            for entity in self.saved:
-                if entity.get("type") == "ingress":
-                    self.entity = deepcopy(entity)
+        if exc_type is None and self.saved:
+            self.commit()
         return False
+
+    def commit(self):
+        if self.fail_commit:
+            raise RuntimeError("commit unavailable")
+        for entity in self.saved:
+            if entity.get("type") == "ingress":
+                self.entity = deepcopy(entity)
 
     def put(self, entity):
         self.saved.append(entity)
@@ -377,6 +381,328 @@ def _database(monkeypatch, execution):
         lambda *_entities: [],
     )
     return entity, datastore
+
+
+@pytest.fixture
+def stored_import(monkeypatch):
+    """Use the real result assets, mutation plan and row transaction with local I/O."""
+    from google.cloud import datastore
+    from lagniappe.core.tools.database import assets
+    from lagniappe.core.tools.ingress import service
+
+    objects = {}
+    uploads = []
+    reads = []
+    retired = []
+    row, database = _database(monkeypatch, {"cursor": 0, "status": "queued"})
+    raw = datastore.Entity(key=datastore.Key("instances", "import", project="test"))
+    raw.update(row, hash="csv", name="Import")
+    monkeypatch.setattr(database_ingress, "_ingress_key", lambda _value: raw.key)
+    transaction = database.transaction_instance
+    transaction.entity = raw
+
+    def save(body, path, content_type, visibility):
+        assert path not in objects and visibility == "private"
+        generation = str(len(uploads) + 1)
+        uploads.append(json.loads(body))
+        objects[path] = (generation, body)
+        return SimpleNamespace(generation=generation, size=len(body))
+
+    def read(path, visibility, *, generation):
+        assert visibility == "private" and objects[path][0] == generation
+        reads.append(path)
+        return objects[path][1]
+
+    def discard(path, visibility, generation):
+        assert visibility == "private" and objects[path][0] == generation
+        del objects[path]
+        return True
+
+    def after_commit(plan):
+        for effect in plan.effects:
+            if effect.path:
+                assert effect.path not in transaction.entity.get("assets", "")
+                retired.append(effect.path)
+                del objects[effect.path]
+
+    def worker(results):
+        entity = Entities.INGRESS(deepcopy(transaction.entity))
+        entity.get_process("execution")["total_rows"] = len(results)
+        entity.properties.rows._asset = results
+        return ingress_tools.IngressService(entity)
+
+    monkeypatch.setattr(assets, "save_text", save)
+    monkeypatch.setattr(assets, "get_text", read)
+    monkeypatch.setattr(assets, "delete_file_generation", discard)
+    monkeypatch.setattr(service, "execute_post_commit", after_commit)
+    monkeypatch.setattr(Entities, "fetch_one", lambda entity, **kwargs: entity)
+    monkeypatch.setattr(ingress_tools.exceptions, "capture", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        ingress_tools.IngressMutationPlanner, "plan",
+        lambda self, row: IngressMutationPlan(self.row_index, str(self.row_index), row),
+    )
+    return SimpleNamespace(
+        worker=worker, transaction=transaction, objects=objects,
+        uploads=uploads, reads=reads, retired=retired,
+    )
+
+
+def test_results_persist_across_workers_and_flush_the_final_partial_block(stored_import):
+    store = stored_import
+    rows = [{"entity": {"id": str(i)}} for i in range(53)]
+    rows[12] = {"row": "Bad date", "errors": ["Invalid date"]}
+    rows[27]["warnings"] = ["Check this value"]
+    rows[51]["history"] = ["Completed"]
+
+    assert store.worker(rows).run_batch(limit=24).processed == 24
+    assert not store.uploads
+    assert "result_tail" in store.transaction.entity.exclude_from_indexes
+    assert store.worker(rows).entity.results == rows[:24]
+    assert store.worker(rows).run_batch(limit=3).processed == 27
+    assert store.uploads == [rows[:25]]
+    assert store.worker(rows).entity.results == rows[:27]
+
+    store.reads.clear()
+    assert store.worker(rows).run_batch().processed == 52
+    assert store.worker(rows).run_batch().state == "completed"
+    assert not store.reads
+    assert store.uploads == [rows[:25], rows[25:50], rows[50:]]
+    assert "result_tail" not in store.transaction.entity
+    completed = store.worker(rows).entity
+    assert completed.results == rows
+    assert completed.results == rows
+    assert len(store.reads) == 3
+    assert completed.remove_results_for_entities("0", "52") == 2
+    assert len(completed.mutation_intents) == 3
+    assert set(completed.assets) == {"results"}
+    assert Entities.INGRESS(deepcopy(completed.db)).results == rows[1:-1]
+
+
+@pytest.mark.parametrize("interruption", ["abort", "lost-ack"])
+def test_import_retry_commits_the_page_and_result_once(
+    stored_import,
+    monkeypatch,
+    interruption,
+):
+    from google.api_core.exceptions import Aborted
+    from google.cloud import datastore
+    from lagniappe.core.tools.ingress import service
+
+    store = stored_import
+    rows = [{"entity": {"id": "garden"}}]
+    page_key = datastore.Key("instances", "garden", project="test")
+    owner = datastore.Key("users", "ada", project="test")
+    user = datastore.Entity(key=owner)
+    user.update(type="user", hash="ada", name="Ada")
+
+    def plan(planner, row):
+        raw = datastore.Entity(key=page_key)
+        raw.update(type="page", hash="garden", name="Garden", user=owner)
+        page = Entities.PAGE(raw)
+        page.properties.user.attach({owner: Entities.USER(user)})
+        return IngressMutationPlan(planner.row_index, "garden", row, (page,))
+
+    monkeypatch.setattr(ingress_tools.IngressMutationPlanner, "plan", plan)
+    post_commit = Mock(wraps=service.execute_post_commit)
+    monkeypatch.setattr(service, "execute_post_commit", post_commit)
+    transaction = store.transaction
+    commit = transaction.commit
+    persisted = []
+
+    def interrupted_commit():
+        if not any(entity.key == page_key for entity in transaction.saved):
+            return commit()  # Leave failure-status writes alone.
+        if interruption == "abort" and attempt.call_count == 1:
+            raise Aborted("contention")
+        commit()
+        persisted.append(deepcopy(transaction.saved))
+        if interruption == "lost-ack" and attempt.call_count == 1:
+            raise TimeoutError("commit response lost")
+
+    attempt = Mock(side_effect=interrupted_commit)
+    monkeypatch.setattr(transaction, "commit", attempt)
+    worker = store.worker(rows)
+    if interruption == "abort":
+        result = worker.run_batch()
+        assert (result.state, result.processed, result.results) == (
+            "completed",
+            1,
+            tuple(rows),
+        )
+    else:
+        with pytest.raises(TimeoutError, match="commit response lost"):
+            worker.run_batch()
+
+    retry = store.worker(rows).run_batch()
+    assert (retry.state, retry.processed, retry.results) == ("completed", 1, ())
+    if interruption == "abort":
+        assert attempt.call_count == 2
+        post_commit.assert_called_once()
+    else:
+        # A lost response prevents the original worker from running its callback.
+        assert attempt.call_count == 1
+        post_commit.assert_not_called()
+    [writes] = persisted
+    [page] = [entity for entity in writes if entity["type"] == "page"]
+    assert (page.key, page["name"], page["user"]) == (page_key, "Garden", owner)
+    assert store.worker(rows).entity.results == rows
+    assert store.uploads == [rows]
+    assert len(store.objects) == 1
+    assert not store.retired
+
+
+def test_rejected_worker_cannot_overwrite_the_winning_block(stored_import):
+    store = stored_import
+    rows = [{"row": str(i)} for i in range(25)]
+    store.worker(rows).run_batch(limit=24)
+    other = store.worker([*rows[:-1], {"row": "losing attempt"}])
+    assert store.worker(rows).run_batch().state == "completed"
+    assert other.run_batch().reason == "cursor"
+    assert len(store.uploads) == 2
+    assert len(store.objects) == 1
+    assert store.worker(rows).entity.results == rows
+
+
+def test_failed_block_upload_preserves_the_previous_cursor_and_pending_rows(
+    stored_import, monkeypatch,
+):
+    from lagniappe.core.tools.database import assets
+
+    store = stored_import
+    rows = [{"row": str(i)} for i in range(26)]
+    store.worker(rows).run_batch(limit=24)
+    with monkeypatch.context() as patch:
+        patch.setattr(assets, "save_text", Mock(side_effect=TimeoutError("offline")))
+        with pytest.raises(TimeoutError):
+            store.worker(rows).run_batch()
+    failed = store.worker(rows)
+    assert failed.cursor == 24 and failed.run_status == "failed"
+    assert failed.entity.results == rows[:24]
+    monkeypatch.setattr(failed, "save", lambda: store.transaction.entity.update(
+        execution=json.dumps(failed.execution)
+    ))
+    failed.restart()
+    assert store.worker(rows).run_batch().state == "completed"
+    assert store.worker(rows).entity.results == rows
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["before-commit", "lost-ack"])
+def test_block_cleanup_checks_the_durable_cursor_after_timeout(
+    stored_import, monkeypatch, committed,
+):
+    store = stored_import
+    rows = [{"row": "pending"}, {"row": "last"}]
+    store.worker(rows).run_batch(limit=1)
+    commit = database_ingress.commit_ingress_row
+
+    def timeout(*args, **kwargs):
+        if committed:
+            commit(*args, **kwargs)
+        raise TimeoutError("no response")
+
+    monkeypatch.setattr(database_ingress, "commit_ingress_row", timeout)
+    with pytest.raises(TimeoutError):
+        store.worker(rows).run_batch()
+    reloaded = store.worker(rows)
+    if committed:
+        assert reloaded.run_status == "completed"
+        assert reloaded.entity.results == rows
+        assert len(store.objects) == 1
+    else:
+        assert reloaded.run_status == "failed"
+        assert reloaded.entity.results == rows[:1]
+        assert not store.objects
+
+
+def test_resume_legacy_results_hides_uncommitted_slot_and_spills_wide_row(stored_import):
+    store = stored_import
+    rows = [{"row": "first"}, {"row": "x" * 70000}, {"row": "last"}]
+    entity = store.worker(rows).entity
+    entity.properties.results.save_slots([rows[0], {"row": "stale"}])
+    store.transaction.entity.update(
+        assets=entity.db["assets"], execution=json.dumps({"cursor": 1, "status": "queued"}),
+    )
+    assert store.worker(rows).entity.results == rows[:1]
+    assert store.worker(rows).run_batch(limit=1).processed == 2
+    assert "result_tail" not in store.transaction.entity
+    assert store.uploads[-1] == [rows[1]]
+    assert store.worker(rows).entity.results == rows[:2]
+    store.worker(rows).run_batch()
+    assert store.worker(rows).entity.results == rows
+
+
+def test_large_workflow_leaves_room_for_other_ingress_properties(stored_import):
+    store = stored_import
+    store.transaction.entity["workflow"] = json.dumps({
+        "current": "IMPORTING", "columns": "x" * (970 * 1024),
+    })
+    rows = [{"row": "y" * (60 * 1024)}, {"row": "last"}]
+    store.worker(rows).run_batch(limit=1)
+    assert "result_tail" not in store.transaction.entity
+    assert store.worker(rows).entity.results == rows[:1]
+
+
+def test_result_groups_keep_order_and_retire_parts_only_after_commit(stored_import):
+    store = stored_import
+    rows = [{"row": str(i)} for i in range(626)]
+    for _ in range(24):
+        store.worker(rows).run_batch()
+    assert len(store.objects) == 24
+    assert store.worker(rows).run_batch().processed == 625
+    assert len(store.retired) == 24
+    assert len(store.objects) == 1
+    assert store.worker(rows).entity.results == rows[:625]
+    assert store.worker(rows).run_batch().state == "completed"
+    assert store.worker(rows).entity.results == rows
+    assert len(store.objects) == 2
+
+
+def test_ingress_fingerprint_tracks_committed_cursor_and_status_independently(monkeypatch):
+    now = datetime(2026, 7, 16, tzinfo=UTC)
+    row, datastore = _database(monkeypatch, {"status": "queued", "cursor": 0, "total_rows": 3})
+    candidate = SimpleNamespace(key="ingress", db=dict(row))
+
+    def fingerprint():
+        entity = Entities.INGRESS(testing=True)
+        entity.db.update(datastore.transaction_instance.entity)
+        assert entity.modified == now
+        return entity.fingerprint
+
+    assert database_ingress.commit_ingress_row("ingress", 0, candidate, (), now)["committed"]
+    first = fingerprint()
+    assert database_ingress.commit_ingress_row("ingress", 1, candidate, (), now)["committed"]
+    second = fingerprint()
+    assert first != second
+    assert database_ingress.update_ingress_status("ingress", "stopped", now)["updated"]
+    assert fingerprint() != second
+
+
+def test_ingress_row_retry_keeps_generator_writes_and_masks(monkeypatch):
+    from google.api_core.exceptions import Aborted
+
+    entity, datastore = _database(monkeypatch, {"status": "queued", "cursor": 0})
+    candidate = SimpleNamespace(key="ingress", db=dict(entity))
+    page = SimpleNamespace(key="page", db={"type": "page", "name": "Garden"})
+    transaction = datastore.transaction_instance
+    original_put = transaction.put
+    attempts = []
+
+    def put(raw):
+        if raw["type"] == "ingress":
+            attempts.append(raw)
+            if len(attempts) == 1:
+                raise Aborted("contention")
+        original_put(raw)
+
+    monkeypatch.setattr(transaction, "put", put)
+    plan = ((item, iter(["name"])) for item in (page,))
+    result = database_ingress.commit_ingress_row(
+        "ingress", 0, candidate, plan, datetime.now(UTC)
+    )
+    assert len(attempts) == 2
+    assert result["execution"]["cursor"] == 1
+    assert transaction.saved == [page.db, candidate.db]
+    assert transaction.mutations[0].property_mask.paths == ["name"]
 
 
 def test_ingress_row_commit_rejects_duplicate_cursor(monkeypatch):

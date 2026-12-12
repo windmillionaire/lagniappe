@@ -1036,7 +1036,7 @@ test("test_document_loading_status_tracks_content_and_teardown", async (t) => {
 			const status = widget.target.querySelector('[role="status"]');
 			assert.equal(status.hidden, true);
 			assert.equal(widget.container.inert, true);
-			assert.equal(widget.saveData, null);
+			assert.equal(widget.checkpoint("save").status, "unavailable");
 			if (scenario !== "fast-empty") {
 				t.mock.timers.tick(150);
 				assert.equal(status.hidden, false);
@@ -1086,7 +1086,7 @@ test("test_document_loading_status_tracks_content_and_teardown", async (t) => {
 				assert.equal(widget.container.hasAttribute("aria-busy"), false);
 				widget._dirty = true;
 				widget.updateQueue.push("setup-update");
-				assert.equal(widget.saveData, null);
+				assert.equal(widget.checkpoint("save").status, "unavailable");
 				assert.equal(widget.syncData, null);
 				widget._dirty = false;
 				widget.remote = { mode: "snapshot", markup: "<p>Recovered text</p>" };
@@ -1096,7 +1096,7 @@ test("test_document_loading_status_tracks_content_and_teardown", async (t) => {
 				assert.equal(status.isConnected, false);
 				assert.equal(widget.container.inert, false);
 				assert.equal(rendered, "<p>Recovered text</p>");
-				assert.equal(widget.saveData, null);
+				assert.equal(widget.checkpoint("save").status, "unchanged");
 			} else {
 				assert.equal(status.isConnected, false);
 				assert.equal(widget.container.inert, false);
@@ -1126,6 +1126,7 @@ test("test_collaborative_document_does_not_save_untouched_empty_state", async ()
 	});
 	const documentWidget = Object.create(CollaborativeDocument.prototype);
 	Object.assign(documentWidget, {
+		pendingMentions: new Map(),
 		initialized: false,
 		_dirty: false,
 		_applyingRemote: false,
@@ -1161,19 +1162,19 @@ test("test_collaborative_document_does_not_save_untouched_empty_state", async ()
 	assert.equal(syncPayload?.update, "user-update");
 	assert.equal(syncPayload?.ydoc, undefined);
 	assert.equal(documentWidget.updateQueue.length, 0);
-	assert.equal(documentWidget.saveData, null);
+	assert.equal(documentWidget.checkpoint("save").status, "unchanged");
 
 	documentWidget.snapshot = "existing-content-state";
 	documentWidget.currentState = "intentionally-cleared-state";
 	ydocUpdateHandler("clear-update", "local");
-	const clearPayload = documentWidget.saveData;
+	const clearPayload = documentWidget.checkpoint("save").payload;
 	assert.equal(clearPayload?.html, "");
 	assert.equal(clearPayload?.ydoc, "intentionally-cleared-state");
 	assert.equal(clearPayload?.update, "user-update");
 	documentWidget.commitSavedBaseline(clearPayload.ydoc);
 	documentWidget.currentState = "remote-only-state";
 	assert.equal(documentWidget._dirty, false);
-	assert.equal(documentWidget.saveData, null);
+	assert.equal(documentWidget.checkpoint("save").status, "unchanged");
 	ydocUpdateHandler("later-user-update", "local");
-	assert.notEqual(documentWidget.saveData, null);
+	assert.equal(documentWidget.checkpoint("save").status, "ready");
 });

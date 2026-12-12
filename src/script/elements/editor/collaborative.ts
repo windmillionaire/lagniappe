@@ -6,6 +6,7 @@ import {
 	uint8ArrayToBase64,
 } from "../../shared/utilities.ts";
 import type {
+	DocumentCheckpoint,
 	DocumentSaveState,
 	DocumentState,
 	PersistedSyncRecord,
@@ -61,6 +62,7 @@ export class CollaborativeDocument extends Widget<
 	declare _initialStateSettled?: PromiseWithResolvers<void>;
 	declare _initialStateError?: boolean;
 	declare _versionBusy?: boolean;
+	declare resumeReplay?: () => Promise<void>;
 	declare container: HTMLDivElement;
 	declare editor: Editor;
 	declare toolbar?: Toolbar;
@@ -426,13 +428,16 @@ export class CollaborativeDocument extends Widget<
 		};
 	}
 
-	get saveData() {
-		if (this._versionBusy) return null;
-		if (!this.initialized || this._initialStateError || !this._dirty)
-			return null;
+	checkpoint(mode: "save" | "replay"): DocumentCheckpoint {
+		if (!this.initialized || this._initialStateError || this._destroyed)
+			return { status: "unavailable" };
+		if (this._versionBusy) return { status: "busy" };
+		if (mode === "save" && !this._dirty) return { status: "unchanged" };
 
+		// Even an identical replay needs a durable checkpoint receipt.
 		const ydoc = this._packageState();
-		if (ydoc === this.snapshot) return null;
+		if (mode === "save" && ydoc === this.snapshot)
+			return { status: "unchanged" };
 
 		let html = this.editor.getHTML();
 		if (html.trim() === "<p></p>" || html.trim() === "<p><br></p>") html = "";
@@ -445,10 +450,13 @@ export class CollaborativeDocument extends Widget<
 		}
 
 		return {
-			update,
-			ydoc,
-			html,
-			mentions: Array.from(this.pendingMentions?.values?.() || []),
+			status: "ready",
+			payload: {
+				update,
+				ydoc,
+				html,
+				mentions: Array.from(this.pendingMentions.values()),
+			},
 		};
 	}
 
@@ -463,16 +471,6 @@ export class CollaborativeDocument extends Widget<
 			if (mention?.occurrence_id) {
 				this.pendingMentions.set(mention.occurrence_id, mention);
 			}
-		}
-		if (
-			this.userManager &&
-			this.remote &&
-			"users" in this.remote &&
-			this.remote.users
-		) {
-			const userHash = this.remote.user?.hash;
-			const others = this.remote.users.filter((u) => u.hash !== userHash);
-			this.userManager.setUsers(others);
 		}
 
 		if (!this.remote) {
@@ -562,6 +560,7 @@ export class CollaborativeDocument extends Widget<
 
 	destroy() {
 		if (this._destroyed) return;
+		this.resumeReplay = undefined;
 		super.destroy();
 		this._initialStateSettled?.resolve();
 		this.versions?.destroy();

@@ -154,37 +154,11 @@ class DeleteCollector:
         self._delete_files(database_get.page_files(page.key))
 
     def page_tasks(self, page: Page) -> None:
-        tasks = [
-            entity
-            for entity in self.entities.fetch(
-                *database_get.page_tasks_with_history(page),
-                request=Fetch.direct(),
-            )
-            if isinstance(entity, (self.entities.TASK, self.entities.TASK_HISTORY))
-        ]
-        seen_history = {
-            entity.key
-            for entity in tasks
-            if isinstance(entity, self.entities.TASK_HISTORY)
-        }
-        extra_history_rows = [
-            row
-            for task in tasks
-            if isinstance(task, self.entities.TASK)
-            for row in database_get.task_history(task)
-            if row.key not in seen_history
-        ]
-        if extra_history_rows:
-            tasks.extend(
-                entity
-                for entity in self.entities.fetch(
-                    *extra_history_rows,
-                    request=Fetch.direct(),
-                )
-                if isinstance(entity, self.entities.TASK_HISTORY)
-            )
+        rows = database_get.page_tasks_with_history(page)
         live_tasks: list[Task] = []
-        for task in tasks:
+        for task in self.entities.fetch(*rows, request=Fetch.direct()):
+            if not isinstance(task, (self.entities.TASK, self.entities.TASK_HISTORY)):
+                continue
             self.delete(task)
             self.task_owners(task)
             if isinstance(task, self.entities.TASK):

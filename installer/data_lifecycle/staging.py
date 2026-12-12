@@ -59,7 +59,9 @@ KEY_TOKEN_PATTERN = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{20,}(?![A-Za-z0
 
 
 def _query_pages(query, *, page_size=SCAN_PAGE_SIZE, read_time=None):
+    """Follow continuation tokens even across short or empty result pages."""
     cursor = None
+    seen = set()
     while True:
         options = {"limit": page_size, "start_cursor": cursor}
         if read_time is not None:
@@ -71,11 +73,14 @@ def _query_pages(query, *, page_size=SCAN_PAGE_SIZE, read_time=None):
         except StopIteration:
             return
         rows = list(page)
-        if not rows:
-            return
-        yield rows
         cursor = iterator.next_page_token
-        if not cursor or len(rows) < page_size:
+        if cursor:
+            if cursor in seen:
+                raise DataLifecycleError("Datastore scan repeated a continuation cursor.")
+            seen.add(cursor)
+        if rows:
+            yield rows
+        if not cursor:
             return
 
 

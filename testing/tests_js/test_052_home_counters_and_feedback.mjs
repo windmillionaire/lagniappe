@@ -213,7 +213,7 @@ test("test_home_task_list_restores_on_failure_destroys_dropdowns_and_unbinds_on_
 		html: `
 			<section id="tasks">
 				<ul data-widget="HomeTaskList" data-visible="true">
-					<li lp-entity data-key="task-1">
+					<li lp-entity data-key="task-1" data-fingerprint="occurrence-1">
 						<input type="checkbox" data-role="complete">
 						<button type="button" data-role="change-due-date">Due</button>
 						<span data-role="notification"></span>
@@ -223,13 +223,15 @@ test("test_home_task_list_restores_on_failure_destroys_dropdowns_and_unbinds_on_
 		`,
 	});
 	let putCalls = 0;
+	let attempted;
 	let destroyedDropdowns = 0;
 	const { HomeTaskList } = await esmock.strict(
 		"../../src/script/widgets/home/tasks.ts",
 		{
 			"../../src/script/shared/index.ts": {
 				request: {
-					put: async () => {
+					put: async (_route, data) => {
+						attempted = data;
 						putCalls += 1;
 						return null;
 					},
@@ -282,6 +284,29 @@ test("test_home_task_list_restores_on_failure_destroys_dropdowns_and_unbinds_on_
 	assert.equal(checkbox.checked, false);
 	assert.equal(li.classList.contains("opacity-50"), false);
 	assert.ok(li.querySelector("[data-role='notification']").textContent);
+	assert.ok(attempted.get("operation_id"));
+	assert.equal(attempted.get("expected_occurrence"), "occurrence-1");
+
+	// A manual retry while disconnected queues the original request identity.
+	const queued = [];
+	widget.view.online = false;
+	widget.view.offlineQueue = { queue: (record) => queued.push(record) };
+	checkbox.checked = true;
+	await widget._change({ target: checkbox });
+	assert.deepEqual([...queued[0].data], [...attempted]);
+
+	const next = document.createElement("li");
+	next.setAttribute("lp-entity", "");
+	next.dataset.key = "task-1";
+	next.dataset.fingerprint = "occurrence-2";
+	next.innerHTML = '<input type="checkbox" data-role="complete" checked>';
+	await widget._change({ target: next.querySelector("input") });
+	assert.notEqual(queued[1].id, queued[0].id);
+	assert.notEqual(
+		queued[1].data.get("operation_id"),
+		attempted.get("operation_id"),
+	);
+	assert.equal(queued[1].data.get("expected_occurrence"), "occurrence-2");
 
 	// Removing task destroys its Dropdown instance cleanly.
 	widget._removeTaskByKey("task-1");
@@ -289,6 +314,7 @@ test("test_home_task_list_restores_on_failure_destroys_dropdowns_and_unbinds_on_
 	assert.equal(widget.dropdowns.length, 0);
 
 	// destroy() detaches the change listener from target.
+	widget.view.online = true;
 	widget.destroy();
 	const newLi = document.createElement("li");
 	newLi.setAttribute("lp-entity", "");

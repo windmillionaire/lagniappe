@@ -65,7 +65,7 @@ def polling_client(monkeypatch):
 
 def _payload(page):
     return {
-        "version": 1, "client_id": "poll-batching-check", "closed_documents": [],
+        "version": 1, "client_id": "poll-batching-check",
         "subscriptions": [
             {"id": "page", "type": "entity", "key": page.urlsafe_key, "revision": page.fingerprint},
             {"id": "tasks", "type": "channel", "channel": "tasks", "revision": None},

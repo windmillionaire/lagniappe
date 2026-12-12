@@ -158,6 +158,15 @@ copy, prefix listing, signed URLs, deletion, and site-image upload. Private
 signed URLs use IAM Credentials `signBlob`; the runtime stores no service
 account key.
 
+File previews check access before serving a range or issuing a redirect.
+HEAD returns metadata and unsatisfiable ranges return 416 locally. For a
+valid single range, the app clips the end to the file size. It serves up to
+30 MiB directly with 206 and redirects larger spans to Cloud Storage with
+302. This keeps small PDF reads local even for large files. Preview size
+lookups, byte reads and redirects use the recorded object generation when
+available. Private redirects use a one-hour signed GET URL. A client can
+reuse that URL for subsequent ranges without another application access check.
+
 Callers that materialize bytes must declare a `FileConsumer`. Direct-upload
 size is checked from Cloud Storage metadata before download. Provider-side copy
 stays unbounded because bytes do not enter the application process. See

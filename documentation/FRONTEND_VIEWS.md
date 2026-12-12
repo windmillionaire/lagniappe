@@ -36,6 +36,13 @@ The shell also delegates copy controls for the Manual command-block component,
 so its padded, scrollable, copyable presentation can be reused in views such as
 Admin without view-specific clipboard code.
 
+Analytics renders only the selected tab. The first switch requests the other
+tab's existing, permission-checked dashboard URL for the same period. A late
+response fills only its own panel. Loaded panels retain their disclosure
+state across switches. Changing the period starts a new view, and clearing
+records refreshes just the affected panel. Unloaded panels are empty and
+hidden. Browser Find can reveal a previously opened tab after initialization.
+
 Analytics uses native `details`/`summary` disclosures for retention controls,
 activity groups, run details, and aggregate breakdowns. Its delegated capture
 listener loads activity rows when a group opens; a failed load can be retried
@@ -106,6 +113,14 @@ fetches 100-row chunks; `Load all` drains the remaining chunks) instead of
 auto-draining every row on page open. `TableSorting` controls appear
 immediately; activating a column sort or restoring saved sort state while more
 rows remain drains the remaining chunks on demand before sorting all rows.
+Each column indexes all loaded data rows, including those hidden by another
+filter. Active filters and ordering operate on the remaining visible rows.
+Before replacing a column's index, restore the rows it hid so the current
+filters can evaluate them again.
+
+`FilterBar` tracks pending and successful saves by the conditions submitted
+with each request. Editing those conditions while a save is pending updates
+the button to reflect the filter currently on screen.
 `FilterBar` Clear snapshots preserve the loaded rows and pending continuation
 cursor for zero-round-trip restores, while collection refresh falls back to the
 first batch when a table is still partially loaded. Task, Form, and User

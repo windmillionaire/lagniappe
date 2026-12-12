@@ -327,6 +327,7 @@ test("test_interaction_preloads_have_stable_manual_chunks", () => {
 	assert.equal(interactionFoundationChunk(`${root}views/home.ts`), undefined);
 	for (const module of [
 		"elements/editor/collaborative.ts",
+		"elements/editor/drafts.ts",
 		"elements/editor/readCache.ts",
 		"elements/editor/toolbar.ts",
 		"elements/editor/aiStatus.ts",

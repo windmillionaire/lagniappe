@@ -16,7 +16,7 @@ Covers HTTP-layer contracts downshifted from ``005_pages`` and ``006_tasks``:
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, UTC
+from datetime import datetime, timedelta, UTC
 import io
 import json
 from types import SimpleNamespace
@@ -30,7 +30,7 @@ from google.cloud.datastore import query as datastore_query
 import pytest
 
 from lagniappe import CONFIG
-from lagniappe.core.definitions import Action, Fetch
+from lagniappe.core.definitions import Action, Fetch, FetchReason
 from lagniappe.core.entities import Entities
 from lagniappe.core.mutations import executor as mutation_executor
 from lagniappe.core.properties.user_groups import get_view_hashes
@@ -39,11 +39,13 @@ from lagniappe.core.tools.cache import details as cache_details
 from lagniappe.core.tools.database import assets as database_assets
 from lagniappe.core.tools.database import core as database_core
 from lagniappe.core.tools.database import get as database_get
+from lagniappe.core.tools.database import task_history
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
 from lagniappe.core.tools.polling import task_lists
 from lagniappe.web import app as flask_app
 from lagniappe.web import responses
 from lagniappe.web.auth import LOGIN_USER_KEY, LOGIN_USER_PAGE_KEY
+from lagniappe.web.pagination import HistoryLinks
 
 
 pytestmark = pytest.mark.http
@@ -208,7 +210,7 @@ class _InMemoryQuery:
     def keys_only(self) -> None:
         self._keys_only = True
 
-    def fetch(self, *, start_cursor=None, limit: int | None = None):
+    def fetch(self, *, start_cursor=None, limit: int | None = None, read_time=None):
         rows: list[datastore.Entity] = []
         for row in self._store._rows.values():
             row_key = row.key
@@ -687,6 +689,173 @@ def test_invalid_typed_submission_returns_error_without_saving(
         after = Entities.fetch_one(entity.key, request=Fetch.root())
         assert after is not None
         assert dict(after.db) == saved
+
+
+@pytest.mark.parametrize("race", [False, True], ids=["lost-response", "concurrent-retry"])
+def test_home_completion_retry_preserves_the_next_occurrence(offline_env, monkeypatch, race):
+    """Losing a successful PUT response must not complete the next daily task."""
+    from lagniappe.web.routes.tasks import main as task_routes
+
+    monkeypatch.setattr(database_get, "user_task_count", lambda page: 1)
+    owner, _, task, _ = _task_list_fixture(offline_env, email="daily-retry@example.test")
+    task.due_date = datetime.now(UTC)
+    task.properties.scheduled.section.update({"mode": "daily"})
+    task.save()
+    # Match the completion route's load depth before simulating a stale read.
+    original = Entities.fetch_one(
+        task.key, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS)
+    )
+    client = offline_env.client_for(owner)
+    headers = offline_env.csrf_headers(client)
+    path = f"/tasks/{task.urlsafe_key}/complete"
+    data = {
+        "completed": "true",
+        "operation_id": "a" * 32,
+        "expected_occurrence": task.fingerprint,
+    }
+
+    first = client.put(path, data=data, headers=headers)
+    assert first.status_code == 200, first.get_data(as_text=True)
+    reopened = Entities.fetch_one(task.key, request=Fetch.direct())
+    assert isinstance(reopened, Entities.TASK)
+    assert not reopened.completed
+    assert reopened.due_date > task.due_date
+    assert len(database_get.task_history(task)) == 1
+
+    with monkeypatch.context() as patch:
+        if race:
+            # A second request read the original row just before the first commit.
+            patch.setattr(task_routes, "load_route_entity", lambda *a, **kw: original)
+        retry = client.put(path, data=data, headers=headers)
+    assert retry.status_code == 200, retry.get_data(as_text=True)
+    assert len(database_get.task_history(task)) == 1
+    assert retry.get_json() == first.get_json()
+    after = Entities.fetch_one(task.key, request=Fetch.root())
+    assert after is not None and after.db == reopened.db
+
+    # A new click on a stale tab, a reused ID, and an old unguarded offline
+    # command must never complete the current occurrence.
+    for stale in (
+        {**data, "operation_id": "b" * 32},
+        {**data, "expected_occurrence": reopened.fingerprint},
+        {"completed": "true", "offline": "True"},
+    ):
+        rejected = client.put(path, data=stale, headers=headers)
+        assert rejected.status_code == 409
+        assert rejected.get_json()["code"] == "stale_occurrence"
+    assert len(database_get.task_history(task)) == 1
+
+    next_click = {**data, "expected_occurrence": reopened.fingerprint, "operation_id": "b" * 32}
+    assert client.put(path, data=next_click, headers=headers).status_code == 200
+    assert len(database_get.task_history(task)) == 2
+    # Even after the receipt is replaced, the old fingerprint fences a late retry.
+    assert client.put(path, data=data, headers=headers).status_code == 409
+    assert len(database_get.task_history(task)) == 2
+
+
+@pytest.mark.parametrize("delete_target", ["destination", "task"])
+def test_moved_task_history_follows_task_through_page_deletion(offline_env, delete_target):
+    """The original page on a snapshot is historical, even after that page is deleted."""
+    owner, source, task, _ = _task_list_fixture(offline_env, email="moved-history@example.test")
+    destination = Entities.PAGE.create(
+        {"name": "Destination", "model": source.model, "categories": []}
+    )
+    destination.save()
+    before_move = task.create_history_entry(completed_on=datetime.now(UTC))
+    task.save()
+    snapshot = offline_env.ds.get(before_move.key)
+    assert snapshot is not None and snapshot["page"] == source.key
+
+    stayed = Entities.TASK.create({"page": source, "name": "Stays on source"})
+    stayed_history = stayed.create_history_entry(completed_on=datetime.now(UTC))
+    stayed.save()
+    assert offline_env.ds.get(stayed_history.key) is not None
+
+    client = offline_env.client_for(owner)
+    headers = offline_env.csrf_headers(client)
+    move = client.put(
+        f"/tasks/{task.urlsafe_key}/move", data={"page": destination.urlsafe_key}, headers=headers
+    )
+    assert move.status_code == 200, move.get_data(as_text=True)
+    moved = Entities.fetch_one(
+        task.key, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS)
+    )
+    assert isinstance(moved, Entities.TASK) and moved.db["page"] == destination.key
+    after_move = moved.create_history_entry(completed_on=datetime.now(UTC))
+    moved.save()
+
+    deleted = client.delete(f"/pages/{source.urlsafe_key}/delete", headers=headers)
+    assert deleted.status_code == 200, deleted.get_data(as_text=True)
+    for key in (source.key, stayed.key, stayed_history.key):
+        assert offline_env.ds.get(key) is None
+    assert offline_env.ds.get(before_move.key) == snapshot
+    assert {row.key for row in database_get.task_history(moved)} == {before_move.key, after_move.key}
+    history = client.get(f"/tasks/{task.urlsafe_key}/history")
+    assert history.status_code == 200, history.get_data(as_text=True)
+    assert "2 completions" in history.get_data(as_text=True)
+
+    path = (
+        f"/pages/{destination.urlsafe_key}/delete"
+        if delete_target == "destination"
+        else f"/tasks/{task.urlsafe_key}/delete"
+    )
+    deleted = client.delete(path, headers=headers)
+    assert deleted.status_code == 200, deleted.get_data(as_text=True)
+    assert (offline_env.ds.get(destination.key) is None) == (delete_target == "destination")
+    for key in (task.key, before_move.key, after_move.key):
+        assert offline_env.ds.get(key) is None
+
+
+def test_history_links_bind_the_original_snapshot_to_the_destination():
+    links = HistoryLinks("viewer", "task", 10)
+    now = datetime.now(UTC)
+    cursor = task_history.HistoryCursor(now, 101, False, b"boundary")
+    token = links.encode(2, cursor)
+    assert token and links.decode(2, token) == cursor
+    assert links.decode(1, token) is None
+    assert links.decode(2, "x" + token) is None
+    assert HistoryLinks("other", "task", 10).decode(2, token) is None
+    assert HistoryLinks("viewer", "other", 10).decode(2, token) is None
+    assert HistoryLinks("viewer", "task", 20).decode(2, token) is None
+    expired = task_history.HistoryCursor(now - timedelta(minutes=16), 101, True, b"old")
+    assert links.decode(2, links.encode(2, expired)) is None
+
+
+def test_task_history_navigation_round_trips_signed_cursors(offline_env, monkeypatch):
+    owner, _, task, _ = _task_list_fixture(offline_env, email="pages-history@example.test")
+    now = datetime.now(UTC)
+    entry = task.create_history_entry(completed_on=now)
+    task.save()
+    row = offline_env.ds.get(entry.key)
+    forward = task_history.HistoryCursor(now, 101, False, b"next")
+    back = task_history.HistoryCursor(now, 101, True, b"next")
+    calls = []
+
+    def fetch_page(key, *, page, page_size, cursor):
+        assert key == task.key and page_size == 10
+        calls.append((page, cursor))
+        return [row], task_history.HistoryPagination(
+            101, page, 11, previous=back if page > 1 else None, following=forward,
+        )
+
+    monkeypatch.setattr(task_history, "fetch_page", fetch_page)
+    client = offline_env.client_for(owner)
+    path = f"/tasks/{task.urlsafe_key}/history"
+
+    def navigate(url, direction):
+        response = client.get(url)
+        assert response.status_code == 200
+        button = BeautifulSoup(response.data, "html.parser").select_one(
+            f'[aria-label="{direction} history page"]'
+        )
+        assert button and "cursor=" in button["data-route"]
+        return button["data-route"]
+
+    second = navigate(path, "Next")
+    first = navigate(second, "Previous")
+    navigate(first, "Next")
+    navigate(f"{path}?page=2&cursor=invalid", "Previous")
+    assert calls == [(1, None), (2, forward), (1, back), (2, None)]
 
 
 def test_task_update_rejects_get_requests(offline_env):

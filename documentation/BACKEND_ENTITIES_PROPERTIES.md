@@ -168,6 +168,11 @@ an opaque saved baseline, and a request identity; a receipt recognizes a retry
 before its image uploads are consumed. Copy publishes an independent Form and
 never saves the source draft.
 
+Builder Save and Copy retain temporary image uploads until publication succeeds.
+Each attempt creates its own image copies. A rejected attempt removes only its
+own copies so a retry can reuse the upload. The route cleans up the temporary
+source after success.
+
 Forms have two independent change indicators in `properties/form.py`:
 
 - `version` is a content fingerprint for cache invalidation. Schema metadata,

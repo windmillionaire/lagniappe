@@ -10,26 +10,15 @@ export const MAX_CURSOR_LENGTH = 512;
 export const MAX_STATE_TOKEN_LENGTH = 128;
 export const MAX_REVISION = 9007199254740991;
 export const CHANNELS = ["categories", "forms", "home", "home-notes", "ingress", "messages", "pages", "projects", "starred", "tasks", "tool-reports", "users"] as const;
-export const DESCRIPTOR_FIELDS = {"channel": ["id", "type", "channel", "revision"], "entity": ["id", "type", "key", "revision"], "ingress": ["id", "type", "key", "revision"], "form-lock": ["id", "type", "key", "revision"], "operation": ["id", "type", "key", "revision"], "document": ["id", "type", "key", "sync_id", "generation", "presence_digest", "revision"]} as const;
+export const DESCRIPTOR_FIELDS = {"channel": ["id", "type", "channel", "revision"], "entity": ["id", "type", "key", "revision"], "ingress": ["id", "type", "key", "revision"], "form-lock": ["id", "type", "key", "revision"], "operation": ["id", "type", "key", "revision"], "document": ["id", "type", "key", "sync_id", "generation", "revision"]} as const;
 export const NOTIFICATION_FIELDS = ["generation", "revision", "seed"] as const;
-export const REQUEST_FIELDS = ["version", "client_id", "subscriptions", "closed_documents"] as const;
+export const REQUEST_FIELDS = ["version", "client_id", "subscriptions"] as const;
 export const OPTIONAL_REQUEST_FIELDS = ["notification_state"] as const;
 export const RESULT_FIELDS = ["id", "type", "status", "poll_after_ms"] as const;
 export const RESULT_MEMBERS = {"changed": ["revision", "payload"], "unchanged": ["revision"], "unavailable": [], "error": []} as const;
 export interface DocumentAuthor {
 	hash: string;
 	name: string;
-}
-export interface DocumentReader {
-	id: string;
-	hash?: string;
-	name?: string;
-}
-export interface PresentReader {
-	id: string;
-	hash?: string;
-	name?: string;
-	client_id: string;
 }
 export interface DocumentDelta {
 	revision: number;
@@ -47,9 +36,6 @@ export interface DocumentPoll {
 	markup?: string | null;
 	user_hash?: string;
 	authors?: Record<string, DocumentAuthor>;
-	users?: Array<PresentReader>;
-	user?: DocumentReader;
-	presence_digest?: string;
 }
 export interface JobStatus {
 	key: string;
@@ -113,7 +99,7 @@ interface PollDescriptorFields {
 	"ingress": { key: string; revision: string | null; };
 	"form-lock": { key: string; revision: string; };
 	"operation": { key: string; revision: number; };
-	"document": { key: string; sync_id: string; generation: string | null; presence_digest: string | null; revision: number; };
+	"document": { key: string; sync_id: string; generation: string | null; revision: number; };
 }
 interface PollPayloads {
 	"entity": EntityPayload;
@@ -139,7 +125,6 @@ export interface PollRequest {
 	version: typeof POLL_PROTOCOL_VERSION;
 	client_id: string;
 	subscriptions: Array<PollDescriptor>;
-	closed_documents: Array<string>;
 	notification_state?: ClientNotificationState;
 }
 export interface PollResponse { version: typeof POLL_PROTOCOL_VERSION; results: PollResult[]; }

@@ -1,9 +1,16 @@
 """Function declaration and handler for loading pages/tasks that use a form."""
 
-from collections.abc import Mapping
+from collections import OrderedDict
+from collections.abc import Iterator, Mapping
+from heapq import nsmallest
+from itertools import batched
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities.form import Form
+    from lagniappe.core.entities.page import Page
+    from lagniappe.core.entities.task import Task
     from lagniappe.core.entities.user import User
 
 from google.genai import types
@@ -16,6 +23,7 @@ from ..references import hash_reference
 
 DEFAULT_LIMIT = 25
 MAX_LIMIT = 100
+_BATCH_SIZE = 256
 ALLOWED_KINDS = ("page", "task")
 TASK_STATUS_ALIASES = {
     "all": None,
@@ -103,21 +111,32 @@ def execute_get_form_instances(args: Mapping[str, object], user: User) -> Mappin
         }
 
     limit = _limit(args.get("limit"))
-    form_key = form.key
-    assert form_key is not None
-    loaded = Entities.fetch(*database_get.form_instance_users(form_key), request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION))
-    instances = [entity for entity in loaded if _include_instance(entity, user, kinds, task_completed)]
-    instances.sort(key=lambda entity: (entity.kind, (entity.name or "").lower()))
-    returned = instances[:limit]
+    total = 0
+
+    def visible() -> Iterator[Page | Task]:
+        nonlocal total
+        for instance in _candidates(form, kinds, task_completed):
+            if instance.allowed(Action.VIEW, user=user):
+                total += 1
+                yield instance
+
+    # Consume every match for the exact total. nsmallest keeps query order on ties.
+    selected = nsmallest(limit, visible(), key=lambda e: (e.kind, (e.name or "").lower()))
+    returned = Entities.fetch(
+        *selected, request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION),
+    )
+    # Hydration can reconcile different copies of a parent seen across batches.
+    if any(not entity.allowed(Action.VIEW, user=user) for entity in returned):
+        return {"error": "Access denied"}
 
     return {
         "form": _entity_result(form),
         "form_type": form.form_type,
         "field_count": len(form.schema or []),
         "instances": [_instance_result(entity, user) for entity in returned],
-        "total": len(instances),
+        "total": total,
         "returned": len(returned),
-        "truncated": len(instances) > len(returned),
+        "truncated": total > len(returned),
     }
 
 
@@ -162,14 +181,60 @@ def _limit(value):
     return max(1, min(limit, MAX_LIMIT))
 
 
-def _include_instance(entity, user, kinds, task_completed):
-    if isinstance(entity, Entities.PAGE):
-        return "page" in kinds and entity.allowed(Action.VIEW, user=user)
-    if isinstance(entity, Entities.TASK):
-        if "task" not in kinds or not entity.allowed(Action.VIEW, user=user):
-            return False
-        return not (task_completed is not None and bool(entity.completed) is not task_completed)
-    return False
+def _candidates(form: Form, kinds: set[str], task_completed: bool | None) -> Iterator[Page | Task]:
+    """Supply the relationships that Page and Task view permissions depend on."""
+    form_key = form.key
+    assert form_key is not None
+    forms = {form_key: form}
+    parents: OrderedDict[Key, Page | None] = OrderedDict()
+    rows = database_get.iter_form_instance_users(form_key)
+    for batch in batched(rows, _BATCH_SIZE, strict=False):
+        roots = Entities.fetch(*(r for r in batch if r.get("type") in kinds), request=Fetch.root())
+        candidates = [
+            root for root in roots
+            if isinstance(root, Entities.PAGE) or (
+                isinstance(root, Entities.TASK)
+                and (task_completed is None or root.completed is task_completed)
+                and root.properties.page.key is not None
+            )
+        ]
+        pages = _permission_pages(candidates, parents)
+        for entity in candidates:
+            entity.properties.form.attach(forms)
+            if isinstance(entity, Entities.TASK):
+                entity.properties.page.attach(pages)
+            yield entity
+
+
+def _permission_pages(
+    candidates: list[Page | Task], cache: OrderedDict[Key, Page | None],
+) -> dict[Key, Page]:
+    """Reuse parent pages and confirmed misses within this lookup only."""
+    missing: dict[Key, None] = {}
+    legacy = []
+    for entity in candidates:
+        if isinstance(entity, Entities.TASK):
+            key = entity.properties.page.key
+            if key is None:
+                continue
+            if key in cache:
+                cache.move_to_end(key)
+            else:
+                missing[key] = None
+        elif not entity.db.get("requires"):
+            # Older Pages compute their requirements from categories and user.
+            legacy.append(entity)
+
+    if missing or legacy:
+        # Direct loads include parent Forms, needed for inherited restrictions.
+        loaded = Entities.fetch(*legacy, *missing, request=Fetch.direct())
+        found = {p.key: p for p in loaded if isinstance(p, Entities.PAGE)}
+        for key in missing:
+            cache[key] = found.get(key)
+        while len(cache) > _BATCH_SIZE:
+            cache.popitem(last=False)
+
+    return {key: page for key, page in cache.items() if page is not None}
 
 
 def _entity_result(entity):

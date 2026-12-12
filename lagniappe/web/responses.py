@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from lagniappe.core.tools.exports import ExportedCsv
     from lagniappe.core.tools.files.ranges import ByteRange
 
+import hashlib
 from types import SimpleNamespace
 from typing import cast
 from flask import (
@@ -30,6 +31,7 @@ from flask import (
 from flask_login import current_user
 from lagniappe.web import auth
 from lagniappe.core.definitions.asset import FileAsset
+from lagniappe.core.tools.cache.byte_lru import ByteLRU
 from smartypants import smartypants
 import yaml
 
@@ -243,22 +245,84 @@ def _public_site_chrome():
     return indexing, directory_url, feed_url, footer_links
 
 
+PUBLIC_BINARY_CACHE_CONTROL = "public, max-age=300"
+PUBLIC_BINARY_CACHE_MAX_BYTES = 24 * 1024 * 1024
+PUBLIC_BINARY_CACHE_MAX_ENTRY_BYTES = 4 * 1024 * 1024
+
+
+_PUBLIC_BINARY_CACHE = ByteLRU[tuple[str, str], bytes](
+    size_of=len,
+    max_bytes=PUBLIC_BINARY_CACHE_MAX_BYTES,
+    max_entry_bytes=PUBLIC_BINARY_CACHE_MAX_ENTRY_BYTES,
+)
+
+
+def clear_public_binary_cache() -> None:
+    """Clear the process-local public binary asset LRU cache."""
+    _PUBLIC_BINARY_CACHE.clear()
+
+
+def _public_binary_identity(asset: FileAsset) -> tuple[tuple[str, str], str] | None:
+    """Return ``((uri, version), etag_token)`` when an asset has an immutable version."""
+    parts = [
+        part
+        for raw in (asset.generation, asset.fingerprint)
+        if (part := (str(raw).strip() if raw is not None else ""))
+    ]
+    if not parts:
+        return None
+    try:
+        uri = asset.uri
+    except AttributeError:
+        return None
+    version = ":".join(parts)
+    etag_token = hashlib.sha256(f"{uri}:{version}".encode()).hexdigest()[:32]
+    return (uri, version), etag_token
+
+
 def public_binary_asset(asset: FileAsset, content_type: str | None) -> Response:
-    g.NO_CACHE = True
+    identity = _public_binary_identity(asset)
+    cache_key: tuple[str, str] | None = None
+    etag_token: str | None = None
+    if identity is not None:
+        cache_key, etag_token = identity
+
+    if etag_token and request.if_none_match.contains_weak(etag_token):
+        response = make_response("", 304)
+        response.headers["ETag"] = f'"{etag_token}"'
+        response.headers["Cache-Control"] = PUBLIC_BINARY_CACHE_CONTROL
+        return response
+
     if request.method == "HEAD":
         response = Response("", mimetype=content_type)
-        if asset.size is not None:
+        cached = _PUBLIC_BINARY_CACHE.get(cache_key) if cache_key is not None else None
+        if cached is not None:
+            response.headers["Content-Length"] = str(len(cached))
+        elif asset.size is not None:
             response.headers["Content-Length"] = str(asset.size)
+        if etag_token:
+            response.headers["ETag"] = f'"{etag_token}"'
+        response.headers["Cache-Control"] = PUBLIC_BINARY_CACHE_CONTROL
         return response
-    content = asset.get()
+
+    content = _PUBLIC_BINARY_CACHE.get(cache_key) if cache_key is not None else None
     if content is None:
-        abort(404)
-    return Response(content, mimetype=content_type)
+        content = asset.get()
+        if content is None:
+            abort(404)
+        if cache_key is not None:
+            _PUBLIC_BINARY_CACHE.set(cache_key, content)
+
+    response = Response(content, mimetype=content_type)
+    if etag_token:
+        response.headers["ETag"] = f'"{etag_token}"'
+    response.headers["Cache-Control"] = PUBLIC_BINARY_CACHE_CONTROL
+    return response
 
 
 def public_document(entity: models.Page) -> Response:
     from lagniappe.core.tools.email.notifications.links import absolute_url
-    from lagniappe.core.tools.site import public_pages
+    from lagniappe.core.tools.site import public_documents, public_pages
 
     canonical_url = absolute_url(public_pages.public_page_path(entity))
 
@@ -275,7 +339,7 @@ def public_document(entity: models.Page) -> Response:
         )
 
     indexing, directory_url, feed_url, footer_links = _public_site_chrome()
-    metadata = public_pages.metadata(
+    metadata = public_documents.metadata(
         entity,
         canonical_url=canonical_url,
         site_image_url=absolute_url(
@@ -439,7 +503,7 @@ def expanded_table_cell(field: Table) -> tuple[Response, int]:
 
 
 def _public_page_settings_context(page):
-    from lagniappe.core.tools.site import public_pages
+    from lagniappe.core.tools.site import public_documents, public_pages
 
     live = public_pages.normalize_public_page_settings(
         public_pages.runtime_settings(
@@ -451,7 +515,7 @@ def _public_page_settings_context(page):
         "settings": page.public_settings,
         "images": [
             {"name": image.name, "url": image.url, "alt": image.alt}
-            for image in public_pages.document_images(page)
+            for image in public_documents.document_images(page)
         ],
         "directory_categories": [
             {"id": category.urlsafe_key, "name": category.name}
@@ -658,7 +722,7 @@ def new_model_task(model_task: models.ModelTask) -> tuple[str, int]:
 def _public_file_settings_context(file: models.File) -> dict[str, object]:
     from lagniappe.core.definitions import Fetch
     from lagniappe.core.entities import Entities
-    from lagniappe.core.tools.site import public_pages
+    from lagniappe.core.tools.site import public_files, public_pages
 
     owner_page = file.owner_page
     if (
@@ -680,10 +744,10 @@ def _public_file_settings_context(file: models.File) -> dict[str, object]:
 
     return {
         "settings": file.public_settings,
-        "images": public_pages.file_preview_images(file),
+        "images": public_files.file_preview_images(file),
         "allow_preview_upload": not bool(file.properties.file.image),
         "has_uploaded_preview": isinstance(
-            file.get_asset(public_pages.FILE_PREVIEW_ASSET_NAME),
+            file.get_asset(public_files.FILE_PREVIEW_ASSET_NAME),
             ImageAsset,
         ),
         "directory_categories": [
@@ -731,7 +795,7 @@ def file_visibility_settings(file: models.File) -> tuple[str, int]:
 def public_file(file: models.File) -> Response:
     from lagniappe.core.tools.email.notifications.links import absolute_url
     from lagniappe.core.tools.files.artifacts import artifact_etag
-    from lagniappe.core.tools.site import public_pages
+    from lagniappe.core.tools.site import public_files, public_pages
 
     canonical_url = absolute_url(public_pages.public_file_path(file))
     if file.is_artifact:
@@ -750,7 +814,7 @@ def public_file(file: models.File) -> Response:
         else url_for("files.public_download", public_id=file.public_id)
     )
     indexing, directory_url, feed_url, footer_links = _public_site_chrome()
-    resolved_preview = public_pages.resolve_file_preview_image(file)
+    resolved_preview = public_files.resolve_file_preview_image(file)
     public_preview_url: str | None = None
     if resolved_preview is not None:
         version = (resolved_preview.fingerprint or "")[:12]
@@ -760,7 +824,7 @@ def public_file(file: models.File) -> Response:
             else url_for("files.public_preview", public_id=file.public_id)
         )
         public_preview_url = absolute_url(preview_path)
-    metadata = public_pages.file_metadata(
+    metadata = public_files.file_metadata(
         file,
         canonical_url=canonical_url,
         site_image_url=absolute_url(

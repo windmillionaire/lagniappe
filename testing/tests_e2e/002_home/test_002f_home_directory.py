@@ -349,8 +349,12 @@ def test_ai_dashboard_diagnostics_and_clipboard_copy(get_admin):
         owner.go(SitePages.HOME)
         response = owner.page.goto(f"{SETTINGS.test_config['BASE_URL']}/analytics/")
         assert response.ok
-        expect(owner.locate("[data-role='ai-observability']")).to_be_visible()
         expect(owner.locate("[data-role='analytics-summary']")).to_be_visible()
+        ai_tab = owner.locate("[data-role='analytics-tab'][data-tab='ai']")
+        expect(ai_tab).to_be_visible()
+        ai_tab.click()
+        expect(ai_tab).to_have_attribute("aria-selected", "true")
+        expect(owner.locate("[data-role='ai-observability']")).to_be_visible()
         expect(owner.page.locator("body")).to_contain_text(job.urlsafe_key)
         expect(owner.page.locator("body")).to_contain_text(
             "Delete AI Generation Records"

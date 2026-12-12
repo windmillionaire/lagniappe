@@ -105,6 +105,10 @@ Page view access. Only the creator or an Administrator can delete a private
 Note. Only an Administrator may make a Home Note visible to everyone; Page
 creation follows Page edit access.
 
+Offline retries share one Note key, but each attempt uploads its photo to a
+unique storage path. If two attempts overlap, the one that loses the create
+race deletes only its own upload and returns the saved Note.
+
 Note mutations touch the parent and author. Page and User deletion cascade
 through their Notes and photo assets.
 

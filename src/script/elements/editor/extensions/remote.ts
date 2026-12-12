@@ -4,7 +4,8 @@ import type { Transaction } from "@tiptap/pm/state";
 
 interface RemoteFlash extends Range {
 	id: string;
-	attributes: Record<string, string>;
+	color: string;
+	author: string;
 }
 
 interface RemoteChangesStorage {
@@ -22,48 +23,6 @@ declare module "@tiptap/core" {
 
 export const FLASH_FADE_DURATION_MS = 2200;
 
-const extractDocText = (doc: ProseMirrorNode) => {
-	let text = "";
-	const posMap: number[] = [];
-	let firstBlock = true;
-
-	doc.descendants((node, pos) => {
-		if (node.isText && node.text) {
-			for (let i = 0; i < node.text.length; i += 1) {
-				text += node.text[i];
-				posMap.push(pos + i);
-			}
-			return false;
-		}
-		if (node.isBlock && node.isTextblock) {
-			if (firstBlock) {
-				firstBlock = false;
-			} else {
-				text += "\n";
-				posMap.push(pos);
-			}
-			return true;
-		}
-		if (node.isLeaf) {
-			if (node.isBlock) {
-				if (firstBlock) {
-					firstBlock = false;
-				} else {
-					text += "\n";
-					posMap.push(pos);
-				}
-			}
-			// Keep a 1:1 sentinel for non-text leaf nodes (images, hard breaks, mentions, hrs).
-			text += "\ufffc";
-			posMap.push(pos);
-			return false;
-		}
-		return true;
-	});
-
-	return { text, posMap };
-};
-
 const mapFlashes = (flashes: RemoteFlash[], transaction: Transaction) => {
 	if (!transaction.docChanged || flashes.length === 0) return flashes;
 
@@ -74,114 +33,81 @@ const mapFlashes = (flashes: RemoteFlash[], transaction: Transaction) => {
 	});
 };
 
-const remoteTransactionFlashes = (
-	transaction: Transaction,
-	userColor: string,
+// Yjs can replace a whole paragraph for a single keystroke. Its step map
+// would delete every highlight inside that paragraph. Compare the actual
+// content instead, in ProseMirror positions (including wrappers and leaves).
+function applyRemoteStep(
+	flashes: RemoteFlash[],
+	before: ProseMirrorNode,
+	after: ProseMirrorNode,
+	color: string,
 	author: string,
-) => {
-	const flashes: RemoteFlash[] = [];
-	let docBeforeStep = transaction.before;
-	let prevText = extractDocText(docBeforeStep).text;
+) {
+	const start = before.content.findDiffStart(after.content);
+	if (start === null) return flashes;
+	const end = before.content.findDiffEnd(after.content);
+	if (!end) return flashes;
+	// In repeated text the common prefix and suffix can overlap.
+	const overlap = Math.max(0, start - Math.min(end.a, end.b));
+	const oldEnd = end.a + overlap;
+	const newEnd = end.b + overlap;
+	const offset = newEnd - oldEnd;
+	const textChanged =
+		before.textBetween(start, oldEnd, "\n", "\ufffc") !==
+		after.textBetween(start, newEnd, "\n", "\ufffc");
+	if (!textChanged && !offset) return flashes;
 
-	for (let i = 0; i < transaction.steps.length; i++) {
-		const step = transaction.steps[i];
-		const map = transaction.mapping.maps[i];
-		const applyResult = step?.apply?.(docBeforeStep);
-		const docAfterStep = applyResult?.doc || docBeforeStep;
-
-		if (!map) {
-			docBeforeStep = docAfterStep;
+	// Keep both sides of an insertion separately so neither one claims the
+	// other writer's text. Fragments share the original expiration timer.
+	const next: RemoteFlash[] = [];
+	for (const flash of flashes) {
+		if (flash.to <= start) {
+			next.push(flash);
 			continue;
 		}
-
-		const { text: newText, posMap: stepTextPosMap } =
-			extractDocText(docAfterStep);
-
-		if (prevText === newText) {
-			docBeforeStep = docAfterStep;
+		if (flash.from >= oldEnd) {
+			next.push({ ...flash, from: flash.from + offset, to: flash.to + offset });
 			continue;
 		}
-
-		let prefix = 0;
-		const minLen = Math.min(prevText.length, newText.length);
-		while (
-			prefix < minLen &&
-			prevText.charCodeAt(prefix) === newText.charCodeAt(prefix)
-		) {
-			prefix++;
+		// A surviving separator alone should not carry the old author's badge.
+		if (flash.from < start && before.textBetween(flash.from, start).trim()) {
+			next.push({ ...flash, to: start });
 		}
-
-		let suffix = 0;
-		const maxSuffix = Math.min(
-			prevText.length - prefix,
-			newText.length - prefix,
-		);
-		while (
-			suffix < maxSuffix &&
-			prevText.charCodeAt(prevText.length - 1 - suffix) ===
-				newText.charCodeAt(newText.length - 1 - suffix)
-		) {
-			suffix++;
+		if (flash.to > oldEnd && before.textBetween(oldEnd, flash.to).trim()) {
+			next.push({ ...flash, from: newEnd, to: flash.to + offset });
 		}
-
-		const changeStartText = prefix;
-		const changeEndText = newText.length - suffix;
-
-		if (changeEndText > changeStartText) {
-			const afterMap = transaction.mapping.slice(i + 1);
-			const changeStart = stepTextPosMap[changeStartText] ?? 0;
-			const finalTextPos = stepTextPosMap[changeEndText - 1];
-			const changeEnd =
-				finalTextPos === undefined
-					? docAfterStep.content.size
-					: finalTextPos + 1;
-
-			const highlightFrom = afterMap.map(changeStart, 1);
-			const highlightTo = afterMap.map(changeEnd, -1);
-
-			if (highlightTo > highlightFrom) {
-				const decorationId = `flash-${Date.now()}-${Math.random()}`;
-				let authorLabelAssigned = false;
-
-				transaction.doc.nodesBetween(
-					highlightFrom,
-					highlightTo,
-					(node, pos) => {
-						if (!node.isText) return true;
-						const from = Math.max(highlightFrom, pos);
-						const to = Math.min(highlightTo, pos + node.nodeSize);
-						if (to > from) {
-							const attributes: RemoteFlash["attributes"] = {
-								style: `color: ${userColor}; --remote-change-color: ${userColor};`,
-								class: "remote-change-flash",
-								"data-decoration-id": decorationId,
-							};
-							if (author) {
-								attributes.title = `Edited by ${author}`;
-								if (!authorLabelAssigned) {
-									attributes["data-editor-author"] = author;
-									authorLabelAssigned = true;
-								}
-							}
-							flashes.push({
-								id: decorationId,
-								from,
-								to,
-								attributes,
-							});
-						}
-						return true;
-					},
-				);
-			}
-		}
-
-		prevText = newText;
-		docBeforeStep = docAfterStep;
 	}
 
-	return flashes;
-};
+	if (!color || !textChanged || newEnd <= start) return next;
+	const id = `flash-${Date.now()}-${Math.random()}`;
+	after.nodesBetween(start, newEnd, (node, pos) => {
+		if (!node.isText) return true;
+		const from = Math.max(start, pos);
+		const to = Math.min(newEnd, pos + node.nodeSize);
+		if (from < to) next.push({ id, from, to, color, author });
+		return false;
+	});
+	return next;
+}
+
+function decorations(flashes: RemoteFlash[]) {
+	const labeled = new Set<string>();
+	return flashes.map(({ id, from, to, color, author }) => {
+		const attributes: Record<string, string> = {
+			style: `color: ${color}; --remote-change-color: ${color};`,
+			class: "remote-change-flash",
+			"data-decoration-id": id,
+		};
+		if (author) {
+			attributes.title = `Edited by ${author}`;
+			if (!labeled.has(id)) {
+				attributes["data-editor-author"] = author;
+				labeled.add(id);
+			}
+		}
+		return Decoration.Inline(from, to, attributes);
+	});
+}
 
 export const FlashRemoteChanges = Extension.create<
 	Record<never, never>,
@@ -203,10 +129,7 @@ export const FlashRemoteChanges = Extension.create<
 
 		return {
 			update: "manual",
-			create: () =>
-				storage.flashes.map(({ from, to, attributes }) =>
-					Decoration.Inline(from, to, attributes),
-				),
+			create: () => decorations(storage.flashes),
 		};
 	},
 
@@ -222,42 +145,44 @@ export const FlashRemoteChanges = Extension.create<
 		const transactions = appendedTransactions.length
 			? [transaction, ...appendedTransactions]
 			: [transaction];
-		let addedFlashes = false;
-
+		let refresh = false;
 		for (const tr of transactions) {
 			if (!tr.docChanged) continue;
-			storage.flashes = mapFlashes(storage.flashes, tr);
-			if (!tr.getMeta("y-sync$") || !storage.color) continue;
-
-			const newFlashes = remoteTransactionFlashes(
-				tr,
-				storage.color,
-				storage.author,
-			);
-			if (newFlashes.length === 0) continue;
-
-			storage.flashes.push(...newFlashes);
-			addedFlashes = true;
-			for (const decorationId of new Set(newFlashes.map(({ id }) => id))) {
-				const timeout = setTimeout(() => {
-					storage.timeouts.delete(decorationId);
-					const remaining = storage.flashes.filter(
-						({ id }) => id !== decorationId,
-					);
-					if (remaining.length === storage.flashes.length) return;
-
-					storage.flashes = remaining;
-					if (!editor.isDestroyed) {
-						editor.commands.updateDecorations("flashRemoteChanges");
-					}
-				}, FLASH_FADE_DURATION_MS + 50);
-				storage.timeouts.set(decorationId, timeout);
+			if (!tr.getMeta("y-sync$")) {
+				storage.flashes = mapFlashes(storage.flashes, tr);
+				continue;
+			}
+			if (!storage.color && !storage.flashes.length) continue;
+			for (const [index, before] of tr.docs.entries()) {
+				const after = tr.docs[index + 1] ?? tr.doc;
+				const next = applyRemoteStep(
+					storage.flashes,
+					before,
+					after,
+					storage.color,
+					storage.author,
+				);
+				if (storage.flashes.length || next.length) refresh = true;
+				storage.flashes = next;
 			}
 		}
 
-		if (addedFlashes) {
-			editor.commands.updateDecorations("flashRemoteChanges");
+		if (!refresh) return;
+		for (const { id } of storage.flashes) {
+			if (storage.timeouts.has(id)) continue;
+			const timeout = setTimeout(() => {
+				storage.timeouts.delete(id);
+				const remaining = storage.flashes.filter((flash) => flash.id !== id);
+				if (remaining.length === storage.flashes.length) return;
+
+				storage.flashes = remaining;
+				if (!editor.isDestroyed) {
+					editor.commands.updateDecorations("flashRemoteChanges");
+				}
+			}, FLASH_FADE_DURATION_MS + 50);
+			storage.timeouts.set(id, timeout);
 		}
+		editor.commands.updateDecorations("flashRemoteChanges");
 	},
 
 	onDestroy() {

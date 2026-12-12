@@ -5,8 +5,10 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
+from bs4 import BeautifulSoup
 from flask_login import login_user
 from google.cloud.datastore import Entity as DsEntity, Key
 import pytest
@@ -271,6 +273,74 @@ def test_category_pages_python_renderer_matches_jinja_macros(admin, embedded):
             assert python_html.count("lp-delete") == len(pages)
         else:
             assert "lp-delete" not in python_html
+
+
+# @template table.html::table
+def test_sorting_fixture_matches_rendered_columns_and_serialized_values():
+    """Keep the JS sorter's input in sync with the real table template and rows."""
+    user, category, _ = _build_category_fixture(admin=False)
+    form = category.form
+    pages = []
+    for offset, (name, number, time) in enumerate(
+        [
+            ("morning", 10, "09:15"),
+            ("blank", None, None),
+            ("evening", 0, "23:45"),
+            ("midnight", 2, "00:00"),
+        ]
+    ):
+        page = Entities.PAGE(
+            _row(
+                "instances",
+                "page",
+                200 + offset,
+                name=name,
+                model=category.key,
+                categories=[category.key],
+                form=form.key,
+                generation=2,
+                submission=json.dumps({"f-num": number, "f-time": time}),
+            )
+        )
+        for prop in ("model", "categories", "form", "groups", "user", "files"):
+            page.properties.get(prop).attach({category.key: category, form.key: form})
+        pages.append(page)
+
+    with app.test_request_context(f"/categories/{category.urlsafe_key}/rows"):
+        login_user(user)
+        index = category.index(user=user)
+        parent = SimpleNamespace(
+            table=index.table, is_filter=False, route=index.route, append=None
+        )
+        template = app.jinja_env.get_template("table.html")
+        rendered = BeautifulSoup(
+            str(template.module.table(pages, parent)), "html.parser"
+        )
+
+    # Project only the attributes consumed by TableSorting. Keep raw JSON strings
+    # so that a missing attribute, a quoted number and a numeric zero stay distinct.
+    fixture = Path(__file__).parents[1] / "fixtures" / "table_sort_rows.html"
+    expected = BeautifulSoup(fixture.read_text(encoding="utf-8"), "html.parser")
+    columns = ("f-num", "f-time")
+
+    def attributes(table, selector, attribute):
+        return [
+            (cell["data-column"], cell.get(attribute))
+            for cell in table.select(selector)
+            if cell.get("data-column") in columns
+        ]
+
+    assert attributes(rendered, "th", "data-ordering") == attributes(
+        expected, "th", "data-ordering"
+    )
+    names = {page.urlsafe_key: page.name for page in pages}
+    assert [
+        (names[row["data-key"]], attributes(row, "td", "data-sort-value"))
+        for row in rendered.select("tbody tr[data-key]")
+    ] == [
+        (row["data-key"], attributes(row, "td", "data-sort-value"))
+        for row in expected.select("tbody tr[data-key]")
+    ]
 
 
 def test_empty_card_filter_and_batch_row_parity():

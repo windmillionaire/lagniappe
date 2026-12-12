@@ -68,16 +68,22 @@ restart from completion rather than accumulating skipped calendar occurrences.
 
 ## Completion and scheduled uncompletion
 
-Completing a scheduled task:
+Completing a scheduled Task computes its next due date. If the date falls
+within the Home window, completion immediately archives the occurrence and
+reopens the Task. For later dates in production, the completion mutation
+stores a `scheduled_uncomplete_token` and an absolute `scheduled_uncomplete_at`.
+A post-commit effect creates a deterministic Cloud Task. The Task stays
+active with `completed=True` until a matching token clears completion state.
 
-1. computes the next due date;
-2. stores `scheduled_uncomplete_token` and an absolute
-   `scheduled_uncomplete_at` in the completion mutation;
-3. creates a deterministic Cloud Task as a post-commit effect; and
-4. keeps the Task active with `completed=True` until a matching token clears
-   completion state.
+Home completion requests carry a fresh `operation_id` per checkbox and the
+rendered Task fingerprint as `expected_occurrence`. The Task and its history
+commit under a guard on the loaded row, together with one actor-scoped
+`completion_receipt`. An exact retry returns the current Home projection
+without saving. After a later completion replaces the receipt, the old
+fingerprint still prevents a late retry from completing a newer occurrence.
+Older clients can complete one-off Tasks without these fields.
 
-Duplicate or stale deliveries are successful no-ops. Manual uncompletion and
+Duplicate or stale Cloud Tasks deliveries are successful no-ops. Manual uncompletion and
 schedule clearing remove the durable marker. Backup/restore regenerates only
 Cloud Tasks represented by these durable markers.
 
@@ -114,6 +120,23 @@ generation and batch distinct older-definition lookups.
 History rows sort by completion date, then by archive creation time, newest first.
 Generation tables follow their newest row, so multiple completions on the same
 date retain their creation order rather than Datastore query order.
+
+The history screen and AI `get_task_history` use `Task.history_page`. They
+load related Forms and attachments only for the selected rows. A first read
+asks for up to 101 snapshots. Through 100 completions the app sorts locally.
+Above 100, it compares the full count with the ordered count at the same
+read time. Datastore omits records missing an ordered field, so a mismatch
+keeps the complete local sort with missing timestamps last. Otherwise, two
+ancestor indexes on `history` support traversal in either direction. The
+forward order is `completed_on DESC, created DESC, __key__ ASC`, with the
+key breaking exact ties. Deploy both indexes before serving the new code.
+
+For indexed histories, Previous and Next carry a signed cursor scoped to
+the viewer, Task, page size and destination page. They reuse the initial
+read time and count for up to 15 minutes. A fresh visit, a numbered link
+without a cursor or an invalid or expired cursor reads the current history
+and clamps the requested page to its bounds. Every request still checks
+current Task permissions.
 
 Ordinary answer/default edits and Form reassignment still require reopening a
 completed Task. A later transfer workflow may update flat current values on
@@ -165,6 +188,12 @@ source-asset cleanup after the guarded durable archive/reset commit.
 Task move and combine are dedicated services and routes, separate from ordinary
 Task settings. That separation permits the actions on completed Tasks while
 their settings and submission remain readonly.
+
+History follows the Task across moves. A snapshot's `page` records where the
+completion occurred and can refer to a Page that has since been deleted.
+Deleting a Page selects its current Tasks and loads history by Task ancestor.
+This preserves earlier snapshots when the former Page is deleted and removes
+all snapshots when the Task itself is deleted.
 
 Combine accepts Tasks from the same Page. Selected Tasks must have the same
 model-task key; Tasks without a model can combine only with other unmodeled

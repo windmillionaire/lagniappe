@@ -449,6 +449,31 @@ def test_public_document_policy_keeps_only_rewritten_owned_images():
 
 
 @pytest.mark.unit
+def test_owned_image_index_keeps_first_rewrite_and_distinguishes_local_references():
+    html = file_html.sanitize_public_document_html(
+        '<img src="http://cdn.test/a.png?v=1#thumb">'
+        '<img src="//cdn.test/a.png">'
+        '<img src="/a.png">'
+        '<img src="https://[invalid/a.png">'
+        '<img src="asset:photo">'
+        '<img src="asset:photo?variant=other">'
+        '<img src="asset:photo#unknown">'
+        '<img src="asset://other/photo">'
+        '<img src="other:photo">'
+        '<img src="photo">',
+        [
+            ("https://cdn.test/a.png?v=old", "/first.png"),
+            ("//cdn.test/a.png", "/second.png"),
+            ("asset:photo", "/local.png"),
+        ],
+    )
+
+    assert [img["src"] for img in BeautifulSoup(html, "html.parser").find_all("img")] == [
+        "/first.png", "/first.png", "/local.png",
+    ]
+
+
+@pytest.mark.unit
 def test_svg_removed_from_preview_mimetypes():
     """SVG should no longer be previewable inline."""
     assert "image/svg+xml" not in file_constants.PREVIEW_MIMETYPES
@@ -681,6 +706,47 @@ def test_rich_policies_preserve_owned_image_figures_and_strip_orphans():
     assert narrow_soup.find("figure") is None
     assert narrow_soup.find("figcaption") is None
     assert narrow_soup.find("img") is None
+
+
+@pytest.mark.unit
+def test_sanitizers_preserve_safe_text_align_and_strip_unsafe_block_styles():
+    content = (
+        '<blockquote><p style="text-align: right; color: red; position: fixed">— Neon</p></blockquote>'
+        '<h2 style="text-align: center; width: 50%; float: left">Centered</h2>'
+        '<h1 style="text-align: left">Left Title</h1>'
+        '<p style="text-align: justify">Justified body</p>'
+        '<p style="text-align: right !important">Important rejected</p>'
+        '<p style="width: 50%; float: left">Image styles rejected on p</p>'
+        '<p style="background: url(javascript:alert(1))">Unsafe rejected</p>'
+    )
+
+    for rendered in (
+        file_html.sanitize_public_document_html(content, []),
+        file_html.sanitize_html(content),
+    ):
+        assert "position" not in rendered
+        assert "color" not in rendered
+        assert "width" not in rendered
+        assert "float" not in rendered
+        assert "javascript" not in rendered
+        assert "!important" not in rendered
+
+        soup = BeautifulSoup(rendered, "html.parser")
+        quote_p = soup.select_one("blockquote > p")
+        assert quote_p is not None and quote_p.get("style") == "text-align:right"
+        h2 = soup.find("h2")
+        assert h2 is not None and h2.get("style") == "text-align:center"
+        h1 = soup.find("h1")
+        assert h1 is not None and h1.get("style") == "text-align:left"
+
+        paragraphs = [p for p in soup.find_all("p") if p.parent.name != "blockquote"]
+        assert paragraphs[0].get("style") == "text-align:justify"
+        assert "style" not in paragraphs[1].attrs
+        assert "style" not in paragraphs[2].attrs
+        assert "style" not in paragraphs[3].attrs
+
+    public_once = file_html.sanitize_public_document_html(content, [])
+    assert file_html.sanitize_public_document_html(public_once, []) == public_once
 
 
 @pytest.mark.unit

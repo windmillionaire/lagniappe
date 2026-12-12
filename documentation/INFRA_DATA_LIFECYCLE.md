@@ -146,24 +146,25 @@ compare application `modified` timestamps.
 
 ## Restore safety sequence
 
-A mutating restore:
+During a mutating restore, the installer takes these steps in order.
 
-1. enters maintenance and pauses deferred-job recovery and the Cloud Tasks
-   queue;
-2. captures a FULL-view queue audit, purges the queue, and waits for empty;
-3. lets requests on the prior App Engine version drain;
-4. creates a PITR safety clone of the quiescent database and records live asset
-   generations;
-5. imports the recovery data and copies exact recovery asset bytes to runtime
-   paths;
-6. rebinds entity asset descriptors to the copied generations;
-7. discards nonterminal jobs, locks, Scheduler control, and active operation
-   pointers;
-8. performs relation-aware validation, then clears Redis so no pre-restore
-   cache entry can survive the database merge;
-9. regenerates only task-uncompletion deliveries represented by durable Task
-   markers; and
-10. restores traffic and queue/Scheduler state, writes an audit, and deletes
+1. Pause deferred-job recovery and the Cloud Tasks queue, then switch traffic
+   to maintenance.
+2. Let in-flight tasks and requests on the prior App Engine version drain.
+3. Capture a FULL-view queue audit, purge the queue, and record when the
+   queue is empty.
+4. Create a PITR safety clone of the quiescent database and record live asset
+   generations.
+5. Import the recovery data and copy exact recovery asset bytes to runtime
+   paths.
+6. Rebind entity asset descriptors to the copied generations.
+7. Discard nonterminal jobs, locks, Scheduler control, and active operation
+   pointers.
+8. Perform relation-aware validation, then clear Redis so no pre-restore
+   cache entry can survive the database merge.
+9. Regenerate only task-uncompletion deliveries represented by durable Task
+   markers.
+10. Restore traffic and queue/Scheduler state, write an audit, and delete
     the safety clone.
 
 After a successful restore, the console directs the Owner to **Admin → Site
@@ -188,6 +189,12 @@ expected absence of the proposed clone is not presented as a provider error. A
 mutating run stores local and secret-free remote journal checkpoints and resumes
 only the same project/manual backup.
 
+The journal records acceptance of the purge request and verification of an
+empty queue separately. If verification is interrupted, the next run checks
+again without repeating the purge. After verification, a restart preserves
+recreated deliveries in the paused queue and reuses their Cloud Tasks names
+when retrying scheduling.
+
 Failure leaves the application in maintenance with the safety clone and asset
 versions available for diagnosis. Restore does not automatically roll back.
 If clearing Redis fails, restore does not regenerate task deliveries or resume
@@ -202,6 +209,9 @@ Restore journals are resumable only when they describe the current in-place
 `(default)` database workflow and match the exact application version. Released
 versions `v0.1.0` and `v0.2.0` did not include lifecycle restore journals, so
 there is no released named-database cutover format to migrate.
+
+For same-version journals that predate the queue verification flag, a recorded
+safety snapshot time proves the initial empty-queue check succeeded.
 
 Pre-release journals that target a separate named database or describe rollback
 are never executed. The installer rejects them before confirmation or provider

@@ -20,26 +20,21 @@ height. Do not infer initial sync readiness from the Page/Project asset list:
 cached parent HTML and Redis working state can outlive or precede the durable
 document asset. Even an apparently empty document must resolve its sync state.
 
-A document subscription contains entity key, `sync_id`, Redis generation,
-revision, and presence digest. Only an active visible document subscribes.
-Deactivation checkpoints local work, detaches the subscription, and closes
-presence.
+An active visible document subscribes with its entity key, `sync_id`, Redis
+generation, and revision. Deactivation checkpoints local work and detaches
+the subscription. Opening and closing a document do not publish reader lists.
 
 ## Redis working state
 
-Redis uses isolated keys per document:
+Each document has one isolated `Sync.DOCUMENTS:{sync_id}` key containing its
+generation, revision, base revision, checkpoint, bounded deltas, author
+projections, and asset fingerprint.
 
-| Key | Contents |
-| --- | --- |
-| `Sync.DOCUMENTS:{sync_id}` | Generation, revision, base revision, checkpoint, bounded deltas, author projections, and asset fingerprint. |
-| `Sync.PRESENCE:{sync_id}` | Client IDs viewing that document. |
-| `Sync.CLIENTS` | Expiring client-to-User display projections. |
-
-Document state expires after five minutes. Presence fields expire after one
-minute and are refreshed by the active two-second poll. An existing document
-poll reads the state and refreshes its TTL with one Redis `GETEX`; it does not
-download a durable snapshot, enter an optimistic transaction, or rewrite the
-full document. Authorization and document identity are checked on every poll.
+Document state expires after five minutes. An active document polls every
+two seconds. A warm poll reads the state and refreshes its TTL with one
+Redis `GETEX`. It skips the durable snapshot download, optimistic transaction,
+and document rewrite. Authorization and document identity are checked on
+every poll.
 When working state is absent, the poll loads the durable YDoc (or legacy HTML
 fallback) once, then enters the normal isolated transaction to initialize a new
 generation. A generation created concurrently while loading or initializing
@@ -53,9 +48,8 @@ delta receives a monotonic revision. Polling returns:
 
 - a full snapshot plus every retained delta after its base revision when
   generation differs or the cursor predates compaction (an old generation's
-  numeric cursor must not filter the replacement generation's deltas);
-- only newer deltas otherwise; and
-- a presence list only when its digest changed.
+  numeric cursor must not filter the replacement generation's deltas), or
+- only newer deltas otherwise.
 
 Each delta records an author hash, and a response includes only the minimal
 name projection needed for temporary highlight attribution. Author data is
@@ -67,6 +61,9 @@ A submitted checkpoint is accepted only for the current generation and
 revision. A stale writer may append its commutative delta but cannot replace
 the checkpoint. It keeps its cursor, polls missing deltas, merges, and retries.
 This prevents both lost concurrent edits and Redis-only state.
+If a retry sends a changed YDoc without a delta, the checkpoint takes a
+new revision so peers at the previous cursor receive a snapshot. Repeating
+the same checkpoint without a delta leaves the revision unchanged.
 
 After 64 retained deltas, the server requests a checkpoint from an editable
 client. Editor blur can also send one. Accepted checkpoints persist document
@@ -190,17 +187,50 @@ still needs an online visit before it can be opened offline.
 Pending edits already contain a complete Yjs state and take precedence over
 retained reads when offline, avoiding duplicate nodes from legacy HTML seeds.
 
-IndexedDB stores one coalesced record per document: compact Yjs state/update,
+The editor reports a ready checkpoint, unchanged content, a busy version
+operation, or an unavailable editor. A restore or recovery pin can begin while
+replay polls or renders. In that case no save was attempted. When the operation
+finishes, the editor resumes just that draft from IndexedDB, provided the
+same reconnect is still active. Ordinary saves skip unchanged content.
+
+IndexedDB stores one coalesced record per document in the
+[account-specific offline database](SYNC_OFFLINE.md#account-ownership): compact Yjs state/update,
 latest HTML checkpoint, originating generation/revision, mention occurrences,
 and pending parent-lifecycle intent. It is not an edit log.
 
-Headless replay:
+Replay reuses an initialized mounted editor. When the editor is absent or
+still waiting for initial state, a separate headless editor performs the
+merge. Waiting for the mounted editor would block startup because its state
+request awaits replay. The headless editor's cursor and save acknowledgement
+stay separate so the newly opened editor still fetches a full snapshot.
+
+Replay processes up to 64 documents at a time to match the server's request
+limit. Each batch releases its headless editors before the next batch starts.
+
+For each draft the client
 
 1. polls once from the stored cursor;
 2. applies the returned snapshot or deltas;
 3. merges the compact offline Yjs state;
 4. submits the merged checkpoint against the returned cursor; and
-5. deletes the IndexedDB record only after checkpoint acceptance.
+5. deletes the matching IndexedDB record only after the server confirms
+   checkpoint persistence.
+
+An unavailable checkpoint leaves the draft queued, including when a parent
+touch is pending. An identical merged YDoc still needs a checkpoint receipt.
+Replay compares the queued record in the same IndexedDB transaction as a
+delete or retry write so a late response cannot displace a newer draft.
+An ordinary online save can also finish after another tab queues work.
+Its receipt clears only a draft covered by the saved Yjs state, including
+deletions, pending mentions and parent touches. When a failed write and a
+queued edit diverge, their Yjs states merge in the transaction. Replay renders
+fresh HTML from the merged state.
+
+Each document can resume ordinary saves as soon as its own checkpoint is
+persisted and its queued record clears. A touch-only request needs only a
+confirmed parent touch. Missing or rejected acknowledgements leave just the
+affected drafts queued until the next reconnect. A late reply cannot release
+a newer replay attempt.
 
 If another writer wins between poll and save, the delta is still appended but
 the checkpoint is rejected, leaving the compact record for another pass.
@@ -217,13 +247,6 @@ This makes changed documents visible to collection polling without turning
 each live checkpoint into a form-edit conflict. Offline records retain the same
 intent.
 
-## Presence closure
-
-`closed_documents` removes presence on deactivation, blur, hide, navigation,
-and teardown. The browser detaches the subscription and waits for an active poll
-before closing so a late poll cannot recreate presence. Field expiration cleans
-up clients that close without running teardown.
-
 ## Mentions
 
 New mention occurrences travel in the accepted document checkpoint. After the
@@ -239,8 +262,7 @@ See [BACKEND_COMMUNICATIONS.md](BACKEND_COMMUNICATIONS.md#mentions).
 
 - Treat Yjs deltas as commutative but checkpoints as revision-qualified.
 - Keep Redis state isolated per document and recoverable from durable assets.
-- Remove IndexedDB only after checkpoint acceptance.
-- Keep presence expiring and separate from document content.
+- Remove a queued edit only after its checkpoint is durably persisted.
 - Advance parent/list fingerprints at the document lifecycle boundary.
 - Test generation reset, stale checkpoint, simultaneous edits, compaction,
-  offline replay, and presence closure.
+  offline replay, and author attribution.

@@ -208,6 +208,34 @@ test("test_login_forms_focus_initial_input_after_unhiding", async (t) => {
 	assert.equal(document.activeElement, forgotInput);
 });
 
+test("test_successful_password_login_leaves_tracking_to_the_server", async (t) => {
+	createBrowser(t, {
+		url: "https://lagniappe.test/users/login",
+		html: '<meta name="analytics" content="true"><input id="token" value="csrf">',
+	});
+	const { calls } = mockFetch(t, ({ url }) => {
+		if (url.pathname === "/l/token") return new Response("fresh-csrf");
+		if (url.pathname === "/users/login-identity") {
+			return Response.json({ success: true, redirect: "#signed-in" });
+		}
+		if (url.pathname === "/analytics/track") return Response.json({});
+	});
+	const { handleIdentityUser } = await import(
+		"../../src/script/login/tools.ts"
+	);
+	await handleIdentityUser(
+		{ email: "member@example.test", idToken: "identity-token" },
+		{ remember: () => false, showError: assert.fail },
+	);
+	assert.equal(window.location.hash, "#signed-in");
+	assert.deepEqual(
+		calls
+			.filter(({ method }) => method === "POST")
+			.map(({ url }) => url.pathname),
+		["/users/login-identity"],
+	);
+});
+
 test("test_handle_identity_user_recovers_from_network_and_non_json_errors", async (t) => {
 	createBrowser(t, { url: "https://lagniappe.test/users/login" });
 
@@ -226,9 +254,6 @@ test("test_handle_identity_user_recovers_from_network_and_non_json_errors", asyn
 	const { handleIdentityUser } = await esmock.strict(
 		"../../src/script/login/tools.ts",
 		{
-			"../../src/script/shared/analytics.ts": {
-				analytics: { tag() {} },
-			},
 			"../../src/script/shared/request.ts": {
 				request: {
 					csrfFailed: () => false,

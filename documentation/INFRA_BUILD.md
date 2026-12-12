@@ -251,6 +251,11 @@ installing the static files. Saved copies live in `reports/frontend-bundles/`.
 The PWA manifest and site artwork are installation-owned. Python style bindings
 are included in the ZIP and checked against their tracked copies.
 
+Release checks hash staged inputs. Upgrades and hosted preflight hash the
+selected commit. Each digest reads Git blobs in sorted path order through one
+`git cat-file --batch` process and falls back to individual reads for paths
+containing line breaks. No Git content is cached across checks.
+
 At release freeze, record the published archive digest and check the staged tree.
 
 ```bash

@@ -256,10 +256,15 @@ test("test_editor_ui_extension_tears_down_controllers_on_editor_destroy_and_deco
 	const userManager = new UserManager({
 		storage: { flashRemoteChanges: remoteStorage },
 	});
-	userManager.setUsers([{ hash: "u-1", name: "Alice" }]);
 	userManager.remoteUpdate("u-1", { hash: "u-1", name: "Alice" });
 	assert.equal(remoteStorage.author, "Alice");
 	assert.ok(remoteStorage.color.startsWith("rgba("));
+	const aliceColor = remoteStorage.color;
+	userManager.remoteUpdate("u-2", { hash: "u-2", name: "Bea" });
+	assert.notEqual(remoteStorage.color, aliceColor);
+	userManager.remoteUpdate("u-1", { hash: "u-1", name: "Alicia" });
+	assert.equal(remoteStorage.color, aliceColor);
+	assert.equal(remoteStorage.author, "Alicia");
 	userManager.clearRemoteUpdate();
 	assert.equal(remoteStorage.author, "");
 	userManager.destroy();

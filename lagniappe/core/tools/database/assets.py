@@ -487,11 +487,16 @@ def save_file(
 
 
 def download_file(
-    path: str, visibility: str, start: int | None = None, end: int | None = None
+    path: str,
+    visibility: str,
+    start: int | None = None,
+    end: int | None = None,
+    *,
+    generation: int | str | None = None,
 ) -> bytes | None:
-    """Download a blob's contents as bytes from the specified bucket."""
+    """Read a binary asset, pinning versioned descriptors to the recorded bytes."""
     bucket = DATA.bucket(visibility)
-    blob = bucket.blob(path)
+    blob = bucket.blob(path, **({"generation": int(generation)} if generation else {}))
     options = {}
     if start is not None:
         options["start"] = start
@@ -503,10 +508,10 @@ def download_file(
         return None
 
 
-def file_size(path: str, visibility: str) -> int | None:
+def file_size(path: str, visibility: str, *, generation: int | str | None = None) -> int | None:
     """Return a blob's byte size from storage metadata."""
     bucket = DATA.bucket(visibility)
-    blob = bucket.blob(path)
+    blob = bucket.blob(path, **({"generation": int(generation)} if generation else {}))
     try:
         blob.reload()
     except google_exceptions.NotFound:
@@ -583,6 +588,8 @@ def get_signed_url(
     expires_in: int = 3600,
     response_disposition: str | None = None,
     response_type: str | None = None,
+    *,
+    generation: int | str | None = None,
 ) -> str:
     """Generate a v4 signed URL through IAM Credentials remote signing."""
     blob = DATA.private_bucket.blob(path)
@@ -591,6 +598,8 @@ def get_signed_url(
         options["response_disposition"] = response_disposition
     if response_type:
         options["response_type"] = response_type
+    if generation:
+        options["generation"] = str(generation)
     url = blob.generate_signed_url(
         version="v4",
         expiration=datetime.timedelta(seconds=expires_in),

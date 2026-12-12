@@ -3,8 +3,8 @@ import { test } from "node:test";
 import esmock from "esmock";
 import { createBrowser } from "../utility/js/environment.mjs";
 
-async function setupSubmissionManager(t) {
-	createBrowser(t, { formData: "native" });
+async function setupSubmissionManager(t, formData = "native") {
+	createBrowser(t, { formData });
 	const capturedErrors = [];
 	const captureError = t.mock.fn((...args) => capturedErrors.push(args));
 	const connectivity = { online: true };
@@ -28,6 +28,144 @@ async function setupSubmissionManager(t) {
 	);
 	return { capturedErrors, connectivity, SubmissionManager, request };
 }
+
+async function setupReportForm(t, { withUpload = false } = {}) {
+	const { SubmissionManager, request } = await setupSubmissionManager(t, "dom");
+	const { default: Core } = await import("../../src/script/views/base/core.ts");
+	document.body.innerHTML = `
+		<div id="tools" lp-component>
+			<form lp-create lp-deferred data-widget="CreateToolReport"
+				data-route="/tools/ai" data-destination="tools:ToolReportList">
+				<label data-role="auto-execute-control">
+					<input type="checkbox" name="auto_execute" value="true">
+				</label>
+				<div data-role="submit-group">
+					<button type="submit" data-role="start-report">Start</button>
+				</div>
+			</form>
+			<div data-widget="ToolReportList"><ul data-role="report-items"></ul></div>
+		</div>`;
+	window.matchMedia = () => ({ matches: false });
+	const view = new Core(document.body);
+	const errors = [];
+	view.reportStartupError = (error) => errors.push(error);
+	t.after(() => assert.deepEqual(errors, []));
+	const manager = new SubmissionManager(view);
+	view.ensureSubmissionManager = async () => manager;
+	view.ensureDeferredOperations = async () => ({ track() {}, scan() {} });
+	view.schedulePollingReconciliation = () => {};
+	view.elt.addEventListener("submit", view._handleSubmit);
+	const form = document.querySelector("form");
+	const component = view.getComponent(form);
+	await component.activate("CreateToolReport");
+	await component.prepareRender(true);
+	component.render(true);
+	const widget = component.active;
+	if (withUpload) {
+		const file = new File(["sample"], "report.txt");
+		Object.defineProperty(widget.fileInput.element, "files", {
+			value: [file],
+			writable: true,
+		});
+		widget.directUploads = [{ token: "original-upload" }];
+		widget.directUploadSignature = widget.currentFileSignature();
+	}
+	const input = widget.context.description;
+	const edit = (value) => {
+		input.value = value;
+		input.dispatchEvent(new Event("input", { bubbles: true }));
+	};
+	edit("Original");
+	const response = Promise.withResolvers();
+	request.post.mock.mockImplementation(() => response.promise);
+	const start = widget.submitButton;
+	start.click();
+	const submitted = view._coldActions.get(form);
+	await new Promise(setImmediate);
+	assert.equal(request.post.mock.callCount(), 1);
+	assert.equal(
+		request.post.mock.calls[0].arguments[1].get("instructions"),
+		"Original",
+	);
+	assert.equal(start.disabled, true);
+	const finish = async (
+		result = {
+			ok: true,
+			deferred: true,
+			html: document.createDocumentFragment(),
+		},
+	) => {
+		response.resolve(result);
+		await submitted;
+	};
+	return { view, form, start, input, edit, finish, request, widget };
+}
+
+test("test_report_start_stays_locked_and_preserves_edits_until_queued", async (t) => {
+	const { form, start, input, edit, finish, request } =
+		await setupReportForm(t);
+	edit("Next draft");
+	assert.equal(start.disabled, true);
+	assert.match(start.textContent, /Starting/);
+	form.requestSubmit();
+	await new Promise(setImmediate);
+	assert.equal(request.post.mock.callCount(), 1);
+	assert.equal(start.disabled, true);
+	await finish();
+	assert.equal(input.value, "Next draft");
+	assert.equal(start.disabled, false);
+	assert.match(start.textContent, /Start$/);
+});
+
+test("test_report_start_resets_only_an_unchanged_draft", async (t) => {
+	const { edit, input, finish } = await setupReportForm(t);
+	edit("Edited");
+	edit("Original");
+	await finish();
+	assert.equal(input.value, "");
+});
+
+test("test_report_start_preserves_auto_execute_edits", async (t) => {
+	const { form, input, finish } = await setupReportForm(t);
+	const checkbox = form.elements.auto_execute;
+	checkbox.click();
+	await finish();
+	assert.equal(checkbox.checked, true);
+	assert.equal(input.value, "Original");
+});
+
+test("test_report_start_keeps_new_files_and_drops_consumed_uploads", async (t) => {
+	const { widget, request, finish, input } = await setupReportForm(t, {
+		withUpload: true,
+	});
+	const data = request.post.mock.calls[0].arguments[1];
+	assert.deepEqual(JSON.parse(data.get("direct_uploads")), [
+		{ token: "original-upload" },
+	]);
+	const added = new File(["added"], "extra.txt");
+	widget.fileInput.element.files.push(added);
+	await finish();
+	assert.equal(input.value, "Original");
+	assert.equal(widget.fileInput.element.files[1], added);
+	assert.deepEqual(widget.directUploads, []);
+	assert.equal(widget.directUploadSignature, null);
+});
+
+test("test_report_start_allows_retry_with_edits_after_failure", async (t) => {
+	const { view, form, edit, finish, input, start, request } =
+		await setupReportForm(t);
+	edit("Retry this");
+	await finish({ ok: false, error: "Try again" });
+	assert.equal(input.value, "Retry this");
+	assert.equal(start.disabled, false);
+	form.requestSubmit();
+	await view._coldActions.get(form);
+	assert.equal(request.post.mock.callCount(), 2);
+	assert.equal(
+		request.post.mock.calls[1].arguments[1].get("instructions"),
+		"Retry this",
+	);
+});
 
 test("test_duplicate_autofill_start_keeps_draft_dirty", async (t) => {
 	const { SubmissionManager, request } = await setupSubmissionManager(t);

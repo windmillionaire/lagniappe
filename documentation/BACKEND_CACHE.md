@@ -1,7 +1,7 @@
 # Backend Cache
 
 Redis accelerates search, saved filters, notification state, deferred-operation
-polling, collaborative documents, rate limits, and short-lived presence. It is
+polling, collaborative documents, rate limits, and short-lived site activity. It is
 never the sole authority for entity content, permissions, notifications, or
 background jobs.
 
@@ -102,6 +102,12 @@ row. Report-owned Files use this boundary before execution: exact report and
 contract references continue to resolve, but unattached evidence does not
 appear in website or AI workspace search. Attaching the File restores its
 search row through the ordinary entity mutation refresh.
+
+Dropdowns recheck previously selected entries against the same search filters
+as new matches. For selections outside the current results, the server omits
+the typed text and limits one Redis search to the selected keys with `INKEYS`.
+The index must still point to the requested hash. The combined results then
+pass through the applicable collaboration or administrator checks.
 
 The public AI `search_entities` exact-name mode uses the separate
 `exact_name_search()` cache query. It is candidate-bounded, may add a parent
@@ -286,8 +292,7 @@ minutes.
 
 Documents are the high-churn Redis-owned working-state exception. One isolated
 document key stores a generation, monotonic revision, compact checkpoint,
-bounded deltas, author projections, and durable asset fingerprint. Presence
-uses separate expiring document and client keys.
+bounded deltas, author projections, and durable asset fingerprint.
 
 Redis loss starts a new generation from the durable document asset. Accepted
 checkpoints persist the asset and history through the entity mutation layer.
@@ -304,7 +309,7 @@ code separated by projection:
 - `notification_state.py` owns the notification wire codec;
 - `notifications.py` owns Redis notification transactions;
 - `operations.py` owns deferred-status hints; and
-- `documents.py` owns document working state and presence.
+- `documents.py` owns document working state and revision authors.
 
 Ingress state is durable and is not represented as Redis authority.
 
@@ -332,6 +337,19 @@ Redis, an old directory can survive only until its 15-minute TTL; public Page
 routes still enforce current visibility directly. The single sitemap fails
 closed above 50,000 URLs rather than silently truncating; sharding is the
 intended expansion point.
+
+## Public response caches
+
+`byte_lru.py` provides a thread-safe process-local cache for immutable payloads.
+Rendered HTML and binary responses use separate instances, keys and budgets.
+The document cache holds up to 64 entries and 8 MiB of UTF-8 HTML, with a
+2 MiB limit per entry. The binary cache holds up to 24 MiB, with a 4 MiB
+limit per entry. These budgets exclude keys, image descriptors, table of
+contents records and Python object overhead.
+
+The document image name cache counts entries, including empty sets. It holds
+up to 256 revisions locally and uses a 15-minute Redis fallback. Routes check
+current visibility before serving cached content.
 
 ## Design rules
 

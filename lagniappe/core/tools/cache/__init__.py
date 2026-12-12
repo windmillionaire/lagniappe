@@ -7,7 +7,6 @@ from .details import get_details_by_hash
 from .documents import (
     apply_document_update,
     clear_document,
-    close_presence,
     poll_document,
     update_document_asset,
 )
@@ -78,7 +77,6 @@ __all__ = [
     "filter_cache",
     "apply_document_update",
     "clear_document",
-    "close_presence",
     "poll_document",
     "update_document_asset",
     "clear_recorded_notification_states",

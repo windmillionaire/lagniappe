@@ -47,7 +47,7 @@ export class DocumentReadCache {
 	}
 
 	accept(payload: DocumentState | null | undefined) {
-		// Presence-only deltas don't change the retained content.
+		// An empty delta leaves the retained content intact.
 		if (payload?.mode !== "snapshot" && !payload?.updates?.length)
 			return this.pending;
 		return this._queue(async (cache, key) => {

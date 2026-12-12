@@ -17,6 +17,7 @@ from config import APP_DIR, SETTINGS
 from config.constants import APP_HANDLERS
 from config.storage import BUCKET_CORS_HEADERS, BUCKET_CORS_METHODS
 from runner import cloud_checkpoints, hosted_e2e
+from runner.context import REPOSITORY_ROOT
 from runner.hosted_e2e import (
     HostedE2EError,
     HostedE2EInfrastructure,
@@ -1441,7 +1442,7 @@ def test_hosted_image_upload_boundary_excludes_local_credentials_and_results():
 def test_hosted_runner_installs_complete_test_collection_dependencies():
     development_requirements = {
         line.strip()
-        for line in (APP_DIR / "requirements-dev.txt")
+        for line in (REPOSITORY_ROOT / "requirements-dev.txt")
         .read_text(encoding="utf-8")
         .splitlines()
         if line.strip().startswith("-r ")
@@ -1458,7 +1459,7 @@ def test_hosted_runner_installs_complete_test_collection_dependencies():
         "COPY requirements.txt requirements-dev.txt requirements-installer.txt ./"
         in dockerfile
     )
-    node_version = (APP_DIR / ".nvmrc").read_text().strip()
+    node_version = (REPOSITORY_ROOT / ".nvmrc").read_text().strip()
     assert f"FROM node:{node_version}-bookworm-slim@sha256:" in dockerfile
     assert "AS node-runtime" in dockerfile
     assert "apt-get install --yes --no-install-recommends git procps" in dockerfile
@@ -1488,7 +1489,7 @@ def test_hosted_anchor_declares_its_upload_boundary():
 
 def test_hosted_workflow_runs_single_linear_release_pipeline():
     """One linear workflow owns hosted E2E, quality checks, and attestation without bot commits."""
-    workflow_path = APP_DIR / ".github/workflows/hosted-e2e.yml"
+    workflow_path = REPOSITORY_ROOT / ".github/workflows/hosted-e2e.yml"
     workflow_text = workflow_path.read_text(encoding="utf-8")
     workflow = yaml.load(workflow_text, Loader=yaml.BaseLoader)
 
