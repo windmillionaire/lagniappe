@@ -427,12 +427,27 @@ export class CollaborativeDocument extends Widget<
 	}
 
 	get saveData() {
-		if (this._versionBusy) return null;
-		if (!this.initialized || this._initialStateError || !this._dirty)
+		return this._checkpointData(false);
+	}
+
+	get replayData() {
+		// A previous save may have lost its acknowledgement. Even an identical
+		// YDoc needs a durable checkpoint receipt before we discard the draft.
+		return this._checkpointData(true);
+	}
+
+	_checkpointData(replay: boolean) {
+		if (
+			this._versionBusy ||
+			!this.initialized ||
+			this._initialStateError ||
+			this._destroyed
+		)
 			return null;
+		if (!replay && !this._dirty) return null;
 
 		const ydoc = this._packageState();
-		if (ydoc === this.snapshot) return null;
+		if (!replay && ydoc === this.snapshot) return null;
 
 		let html = this.editor.getHTML();
 		if (html.trim() === "<p></p>" || html.trim() === "<p><br></p>") html = "";

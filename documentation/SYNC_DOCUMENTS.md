@@ -198,13 +198,25 @@ IndexedDB stores one coalesced record per document in the
 latest HTML checkpoint, originating generation/revision, mention occurrences,
 and pending parent-lifecycle intent. It is not an edit log.
 
-Headless replay:
+Replay reuses an initialized mounted editor. When the editor is absent or
+still waiting for initial state, a separate headless editor performs the
+merge. Waiting for the mounted editor would block startup because its state
+request awaits replay. The headless editor's cursor and save acknowledgement
+stay separate so the newly opened editor still fetches a full snapshot.
+
+For each draft the client
 
 1. polls once from the stored cursor;
 2. applies the returned snapshot or deltas;
 3. merges the compact offline Yjs state;
 4. submits the merged checkpoint against the returned cursor; and
-5. deletes the IndexedDB record only after checkpoint acceptance.
+5. deletes the matching IndexedDB record only after the server confirms
+   checkpoint persistence.
+
+An unavailable checkpoint leaves the draft queued, including when a parent
+touch is pending. An identical merged YDoc still needs a checkpoint receipt.
+Replay compares the queued record in the same IndexedDB transaction as a
+delete or retry write so a late response cannot displace a newer draft.
 
 If another writer wins between poll and save, the delta is still appended but
 the checkpoint is rejected, leaving the compact record for another pass.

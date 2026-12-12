@@ -112,6 +112,7 @@ export interface SyncWidget {
 	offlineRecord: PersistedSyncRecord | null;
 	readCache?: DocumentReadCache;
 	readonly saveData: DocumentUpdateContent | null;
+	readonly replayData: DocumentUpdateContent | null;
 	readonly syncData: DocumentUpdateContent | null;
 	_packageState?(): string | null;
 	init(): void | Promise<void>;
@@ -141,6 +142,8 @@ export interface SyncView {
 }
 
 export interface SyncSendOptions {
+	headless?: ReadonlyMap<string, SyncWidget>;
+	replayRecords?: ReadonlyMap<string, PersistedSyncRecord>;
 	keepalive?: boolean;
 	touchSyncIds?: Iterable<string>;
 }
