@@ -286,7 +286,16 @@ test("test_authenticated_analytics_fires_immediately_on_load", async (t) => {
 	assert.equal(sent[0].body.read_seconds, undefined);
 });
 
-test("test_analytics_view_switches_tabs_via_click_keyboard_and_beforematch", async (t) => {
+const aiRoute = "/analytics/?period=7d&tab=ai";
+const aiResponse = (content = '<span id="ai-match">Token summary</span>') => ({
+	ok: true,
+	html: new window.DOMParser().parseFromString(
+		`<div id="analytics-panel-ai" data-route="${aiRoute}" data-loaded="true">${content}</div>`,
+		"text/html",
+	),
+});
+
+async function dashboard(t, get, clear) {
 	createBrowser(t, {
 		url: "https://lagniappe.site/analytics/?period=7d&tab=activity",
 		html: `<!doctype html><html><body>
@@ -298,8 +307,8 @@ test("test_analytics_view_switches_tabs_via_click_keyboard_and_beforematch", asy
 				<nav aria-label="Analytics period">
 					<a data-role="analytics-period-link" href="/analytics/?period=30d&tab=activity">Last 30 Days</a>
 				</nav>
-				<div role="tabpanel" data-role="analytics-panel" data-tab-panel="activity">Activity</div>
-				<div role="tabpanel" data-role="analytics-panel" data-tab-panel="ai" hidden="until-found"><span id="ai-match">Token summary</span></div>
+				<div role="tabpanel" id="analytics-panel-activity" data-role="analytics-panel" data-tab-panel="activity" data-loaded="true" data-route="/analytics/?period=7d&tab=activity">Activity</div>
+				<div role="tabpanel" id="analytics-panel-ai" data-role="analytics-panel" data-tab-panel="ai" data-route="${aiRoute}" hidden></div>
 			</div>
 		</body></html>`,
 	});
@@ -330,10 +339,7 @@ test("test_analytics_view_switches_tabs_via_click_keyboard_and_beforematch", asy
 				},
 			},
 			"../../src/script/shared/request.ts": {
-				request: {
-					get: async () => ({ ok: true }),
-					delete: async () => ({ ok: true }),
-				},
+				request: { get, delete: clear },
 			},
 		},
 	);
@@ -347,10 +353,28 @@ test("test_analytics_view_switches_tabs_via_click_keyboard_and_beforematch", asy
 	const activityPanel = root.querySelector('[data-tab-panel="activity"]');
 	const aiPanel = root.querySelector('[data-tab-panel="ai"]');
 	const periodLink = root.querySelector('[data-role="analytics-period-link"]');
+	return { root, activityTab, aiTab, activityPanel, aiPanel, periodLink };
+}
+
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+test("test_analytics_view_switches_tabs_via_click_keyboard_and_beforematch", async (t) => {
+	const requests = [];
+	const { root, activityTab, aiTab, activityPanel, aiPanel, periodLink } =
+		await dashboard(t, async (url) => {
+			requests.push(url);
+			return aiResponse();
+		});
+
+	assert.deepEqual(requests, []);
+	assert.equal(aiPanel.getAttribute("hidden"), "");
+	assert.equal(aiPanel.textContent, "");
 
 	// Click switches to AI tab and updates period link + URL.
 	aiTab.click();
-	await Promise.resolve();
+	await settled();
+	assert.deepEqual(requests, [aiRoute]);
+	assert.equal(aiPanel.textContent, "Token summary");
 	assert.equal(aiTab.getAttribute("aria-selected"), "true");
 	assert.equal(activityTab.getAttribute("aria-selected"), "false");
 	assert.equal(aiPanel.hasAttribute("hidden"), false);
@@ -373,4 +397,88 @@ test("test_analytics_view_switches_tabs_via_click_keyboard_and_beforematch", asy
 	await Promise.resolve();
 	assert.equal(aiTab.getAttribute("aria-selected"), "true");
 	assert.equal(aiPanel.hasAttribute("hidden"), false);
+	assert.equal(activityPanel.getAttribute("hidden"), "until-found");
+	assert.deepEqual(requests, [aiRoute]);
+});
+
+test("test_analytics_pending_tab_load_does_not_steal_focus_or_repeat", async (t) => {
+	const pending = Promise.withResolvers();
+	const requests = [];
+	const { activityTab, aiTab, aiPanel } = await dashboard(t, (url) => {
+		requests.push(url);
+		return pending.promise;
+	});
+	aiTab.click();
+	await settled();
+	assert.equal(aiPanel.getAttribute("aria-busy"), "true");
+	aiTab.click();
+	await settled();
+	activityTab.click();
+	await settled();
+	assert.equal(aiPanel.getAttribute("hidden"), "");
+	pending.resolve(aiResponse("<details><summary>Run</summary></details>"));
+	await settled();
+	assert.equal(aiPanel.hasAttribute("aria-busy"), false);
+	assert.equal(document.activeElement, activityTab);
+	assert.equal(window.location.search, "?period=7d&tab=activity");
+	assert.equal(aiPanel.getAttribute("hidden"), "until-found");
+	aiTab.click();
+	await settled();
+	const run = aiPanel.querySelector("details");
+	run.open = true;
+	activityTab.click();
+	await settled();
+	aiTab.click();
+	await settled();
+	assert.equal(aiPanel.querySelector("details"), run);
+	assert.equal(run.open, true);
+	assert.deepEqual(requests, [aiRoute]);
+});
+
+test("test_analytics_panel_failure_retries_only_the_missing_tab", async (t) => {
+	const requests = [];
+	const { activityPanel, aiPanel, aiTab } = await dashboard(t, async (url) => {
+		requests.push(url);
+		return requests.length === 1 ? { ok: false } : aiResponse();
+	});
+	aiTab.click();
+	await settled();
+	assert.equal(aiPanel.hasAttribute("aria-busy"), false);
+	assert.equal(aiPanel.dataset.loaded, undefined);
+	aiPanel.querySelector("button").click();
+	await settled();
+	assert.equal(aiPanel.textContent, "Token summary");
+	assert.equal(activityPanel.textContent, "Activity");
+	assert.deepEqual(requests, [aiRoute, aiRoute]);
+});
+
+test("test_analytics_clear_refreshes_its_own_tab_after_switching_away", async (t) => {
+	const pending = Promise.withResolvers();
+	const requests = [];
+	const { activityTab, activityPanel, aiPanel, aiTab } = await dashboard(
+		t,
+		async (url) => {
+			requests.push(url);
+			return aiResponse(`<details data-role="analytics-retention">
+				<summary>Retention</summary>
+				<div data-role="analytics-retention-panel" data-dataset="ai">
+					<button data-role="analytics-clear" data-route="/analytics/ai/clear/all">Clear</button>
+					<div data-role="analytics-clear-status"></div>
+				</div></details>`);
+		},
+		() => pending.promise,
+	);
+	aiTab.click();
+	await settled();
+	aiPanel.querySelector("button").click();
+	activityTab.click();
+	await settled();
+	pending.resolve({ ok: true, deleted: 3 });
+	await settled();
+	assert.equal(activityPanel.textContent, "Activity");
+	assert.equal(activityPanel.hasAttribute("hidden"), false);
+	assert.equal(aiPanel.getAttribute("hidden"), "until-found");
+	assert.equal(aiPanel.querySelector("details").open, true);
+	assert.match(aiPanel.textContent, /Deleted 3 AI generation records/);
+	assert.deepEqual(requests, [aiRoute, aiRoute]);
 });

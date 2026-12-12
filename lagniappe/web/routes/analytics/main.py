@@ -1005,34 +1005,26 @@ def _dashboard(
     }
 
 
-@analytics.route("/", methods=["GET"])
-@permission(Resource.SITE, Action.EDIT)
-def index() -> ResponseReturnValue:
-    analytics_enabled = enabled()
-    ai_observability_enabled = ai_enabled()
-    if not analytics_enabled and not ai_observability_enabled:
-        abort(404)
-
-    period = _period(request.args.get("period"))
-    active_tab = _active_tab(
-        request.args.get("tab"),
-        analytics_enabled=analytics_enabled,
-        ai_observability_enabled=ai_observability_enabled,
-    )
-    now = datetime.now(UTC)
-    events = _events(period, now=now) if analytics_enabled else []
+def _activity_context(period: str, now: datetime) -> dict[str, object]:
+    events = _events(period, now=now)
     exact_total: int | None = None
-    if analytics_enabled and len(events) >= QUERY_LIMIT:
+    if len(events) >= QUERY_LIMIT:
         try:
             exact_total = analytics_database.count_events(
                 start=_period_start(period, now)
             )
         except Exception:
             exact_total = None
-    ai_records = _ai_records(period, now=now) if ai_observability_enabled else []
-    deferred_operations = (
-        DeferredJobs.recent(limit=100) if ai_observability_enabled else []
-    )
+    return {
+        "dashboard": _dashboard(
+            events, period=period, now=now, exact_total=exact_total, site_host=request.host or "",
+        ),
+    }
+
+
+def _ai_context(period: str, now: datetime) -> dict[str, object]:
+    ai_records = _ai_records(period, now=now)
+    deferred_operations = DeferredJobs.recent(limit=100)
     ai_records = reconcile_generation_records(ai_records, deferred_operations)
     job_keys_by_telemetry = {
         operation.get("telemetry_id"): operation.get("key")
@@ -1062,45 +1054,46 @@ def index() -> ResponseReturnValue:
                 own_report_keys.add(report_key)
         except ValueError:
             pass
+    return {
+        "ai_dashboard": aggregate_records(completed_ai_records, query_limit=QUERY_LIMIT),
+        "ai_inflight": _inflight_ai_records(
+            ai_records, job_keys_by_telemetry=job_keys_by_telemetry,
+        ),
+        "deferred_operations": deferred_operations,
+        "ai_records_by_telemetry": ai_records_by_telemetry,
+        "ai_outcome_labels": OUTCOME_LABELS,
+        "own_report_keys": own_report_keys,
+    }
+
+
+@analytics.route("/", methods=["GET"])
+@permission(Resource.SITE, Action.EDIT)
+def index() -> ResponseReturnValue:
+    analytics_enabled = enabled()
+    ai_observability_enabled = ai_enabled()
+    if not analytics_enabled and not ai_observability_enabled:
+        abort(404)
+
+    period = _period(request.args.get("period"))
+    active_tab = _active_tab(
+        request.args.get("tab"),
+        analytics_enabled=analytics_enabled,
+        ai_observability_enabled=ai_observability_enabled,
+    )
+    now = datetime.now(UTC)
+    context = _ai_context(period, now) if active_tab == "ai" else _activity_context(period, now)
+    show_tabs = analytics_enabled and ai_observability_enabled
     return (
         render_template(
             "analytics/index.html",
-            analytics_enabled=analytics_enabled,
-            ai_observability_enabled=ai_observability_enabled,
             active_tab=active_tab,
-            show_tabs=analytics_enabled and ai_observability_enabled,
-            dashboard=(
-                _dashboard(
-                    events,
-                    period=period,
-                    now=now,
-                    exact_total=exact_total,
-                    site_host=request.host or "",
-                )
-                if analytics_enabled
-                else None
-            ),
-            ai_dashboard=(
-                aggregate_records(completed_ai_records, query_limit=QUERY_LIMIT)
-                if ai_observability_enabled
-                else None
-            ),
-            ai_inflight=(
-                _inflight_ai_records(
-                    ai_records,
-                    job_keys_by_telemetry=job_keys_by_telemetry,
-                )
-                if ai_observability_enabled
-                else []
-            ),
-            deferred_operations=deferred_operations,
-            ai_records_by_telemetry=ai_records_by_telemetry,
-            ai_outcome_labels=OUTCOME_LABELS,
-            own_report_keys=own_report_keys,
+            show_tabs=show_tabs,
+            tabs=VALID_TABS if show_tabs else (active_tab,),
             period=period,
             periods=PERIODS,
             retention_options=CLEAR_RETENTION_OPTIONS,
             query_limit=QUERY_LIMIT,
+            **context,
         ),
         200,
     )

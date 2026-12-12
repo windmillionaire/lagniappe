@@ -47,6 +47,7 @@
       <button type="button"
               role="tab"
               id="analytics-tab-activity"
+              aria-controls="analytics-panel-activity"
               data-role="analytics-tab"
               data-tab="activity"
               aria-selected="{{ 'true' if active_tab == 'activity' else 'false' }}"
@@ -59,6 +60,7 @@
       <button type="button"
               role="tab"
               id="analytics-tab-ai"
+              aria-controls="analytics-panel-ai"
               data-role="analytics-tab"
               data-tab="ai"
               aria-selected="{{ 'true' if active_tab == 'ai' else 'false' }}"
@@ -648,32 +650,20 @@
     </nav>
     {{ section_tabs() }}
     {{ period_nav() }}
-    {% if show_tabs %}
-      <div class="block">
-        <div role="tabpanel"
-             id="analytics-panel-activity"
-             aria-labelledby="analytics-tab-activity"
+    {# Keep both panels in one flex item. An until-found panel still takes a flex gap. #}
+    <div>
+      {% for tab in tabs %}
+        <div id="analytics-panel-{{ tab }}"
+             {% if show_tabs %}role="tabpanel" aria-labelledby="analytics-tab-{{ tab }}"{% endif %}
              data-role="analytics-panel"
-             data-tab-panel="activity"
-             {% if active_tab != 'activity' %}hidden="until-found"{% endif %}>
-          {{ site_activity() }}
+             data-tab-panel="{{ tab }}"
+             data-route="{{ url_for('analytics.index', period=period, tab=tab) }}"
+             {% if active_tab == tab %}data-loaded="true"{% else %}hidden{% endif %}>
+          {% if active_tab == tab %}
+            {{ site_activity() if tab == 'activity' else ai_observability() }}
+          {% endif %}
         </div>
-        <div role="tabpanel"
-             id="analytics-panel-ai"
-             aria-labelledby="analytics-tab-ai"
-             data-role="analytics-panel"
-             data-tab-panel="ai"
-             {% if active_tab != 'ai' %}hidden="until-found"{% endif %}>
-          {{ ai_observability() }}
-        </div>
-      </div>
-    {% else %}
-      {% if analytics_enabled %}
-        {{ site_activity() }}
-      {% endif %}
-      {% if ai_observability_enabled %}
-        {{ ai_observability() }}
-      {% endif %}
-    {% endif %}
+      {% endfor %}
+    </div>
   </div>
 {% endblock content %}

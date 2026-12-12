@@ -133,7 +133,10 @@ export default class Analytics extends ShellView {
 		const selectedTab = tabs.find(
 			(candidate) => candidate.dataset.tab === tabId,
 		);
-		if (!selectedTab || !panels.length) return;
+		const selectedPanel = panels.find(
+			(panel) => panel.dataset.tabPanel === tabId,
+		);
+		if (!selectedTab || !selectedPanel) return;
 
 		await withTransition(
 			() => {
@@ -145,11 +148,14 @@ export default class Analytics extends ShellView {
 					tab.toggleAttribute("focusgroupstart", active);
 				}
 				for (const panel of panels) {
-					const active = panel.dataset.tabPanel === tabId;
-					if (active) {
+					if (panel === selectedPanel) {
 						panel.removeAttribute("hidden");
 					} else {
-						panel.setAttribute("hidden", "until-found");
+						// Only loaded panels can participate in Find after init.
+						panel.setAttribute(
+							"hidden",
+							panel.dataset.loaded === "true" ? "until-found" : "",
+						);
 					}
 				}
 				for (const link of this.elt.querySelectorAll<HTMLAnchorElement>(
@@ -167,6 +173,10 @@ export default class Analytics extends ShellView {
 			{ label: "analytics:select-tab" },
 		);
 
+		if (this._destroyed || this.elt.dataset.activeTab !== tabId) return;
+		if (selectedPanel.dataset.loaded !== "true") {
+			void this._loadPanel(selectedPanel);
+		}
 		selectedTab.scrollIntoView?.({
 			block: "nearest",
 			inline: "nearest",
@@ -185,6 +195,47 @@ export default class Analytics extends ShellView {
 			} catch {
 				// Ignore history updates in non-standard environments.
 			}
+		}
+	}
+
+	async _loadPanel(panel: HTMLElement) {
+		const route = panel.dataset.route;
+		if (!route || panel.hasAttribute("aria-busy")) return;
+
+		panel.setAttribute("aria-busy", "true");
+		delete panel.dataset.loaded;
+		const status = document.createElement("p");
+		status.setAttribute("role", "status");
+		status.textContent = "Loading analytics…";
+		panel.replaceChildren(status);
+		try {
+			const response = await request.get(route, null, {
+				replaceErrorPage: false,
+			});
+			if (this._destroyed || !this.elt.contains(panel)) return;
+			const source =
+				response?.ok && response.html
+					? response.html.getElementById(panel.id)
+					: null;
+			if (source?.dataset.loaded !== "true" || source.dataset.route !== route) {
+				throw new Error("Missing analytics panel");
+			}
+			// A late response may fill its own panel, never select it.
+			panel.replaceChildren(...source.childNodes);
+			panel.dataset.loaded = "true";
+			if (panel.hasAttribute("hidden")) {
+				panel.setAttribute("hidden", "until-found");
+			}
+		} catch {
+			status.textContent = "Unable to load this tab. ";
+			const retry = document.createElement("button");
+			retry.type = "button";
+			retry.className = "font-semibold underline";
+			retry.textContent = "Retry";
+			retry.addEventListener("click", () => void this._loadPanel(panel));
+			status.append(retry);
+		} finally {
+			panel.removeAttribute("aria-busy");
 		}
 	}
 
@@ -307,7 +358,10 @@ export default class Analytics extends ShellView {
 
 	async _clearRecords(button: HTMLButtonElement) {
 		const route = button.dataset.route;
-		if (button.disabled || !route) return;
+		const tabPanel = button.closest<HTMLElement>(
+			"[data-role='analytics-panel']",
+		);
+		if (button.disabled || !route || !tabPanel) return;
 
 		const panel = button.closest<HTMLElement>(
 			"[data-role='analytics-retention-panel']",
@@ -331,7 +385,15 @@ export default class Analytics extends ShellView {
 			return;
 		}
 
-		const refreshedPanel = await this._refreshDashboard(dataset);
+		await this._loadPanel(tabPanel);
+		const retention = tabPanel.querySelector<HTMLDetailsElement>(
+			"[data-role='analytics-retention']",
+		);
+		if (!retention) return;
+		retention.open = true;
+		const refreshedPanel = retention.querySelector<HTMLElement>(
+			"[data-role='analytics-retention-panel']",
+		);
 		const datasetLabel = dataset === "ai" ? "AI generation" : "analytics";
 		this._setRetentionStatus(
 			refreshedPanel,
@@ -355,45 +417,5 @@ export default class Analytics extends ShellView {
 		status.dataset.kind = kind;
 		status.dataset.visible = "true";
 		status.textContent = message;
-	}
-
-	async _refreshDashboard(dataset: string) {
-		const activeTab = this.elt.dataset.activeTab;
-		let path = `${window.location.pathname}${window.location.search}`;
-		if (activeTab) {
-			try {
-				const url = new URL(window.location.href);
-				url.searchParams.set("tab", activeTab);
-				path = `${url.pathname}${url.search}`;
-			} catch {
-				// Keep current location string.
-			}
-		}
-		const response = await request.get(path);
-		const html = response?.html;
-		if (!response?.ok || !html) return null;
-		const view = html.querySelector<HTMLElement>(
-			"[lp-view][data-kind='analytics']",
-		);
-		if (!view) return null;
-
-		let panel: HTMLElement | null | undefined;
-		await withTransition(
-			() => {
-				this.elt.innerHTML = view.innerHTML;
-				if (view.dataset.activeTab) {
-					this.elt.dataset.activeTab = view.dataset.activeTab;
-				}
-				const retention = this.elt.querySelector<HTMLDetailsElement>(
-					`[data-role='analytics-retention'][data-dataset='${dataset}']`,
-				);
-				panel = retention?.querySelector<HTMLElement>(
-					"[data-role='analytics-retention-panel']",
-				);
-				if (retention) retention.open = true;
-			},
-			{ label: "analytics:refresh-dashboard" },
-		);
-		return panel || null;
 	}
 }

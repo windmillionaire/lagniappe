@@ -36,6 +36,13 @@ The shell also delegates copy controls for the Manual command-block component,
 so its padded, scrollable, copyable presentation can be reused in views such as
 Admin without view-specific clipboard code.
 
+Analytics renders only the selected tab. The first switch requests the other
+tab's existing, permission-checked dashboard URL for the same period. A late
+response fills only its own panel. Loaded panels retain their disclosure
+state across switches. Changing the period starts a new view, and clearing
+records refreshes just the affected panel. Unloaded panels are empty and
+hidden. Browser Find can reveal a previously opened tab after initialization.
+
 Analytics uses native `details`/`summary` disclosures for retention controls,
 activity groups, run details, and aggregate breakdowns. Its delegated capture
 listener loads activity rows when a group opens; a failed load can be retried

@@ -433,6 +433,9 @@ def test_analytics_ai_operation_diagnostics_and_clear_all(
     # Non-admin receives 403 on diagnostics and AI clear.
     viewer_client = authenticated_http_client(non_admin)
     viewer_token = _csrf_token(viewer_client)
+    assert viewer_client.get(
+        "/analytics/?period=7d&tab=ai", headers={"X-Lagniappe-Request": "true"},
+    ).status_code == 403
     viewer_diag = viewer_client.get(
         f"/analytics/ai/operations/{measured_job_id}.json",
         headers={"X-Lagniappe-Request": "true"},
@@ -467,6 +470,22 @@ def test_analytics_ai_operation_diagnostics_and_clear_all(
     assert len(measured_data["ai_generations"]) == 1
     assert measured_data["ai_generations"][0]["calls_per_round"] == [1, 3]
     assert "must not be exported" not in str(measured_data)
+
+    # The job succeeded, but its last telemetry write was lost. Remove the
+    # orphaned attempt from the live table and mark it interrupted in JSON.
+    operations[0].update(type="report-ai", attempt=1)
+    ai_records[0].update(
+        state="running", deferred_job_type="report-ai", deferred_job_attempt=1,
+    )
+    ai_view = owner_client.get("/analytics/?tab=ai")
+    assert ai_view.status_code == 200
+    ai_soup = BeautifulSoup(ai_view.data, "html.parser")
+    assert ai_soup.select_one('[data-role="ai-run"][data-operation-status="succeeded"]')
+    inflight = ai_soup.select_one('[data-role="ai-inflight"]')
+    assert inflight is not None and "No AI generations are currently in flight" in _normalize_text(inflight)
+    exported = owner_client.get(f"/analytics/ai/operations/{measured_job_id}.json").get_json()
+    assert exported["operation"]["status"] == "succeeded"
+    assert exported["ai_generations"][0]["state"] == "interrupted"
 
     missing_resp = owner_client.get("/analytics/ai/operations/missing-job.json")
     assert missing_resp.status_code == 404
@@ -698,8 +717,10 @@ def test_analytics_dashboard_tabs_engagement_referrers_timeline_and_exact_count(
         "site_fingerprints",
         lambda paths, **_kw: {path: "site-fp-1" for path in paths},
     )
-    monkeypatch.setattr(DeferredJobs, "recent", lambda limit=250: [])
-    monkeypatch.setattr(analytics_database, "ai_observability_records", lambda **_kw: [])
+    jobs = Mock(return_value=[])
+    summaries = Mock(return_value=[])
+    monkeypatch.setattr(DeferredJobs, "recent", jobs)
+    monkeypatch.setattr(analytics_database, "ai_observability_records", summaries)
 
     now = datetime.now(UTC)
     sample_events = [
@@ -741,13 +762,17 @@ def test_analytics_dashboard_tabs_engagement_referrers_timeline_and_exact_count(
             "lcp_ms": 700,
         },
     ]
-    monkeypatch.setattr(analytics_database, "events", lambda **_kw: list(sample_events))
+    events = Mock(return_value=sample_events)
+    monkeypatch.setattr(analytics_database, "events", events)
 
     owner_client = authenticated_http_client(owner)
 
-    # Default view renders both tabs with Site Activity active and AI panel hidden="until-found".
+    # The initial request renders only Site Activity. No hidden AI work or text.
     resp = owner_client.get("/analytics/")
     assert resp.status_code == 200
+    events.assert_called_once()
+    jobs.assert_not_called()
+    summaries.assert_not_called()
     soup = BeautifulSoup(resp.get_data(as_text=True), "html.parser")
     assert soup.select_one('meta[name="offline-owner"]')["content"] == owner.hash
     tablist = soup.select_one('[role="tablist"][data-role="analytics-tabs"]')
@@ -760,7 +785,11 @@ def test_analytics_dashboard_tabs_engagement_referrers_timeline_and_exact_count(
     activity_panel = soup.select_one('[data-role="analytics-panel"][data-tab-panel="activity"]')
     ai_panel = soup.select_one('[data-role="analytics-panel"][data-tab-panel="ai"]')
     assert activity_panel is not None and not activity_panel.has_attr("hidden")
-    assert ai_panel is not None and ai_panel.get("hidden") == "until-found"
+    assert activity_panel["data-loaded"] == "true"
+    assert ai_panel is not None and ai_panel.get("hidden") == ""
+    assert not ai_panel.get_text(strip=True) and ai_panel.find() is None
+    assert ai_panel["data-route"] == "/analytics/?period=7d&tab=ai"
+    assert ai_tab["aria-controls"] == ai_panel["id"]
 
     body_text = _normalize_text(activity_panel)
     assert "Average Daily Unique Visitors 0.29" in body_text
@@ -779,30 +808,38 @@ def test_analytics_dashboard_tabs_engagement_referrers_timeline_and_exact_count(
     assert "Dark" in body_text
 
     # ?tab=ai selects AI Observability tab and preserves tab in period links.
+    events.reset_mock()
     ai_resp = owner_client.get("/analytics/?tab=ai&period=30d")
     assert ai_resp.status_code == 200
+    events.assert_not_called()
+    jobs.assert_called_once_with(limit=100)
+    summaries.assert_called_once()
     ai_soup = BeautifulSoup(ai_resp.get_data(as_text=True), "html.parser")
     assert (
         ai_soup.select_one('[data-role="analytics-tab"][data-tab="ai"]').get("aria-selected")  # type: ignore[union-attr]
         == "true"
     )
-    assert (
-        ai_soup.select_one('[data-role="analytics-panel"][data-tab-panel="activity"]').get("hidden")  # type: ignore[union-attr]
-        == "until-found"
-    )
+    inactive = ai_soup.select_one('[data-tab-panel="activity"]')
+    assert inactive is not None and inactive.get("hidden") == ""
+    assert inactive.find() is None and not inactive.get_text(strip=True)
+    assert inactive["data-route"] == "/analytics/?period=30d&tab=activity"
+    assert ai_soup.select_one('[data-tab-panel="ai"][data-loaded="true"] [data-role="ai-observability"]')
     period_links = [
         str(link.get("href") or "")
         for link in ai_soup.select('[data-role="analytics-period-link"]')
     ]
     assert period_links and all("tab=ai" in href for href in period_links)
 
-    # When only ANALYTICS is enabled, omit the tablist entirely.
+    # Single-feature installations ignore requests for a disabled tab.
     monkeypatch.setattr(CONFIG, "AI_OBSERVABILITY", False)
-    single_resp = owner_client.get("/analytics/")
+    single_resp = owner_client.get("/analytics/?tab=ai")
     assert single_resp.status_code == 200
     single_soup = BeautifulSoup(single_resp.get_data(as_text=True), "html.parser")
     assert single_soup.select_one('[data-role="analytics-tabs"]') is None
     assert single_soup.select_one('[data-role="analytics-summary"]') is not None
+    assert single_soup.select_one('[data-tab-panel="ai"]') is None
+    jobs.assert_called_once()
+    summaries.assert_called_once()
 
     # When raw fetch hits QUERY_LIMIT, count_events supplies the true total.
     monkeypatch.setattr(
@@ -819,6 +856,16 @@ def test_analytics_dashboard_tabs_engagement_referrers_timeline_and_exact_count(
     assert "Daily visitor averages require the full period." in capped_text
     assert "Average Daily Unique Visitors —" in capped_text
     assert "avg daily unique visitors" not in capped_text
+
+    monkeypatch.setattr(CONFIG, "AI_OBSERVABILITY", True)
+    monkeypatch.setattr(CONFIG, "ANALYTICS", False)
+    ai_only = owner_client.get("/analytics/?tab=activity")
+    assert ai_only.status_code == 200
+    assert b'data-role="ai-observability"' in ai_only.data
+    assert b'data-role="analytics-tabs"' not in ai_only.data
+    assert b'data-tab-panel="activity"' not in ai_only.data
+    monkeypatch.setattr(CONFIG, "AI_OBSERVABILITY", False)
+    assert owner_client.get("/analytics/?tab=ai").status_code == 404
 
 
 def test_manual_security_section_renders_expected_guidance(
