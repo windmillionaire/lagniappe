@@ -965,7 +965,7 @@ def test_report_replacement_supersedes_old_job_and_ignores_old_failure(monkeypat
     adapter.started(context)
 
     assert events[0] == ("supersede", {"key": "old-operation"})
-    assert events[1] == ("save", (report, actor))
+    assert events[1] == ("save", (report,))
     assert report.deferred_job == {
         "key": "new-operation",
         "idempotency_key": "new-idempotency-key",
@@ -986,7 +986,7 @@ def test_report_replacement_supersedes_old_job_and_ignores_old_failure(monkeypat
     adapter.failure(context, ValueError("old worker failed"))
     assert events == [
         ("supersede", {"key": "old-operation"}),
-        ("save", (report, actor)),
+        ("save", (report,)),
     ]
 
 

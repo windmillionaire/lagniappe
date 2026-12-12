@@ -72,7 +72,7 @@ class AIReportAdapter(DeferredJobAdapter):
             "idempotency_key": context.job.idempotency_key,
             "revision": int(getattr(context.job, "status_revision", 0) or 0),
         }
-        Entities.save(report, context.actor)
+        Entities.save(report)
 
     def authorize(self, context: DeferredJobContext) -> None:
         super().authorize(context)

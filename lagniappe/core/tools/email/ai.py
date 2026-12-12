@@ -828,7 +828,7 @@ def _create_email_report(
             },
             key=key,
         )
-        Entities.save(report, user)
+        Entities.save(report)
 
     DeferredJobs.start(
         DeferredJobSpec(

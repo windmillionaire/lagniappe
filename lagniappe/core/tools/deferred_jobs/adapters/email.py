@@ -144,11 +144,12 @@ class EmailIngestAdapter(DeferredJobAdapter):
                     f"Preparing files ({index + 1} of {len(attachments)})..."
                 )
                 context.ensure_active()
-                Entities.save(file, report, actor)
+                # ReportMutation touches the owner without rewriting the pre-download user.
+                Entities.save(file, report)
 
         report.input_files = input_files
         report.summary = None
-        Entities.save(report, actor)
+        Entities.save(report)
         parameters["_diagnostic_code"] = "report_start_failed"
         child, _notification = DeferredJobs.start(
             DeferredJobSpec(
@@ -219,7 +220,7 @@ class EmailIngestAdapter(DeferredJobAdapter):
             message = f"{message} {str(error)[:300]}"
         context.parameters["_diagnostic_message"] = message
         current.properties.process.fail(message)
-        Entities.save(current, context.actor)
+        Entities.save(current)
 
     def cleanup(self, context: DeferredJobContext, *, terminal: bool) -> None:
         if not terminal:

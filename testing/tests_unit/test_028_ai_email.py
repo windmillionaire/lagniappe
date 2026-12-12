@@ -4,6 +4,7 @@ import base64
 from datetime import datetime, timedelta, UTC
 import hashlib
 import hmac
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
@@ -793,7 +794,8 @@ def test_create_shared_address_email_report_preserves_routing_input(monkeypatch)
     assert report.name == "AI: Paid invoice"
     assert report.inbound_manifest["alias"] == "ai@inbound.example.com"
     assert report.inbound_manifest["attachments"] == [attachment.display_record()]
-    assert saved == [(report, user)]
+    assert saved == [(report,)]
+    assert starts[0].actor is user
     assert "requested_tool" not in starts[0].parameters
     assert starts[0].parameters["attachments"] == [attachment.job_record()]
 
@@ -861,6 +863,81 @@ def test_email_ingest_adapter_starts_existing_report_job_idempotently(monkeypatc
     assert feedback == [(report, "acceptance")]
 
 
+def test_email_attachment_and_report_handoff_preserve_concurrent_opt_out(monkeypatch):
+    from lagniappe import CONFIG
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.mutations import executor
+    from lagniappe.core.tools.database import utility as database_utility
+    from lagniappe.core.tools.deferred_jobs.adapters.email import EmailIngestAdapter
+    from lagniappe.core.tools.deferred_jobs.adapters.reports import AIReportAdapter
+    from lagniappe.core.tools.deferred_jobs.context import DeferredJobContext
+    from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
+
+    user = TestEntities.get("USER", {"hash": "email-owner"})
+    user.notification_email_mode = "DAILY"
+    report = TestEntities.get(
+        "REPORT", {"hash": "email-report", "parent": user, "user": user, "origin": "email"}
+    )
+    file = TestEntities.get("FILE", {"hash": "attachment"})
+    attachment = InboundAttachment("attachment-1", "notes.txt", "text/plain", 5)
+    rows = {user.key: dict(user.db)}
+    owner_masks = []
+
+    def download(*_args, **_kwargs):
+        # A separate request opts out after the worker has loaded its actor.
+        rows[user.key].update(
+            notification_email_mode="NONE", notification_email_opt_out_epoch=1
+        )
+        return BytesIO(b"notes"), 5
+
+    def save_mutations(writes):
+        for entity, mask in writes:
+            if entity.key == user.key:
+                owner_masks.append(mask)
+            if mask is None:
+                rows[entity.key] = dict(entity.db)
+            else:
+                rows[entity.key].update({field: entity.db[field] for field in mask})
+
+    def start_report(spec):
+        job = SimpleNamespace(urlsafe_key="child-job", idempotency_key=spec.idempotency_key)
+        child = DeferredJobContext(
+            job=job, actor=spec.actor, notification=None,
+            inputs=spec.inputs, parameters={}, checkpoint={},
+        )
+        AIReportAdapter().started(child)
+        return job, None
+
+    monkeypatch.setattr(CONFIG, "AI_EMAIL_CONFIG", _config())
+    monkeypatch.setattr(database_utility, "create_named_key", lambda *_args: file.key)
+    monkeypatch.setattr(database_utility, "save_mutations", save_mutations)
+    monkeypatch.setattr(executor, "execute_post_commit", lambda _plan: ([], []))
+    monkeypatch.setattr(
+        Entities, "fetch_one", lambda key, **_kw: report if key == report.urlsafe_key else None
+    )
+    monkeypatch.setattr(Entities.FILE, "create", lambda **_kw: file)
+    monkeypatch.setattr(ResendAIEmailClient, "download_received_attachment", download)
+    monkeypatch.setattr(DeferredJobs, "start", start_report)
+    monkeypatch.setattr(ai_email, "send_report_feedback", lambda *_args, **_kw: None)
+    context = DeferredJobContext(
+        job=SimpleNamespace(),
+        actor=user,
+        notification=None,
+        inputs={"report": report},
+        parameters={"attachments": [attachment.job_record()], "event_digest": "a" * 64},
+        checkpoint={},
+    )
+
+    EmailIngestAdapter().prepare(context)
+
+    assert rows[user.key]["notification_email_mode"] == "NONE"
+    assert rows[user.key]["notification_email_opt_out_epoch"] == 1
+    assert owner_masks and all(mask == ("modified",) for mask in owner_masks)
+    assert file.key in rows
+    assert rows[report.key]["input_files"] == [file.key]
+    assert report.deferred_job["key"] == "child-job"
+
+
 def test_email_ingest_failure_surfaces_bounded_diagnostic(monkeypatch):
     from lagniappe.core.tools.deferred_jobs.adapters import email as email_adapters
 
@@ -917,7 +994,7 @@ def test_email_ingest_failure_surfaces_bounded_diagnostic(monkeypatch):
         "Resend returned an invalid attachment URL."
     )
     assert report.error == expected
-    assert report in saved
+    assert saved == [report]
 
     adapter.cleanup(context, terminal=True)
     adapter.external_delivery(context, succeeded=False, error=error)
