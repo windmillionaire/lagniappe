@@ -365,7 +365,7 @@ def public_binary_asset(asset: FileAsset, content_type: str | None) -> Response:
 
 def public_document(entity: models.Page) -> Response:
     from lagniappe.core.tools.email.notifications.links import absolute_url
-    from lagniappe.core.tools.site import public_pages
+    from lagniappe.core.tools.site import public_documents, public_pages
 
     canonical_url = absolute_url(public_pages.public_page_path(entity))
 
@@ -382,7 +382,7 @@ def public_document(entity: models.Page) -> Response:
         )
 
     indexing, directory_url, feed_url, footer_links = _public_site_chrome()
-    metadata = public_pages.metadata(
+    metadata = public_documents.metadata(
         entity,
         canonical_url=canonical_url,
         site_image_url=absolute_url(
@@ -546,7 +546,7 @@ def expanded_table_cell(field: Table) -> tuple[Response, int]:
 
 
 def _public_page_settings_context(page):
-    from lagniappe.core.tools.site import public_pages
+    from lagniappe.core.tools.site import public_documents, public_pages
 
     live = public_pages.normalize_public_page_settings(
         public_pages.runtime_settings(
@@ -558,7 +558,7 @@ def _public_page_settings_context(page):
         "settings": page.public_settings,
         "images": [
             {"name": image.name, "url": image.url, "alt": image.alt}
-            for image in public_pages.document_images(page)
+            for image in public_documents.document_images(page)
         ],
         "directory_categories": [
             {"id": category.urlsafe_key, "name": category.name}
@@ -765,7 +765,7 @@ def new_model_task(model_task: models.ModelTask) -> tuple[str, int]:
 def _public_file_settings_context(file: models.File) -> dict[str, object]:
     from lagniappe.core.definitions import Fetch
     from lagniappe.core.entities import Entities
-    from lagniappe.core.tools.site import public_pages
+    from lagniappe.core.tools.site import public_files, public_pages
 
     owner_page = file.owner_page
     if (
@@ -787,10 +787,10 @@ def _public_file_settings_context(file: models.File) -> dict[str, object]:
 
     return {
         "settings": file.public_settings,
-        "images": public_pages.file_preview_images(file),
+        "images": public_files.file_preview_images(file),
         "allow_preview_upload": not bool(file.properties.file.image),
         "has_uploaded_preview": isinstance(
-            file.get_asset(public_pages.FILE_PREVIEW_ASSET_NAME),
+            file.get_asset(public_files.FILE_PREVIEW_ASSET_NAME),
             ImageAsset,
         ),
         "directory_categories": [
@@ -838,7 +838,7 @@ def file_visibility_settings(file: models.File) -> tuple[str, int]:
 def public_file(file: models.File) -> Response:
     from lagniappe.core.tools.email.notifications.links import absolute_url
     from lagniappe.core.tools.files.artifacts import artifact_etag
-    from lagniappe.core.tools.site import public_pages
+    from lagniappe.core.tools.site import public_files, public_pages
 
     canonical_url = absolute_url(public_pages.public_file_path(file))
     if file.is_artifact:
@@ -857,7 +857,7 @@ def public_file(file: models.File) -> Response:
         else url_for("files.public_download", public_id=file.public_id)
     )
     indexing, directory_url, feed_url, footer_links = _public_site_chrome()
-    resolved_preview = public_pages.resolve_file_preview_image(file)
+    resolved_preview = public_files.resolve_file_preview_image(file)
     public_preview_url: str | None = None
     if resolved_preview is not None:
         version = (resolved_preview.fingerprint or "")[:12]
@@ -867,7 +867,7 @@ def public_file(file: models.File) -> Response:
             else url_for("files.public_preview", public_id=file.public_id)
         )
         public_preview_url = absolute_url(preview_path)
-    metadata = public_pages.file_metadata(
+    metadata = public_files.file_metadata(
         file,
         canonical_url=canonical_url,
         site_image_url=absolute_url(

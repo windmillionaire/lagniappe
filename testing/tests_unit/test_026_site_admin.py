@@ -18,7 +18,7 @@ from lagniappe.core.tools.site import admin as site_admin
 from lagniappe.core.tools.site import cache_rebuild
 from lagniappe.core.tools.site import images as site_images
 from lagniappe.core.tools.site import recovery
-from lagniappe.core.tools.site import public_pages
+from lagniappe.core.tools.site import public_documents, public_files, public_pages
 
 
 pytestmark = pytest.mark.unit
@@ -81,7 +81,7 @@ def test_public_document_images_only_include_embedded_page_assets():
         assets={"image_first": first, "image_unused": unused},
     )
 
-    candidates = public_pages.document_images(page)
+    candidates = public_documents.document_images(page)
 
     assert [(image.name, image.alt) for image in candidates] == [
         ("image_first", "First")
@@ -117,7 +117,7 @@ def test_public_image_index_reads_each_url_once_and_preserves_first_matches():
         assets=assets,
     )
 
-    html, images = public_pages.public_document_html(
+    html, images = public_documents.public_document_html(
         page, lambda image: f"/pages/public/public-id/images/{image.name}.png",
     )
 
@@ -143,13 +143,13 @@ def test_public_document_images_skips_document_html_when_no_image_assets():
         properties=SimpleNamespace(document=ExplosiveDocument()),
     )
 
-    assert public_pages.document_images(page) == []
+    assert public_documents.document_images(page) == []
 
 
 def test_public_document_image_names_cache_avoids_repeated_html_reads_and_honors_changes(
     monkeypatch,
 ):
-    public_pages.clear_document_image_cache()
+    public_documents.clear_document_image_cache()
     redis_store: dict[str, str] = {}
 
     class FakeRedis:
@@ -160,7 +160,7 @@ def test_public_document_image_names_cache_avoids_repeated_html_reads_and_honors
         def setex(self, key, _ttl, value):
             redis_store[key] = value
 
-    monkeypatch.setattr(public_pages.cache, "_redis", FakeRedis())
+    monkeypatch.setattr(public_documents.cache, "_redis", FakeRedis())
 
     html_reads = 0
     current_html = (
@@ -212,24 +212,24 @@ def test_public_document_image_names_cache_avoids_repeated_html_reads_and_honors
 
     try:
         # Initial page render parses HTML once and warms both local LRU and Redis.
-        assert [img.name for img in public_pages.document_images(page)] == [
+        assert [img.name for img in public_documents.document_images(page)] == [
             "image_first",
             "image_second",
         ]
         assert html_reads == 1
 
         # Subsequent image requests hit local LRU with zero HTML reads.
-        assert public_pages.document_image_names(page) == frozenset(
+        assert public_documents.document_image_names(page) == frozenset(
             {"image_first", "image_second"}
         )
-        assert public_pages.document_image_names(page) == frozenset(
+        assert public_documents.document_image_names(page) == frozenset(
             {"image_first", "image_second"}
         )
         assert html_reads == 1
 
         # Another Gunicorn worker (empty local LRU) hits Redis with zero HTML reads.
-        public_pages.clear_document_image_cache()
-        assert public_pages.document_image_names(page) == frozenset(
+        public_documents.clear_document_image_cache()
+        assert public_documents.document_image_names(page) == frozenset(
             {"image_first", "image_second"}
         )
         assert html_reads == 1
@@ -237,18 +237,18 @@ def test_public_document_image_names_cache_avoids_repeated_html_reads_and_honors
         # Deleting an asset removes it immediately even before document fingerprint changes.
         assets_map.pop("image_second")
         page.assets.pop("image_second")
-        assert public_pages.document_image_names(page) == frozenset({"image_first"})
+        assert public_documents.document_image_names(page) == frozenset({"image_first"})
         assert html_reads == 1
 
         # Editing the document changes document.fingerprint and invalidates old allowlist.
         current_html = "<p>No images left</p>"
         current_fingerprint = "doc-fp-v2"
-        assert public_pages.document_image_names(page) == frozenset()
+        assert public_documents.document_image_names(page) == frozenset()
         assert html_reads == 2
-        assert public_pages.document_image_names(page) == frozenset()
+        assert public_documents.document_image_names(page) == frozenset()
         assert html_reads == 2
     finally:
-        public_pages.clear_document_image_cache()
+        public_documents.clear_document_image_cache()
 
 
 def test_public_document_rewrites_only_embedded_page_images():
@@ -264,7 +264,7 @@ def test_public_document_rewrites_only_embedded_page_images():
         assets={"image_first": asset},
     )
 
-    html, candidates = public_pages.public_document_html(
+    html, candidates = public_documents.public_document_html(
         page,
         lambda image: f"/pages/public/public-id/images/{image.name}.png",
     )
@@ -273,7 +273,7 @@ def test_public_document_rewrites_only_embedded_page_images():
     assert "https://example.com/external.jpg" not in html
     assert [image.name for image in candidates] == ["image_first"]
 
-    forged, _ = public_pages.public_document_html(
+    forged, _ = public_documents.public_document_html(
         page,
         lambda image: (
             f"https://attacker.test/pages/public/public-id/images/{image.name}.png"
@@ -299,7 +299,7 @@ def test_public_metadata_uses_safe_fallbacks_and_selected_document_image(monkeyp
         description="Must not leak",
     )
 
-    result = public_pages.metadata(
+    result = public_documents.metadata(
         page,
         canonical_url="https://site.test/pages/public/id",
         site_image_url="https://site.test/images/logo.png",
@@ -322,8 +322,8 @@ def test_public_metadata_uses_safe_fallbacks_and_selected_document_image(monkeyp
 def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes(
     monkeypatch,
 ):
-    public_pages.clear_document_image_cache()
-    monkeypatch.setattr(public_pages.cache, "_redis", None)
+    public_documents.clear_document_image_cache()
+    monkeypatch.setattr(public_documents.cache, "_redis", None)
 
     html_reads = 0
     sanitize_calls = 0
@@ -337,9 +337,9 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
     current_fingerprint: str | None = "doc-fp-1"
     current_generation: str | None = "gen-1"
 
-    orig_sanitize = public_pages.sanitize_public_document_html
-    orig_toc = public_pages.extract_public_toc
-    orig_strip = public_pages.strip_tags
+    orig_sanitize = public_documents.sanitize_public_document_html
+    orig_toc = public_documents.extract_public_toc
+    orig_strip = public_documents.strip_tags
 
     def tracked_sanitize(*args, **kwargs):
         nonlocal sanitize_calls
@@ -356,13 +356,13 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
         strip_calls += 1
         return orig_strip(*args, **kwargs)
 
-    monkeypatch.setattr(public_pages, "sanitize_public_document_html", tracked_sanitize)
-    monkeypatch.setattr(public_pages, "extract_public_toc", tracked_toc)
-    monkeypatch.setattr(public_pages, "strip_tags", tracked_strip)
-    cache_key = Mock(wraps=public_pages._rendered_document_cache_key)
-    lookup = Mock(wraps=public_pages._read_rendered_document)
-    monkeypatch.setattr(public_pages, "_rendered_document_cache_key", cache_key)
-    monkeypatch.setattr(public_pages, "_read_rendered_document", lookup)
+    monkeypatch.setattr(public_documents, "sanitize_public_document_html", tracked_sanitize)
+    monkeypatch.setattr(public_documents, "extract_public_toc", tracked_toc)
+    monkeypatch.setattr(public_documents, "strip_tags", tracked_strip)
+    cache_key = Mock(wraps=public_documents._rendered_document_cache_key)
+    lookup = Mock(wraps=public_documents._read_rendered_document)
+    monkeypatch.setattr(public_documents, "_rendered_document_cache_key", cache_key)
+    monkeypatch.setattr(public_documents, "_read_rendered_document", lookup)
 
     class _TrackedDocument:
         @property
@@ -405,7 +405,7 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
     )
 
     def render_meta(origin="https://site.test/public/article"):
-        return public_pages.metadata(
+        return public_documents.metadata(
             page,
             canonical_url=origin,
             site_image_url="https://site.test/images/logo.png",
@@ -471,7 +471,7 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
         assert html_reads == 5
 
         # 7. Oversized entries skip storage but reuse metadata within each render.
-        monkeypatch.setattr(public_pages, "PUBLIC_RENDERED_DOCUMENT_MAX_ENTRY_BYTES", 1)
+        monkeypatch.setattr(public_documents, "PUBLIC_RENDERED_DOCUMENT_MAX_ENTRY_BYTES", 1)
         current_fingerprint = "doc-too-large"
         for expected in (6, 7):
             assert "Revised copy." in render_meta()["description"]
@@ -486,7 +486,7 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
         assert html_reads == toc_calls == strip_calls == 9
         assert lookup.call_count == reads_before
     finally:
-        public_pages.clear_document_image_cache()
+        public_documents.clear_document_image_cache()
 
 
 def test_public_manual_metadata_and_urls_are_canonical(monkeypatch):
@@ -925,7 +925,7 @@ def test_extract_public_toc_and_atom_feed_xml(monkeypatch):
         [],
         heading_anchors=True,
     )
-    toc = public_pages.extract_public_toc(rendered)
+    toc = public_documents.extract_public_toc(rendered)
     assert toc == [
         {"id": "main-2", "text": "Main", "level": 2},
         {"id": "overview", "text": "Overview", "level": 2},
@@ -949,7 +949,7 @@ def test_extract_public_toc_and_atom_feed_xml(monkeypatch):
         [],
         heading_anchors=True,
     )
-    assert public_pages.extract_public_toc(multi_h1) == [
+    assert public_documents.extract_public_toc(multi_h1) == [
         {"id": "why-not-react", "text": "Why Not React?", "level": 1},
         {"id": "my-background", "text": "My Background", "level": 2},
         {"id": "components-vs-components", "text": "Components vs. Components", "level": 2},
@@ -963,7 +963,7 @@ def test_extract_public_toc_and_atom_feed_xml(monkeypatch):
         [],
         heading_anchors=True,
     )
-    assert [item["text"] for item in public_pages.extract_public_toc(only_h1)] == [
+    assert [item["text"] for item in public_documents.extract_public_toc(only_h1)] == [
         "Part One",
         "Part Two",
         "Part Three",
@@ -975,7 +975,7 @@ def test_extract_public_toc_and_atom_feed_xml(monkeypatch):
     )
     assert [
         (item["text"], item["level"])
-        for item in public_pages.extract_public_toc(mid_h1)
+        for item in public_documents.extract_public_toc(mid_h1)
     ] == [("Intro", 2), ("Appendix", 1), ("Notes", 2)]
 
     monkeypatch.setattr(public_pages, "absolute_url", lambda path: f"https://site.test{path}")
@@ -1111,7 +1111,7 @@ def test_public_slug_claims_stale_recovery_release_and_snapshot_paths(monkeypatc
     opaque = Image.new("RGB", (2000, 1000), color=(20, 80, 140))
     opaque_buf = BytesIO()
     opaque.save(opaque_buf, format="JPEG")
-    prepared_jpg = public_pages.prepare_file_preview_upload(BytesIO(opaque_buf.getvalue()))
+    prepared_jpg = public_files.prepare_file_preview_upload(BytesIO(opaque_buf.getvalue()))
     assert prepared_jpg.content_type == "image/jpeg"
     with Image.open(prepared_jpg) as out_jpg:
         assert max(out_jpg.size) == 1600
@@ -1119,13 +1119,13 @@ def test_public_slug_claims_stale_recovery_release_and_snapshot_paths(monkeypatc
     alpha = Image.new("RGBA", (320, 200), color=(10, 20, 30, 128))
     alpha_buf = BytesIO()
     alpha.save(alpha_buf, format="PNG")
-    prepared_png = public_pages.prepare_file_preview_upload(BytesIO(alpha_buf.getvalue()))
+    prepared_png = public_files.prepare_file_preview_upload(BytesIO(alpha_buf.getvalue()))
     assert prepared_png.content_type == "image/png"
 
     with pytest.raises(Exception, match="PNG, JPEG, GIF, or WebP"):
-        public_pages.prepare_file_preview_upload(BytesIO(b"<svg><script>alert(1)</script></svg>"))
+        public_files.prepare_file_preview_upload(BytesIO(b"<svg><script>alert(1)</script></svg>"))
     with pytest.raises(Exception, match="empty"):
-        public_pages.prepare_file_preview_upload(BytesIO(b""))
+        public_files.prepare_file_preview_upload(BytesIO(b""))
 
     # file_preview_images & resolve_file_preview_image cover custom upload, doc images, sibling image, and IDOR guard.
     TestEntities.initialize(Entities)
@@ -1139,10 +1139,10 @@ def test_public_slug_claims_stale_recovery_release_and_snapshot_paths(monkeypatc
     doc_img = ImageAsset({"path": "doc_1.png", "visibility": "private", "fingerprint": "fpdoc"}, name="image_1", entity=owner_page)
     owner_page.test_spec["assets"] = {"image_1": doc_img}
     monkeypatch.setattr(
-        public_pages,
+        public_documents,
         "document_images",
         lambda p: [
-            public_pages.DocumentImage(
+            public_documents.DocumentImage(
                 name="image_1",
                 url="/assets/owner/image_1.png",
                 alt="Hero diagram",
@@ -1152,7 +1152,7 @@ def test_public_slug_claims_stale_recovery_release_and_snapshot_paths(monkeypatc
             )
         ] if p is owner_page else [],
     )
-    monkeypatch.setattr(public_pages, "document_image_names", lambda p: frozenset({"image_1"}) if p is owner_page else frozenset())
+    monkeypatch.setattr(public_documents, "document_image_names", lambda p: frozenset({"image_1"}) if p is owner_page else frozenset())
 
     sibling = TestEntities.get("FILE", {"name": "Cover Photo"})
     sibling._key = fake_ds.key("files", 601)
@@ -1186,7 +1186,7 @@ def test_public_slug_claims_stale_recovery_release_and_snapshot_paths(monkeypatc
     artifact.test_spec["assets"] = {"public_preview": custom_asset}
     owner_page.properties.files._value = [artifact, sibling]
 
-    choices = public_pages.file_preview_images(artifact)
+    choices = public_files.file_preview_images(artifact)
     assert [c["name"] for c in choices] == [
         "file:public_preview",
         "page_doc:image_1",
@@ -1194,10 +1194,10 @@ def test_public_slug_claims_stale_recovery_release_and_snapshot_paths(monkeypatc
     ]
 
     artifact.public_settings = {"preview_image_asset": "file:public_preview"}
-    assert public_pages.resolve_file_preview_image(artifact).fingerprint == "fpcust"
+    assert public_files.resolve_file_preview_image(artifact).fingerprint == "fpcust"
 
     artifact.public_settings = {"preview_image_asset": "page_doc:image_1"}
-    assert public_pages.resolve_file_preview_image(artifact).fingerprint == "fpdoc"
+    assert public_files.resolve_file_preview_image(artifact).fingerprint == "fpdoc"
 
     monkeypatch.setattr(
         Entities,
@@ -1205,16 +1205,16 @@ def test_public_slug_claims_stale_recovery_release_and_snapshot_paths(monkeypatc
         lambda key, **_kw: sibling if key == sibling.urlsafe_key else (foreign_sibling if key == foreign_sibling.urlsafe_key else None),
     )
     artifact.public_settings = {"preview_image_asset": f"page_file:{sibling.urlsafe_key}"}
-    assert public_pages.resolve_file_preview_image(artifact).fingerprint == "fpsib"
+    assert public_files.resolve_file_preview_image(artifact).fingerprint == "fpsib"
 
     # IDOR guard: sibling from another page is rejected.
     artifact.public_settings = {"preview_image_asset": f"page_file:{foreign_sibling.urlsafe_key}"}
-    assert public_pages.resolve_file_preview_image(artifact) is None
+    assert public_files.resolve_file_preview_image(artifact) is None
 
     # Restricted owner page fails closed for doc & sibling images.
     owner_page.db["restricted_to"] = ["admin"]
     artifact.public_settings = {"preview_image_asset": "page_doc:image_1"}
-    assert public_pages.resolve_file_preview_image(artifact) is None
+    assert public_files.resolve_file_preview_image(artifact) is None
 
 
 def test_discoverable_page_urls_use_cached_directory_snapshot(monkeypatch):

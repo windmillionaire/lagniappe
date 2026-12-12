@@ -916,7 +916,7 @@ def test_replace_page_document_preserves_owned_image_layout_and_crdt_and_public_
         ExecutionBatch,
         WorkingEntities,
     )
-    from lagniappe.core.tools.site import public_pages
+    from lagniappe.core.tools.site import public_documents
 
     _patch_fake_keys(monkeypatch)
     user = _test_user("replace-img-owner")
@@ -1043,7 +1043,7 @@ def test_replace_page_document_preserves_owned_image_layout_and_crdt_and_public_
     assert attrs["float"] == "left"
 
     # Public page image discovery still detects the preserved owned image.
-    discovered = public_pages.document_images(page)
+    discovered = public_documents.document_images(page)
     assert [img.name for img in discovered] == ["image_a1b2c3d4"]
     assert discovered[0].alt == "Labeled panel"
 
@@ -1070,7 +1070,7 @@ def test_document_actions_insert_isolated_images_rollback_and_cleanup_on_report_
     )
     from lagniappe.core.tools.database import agent_api as agent_api_store
     from lagniappe.core.tools.database import assets as storage_assets
-    from lagniappe.core.tools.site import public_pages
+    from lagniappe.core.tools.site import public_documents
     from testing.utility.ai_report_fakes import _test_user
     from testing.utility.test_entities import TestEntities
 
@@ -1225,7 +1225,7 @@ def test_document_actions_insert_isolated_images_rollback_and_cleanup_on_report_
         "Same image, new caption",
         None,
     ]
-    discovered = public_pages.document_images(created_page)
+    discovered = public_documents.document_images(created_page)
     assert len(discovered) == 2
     assert {img.name for img in discovered} == set(owned)
     projection = document_edit_projection(

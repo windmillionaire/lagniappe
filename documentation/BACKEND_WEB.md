@@ -99,6 +99,14 @@ Partial Content`, allowing PDF preview code to stream data through Flask.
 
 ## Anonymous public pages
 
+The services in `lagniappe/core/tools/site/` divide this work by responsibility.
+`public_pages.py` builds the directory, feed and sitemap from discovery
+settings and public URLs. `public_documents.py` compiles sanitized page HTML
+and identifies embedded images. `public_files.py` handles file preview uploads,
+selection and metadata. It asks the document service for images from the
+owning page. The routes check current access before serving any of these
+resources.
+
 Anonymous requests to `/` take a session-only fast path to `/public/`; they do
 not construct the authenticated Home or load an entity. Authenticated requests
 continue to use `/` as Home. The public directory always offers a sign-in link

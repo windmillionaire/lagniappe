@@ -15,7 +15,7 @@ from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import assets as database_assets
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.files.constants import ARTIFACT_MIMETYPE
-from lagniappe.core.tools.site import public_pages as public_page_service
+from lagniappe.core.tools.site import public_documents, public_pages as public_page_service
 from lagniappe.web import app as flask_app
 from lagniappe.web import auth as web_auth
 from lagniappe.web.routes.assets import main as asset_routes
@@ -559,7 +559,7 @@ def test_file_and_page_views_lazy_load_publishing_settings_on_demand(
     actor.properties.page._value = page
 
     monkeypatch.setattr(
-        public_page_service,
+        public_documents,
         "document_images",
         lambda _p: pytest.fail("document_images() should not run on initial Page view"),
     )
@@ -587,7 +587,7 @@ def test_file_and_page_views_lazy_load_publishing_settings_on_demand(
         lambda **_kw: {"PUBLIC_PAGE_INDEXING": True},
     )
     monkeypatch.setattr(
-        public_page_service,
+        public_documents,
         "document_images",
         lambda _p: [],
     )
@@ -601,10 +601,10 @@ def test_file_and_page_views_lazy_load_publishing_settings_on_demand(
     assert "data-directory-categories=" in vis_body
 
     monkeypatch.setattr(
-        public_page_service,
+        public_documents,
         "document_images",
         lambda _p: [
-            public_page_service.DocumentImage(
+            public_documents.DocumentImage(
                 name="image_1",
                 url="/assets/page/image_1.png",
                 alt="Diagram 1",
@@ -981,7 +981,7 @@ def test_page_and_file_visibility_routes_persist_show_in_directory_independently
         "runtime_settings",
         lambda **_kwargs: {"PUBLIC_PAGE_INDEXING": True},
     )
-    monkeypatch.setattr(public_page_service, "document_images", lambda _p: [])
+    monkeypatch.setattr(public_documents, "document_images", lambda _p: [])
 
     with http_client.session_transaction() as sess, flask_app.test_request_context("/"):
         csrf_token = generate_csrf()
@@ -1629,10 +1629,10 @@ def test_public_file_preview_image_picker_upload_serving_and_fail_closed(
     page.assets["image_1"] = doc_asset.definition
     page.db["assets"] = json.dumps(page.assets)
     monkeypatch.setattr(
-        public_page_service,
+        public_documents,
         "document_images",
         lambda p: [
-            public_page_service.DocumentImage(
+            public_documents.DocumentImage(
                 name="image_1",
                 url="/assets/page/image_1.png",
                 alt="Chart preview",
@@ -1643,7 +1643,7 @@ def test_public_file_preview_image_picker_upload_serving_and_fail_closed(
         ] if p is page else [],
     )
     monkeypatch.setattr(
-        public_page_service,
+        public_documents,
         "document_image_names",
         lambda p: frozenset({"image_1"}) if p is page else frozenset(),
     )
@@ -1827,7 +1827,7 @@ def test_public_image_lru_cache_etag_headers_and_revocation(
     )
     monkeypatch.setattr(Entities, "fetch", lambda *items, **_kw: list(items))
     monkeypatch.setattr(
-        public_page_service,
+        public_documents,
         "document_image_names",
         lambda p: frozenset({"image_1"}) if p is page else frozenset(),
     )
@@ -2001,7 +2001,7 @@ def test_public_binary_cache_bounds_eviction_and_unversioned_bypass(
     )
     monkeypatch.setattr(Entities, "fetch", lambda *items, **_kw: list(items))
     monkeypatch.setattr(
-        public_page_service,
+        public_documents,
         "document_image_names",
         lambda p: frozenset({"image_1"}) if p is page else frozenset(),
     )
