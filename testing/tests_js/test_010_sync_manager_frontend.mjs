@@ -492,9 +492,9 @@ test("test_sync_manager_uses_polling_subscriptions", async (t) => {
 	let merged = false;
 	let renderSettled = false;
 	let replayDestroyed = false;
-	headlessFactory = async ({ sync_id }) => ({
+	headlessFactory = async ({ sync_id, offline }) => ({
 		syncId: sync_id,
-		key: replayRecord.key,
+		key: offline.key,
 		fingerprint: replayRecord.fingerprint,
 		initialized: true,
 		readonly: true,
@@ -587,6 +587,34 @@ test("test_sync_manager_uses_polling_subscriptions", async (t) => {
 		requestCalls.length,
 		requestsBeforeFailedReplay + 2,
 		"new connectivity generation retries retained replay",
+	);
+
+	offlineRecords = Array.from({ length: 65 }, (_, i) => ({
+		...replayRecord,
+		key: `page-${i}`,
+		sync_id: `page-${i}:document`,
+	}));
+	const beforeBacklog = requestCalls.length;
+	const beforeDeletes = deletedSyncIds.length;
+	await replayManager.register();
+	assert.deepEqual(
+		requestCalls.slice(beforeBacklog).map(({ body }) => body.updates.length),
+		[64, 1],
+		"replay respects the server's 64-update limit",
+	);
+	assert.deepEqual(
+		deletedSyncIds.slice(beforeDeletes),
+		offlineRecords.map(({ sync_id }) => sync_id),
+		"each acknowledged draft clears exactly once across batches",
+	);
+
+	offlineRecords[0].ydoc = null;
+	const beforePartial = deletedSyncIds.length;
+	await replayManager.register();
+	assert.deepEqual(
+		deletedSyncIds.slice(beforePartial),
+		offlineRecords.slice(1).map(({ sync_id }) => sync_id),
+		"one unavailable checkpoint stays queued without blocking the last batch",
 	);
 });
 

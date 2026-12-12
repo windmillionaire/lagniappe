@@ -204,6 +204,9 @@ merge. Waiting for the mounted editor would block startup because its state
 request awaits replay. The headless editor's cursor and save acknowledgement
 stay separate so the newly opened editor still fetches a full snapshot.
 
+Replay processes up to 64 documents at a time to match the server's request
+limit. Each batch releases its headless editors before the next batch starts.
+
 For each draft the client
 
 1. polls once from the stored cursor;

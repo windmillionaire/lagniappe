@@ -33,6 +33,9 @@ import { waitForAttribute } from "./utilities.ts";
 
 type SyncSendResult = RequestResult<SyncResponse> | null | undefined;
 
+// Match the update limit in validate_sync_payload.
+const REPLAY_BATCH_SIZE = 64;
+
 function isParentTouch(record: PersistedSyncRecord) {
 	return (
 		record.touch_parent &&
@@ -386,7 +389,12 @@ export class SyncManager {
 			for (const { sync_id } of offline) {
 				this._offlineReplayAttempts.set(sync_id, generation);
 			}
-			await this._reconcile(offline, generation);
+			for (let i = 0; i < offline.length; i += REPLAY_BATCH_SIZE) {
+				await this._reconcile(
+					offline.slice(i, i + REPLAY_BATCH_SIZE),
+					generation,
+				);
+			}
 		} else if (this.view.online) {
 			const remaining = allOffline.filter(({ sync_id }) =>
 				sync_id?.endsWith(":document"),
