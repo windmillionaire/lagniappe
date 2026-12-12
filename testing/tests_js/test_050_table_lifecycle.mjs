@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import esmock from "esmock";
 import {
@@ -17,7 +18,14 @@ function deferred() {
 	return { promise, resolve, reject };
 }
 
-async function setupSorting(t, headers, rows) {
+function setupSorting(t, headers, rows) {
+	return mountSorting(
+		t,
+		`<table><thead><tr>${headers}</tr><tr data-widget="TableSorting"></tr></thead><tbody>${rows}</tbody></table>`,
+	);
+}
+
+async function mountSorting(t, table) {
 	createBrowser(t);
 	const { TableSorting } = await esmock.strict(
 		"../../src/script/widgets/tables/sorting.ts",
@@ -30,7 +38,7 @@ async function setupSorting(t, headers, rows) {
 			},
 		},
 	);
-	document.body.innerHTML = `<main><table><thead><tr>${headers}</tr><tr data-widget="TableSorting"></tr></thead><tbody>${rows}</tbody></table></main>`;
+	document.body.innerHTML = `<main>${table}</main>`;
 	const view = {
 		elt: document.querySelector("main"),
 		hash: "sort-probe",
@@ -61,6 +69,32 @@ async function setupSorting(t, headers, rows) {
 	}
 	return { sorting, toggle, visibleKeys };
 }
+
+// test_019_table_renderer_parity_http.py verifies this fixture against the renderer.
+async function checkRenderedSort(t, column, ascending) {
+	const table = readFileSync(
+		new URL("../fixtures/table_sort_rows.html", import.meta.url),
+		"utf8",
+	);
+	const { toggle, visibleKeys } = await mountSorting(t, table);
+	const original = ["morning", "blank", "evening", "midnight"];
+	assert.deepEqual(visibleKeys(), original);
+	toggle(column);
+	const select = (value) =>
+		document.querySelector(`input[name="${column}"][value="${value}"]`).click();
+	select("asc");
+	assert.deepEqual(visibleKeys(), ascending);
+	select("desc");
+	assert.deepEqual(visibleKeys(), ascending.toReversed());
+	select("none");
+	assert.deepEqual(visibleKeys().sort(), original.toSorted());
+}
+
+test("test_rendered_numeric_sort_keeps_zero_and_compares_numbers", async (t) =>
+	checkRenderedSort(t, "f-num", ["evening", "midnight", "morning"]));
+
+test("test_rendered_time_sort_distinguishes_midnight_from_blank", async (t) =>
+	checkRenderedSort(t, "f-time", ["midnight", "morning", "evening"]));
 
 async function sortedRowKeys(t, type, values) {
 	const { toggle, visibleKeys } = await setupSorting(

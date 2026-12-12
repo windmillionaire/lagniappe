@@ -984,6 +984,43 @@ def test_recovery_inventory_uses_one_read_time_and_requires_asset_generations():
         inventory_database(_ScanClient(rows), snapshot_time=snapshot)
 
 
+def test_recovery_inventory_keeps_both_owners_across_an_empty_page():
+    snapshot = datetime(2026, 8, 24, 12, tzinfo=UTC)
+    first, last = [
+        _entity(
+            Key("instances", name, project=PROJECT_ID),
+            type="page",
+            assets={"document": {"path": "shared.html", "generation": "7"}},
+        )
+        for name in ("first", "last")
+    ]
+    pages = {
+        "__namespace__": {None: ([], None)},
+        "__kind__": {
+            None: ([_entity(Key("__kind__", "instances", project=PROJECT_ID))], None)
+        },
+        "instances": {None: ([first], b"a"), b"a": ([], b"b"), b"b": ([last], None)},
+    }
+
+    def query(kind, namespace=None):
+        def fetch(*, limit, start_cursor, read_time):
+            assert read_time == snapshot
+            rows, token = pages[kind][start_cursor]
+            return SimpleNamespace(pages=iter([rows]), next_page_token=token)
+
+        return SimpleNamespace(keys_only=lambda: None, fetch=fetch)
+
+    inventory, assets = inventory_database(
+        SimpleNamespace(query=query), snapshot_time=snapshot
+    )
+    assert inventory["entity_count"] == 2
+    [shared] = assets
+    assert shared["owners"] == [
+        {"key": encode_urlsafe_key(page.key), "name": "document"}
+        for page in (first, last)
+    ]
+
+
 def test_recovery_inventory_includes_uploaded_file_asset_generations():
     snapshot = datetime(2026, 8, 24, 12, tzinfo=UTC)
     uploaded_file = _entity(

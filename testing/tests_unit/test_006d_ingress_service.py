@@ -333,13 +333,16 @@ class FakeTransaction:
         return self
 
     def __exit__(self, exc_type, *_args):
-        if exc_type is None:
-            if self.fail_commit:
-                raise RuntimeError("commit unavailable")
-            for entity in self.saved:
-                if entity.get("type") == "ingress":
-                    self.entity = deepcopy(entity)
+        if exc_type is None and self.saved:
+            self.commit()
         return False
+
+    def commit(self):
+        if self.fail_commit:
+            raise RuntimeError("commit unavailable")
+        for entity in self.saved:
+            if entity.get("type") == "ingress":
+                self.entity = deepcopy(entity)
 
     def put(self, entity):
         self.saved.append(entity)
@@ -394,6 +397,7 @@ def stored_import(monkeypatch):
     row, database = _database(monkeypatch, {"cursor": 0, "status": "queued"})
     raw = datastore.Entity(key=datastore.Key("instances", "import", project="test"))
     raw.update(row, hash="csv", name="Import")
+    monkeypatch.setattr(database_ingress, "_ingress_key", lambda _value: raw.key)
     transaction = database.transaction_instance
     transaction.entity = raw
 
@@ -472,6 +476,76 @@ def test_results_persist_across_workers_and_flush_the_final_partial_block(stored
     assert len(completed.mutation_intents) == 3
     assert set(completed.assets) == {"results"}
     assert Entities.INGRESS(deepcopy(completed.db)).results == rows[1:-1]
+
+
+@pytest.mark.parametrize("interruption", ["abort", "lost-ack"])
+def test_import_retry_commits_the_page_and_result_once(
+    stored_import,
+    monkeypatch,
+    interruption,
+):
+    from google.api_core.exceptions import Aborted
+    from google.cloud import datastore
+    from lagniappe.core.tools.ingress import service
+
+    store = stored_import
+    rows = [{"entity": {"id": "garden"}}]
+    page_key = datastore.Key("instances", "garden", project="test")
+    owner = datastore.Key("users", "ada", project="test")
+
+    def plan(planner, row):
+        page = datastore.Entity(key=page_key)
+        page.update(type="page", hash="garden", name="Garden", user=owner)
+        return IngressMutationPlan(
+            planner.row_index, "garden", row, (Entities.PAGE(page),)
+        )
+
+    monkeypatch.setattr(ingress_tools.IngressMutationPlanner, "plan", plan)
+    post_commit = Mock(wraps=service.execute_post_commit)
+    monkeypatch.setattr(service, "execute_post_commit", post_commit)
+    transaction = store.transaction
+    commit = transaction.commit
+    persisted = []
+
+    def interrupted_commit():
+        assert any(entity.key == page_key for entity in transaction.saved)
+        if interruption == "abort" and attempt.call_count == 1:
+            raise Aborted("contention")
+        commit()
+        persisted.append(deepcopy(transaction.saved))
+        if interruption == "lost-ack" and attempt.call_count == 1:
+            raise TimeoutError("commit response lost")
+
+    attempt = Mock(side_effect=interrupted_commit)
+    monkeypatch.setattr(transaction, "commit", attempt)
+    worker = store.worker(rows)
+    if interruption == "abort":
+        result = worker.run_batch()
+        assert (result.state, result.processed, result.results) == (
+            "completed",
+            1,
+            tuple(rows),
+        )
+    else:
+        with pytest.raises(TimeoutError, match="commit response lost"):
+            worker.run_batch()
+
+    retry = store.worker(rows).run_batch()
+    assert (retry.state, retry.processed, retry.results) == ("completed", 1, ())
+    if interruption == "abort":
+        assert attempt.call_count == 2
+        post_commit.assert_called_once()
+    else:
+        # A lost response prevents the original worker from running its callback.
+        assert attempt.call_count == 1
+        post_commit.assert_not_called()
+    [writes] = persisted
+    [page] = [entity for entity in writes if entity["type"] == "page"]
+    assert (page.key, page["name"], page["user"]) == (page_key, "Garden", owner)
+    assert store.worker(rows).entity.results == rows
+    assert store.uploads == [rows]
+    assert len(store.objects) == 1
+    assert not store.retired
 
 
 def test_rejected_worker_cannot_overwrite_the_winning_block(stored_import):
