@@ -3,11 +3,15 @@
 import hashlib
 import io
 import json
+import os
 import stat
+import subprocess
 import zipfile
 from dataclasses import replace
-from urllib.error import HTTPError
+from email.message import Message
 from pathlib import Path
+from unittest.mock import MagicMock
+from urllib.error import HTTPError
 
 import pytest
 from werkzeug.routing import Map, Rule
@@ -16,6 +20,8 @@ from runner import frontend_bundle as bundle
 from runner.browser_endpoints import render_endpoints
 from runner.frontend_build import (
     FilesystemFrontendBuildReader,
+    GitFrontendBuildReader,
+    frontend_source_sha256,
     inspect_frontend_build,
     verify_frontend_build,
 )
@@ -117,6 +123,121 @@ def _write_completed_build(root, *, mode="production", version="1.2.3", packaged
     return metadata
 
 
+def _git(root, *args):
+    subprocess.run(
+        ["git", "-c", "core.autocrlf=false", *args],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_git_digest_batches_binary_inputs_and_tracks_the_selected_snapshot(
+    tmp_path, monkeypatch
+):
+    _write_completed_build(tmp_path)
+    scripts = tmp_path / "src/script"
+    (scripts / "empty").write_bytes(b"")
+    (scripts / "café file").write_bytes(bytes(range(256)) * 1024)
+    _git(tmp_path, "init")
+    _git(tmp_path, "add", ".")
+    _git(
+        tmp_path,
+        "-c", "user.name=Test",
+        "-c", "user.email=test@example.invalid",
+        "-c", "commit.gpgsign=false",
+        "commit", "-m", "First snapshot",
+    )
+    files = FilesystemFrontendBuildReader(tmp_path)
+    commit = GitFrontendBuildReader(tmp_path, revision="HEAD")
+    index = GitFrontendBuildReader(tmp_path, index=True)
+    original = frontend_source_sha256(files)
+    assert frontend_source_sha256(index) == original
+
+    (scripts / "main.ts").write_bytes(b"staged\n")
+    _git(tmp_path, "add", "src/script")
+    staged = frontend_source_sha256(files)
+    (scripts / "main.ts").write_bytes(b"unstaged\n")
+    assert len({original, staged, frontend_source_sha256(files)}) == 3
+
+    commands = []
+    popen = subprocess.Popen
+
+    def record(command, **kwargs):
+        commands.append(command[1])
+        return popen(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", record)
+    for reader, expected in ((index, staged), (commit, original)):
+        commands.clear()
+        assert frontend_source_sha256(reader) == expected
+        # Contract, inventory, then one shared process for all source blobs.
+        assert len(commands) <= 3 and commands.count("cat-file") == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows forbids line breaks in filenames")
+def test_git_digest_handles_line_breaks_in_staged_paths(tmp_path):
+    _write_completed_build(tmp_path)
+    (tmp_path / "src/script/a\nb").write_bytes(b"first")
+    (tmp_path / "src/script/x\ry").write_bytes(b"second")
+    _git(tmp_path, "init")
+    _git(tmp_path, "add", ".")
+    reader = GitFrontendBuildReader(tmp_path, index=True)
+    assert frontend_source_sha256(reader) == frontend_source_sha256(
+        FilesystemFrontendBuildReader(tmp_path)
+    )
+
+
+def test_git_digest_reports_each_missing_input_despite_worktree_files(tmp_path):
+    _write_completed_build(tmp_path)
+    contract_path = tmp_path / "build/publication.json"
+    contract = json.loads(contract_path.read_bytes())
+    contract["source_files"] = ["missing file", "package.json", "z.txt"]
+    contract_path.write_text(json.dumps(contract), encoding="utf-8")
+    _git(tmp_path, "init")
+    _git(tmp_path, "add", ".")
+    (tmp_path / "missing file").write_text("local")
+    (tmp_path / "z.txt").write_text("local")
+    reader = GitFrontendBuildReader(tmp_path, index=True)
+    with pytest.raises(ValueError, match="missing file.*z.txt"):
+        frontend_source_sha256(reader)
+
+
+@pytest.mark.parametrize(
+    "reply, exit_code",
+    [
+        (None, 1),
+        (b"tree 0\n\n", 0),
+        (b"blob invalid\n", 0),
+        (b"blob 9999999999999999999999\n", 0),
+        (b"blob 4\nabc", 0),
+        (b"blob 3\nabc!", 0),
+        (b"blob 3\nabc\nextra", 0),
+        (b"blob 3\nabc\n", 1),
+    ],
+)
+def test_git_digest_rejects_failed_or_malformed_batches(
+    monkeypatch, tmp_path, reply, exit_code
+):
+    reader = GitFrontendBuildReader(tmp_path, index=True)
+    contract = {"schema": 1, "source_roots": ["src"], "source_files": ["package.json"]}
+    monkeypatch.setattr(reader, "read_bytes", lambda path: json.dumps(contract).encode())
+    monkeypatch.setattr(reader, "list_files", lambda roots: [])
+    process = MagicMock()
+    process.__enter__.return_value = process
+    if reply is None:
+        process.stdin.write.side_effect = BrokenPipeError("Git exited")
+    else:
+        process.stdin = io.BytesIO()
+    process.stdout = io.BytesIO(reply)
+    process.poll.return_value = None
+    process.wait.return_value = exit_code
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: process)
+    with pytest.raises(ValueError, match="Invalid frontend source inputs: .*Git"):
+        frontend_source_sha256(reader)
+    process.kill.assert_called_once_with()
+
+
 def test_frontend_build_validator_checks_recursive_artifacts_and_source_identity(
     tmp_path,
 ):
@@ -130,6 +251,7 @@ def test_frontend_build_validator_checks_recursive_artifacts_and_source_identity
     )
 
     assert issues == []
+    assert validation is not None
     assert validation.metadata["build_id"] == "b1234567"
     assert len(validation.output_fingerprint) == 64
 
@@ -280,7 +402,7 @@ def test_frontend_archive_branch_install_then_pinned_offline_repair(tmp_path, mo
     def prerelease_only(url, limit):
         if url.endswith("/v1.2.3"):
             requests.append(url)
-            raise HTTPError(url, 404, "not released", {}, None)
+            raise HTTPError(url, 404, "not released", Message(), None)
         return github(url, limit)
 
     monkeypatch.setattr(bundle, "_read_url", prerelease_only)

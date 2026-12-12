@@ -6,10 +6,11 @@ import hashlib
 import json
 import re
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Protocol
+from typing import IO, Protocol
 
 from runner.context import GIT_CLI
 
@@ -58,6 +59,21 @@ class FilesystemFrontendBuildReader:
         return sorted(paths)
 
 
+def _read_git_blob(replies: IO[bytes], name: bytes) -> bytes | None:
+    """Read exactly one cat-file reply, including the separator after the blob."""
+    header = replies.readline()
+    if header == name + b" missing\n":
+        return None
+    match = re.fullmatch(rb"blob ([0-9]+)\n", header)
+    if not match:
+        raise ValueError("invalid blob header")
+    size = int(match[1])
+    content = replies.read(size)
+    if len(content) != size or replies.read(1) != b"\n":
+        raise ValueError("invalid blob content")
+    return content
+
+
 class GitFrontendBuildReader:
     """Read frontend publication inputs and outputs from an index or commit."""
 
@@ -84,14 +100,56 @@ class GitFrontendBuildReader:
             check=False,
         )
 
+    def _object_name(self, relative_path: str) -> str:
+        return f":{relative_path}" if self.index else f"{self.revision}:{relative_path}"
+
     def read_bytes(self, relative_path: str) -> bytes:
-        object_name = (
-            f":{relative_path}" if self.index else f"{self.revision}:{relative_path}"
-        )
-        result = self._run(["show", object_name])
+        result = self._run(["show", self._object_name(relative_path)])
         if result.returncode != 0:
             raise FileNotFoundError(relative_path)
         return result.stdout
+
+    @contextmanager
+    def _batch_reads(self) -> Generator[Callable[[str], bytes]]:
+        """Keep one binary Git stream open for the duration of a single digest."""
+        with subprocess.Popen(
+            [self.git_cli, "cat-file", "--batch=%(objecttype) %(objectsize)"],
+            cwd=self.repo_root,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        ) as process:
+            requests, replies = process.stdin, process.stdout
+            assert requests is not None and replies is not None
+
+            def read(path: str) -> bytes:
+                name = self._object_name(path).encode("utf-8")
+                if b"\n" in name or b"\r" in name:
+                    # The batch protocol takes one object name per line.
+                    return self.read_bytes(path)
+                # Drain each reply before sending another request so neither
+                # pipe can fill up while the other side is waiting to write.
+                try:
+                    requests.write(name + b"\n")
+                    requests.flush()
+                    content = _read_git_blob(replies, name)
+                except (OSError, OverflowError, ValueError) as error:
+                    raise ValueError(
+                        f"Git batch read failed for {path}: {error}"
+                    ) from error
+                if content is None:
+                    # A missing object leaves the stream aligned for later diagnostics.
+                    raise FileNotFoundError(path)
+                return content
+
+            try:
+                yield read
+                requests.close()
+                if replies.read(1) or process.wait():
+                    raise ValueError("Git failed to complete the frontend source batch.")
+            finally:
+                if process.poll() is None:
+                    process.kill()
 
     def list_files(self, relative_roots: Sequence[str]) -> list[str]:
         if self.index:
@@ -115,7 +173,7 @@ class GitFrontendBuildReader:
 
 
 def _safe_relative_path(value):
-    if not isinstance(value, str) or not value or "\\" in value:
+    if not isinstance(value, str) or not value or "\\" in value or "\0" in value:
         return None
     path = PurePosixPath(value)
     if path.is_absolute() or any(part in {"", ".", ".."} for part in path.parts):
@@ -123,16 +181,18 @@ def _safe_relative_path(value):
     return path.as_posix() if path.as_posix() == value else None
 
 
-def _read(reader, path, issues, label):
+def _read(
+    read_bytes: Callable[[str], bytes], path: str, issues: list[str], label: str
+) -> bytes | None:
     try:
-        return reader.read_bytes(path)
+        return read_bytes(path)
     except (FileNotFoundError, OSError, RuntimeError) as error:
         issues.append(f"{label} is missing or unreadable: {path} ({error})")
         return None
 
 
 def _read_json(reader, path, issues, label):
-    content = _read(reader, path, issues, label)
+    content = _read(reader.read_bytes, path, issues, label)
     if content is None:
         return None, None
     try:
@@ -196,7 +256,7 @@ def _contract_prefixes(contract, issues):
     return normalized
 
 
-def _source_digest(reader, contract, issues):
+def _source_digest(reader: FrontendReader, contract: dict, issues: list[str]) -> str | None:
     source_roots = _contract_paths(contract, "source_roots", issues)
     source_files = _contract_paths(contract, "source_files", issues)
     try:
@@ -205,22 +265,30 @@ def _source_digest(reader, contract, issues):
         issues.append(f"Frontend source inputs could not be enumerated: {error}")
         return None
 
-    contents = {}
-    for path in sorted(paths | set(source_files)):
-        normalized = _safe_relative_path(path)
-        if normalized is None:
-            issues.append(f"Frontend source inventory contains an unsafe path: {path}")
-            continue
-        content = _read(reader, normalized, issues, "Frontend source input")
-        if content is not None:
-            contents[normalized] = content
-
     digest = hashlib.sha256(f"frontend-source-v{contract['schema']}\0".encode())
-    for path, content in sorted(contents.items()):
-        digest.update(path.encode())
-        digest.update(b"\0")
-        digest.update(content)
-        digest.update(b"\0")
+    reads = (
+        reader._batch_reads()
+        if isinstance(reader, GitFrontendBuildReader)
+        else nullcontext(reader.read_bytes)
+    )
+    try:
+        with reads as read_bytes:
+            for path in sorted(paths | set(source_files)):
+                if _safe_relative_path(path) is None:
+                    issues.append(
+                        f"Frontend source inventory contains an unsafe path: {path}"
+                    )
+                    continue
+                content = _read(read_bytes, path, issues, "Frontend source input")
+                if content is None:
+                    continue
+                digest.update(path.encode())
+                digest.update(b"\0")
+                digest.update(content)
+                digest.update(b"\0")
+    except (OSError, ValueError) as error:
+        issues.append(f"Frontend source inputs could not be read: {error}")
+        return None
     return digest.hexdigest()
 
 
@@ -323,7 +391,7 @@ def inspect_frontend_build(
             issues.append(f"Frontend build artifact has an invalid hash: {path}")
         if not isinstance(size, int) or isinstance(size, bool) or size < 0:
             issues.append(f"Frontend build artifact has an invalid size: {path}")
-        content = _read(reader, path, issues, "Frontend build artifact")
+        content = _read(reader.read_bytes, path, issues, "Frontend build artifact")
         if content is None:
             continue
         output_digest.update(path.encode())
@@ -362,7 +430,7 @@ def inspect_frontend_build(
 
     if contract.get("distribution") != "release-zip":
         constants = _read(
-            reader,
+            reader.read_bytes,
             BUILD_CONSTANTS_PATH,
             issues,
             "Frontend build constants",
@@ -379,7 +447,7 @@ def inspect_frontend_build(
                 )
 
     service_worker = _read(
-        reader,
+        reader.read_bytes,
         BUILD_SERVICE_WORKER_PATH,
         issues,
         "Frontend service worker",
