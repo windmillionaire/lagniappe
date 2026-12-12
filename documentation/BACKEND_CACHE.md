@@ -103,6 +103,12 @@ contract references continue to resolve, but unattached evidence does not
 appear in website or AI workspace search. Attaching the File restores its
 search row through the ordinary entity mutation refresh.
 
+Dropdowns recheck previously selected entries against the same search filters
+as new matches. For selections outside the current results, the server omits
+the typed text and limits one Redis search to the selected keys with `INKEYS`.
+The index must still point to the requested hash. The combined results then
+pass through the applicable collaboration or administrator checks.
+
 The public AI `search_entities` exact-name mode uses the separate
 `exact_name_search()` cache query. It is candidate-bounded, may add a parent
 hash through the existing `requires` index, and confirms normalized full-name

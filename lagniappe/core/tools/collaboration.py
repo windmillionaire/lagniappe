@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from ..entities.entity import Entity
     from ..entities.user import User
     from ..entities import Identifier
@@ -97,6 +98,7 @@ def collaboration_user_results(
     actor: User,
     *,
     document_identifier: Identifier = None,
+    selected_hashes: Collection[str] = (),
 ) -> list[SearchRecord]:
     """Apply collaboration recipient invariants to user-search results."""
     if permission not in {"message", "mention", "assign"}:
@@ -135,8 +137,10 @@ def collaboration_user_results(
     if (
         owner
         and owner.get(toggle)
-        and normalized_query
-        and normalized_query in owner.get("normalized_name", "")
+        and (
+            owner.get("hash") in selected_hashes
+            or (normalized_query and normalized_query in owner.get("normalized_name", ""))
+        )
         and owner.get("key") != actor.urlsafe_key
         and (owner_result := cache.owner_search_result(owner))
     ):

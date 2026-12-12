@@ -812,6 +812,78 @@ def test_search_queries_use_redis_cloud_compatible_tag_syntax(monkeypatch):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    "kind,options,clause",
+    [
+        ("internal", {}, "(-@kind:{ help })"),
+        ("page", {"include_users": False}, "(@kind:{ page })"),
+        ("project", {"models": True}, "(@kind:{ project | model })"),
+        ("form", {"form_type": "task"}, "(@type:{ task })"),
+    ],
+)
+def test_selected_search_uses_fresh_visibility_filters_and_exact_keys(
+    monkeypatch, kind, options, clause
+):
+    entity_kind = "page" if kind == "internal" else kind
+    details = {
+        key: {"id": f"id-{key}", "hash": key, "kind": entity_kind, "name": key}
+        for key in ("current", "hidden", "stale")
+    }
+    keys = {key: Search[entity_kind].value.format(row["id"]) for key, row in details.items()}
+    queries = []
+
+    def search(redis_query):
+        queries.append(redis_query)
+        if not redis_query._ids:
+            return SimpleNamespace(docs=[])
+        return cache_core._parse_search_result(
+            [
+                2,
+                keys["current"].encode(), [b"details_key", b"current"],
+                keys["stale"].encode(), [b"details_key", b"replacement"],
+            ],
+            redis_query,
+        )
+
+    monkeypatch.setattr(cache_details, "cache", _FakeDetailsCache(details))
+    monkeypatch.setattr(query.cache, "search", search)
+    args = (["permitted"], ["group1", "group2"])
+
+    def lookup(**kwargs):
+        if kind == "internal":
+            return query.entity_search("", *args, **kwargs)
+        return query.kind_search("", kind, *args, **options, **kwargs)
+
+    assert lookup() == []
+    selected = lookup(only_hashes=list(details))
+    assert [row["details"]["hash"] for row in selected] == ["current"]
+    ordinary, limited = queries
+    scope = limited.query_string()
+    assert scope == ordinary.query_string()
+    assert clause in scope and "@requires:{ permitted }" in scope
+    for source in ("page", "page_form", "task_form"):
+        assert f"@restricted_to_{source}:{{ group1 | group2 }}" in scope
+    command = limited.get_args()
+    start = command.index("INKEYS") + 1
+    assert command[start] == len(keys)
+    assert set(command[start + 1:start + 1 + len(keys)]) == set(keys.values())
+    assert command[-3:] == ["LIMIT", 0, len(keys)]
+
+
+@pytest.mark.unit
+def test_selected_search_with_no_access_or_no_keys_never_runs_a_broad_query(monkeypatch):
+    fake_cache = _FakeDetailsCache({})
+    monkeypatch.setattr(cache_details, "cache", fake_cache)
+    monkeypatch.setattr(query.cache, "search", lambda *_: pytest.fail("unbounded search"))
+    assert query.entity_search("", [], Restriction.BELONGS_TO_ALL, only_hashes=["known"]) == []
+    assert query.kind_search("", "page", [], Restriction.BELONGS_TO_ALL, only_hashes=["known"]) == []
+    assert not fake_cache.hmget_calls
+    args = (Restriction.UNRESTRICTED, Restriction.BELONGS_TO_ALL)
+    assert query.entity_search("", *args, only_hashes=["missing"]) == []
+    assert query.kind_search("", "page", *args, only_hashes=[]) == []
+
+
+@pytest.mark.unit
 def test_exact_name_search_is_bounded_permission_and_parent_scoped(monkeypatch):
     captured = {}
     docs = [

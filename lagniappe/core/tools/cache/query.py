@@ -3,7 +3,6 @@
 from collections.abc import Collection
 from typing import Literal
 from ...restrictions import QueryHashes
-from .details import SearchRecord
 
 import re
 
@@ -17,7 +16,7 @@ from lagniappe.core.definitions import Restriction
 from ..auth.restrictions import RESTRICTION_SOURCES
 
 from .core import cache
-from .details import hydrate_search_results
+from .details import SearchRecord, get_details_by_hash, hydrate_search_results
 from .keys import Search
 from .help import ensure_help, help_clause, help_ready_key
 
@@ -328,8 +327,44 @@ def _expand_result_kinds(kinds):
     return list(dict.fromkeys(expanded))
 
 
+def _selected_results(query: Query, hashes: Collection[str]) -> list[SearchRecord]:
+    """Check selected keys against the same index filters as fresh matches."""
+    # Non-searchable entities can retain display details. Require an indexed
+    # match for the same kind, ID and hash before returning those details.
+    candidates = {}
+    for entity_hash, detail in get_details_by_hash(hashes).items():
+        template = Search[detail.get("kind") or ""].value
+        if (
+            template
+            and detail.get("id")
+            and detail.get("name")
+            and detail.get("hash") == entity_hash
+        ):
+            candidates[template.format(detail["id"])] = detail
+
+    # An empty INKEYS list would remove the key restriction entirely.
+    if not candidates:
+        return []
+    query.limit_ids(*candidates).paging(0, len(candidates)).return_fields("details_key")
+    return [
+        {
+            "id": detail["id"],
+            "name": detail["name"],
+            "kind": detail["kind"],
+            "details": detail,
+        }
+        for doc in cache.search(query).docs
+        if (detail := candidates.get(doc.id)) is not None
+        and detail["hash"] == getattr(doc, "details_key", None)
+    ]
+
+
 def entity_search(
-    query_string: str, restrictions: QueryHashes, belongs_to: GroupScope
+    query_string: str,
+    restrictions: QueryHashes,
+    belongs_to: GroupScope,
+    *,
+    only_hashes: Collection[str] | None = None,
 ) -> list[SearchRecord]:
     """Search cached entities by query string with permission filtering."""
     if Restriction.is_denied(restrictions):
@@ -343,15 +378,11 @@ def entity_search(
 
     term_list.append(_add_restricted_to(belongs_to))
 
-    if term_list:
-        redis_query = Query(" ".join(filter(None, term_list)) or "*").dialect(SEARCH_QUERY_DIALECT)
-        results = cache.search(redis_query)
-        formatted_results = [
-            _format_result(doc, snippets=False) for doc in results.docs
-        ]
-        return _current_search_results(formatted_results)[0]
-    else:
-        return []
+    redis_query = Query(" ".join(filter(None, term_list))).dialect(SEARCH_QUERY_DIALECT)
+    if only_hashes is not None:
+        return _selected_results(redis_query, only_hashes)
+    results = cache.search(redis_query)
+    return _current_search_results([_format_result(doc) for doc in results.docs])[0]
 
 
 def _add_models(results, project_hashes, restriction_clause):
@@ -382,6 +413,8 @@ def kind_search(
     kind: str,
     restrictions: QueryHashes,
     belongs_to: GroupScope,
+    *,
+    only_hashes: Collection[str] | None = None,
     **kwargs: str | bool | None,
 ) -> list[SearchRecord]:
     """Search cached entities filtered by kind and optional form type."""
@@ -413,6 +446,8 @@ def kind_search(
         term_list.append(_add_required(restrictions))
 
     redis_query = Query(" ".join(filter(None, term_list))).dialect(SEARCH_QUERY_DIALECT)
+    if only_hashes is not None:
+        return _selected_results(redis_query, only_hashes)
     results = cache.search(redis_query)
 
     if kind == "project" and kwargs.get("models"):
