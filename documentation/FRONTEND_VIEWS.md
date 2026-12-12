@@ -110,6 +110,10 @@ Each column indexes all loaded data rows, including those hidden by another
 filter. Active filters and ordering operate on the remaining visible rows.
 Before replacing a column's index, restore the rows it hid so the current
 filters can evaluate them again.
+
+`FilterBar` tracks pending and successful saves by the conditions submitted
+with each request. Editing those conditions while a save is pending updates
+the button to reflect the filter currently on screen.
 `FilterBar` Clear snapshots preserve the loaded rows and pending continuation
 cursor for zero-round-trip restores, while collection refresh falls back to the
 first batch when a table is still partially loaded. Task, Form, and User

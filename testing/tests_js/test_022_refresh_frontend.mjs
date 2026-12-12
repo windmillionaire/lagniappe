@@ -842,7 +842,7 @@ test("test_filter_bar_loads_with_loader_route_attribute_and_exposes_route_getter
 	assert.equal(widget.route, null);
 });
 
-test("test_filter_bar_retries_saved_filters_after_transient_load_failure", async (t) => {
+async function setupFilterBar(t, request) {
 	createBrowser(t, {
 		html: `<div id="filter-bar" lp-component data-default="FilterBar">
 			<div data-widget="FilterBar" data-key="proj-1" data-kind="task">
@@ -857,44 +857,15 @@ test("test_filter_bar_retries_saved_filters_after_transient_load_failure", async
 				<div data-role="chips"></div>
 				<div data-role="bar-actions">
 					<span data-role="match-status"></span>
+					<button type="button" data-role="save-filter">Save filter</button>
 					<button type="button" data-role="clear-filters"></button>
 				</div>
 			</div>
 		</div>`,
 	});
-	const responses = [
-		{ ok: false, error: "Temporary outage" },
-		{
-			ok: true,
-			filters: [
-				{
-					key: "flt-1",
-					fingerprint: "fp-1",
-					url: "/filters/flt-1",
-					unavailable: false,
-					can_edit: false,
-					conditions: [
-						{
-							badge: '<span class="badge">Status: Open</span>',
-							definition: { field: "status", value: "open" },
-						},
-					],
-				},
-			],
-		},
-	];
-	let calls = 0;
 	const { FilterBar } = await esmock.strict(
 		"../../src/script/widgets/filterBar.ts",
-		{
-			"../../src/script/shared/index.ts": {
-				request: {
-					get: async () => responses[calls++],
-					post: async () => ({ ok: true }),
-					delete: async () => ({ ok: true }),
-				},
-			},
-		},
+		{ "../../src/script/shared/index.ts": { request } },
 	);
 	const target = document.querySelector("[data-widget='FilterBar']");
 	const widget = new FilterBar({
@@ -909,6 +880,90 @@ test("test_filter_bar_retries_saved_filters_after_transient_load_failure", async
 		},
 	});
 	widget.init();
+	return widget;
+}
+
+const openCondition = {
+	badge: '<span class="badge">Status: Open</span>',
+	definition: { field: "status", value: "open" },
+};
+const urgentCondition = {
+	badge: '<span class="badge">Priority: Urgent</span>',
+	definition: { field: "priority", value: "urgent" },
+};
+
+test("test_filter_bar_only_marks_the_submitted_conditions_saved", async (t) => {
+	const pending = Promise.withResolvers();
+	const submitted = [];
+	const widget = await setupFilterBar(t, {
+		post: (_url, data) => {
+			submitted.push(JSON.parse(data.get("contract")).conditions);
+			return pending.promise;
+		},
+	});
+	const original = [openCondition, urgentCondition];
+	await widget.applyConditions(original);
+	const saving = widget.saveCurrentFilter();
+	assert.deepEqual(submitted, [original.map((c) => c.definition)]);
+	widget.chipsContainer.querySelector('[aria-label="Remove filter"]').click();
+	pending.resolve({ ok: true, filter: { conditions: original } });
+	await saving;
+
+	assert.equal(widget.saveButton.textContent, "Save filter");
+	assert.equal(widget.saveButton.disabled, false);
+	await widget.applyConditions(original);
+	assert.match(widget.saveButton.textContent, /Saved/);
+	assert.equal(widget.saveButton.disabled, true);
+});
+
+test("test_filter_bar_tracks_overlapping_saves_by_condition", async (t) => {
+	const first = Promise.withResolvers();
+	const second = Promise.withResolvers();
+	const requests = [first, second];
+	const widget = await setupFilterBar(t, {
+		get: async () => ({ ok: true, filters: [] }),
+		post: () => requests.shift().promise,
+	});
+	await widget.toggleSavedPopover();
+	await widget.applyConditions([openCondition]);
+	const savingOpen = widget.saveCurrentFilter();
+	await widget.applyConditions([urgentCondition]);
+	const savingUrgent = widget.saveCurrentFilter();
+	first.resolve({ ok: true, filter: { conditions: [openCondition] } });
+	await savingOpen;
+	assert.equal(widget.saveButton.textContent, "Saving…");
+	assert.equal(widget.saveButton.disabled, true);
+
+	await widget.applyConditions([openCondition]);
+	second.reject(new Error("Offline"));
+	await savingUrgent;
+	assert.match(widget.saveButton.textContent, /Saved/);
+	assert.equal(widget.saveButton.disabled, true);
+	await widget.applyConditions([urgentCondition]);
+	assert.equal(widget.saveButton.disabled, false);
+});
+
+test("test_filter_bar_retries_saved_filters_after_transient_load_failure", async (t) => {
+	const responses = [
+		{ ok: false, error: "Temporary outage" },
+		{
+			ok: true,
+			filters: [
+				{
+					key: "flt-1",
+					fingerprint: "fp-1",
+					url: "/filters/flt-1",
+					unavailable: false,
+					can_edit: false,
+					conditions: [openCondition],
+				},
+			],
+		},
+	];
+	let calls = 0;
+	const widget = await setupFilterBar(t, {
+		get: async () => responses[calls++],
+	});
 
 	// First open fails: show error and do not cache empty list.
 	await widget.toggleSavedPopover();
