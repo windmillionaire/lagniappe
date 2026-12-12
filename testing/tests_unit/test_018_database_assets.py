@@ -119,6 +119,26 @@ def test_file_size_reloads_blob_metadata(monkeypatch):
 
 
 @pytest.mark.unit
+def test_missing_binary_generation_does_not_fall_back_to_latest(monkeypatch):
+    from lagniappe.core.definitions.asset import ImageAsset
+
+    def blob(path, *, generation=None):
+        assert path == "image.jpeg"
+        assert generation == 7
+
+        def missing():
+            raise assets.google_exceptions.NotFound("generation deleted")
+
+        return SimpleNamespace(download_as_bytes=missing)
+
+    monkeypatch.setattr(
+        assets, "DATA", SimpleNamespace(bucket=lambda _: SimpleNamespace(blob=blob))
+    )
+    image = ImageAsset({"path": "image.jpeg", "generation": "7"}, name="image")
+    assert image.get() is None
+
+
+@pytest.mark.unit
 def test_missing_blob_download_and_size_return_none(monkeypatch):
     calls = []
 

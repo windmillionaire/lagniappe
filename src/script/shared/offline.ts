@@ -4,7 +4,8 @@ import type {
 	SyncUpdate,
 } from "../types/sync";
 
-const DB_NAME = "offline-db";
+import { offlineDatabaseName } from "./offlineOwner.ts";
+
 const DB_VERSION = 5;
 const SYNC_STORE = "sync";
 const MUTATION_STORE = "mutations";
@@ -17,7 +18,12 @@ export interface StoredOfflineMutation extends Record<string, unknown> {
 
 function openDB() {
 	return new Promise<IDBDatabase>((resolve, reject) => {
-		const request = indexedDB.open(DB_NAME, DB_VERSION);
+		const name = offlineDatabaseName();
+		if (!name) {
+			reject(new Error("Offline storage requires a signed-in account."));
+			return;
+		}
+		const request = indexedDB.open(name, DB_VERSION);
 		request.onerror = () => reject(request.error);
 		request.onsuccess = () => resolve(request.result);
 		request.onupgradeneeded = (event) => {
@@ -209,11 +215,12 @@ export function updateSyncRecord(record: SyncUpdate) {
 }
 
 async function hasOfflineDatabase() {
-	if (!globalThis.indexedDB) return false;
+	const database = offlineDatabaseName();
+	if (!database || !globalThis.indexedDB) return false;
 	if (typeof globalThis.indexedDB.databases !== "function") return true;
 	try {
 		const databases = await globalThis.indexedDB.databases();
-		return databases.some(({ name }) => name === DB_NAME);
+		return databases.some(({ name }) => name === database);
 	} catch {
 		return true;
 	}
@@ -285,6 +292,8 @@ export function setOfflineMutation<T extends { id: string }>(record: T) {
 }
 
 export function getOfflineMutations() {
+	if (!offlineDatabaseName())
+		return Promise.resolve<StoredOfflineMutation[]>([]);
 	return withTransaction(MUTATION_STORE, "readonly", async (tx) => {
 		const records = await promisify<unknown[]>(
 			tx.objectStore(MUTATION_STORE).getAll(),

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from config import APP_DIR, SETTINGS, _atomic_write_text
 from runner import cloud_checkpoints
-from runner.context import GCLOUD_CLI
+from runner.context import GCLOUD_CLI, REPOSITORY_ROOT
 from runner.gcloud import activate_repository_gcloud
 from runner.process import run_command
 
@@ -30,7 +30,7 @@ STATE_ROOT = APP_DIR / "reports/hosted-e2e"
 STATE_PATH = STATE_ROOT / "state.json"
 SETUP_PATH = STATE_ROOT / "setup.json"
 CONTAINER_RELATIVE_ROOT = Path("runner/hosted_e2e_container")
-CONTAINER_ROOT = APP_DIR / CONTAINER_RELATIVE_ROOT
+CONTAINER_ROOT = REPOSITORY_ROOT / CONTAINER_RELATIVE_ROOT
 VERSION_RE = re.compile(r"^e2e-[0-9a-f]{16}$")
 EXECUTION_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 HOSTED_E2E_ENVIRONMENTS = ("standard",)

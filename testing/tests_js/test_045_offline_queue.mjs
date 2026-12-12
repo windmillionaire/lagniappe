@@ -6,12 +6,18 @@ import { createBrowser, installIndexedDB } from "../utility/js/environment.mjs";
 async function setup(t, options = {}) {
 	const dom = createBrowser(t, { formData: "native", ...options });
 	installIndexedDB(t, dom.window);
+	const owner = document.createElement("meta");
+	owner.name = "offline-owner";
+	owner.content = "first";
+	document.head.append(owner);
 	const storage = await import("../../src/script/shared/offline.ts");
 	let respond = () => ({ ok: true });
 	let handle = () => {};
 	const sent = [];
 	const phases = [];
-	const send = t.mock.fn(async (route, data) => {
+	const send = t.mock.fn(async (route, data, options) => {
+		const headers = options?.headers ?? options?.requestHeaders;
+		assert.equal(headers["X-Lagniappe-Offline-Owner"], owner.content);
 		sent.push({
 			id: route.slice(1),
 			fingerprint: data.get("offline-fingerprint"),
@@ -87,6 +93,87 @@ async function remaining(env, queue, ids) {
 	);
 	assert.equal(queue._replaying, false);
 }
+
+test("test_unowned_legacy_records_are_preserved_without_replay", async (t) => {
+	const { storage, OfflineQueue, view, sent } = await setup(t);
+	const db = await new Promise((resolve, reject) => {
+		const open = indexedDB.open("offline-db", 5);
+		open.onupgradeneeded = () => {
+			open.result.createObjectStore("mutations", { keyPath: "id" });
+			open.result.createObjectStore("sync", { keyPath: "sync_id" });
+		};
+		open.onsuccess = () => resolve(open.result);
+		open.onerror = () => reject(open.error);
+	});
+	t.after(() => db.close());
+	await new Promise((resolve, reject) => {
+		const tx = db.transaction(["mutations", "sync"], "readwrite");
+		tx.objectStore("mutations").put(record("unknown", 1));
+		tx.objectStore("sync").put({ sync_id: "shared", key: "doc", ydoc: "old" });
+		tx.oncomplete = resolve;
+		tx.onabort = () => reject(tx.error);
+	});
+	const queue = new OfflineQueue(view);
+	await queue.init();
+	assert.equal(await queue.replay(), 0);
+	assert.deepEqual(sent, []);
+	assert.deepEqual(await storage.getAllSyncRecords(), []);
+	await storage.deleteSyncRecord("shared");
+	await storage.deleteOfflineMutations(["unknown"]);
+	for (const name of ["sync", "mutations"]) {
+		const count = await new Promise((resolve, reject) => {
+			const request = db.transaction(name).objectStore(name).count();
+			request.onsuccess = () => resolve(request.result);
+			request.onerror = () => reject(request.error);
+		});
+		assert.equal(count, 1);
+	}
+	queue.destroy();
+});
+
+test("test_offline_account_switch_isolates_mutations_and_documents", async (t) => {
+	const { storage, seed, OfflineQueue, view, sent } = await setup(t);
+	const owner = document.querySelector('meta[name="offline-owner"]');
+	const draft = { sync_id: "shared", key: "document", ydoc: "private" };
+	const first = await seed([
+		record("same-id", 1, {
+			kind: "note",
+			fields: [["body", "Private draft"]],
+		}),
+	]);
+	await storage.updateSyncRecord(draft);
+	first.destroy();
+
+	// The session hint can be stale after switching accounts.
+	sessionStorage.setItem("userHash", "first");
+	owner.content = "second";
+	const second = new OfflineQueue(view);
+	await second.init();
+	assert.equal(await second.replay(), 0);
+	assert.deepEqual(sent, []);
+	assert.deepEqual(await storage.getAllOfflineRecords(), {
+		sync: [],
+		mutations: [],
+	});
+	assert.equal(await storage.getSyncRecord("shared"), null);
+	await storage.setOfflineMutation(record("same-id", 2));
+	await storage.updateSyncRecord({ ...draft, ydoc: "other" });
+	await storage.deleteOfflineMutations(["same-id"]);
+	await storage.deleteSyncRecords(["shared"]);
+	second.destroy();
+
+	owner.content = "";
+	assert.deepEqual(await storage.getOfflineMutations(), []);
+	await assert.rejects(storage.updateSyncRecord(draft), /signed-in account/);
+	owner.content = "first";
+	const recovered = new OfflineQueue(view);
+	await recovered.init();
+	assert.equal((await storage.getSyncRecord("shared")).ydoc, "private");
+	assert.equal((await storage.getAllSyncRecords()).length, 1);
+	assert.equal(await recovered.replay(), 1);
+	assert.equal(sent[0].data.get("body"), "Private draft");
+	recovered.destroy();
+});
 
 test("test_offline_replay_blocks_later_records_after_the_oldest_record_fails", async (t) => {
 	const env = await setup(t);

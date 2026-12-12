@@ -26,6 +26,20 @@ Inactive forms retain their baseline and catch up when activated. Overlapping
 probes are serialized by marker and revision. See
 [FRONTEND_VIEWS_RECONCILIATION.md](FRONTEND_VIEWS_RECONCILIATION.md#watched-forms).
 
+## Account ownership
+
+The signed-in layout renders the account hash in the `offline-owner` meta
+element. Both document edits and queued form mutations live in a separate
+`offline-db:<account hash>` IndexedDB database for that account. Startup
+discovery, replay and cleanup use the same database. Without a rendered owner
+the client reads no pending work and refuses writes. The old unscoped
+`offline-db` remains untouched because its records have no reliable owner.
+
+Queued requests and document writes send `X-Lagniappe-Offline-Owner`.
+The server compares it with the authenticated user before handling the write.
+A stale tab cannot replay work after a different account signs in. Returning
+to the original account makes its pending work available again.
+
 ## OfflineQueue
 
 Only a create/update form with `lp-offline` and a widget

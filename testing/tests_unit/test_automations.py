@@ -113,6 +113,64 @@ def test_compute_next_run_at_daily_weekly_monthly_and_dst():
     assert next_dst == datetime(2026, 3, 8, 15, 0, tzinfo=UTC)  # 8am PDT (UTC-7)
 
 
+def test_schedule_retry_keeps_prior_state_and_reuses_task_id(monkeypatch):
+    item = _make_automation()
+    item.scheduled_task_name = "old-task"
+    user = SimpleNamespace(key="user-1", timezone="UTC")
+    now = datetime(2026, 1, 1, 9, tzinfo=UTC)
+    enqueue = Mock(side_effect=[TimeoutError("unavailable"), "replacement"])
+    monkeypatch.setattr(automation_scheduler, "user_timezone", lambda _: ZoneInfo("UTC"))
+    monkeypatch.setattr(automation_scheduler, "origin", lambda: "https://app.test")
+    monkeypatch.setattr(automation_scheduler.task_queue, "create_task", enqueue)
+    with pytest.raises(TimeoutError):
+        automation_scheduler.sync_automation_schedule(item, user, now=now)
+    assert item.schedule_generation == 1
+    assert item.scheduled_task_name == "old-task"
+    assert item.next_run_at is None
+
+    automation_scheduler.sync_automation_schedule(item, user, now=now)
+    assert item.schedule_generation == 2
+    assert item.scheduled_task_name == "replacement"
+    assert item.next_run_at == datetime(2026, 1, 2, 8, tzinfo=UTC)
+    first, second = enqueue.call_args_list
+    assert first.kwargs["task_id"] == second.kwargs["task_id"]
+
+
+@pytest.mark.parametrize("is_hop", [False, True])
+def test_wakeup_waits_for_successor_before_saving_or_starting(monkeypatch, is_hop):
+    from lagniappe.core.tools.automations import runner
+
+    item = _make_automation()
+    user = SimpleNamespace(key=Key("users", 99, project="test-project"), hash="owner")
+    item.user = user
+    now = datetime(2026, 1, 1, 9, tzinfo=UTC)
+    item.next_run_at = datetime(2026, 1, 2, 8, tzinfo=UTC) if is_hop else now
+    item.scheduled_task_name = "current"
+    enqueue = Mock(side_effect=[TimeoutError("timeout"), None, "replacement"])
+    save = Mock()
+    start = Mock(return_value=(SimpleNamespace(urlsafe_key="report"), True))
+    monkeypatch.setattr(runner.Entities, "fetch_one", Mock(side_effect=[item, user] * 3))
+    monkeypatch.setattr(runner.Entities, "save_root", save)
+    monkeypatch.setattr(runner, "start_automation_run", start)
+    monkeypatch.setattr(automation_scheduler, "user_timezone", lambda _: ZoneInfo("UTC"))
+    monkeypatch.setattr(automation_scheduler, "origin", lambda: "https://app.test")
+    monkeypatch.setattr(automation_scheduler.task_queue, "create_task", enqueue)
+
+    for error in (TimeoutError, RuntimeError):
+        with pytest.raises(error):
+            runner.handle_scheduled_wakeup(item.urlsafe_key, 1, now=now, is_hop=is_hop)
+        save.assert_not_called()
+        start.assert_not_called()
+        assert item.scheduled_task_name == "current"
+
+    outcome = runner.handle_scheduled_wakeup(item.urlsafe_key, 1, now=now, is_hop=is_hop)
+    assert outcome["status"] == ("hopped" if is_hop else "started")
+    assert item.scheduled_task_name == "replacement"
+    assert save.call_count == 1
+    assert start.call_count == (0 if is_hop else 1)
+    assert len({call.kwargs["task_id"] for call in enqueue.call_args_list}) == 1
+
+
 def test_schedule_next_task_uses_hop_when_beyond_29_days(monkeypatch):
     monthly = _make_automation(
         trigger="monthly", schedule={"time": "08:00", "last_day_of_month": True}

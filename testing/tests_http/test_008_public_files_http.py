@@ -1147,6 +1147,10 @@ def test_public_home_intro_links_atom_feed_and_public_page_toc(
         (a.get("data-toc-target"), a.get("href"), a.get_text(strip=True))
         for a in desktop_toc.select("a[data-toc-target]")
     ]
+    assert [
+        (a.get("data-toc-target"), a.get("href"), a.get_text(strip=True))
+        for a in mobile_toc.select("a")
+    ] == toc_targets
     assert toc_targets == [
         ("intro", "#intro", "Intro"),
         ("details", "#details", "Details"),
@@ -1751,14 +1755,19 @@ def test_public_image_lru_cache_etag_headers_and_revocation(
 
     img_v1 = b"\x89PNG\r\n\x1a\nv1-diagram-bytes"
     img_v2 = b"\x89PNG\r\n\x1a\nv2-updated-diagram-bytes"
-    stored_blobs = {"page_image_1.png": img_v1}
-    download_calls: list[tuple[str, str]] = []
+    stored_blobs = {1001: img_v1, 1002: img_v2}
+    download_calls = []
 
-    def fake_download_file(path: str, visibility: str) -> bytes | None:
-        download_calls.append((path, visibility))
-        return stored_blobs.get(path)
+    def blob(path, *, generation=None):
+        def download_as_bytes():
+            download_calls.append((path, generation))
+            return stored_blobs[generation if generation is not None else 1002]
 
-    monkeypatch.setattr(database_assets, "download_file", fake_download_file)
+        return SimpleNamespace(download_as_bytes=download_as_bytes)
+
+    monkeypatch.setattr(
+        database_assets, "DATA", SimpleNamespace(bucket=lambda _: SimpleNamespace(blob=blob))
+    )
     monkeypatch.setattr(
         database_get,
         "public_pages",
@@ -1794,7 +1803,7 @@ def test_public_image_lru_cache_etag_headers_and_revocation(
     assert "Set-Cookie" not in first.headers
     etag_v1 = first.headers["ETag"]
     assert etag_v1.startswith('"') and etag_v1.endswith('"')
-    assert len(download_calls) == 1
+    assert download_calls == [("page_image_1.png", 1001)]
 
     # Second GET hits the in-process LRU without downloading from GCS again.
     second = http_client.get("/pages/public/pubimg1/images/image_1.png")
@@ -1855,7 +1864,6 @@ def test_public_image_lru_cache_etag_headers_and_revocation(
     assert activity_calls == []
 
     # Updating the blob version invalidates both the LRU key and ETag immediately.
-    stored_blobs["page_image_1.png"] = img_v2
     doc_asset_v2 = ImageAsset(
         {
             "path": "page_image_1.png",
@@ -1875,7 +1883,7 @@ def test_public_image_lru_cache_etag_headers_and_revocation(
     assert updated.status_code == 200
     assert updated.data == img_v2
     assert updated.headers["ETag"] != etag_v1
-    assert len(download_calls) == 2
+    assert download_calls == [("page_image_1.png", 1001), ("page_image_1.png", 1002)]
 
     # Revoking public access or adding a restriction fails closed immediately, even when warm.
     page.db["public"] = False

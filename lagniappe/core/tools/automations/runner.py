@@ -382,27 +382,21 @@ def handle_scheduled_wakeup(
 
     # Always chain the next wakeup before executing so transient run failures cannot
     # break the recurring chain.
-    if is_hop and automation.next_run_at and automation.next_run_at > now_utc:
-        next_run, task_name = automation_scheduler.schedule_next_task(
-            automation, user, now=now_utc
-        )
-        automation.next_run_at = next_run
-        automation.scheduled_task_name = task_name
-        Entities.save_root(
-            automation,
-            property_mask=("next_run_at", "scheduled_task_name", "modified"),
-        )
-        return {"status": "hopped", "next_run_at": next_run.isoformat() if next_run else None}
-
+    hop_only = is_hop and automation.next_run_at and automation.next_run_at > now_utc
     next_run, task_name = automation_scheduler.schedule_next_task(
         automation, user, now=now_utc
     )
+    if not task_name or next_run is None:
+        raise RuntimeError("The next automation wakeup was not queued.")
     automation.next_run_at = next_run
     automation.scheduled_task_name = task_name
     Entities.save_root(
         automation,
         property_mask=("next_run_at", "scheduled_task_name", "modified"),
     )
+
+    if hop_only:
+        return {"status": "hopped", "next_run_at": next_run.isoformat()}
 
     try:
         report, started = start_automation_run(

@@ -176,6 +176,8 @@ function fallbackFetchLater(
 				void fetch(url, {
 					...fetchInit,
 					keepalive: true,
+				}).catch(() => {
+					// A rejected keepalive must not cause an unhandled rejection.
 				});
 			} catch {
 				// Analytics must never affect the page using it.
@@ -301,27 +303,31 @@ class PublicEngagementTracker {
 
 	queueBeacon() {
 		if (this.destroyed || this.pending?.activated) return;
+		// A background open has no reading time yet. Arm on first visibility.
+		if (this.visibleSince === null && !this.pending) return;
 
 		if (this.controller) {
 			this.controller.abort();
 		}
 		this.controller = new AbortController();
 
-		const { fn } = resolveFetchLater();
+		const init: FetchLaterInit = {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"X-CSRFToken": token(),
+				"X-Lagniappe-Request": "true",
+			},
+			credentials: "include",
+			body: JSON.stringify(this._buildPayload()),
+			signal: this.controller.signal,
+		};
+		const { fn, native } = resolveFetchLater();
 		try {
-			this.pending = fn(ANALYTICS_ENDPOINT, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					"X-CSRFToken": token(),
-					"X-Lagniappe-Request": "true",
-				},
-				credentials: "include",
-				body: JSON.stringify(this._buildPayload()),
-				signal: this.controller.signal,
-			});
+			this.pending = fn(ANALYTICS_ENDPOINT, init);
 		} catch {
-			// Quota or unsupported option errors must never affect the page.
+			// Native deferred fetch may reject this request (e.g. quota).
+			if (native) this.pending = fallbackFetchLater(ANALYTICS_ENDPOINT, init);
 		}
 	}
 
@@ -399,6 +405,7 @@ class PublicEngagementTracker {
 		} else if (document.visibilityState === "visible") {
 			if (this.visibleSince === null) {
 				this.visibleSince = now;
+				this.queueBeacon();
 			}
 		}
 	};

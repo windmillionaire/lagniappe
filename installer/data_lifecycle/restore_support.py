@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import NotRequired, TypedDict, cast
 from .provider import ProviderContext
+from .staging import _query_pages as _restore_query_pages
 from .state import LifecycleCheckpoint
 
 
@@ -670,22 +671,6 @@ def normalize_restored_entity(
         if changed or normalized != value:
             entity[name] = normalized
     return counts
-
-
-def _restore_query_pages(query, *, page_size):
-    cursor = None
-    while True:
-        iterator = query.fetch(limit=page_size, start_cursor=cursor)
-        try:
-            rows = list(next(iterator.pages))
-        except StopIteration:
-            return
-        if not rows:
-            return
-        yield rows
-        cursor = iterator.next_page_token
-        if not cursor or len(rows) < page_size:
-            return
 
 
 def _bind_key_to_client_database(client, key):

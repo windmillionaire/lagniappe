@@ -519,6 +519,7 @@ def test_gcloudignore_uploads_only_canonical_runtime_config():
     assert "/config/files/*" in ignore
     assert "!/config/files/lagniappe_settings.yaml" in ignore
     assert "!/config/files/redis_ca.pem" in ignore
+    assert "/archives/" in ignore.splitlines()
     assert "/installer/" in ignore
     assert "/runner/" in ignore
     assert "/mcp/" in ignore

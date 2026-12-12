@@ -17,6 +17,73 @@ function deferred() {
 	return { promise, resolve, reject };
 }
 
+async function sortedRowKeys(t, type, values) {
+	createBrowser(t);
+	const { TableSorting } = await esmock.strict(
+		"../../src/script/widgets/tables/sorting.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (commit) => {
+					commit();
+					return Promise.resolve();
+				},
+			},
+		},
+	);
+	const rows = values
+		.map(
+			(v, i) =>
+				`<tr data-key="${i}"><td data-column="val" data-sort-value='${JSON.stringify(v)}'>${v}</td></tr>`,
+		)
+		.join("");
+	document.body.innerHTML = `<main><table><thead><tr><th data-column="val" data-ordering="${type}"><button data-toggle="filter">Sort</button></th></tr><tr data-widget="TableSorting"></tr></thead><tbody>${rows}</tbody></table></main>`;
+	const view = {
+		elt: document.querySelector("main"),
+		hash: "sort-probe",
+		mobile: false,
+	};
+	const component = {
+		elt: document.querySelector("table"),
+		preload: () => [],
+		render: () => {},
+	};
+	const sorting = new TableSorting({
+		view,
+		component,
+		target: document.querySelector("[data-widget=TableSorting]"),
+	});
+	t.after(() => sorting.destroy());
+	sorting.init();
+	view.elt.dispatchEvent(
+		new CustomEvent("toggle-column-filter", { detail: { column: "val" } }),
+	);
+	const asc = document.querySelector('input[value="asc"]');
+	asc.checked = true;
+	asc.dispatchEvent(new window.Event("change", { bubbles: true }));
+	return Array.from(document.querySelectorAll("tbody tr"))
+		.filter((row) => row.dataset.visible !== "false")
+		.map((row) => row.dataset.key);
+}
+
+test("test_sort_keeps_numeric_zero", async (t) => {
+	assert.deepEqual(await sortedRowKeys(t, "numeric", [3, 0, 1]), [
+		"1",
+		"2",
+		"0",
+	]);
+});
+test("test_sort_orders_serialized_time", async (t) => {
+	assert.deepEqual(
+		await sortedRowKeys(t, "time", [
+			"1900-01-01T12:00:00",
+			"1900-01-01T09:00:00",
+			"1900-01-01T00:00:00",
+			null,
+		]),
+		["2", "1", "0"],
+	);
+});
+
 function rowHtml(key, name = "Original") {
 	return (
 		'<tr lp-entity data-key="' +

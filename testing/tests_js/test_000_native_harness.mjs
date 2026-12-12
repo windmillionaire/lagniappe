@@ -38,6 +38,7 @@ test("test_browser_forms_events_and_storage_use_one_dom", (t) => {
 test("test_indexeddb_commits_binary_payloads_and_aborts_changes", async (t) => {
 	createBrowser(t, { formData: "native" });
 	const factory = installIndexedDB(t);
+	document.head.innerHTML = '<meta name="offline-owner" content="account">';
 	assert.equal(window.indexedDB, factory);
 	const storage = await import("../../src/script/shared/offline.ts");
 	const file = new File(["payload"], "upload.txt", { type: "text/plain" });
@@ -49,7 +50,7 @@ test("test_indexeddb_commits_binary_payloads_and_aborts_changes", async (t) => {
 	assert.equal(await rows[0].files[0].file.text(), "payload");
 	assert.equal(rows[0].files[0].filename, "upload.txt");
 	const db = await new Promise((resolve, reject) => {
-		const open = factory.open("offline-db");
+		const open = factory.open("offline-db:account");
 		open.onsuccess = () => resolve(open.result);
 		open.onerror = () => reject(open.error);
 	});

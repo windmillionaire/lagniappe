@@ -39,6 +39,7 @@
                   {% set depth = item.level - toc_min_level %}
                   <li{% if depth == 1 %} class="pl-3.5"{% elif depth >= 2 %} class="pl-7"{% endif %}>
                     <a href="#{{ item.id }}"
+                       data-toc-target="{{ item.id }}"
                        class="inline-flex min-h-7 items-center text-base-medium hover:text-base-dark hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default">{{ item.text }}</a>
                   </li>
                 {% endfor %}

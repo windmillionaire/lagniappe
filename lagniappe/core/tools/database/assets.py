@@ -487,11 +487,16 @@ def save_file(
 
 
 def download_file(
-    path: str, visibility: str, start: int | None = None, end: int | None = None
+    path: str,
+    visibility: str,
+    start: int | None = None,
+    end: int | None = None,
+    *,
+    generation: int | str | None = None,
 ) -> bytes | None:
-    """Download a blob's contents as bytes from the specified bucket."""
+    """Read a binary asset, pinning versioned descriptors to the recorded bytes."""
     bucket = DATA.bucket(visibility)
-    blob = bucket.blob(path)
+    blob = bucket.blob(path, **({"generation": int(generation)} if generation else {}))
     options = {}
     if start is not None:
         options["start"] = start

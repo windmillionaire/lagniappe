@@ -27,6 +27,7 @@ pytestmark = pytest.mark.http
         ("wrong-issuer", 401),
         ("wrong-caller", 401),
         ("invalid-payload", 400),
+        ("queue-outage", 503),
         ("valid", 200),
     ],
 )
@@ -55,6 +56,9 @@ def test_process_automation_run_oidc_and_payload_contract(
     monkeypatch.setattr(process_routes.id_token, "verify_oauth2_token", verifier)
 
     wakeup_mock = Mock(return_value={"status": "started", "report_key": "rep-1"})
+    if case == "queue-outage":
+        wakeup_mock.side_effect = TimeoutError("enqueue failed")
+        monkeypatch.setattr(process_routes.exceptions, "capture", Mock())
     monkeypatch.setattr(
         "lagniappe.core.tools.automations.runner.handle_scheduled_wakeup",
         wakeup_mock,
@@ -80,6 +84,8 @@ def test_process_automation_run_oidc_and_payload_contract(
         assert body["success"] is True
         assert body["status"] == "started"
         wakeup_mock.assert_called_once_with("auto-key-1", 2, is_hop=False)
+    elif case == "queue-outage":
+        assert response.get_json() == {"success": False, "retry": True}
     else:
         wakeup_mock.assert_not_called()
 

@@ -379,6 +379,34 @@ def _database(monkeypatch, execution):
     return entity, datastore
 
 
+def test_ingress_row_retry_keeps_generator_writes_and_masks(monkeypatch):
+    from google.api_core.exceptions import Aborted
+
+    entity, datastore = _database(monkeypatch, {"status": "queued", "cursor": 0})
+    candidate = SimpleNamespace(key="ingress", db=dict(entity))
+    page = SimpleNamespace(key="page", db={"type": "page", "name": "Garden"})
+    transaction = datastore.transaction_instance
+    original_put = transaction.put
+    attempts = []
+
+    def put(raw):
+        if raw["type"] == "ingress":
+            attempts.append(raw)
+            if len(attempts) == 1:
+                raise Aborted("contention")
+        original_put(raw)
+
+    monkeypatch.setattr(transaction, "put", put)
+    plan = ((item, iter(["name"])) for item in (page,))
+    result = database_ingress.commit_ingress_row(
+        "ingress", 0, candidate, plan, datetime.now(UTC)
+    )
+    assert len(attempts) == 2
+    assert result["execution"]["cursor"] == 1
+    assert transaction.saved == [page.db, candidate.db]
+    assert transaction.mutations[0].property_mask.paths == ["name"]
+
+
 def test_ingress_row_commit_rejects_duplicate_cursor(monkeypatch):
     now = datetime(2026, 7, 16, tzinfo=UTC)
     entity, datastore = _database(

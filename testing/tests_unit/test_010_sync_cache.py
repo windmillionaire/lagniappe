@@ -488,6 +488,26 @@ def document_state(monkeypatch):
 
 
 @pytest.mark.unit
+def test_checkpoint_only_retry_reaches_current_peer_once(document_state):
+    cursor = {"generation": document_state["generation"], "revision": 0}
+    author = {"hash": "author", "name": "Writer"}
+    ack = documents.apply_document_update(
+        "page:document", seed={}, **cursor, ydoc="retry", author=author
+    )
+    assert ack["checkpoint_accepted"] and ack["revision"] == 1
+    peer = documents.poll_document(
+        "page:document", seed={}, **cursor, client_id="peer", user={"hash": "peer"}
+    )
+    assert peer["mode"] == "snapshot"
+    assert peer["ydoc"] == "retry"
+    assert peer["user_hash"] == "author"
+    repeated = documents.apply_document_update(
+        "page:document", seed={}, generation=ack["generation"], revision=1, ydoc="retry"
+    )
+    assert repeated["checkpoint_accepted"] and repeated["revision"] == 1
+
+
+@pytest.mark.unit
 def test_revisioned_document_poll_returns_snapshot_then_deltas(document_state):
     initial = documents.poll_document(
         "page:document",

@@ -16,6 +16,7 @@ function replaceGlobal(t, name, value) {
 }
 
 test("test_sync_manager_uses_polling_subscriptions", async (t) => {
+	replaceGlobal(t, "document", { querySelector: () => ({ content: "owner" }) });
 	const requestCalls = [];
 	const offlineWrites = [];
 	const deletedSyncIds = [];
@@ -529,6 +530,10 @@ test("test_sync_manager_uses_polling_subscriptions", async (t) => {
 	const replayManager = new SyncManager(replayView).init();
 	await replayManager.ready;
 	const replayRequest = requestCalls.at(-1)?.body?.updates?.[0];
+	assert.equal(
+		requestCalls.at(-1).options.headers["X-Lagniappe-Offline-Owner"],
+		"owner",
+	);
 	assert.deepEqual(
 		{
 			merged,

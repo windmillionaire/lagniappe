@@ -21,6 +21,9 @@
     {% endif %}
     <meta name="mode" content="{{ page_mode|default(default_page_mode) }}">
     <meta name="analytics" content="{{ CONFIG.ANALYTICS|yesno }}">
+    {% if not public_page|default(false) and current_user.is_authenticated %}
+      <meta name="offline-owner" content="{{ current_user.hash }}">
+    {% endif %}
     <link rel="icon"
           type="image/png"
           sizes="32x32"

@@ -26,6 +26,7 @@ venv/
 # Development files
 # Root-anchor top-level development folders so nested runtime packages with the
 # same names, such as lagniappe/web/routes/testing/, are still uploaded.
+/archives/
 /build/
 /mcp/
 /documentation/

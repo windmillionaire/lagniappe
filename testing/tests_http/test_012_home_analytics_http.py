@@ -7,7 +7,7 @@ contracts, and bulk-delete ownership checks run without Chromium or live cloud I
 
 from __future__ import annotations
 
-from datetime import datetime, UTC
+from datetime import datetime, timedelta, UTC
 from io import BytesIO
 import json
 from types import SimpleNamespace
@@ -610,6 +610,24 @@ def test_analytics_create_event_indexes_only_created(
     assert {"urlsafe_key", "action", "path", "referrer", "read_seconds"}.issubset(excluded)
 
 
+@pytest.mark.parametrize("period,days", [("today", 1), ("7d", 7), ("30d", 30)])
+def test_analytics_timeline_uses_query_calendar_days_and_only_views(period, days):
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    start = now.replace(hour=0) - timedelta(days=days - 1)
+    assert analytics_routes._period_start(period, now) == start
+    assert analytics_routes._period_start(period, now.replace(hour=0)) == start
+    events = [
+        {"action": "public_view", "created": start},
+        {"action": "login", "created": start + timedelta(minutes=1)},
+        {"action": "view", "created": now},
+    ]
+    dashboard = analytics_routes._dashboard(events, period=period, now=now)
+    assert dashboard["timeline"][0]["public_count"] == 1
+    assert sum(row["count"] for row in dashboard["timeline"]) == 2
+    timeline, _ = analytics_routes._build_timeline(events, "all", now)
+    assert sum(row["count"] for row in timeline) == 2
+
+
 def test_analytics_dashboard_tabs_engagement_referrers_timeline_and_exact_count(
     monkeypatch: pytest.MonkeyPatch,
     authenticated_http_client,
@@ -675,6 +693,7 @@ def test_analytics_dashboard_tabs_engagement_referrers_timeline_and_exact_count(
     resp = owner_client.get("/analytics/")
     assert resp.status_code == 200
     soup = BeautifulSoup(resp.get_data(as_text=True), "html.parser")
+    assert soup.select_one('meta[name="offline-owner"]')["content"] == owner.hash
     tablist = soup.select_one('[role="tablist"][data-role="analytics-tabs"]')
     assert tablist is not None
     activity_tab = soup.select_one('[data-role="analytics-tab"][data-tab="activity"]')
@@ -1017,6 +1036,28 @@ def test_create_category_hides_form_picker_without_forms_view(
 # ---------------------------------------------------------------------------
 # 002i_home_activity downshift
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("owner", ["other-account", ""])
+def test_offline_replay_rejects_changed_session_before_note_write(
+    monkeypatch, authenticated_http_client, owner
+):
+    _patch_entity_keys(monkeypatch)
+    user = _make_user()
+    client = authenticated_http_client(user)
+    save_note = Mock(side_effect=AssertionError("Cannot write another user's note"))
+    monkeypatch.setattr(Entities.NOTE, "save_idempotent", save_note)
+    response = client.post(
+        "/l/activity/notes",
+        data={"body": "Private", "visibility": "private", "offline": "True"},
+        headers={
+            "X-CSRFToken": _csrf_token(client),
+            "X-Lagniappe-Request": "true",
+            "X-Lagniappe-Offline-Owner": owner,
+        },
+    )
+    assert response.status_code == 403
+    save_note.assert_not_called()
 
 
 def test_home_note_shared_visibility_post_rejects_non_site_editor(

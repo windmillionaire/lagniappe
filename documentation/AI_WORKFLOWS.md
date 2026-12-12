@@ -448,7 +448,11 @@ Monthly).
 - **Scheduling & delivery:** Recurring schedules self-chain via OIDC-authenticated
   Cloud Tasks to `/process/automation-run` (hopping at 25 days when the next run
   exceeds Cloud Tasks' 30-day window) with a monotonic `schedule_generation`
-  token and zero idle server polling. Active schedules are capped at 10 per user,
+  token and zero idle server polling. Each wakeup queues its successor before
+  running. An enqueue exception returns a retryable HTTP 503. Retries use the
+  same task ID for the same generation, occurrence and hop type. Schedule edits
+  cancel the prior task only after the replacement is saved.
+  Active schedules are capped at 10 per user,
   overlapping runs are skipped, and scheduled automations auto-pause after 3
   consecutive failures with an in-app Notification. Creator-only email delivery
   uses operator SMTP with an optional `skip_if_empty` toggle.

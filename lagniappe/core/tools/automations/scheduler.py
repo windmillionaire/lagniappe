@@ -143,30 +143,23 @@ def schedule_next_task(
         is_hop = False
 
     generation = automation.schedule_generation
-    task_id = _task_id(automation.urlsafe_key, generation, fire_at)
-    try:
-        task_name = task_queue.create_task(
-            f"{origin()}/process/automation-run",
-            {
-                "automation_key": automation.urlsafe_key,
-                "generation": generation,
-                "target_run_at": next_run.isoformat(),
-                "is_hop": is_hop,
-            },
-            schedule_at=fire_at,
-            task_id=task_id,
-        )
-    except Exception as error:
-        exceptions.capture(
-            error,
-            context={
-                "operation": "automation-schedule-enqueue",
-                "automation_key": automation.urlsafe_key,
-            },
-        )
-        task_name = None
-
-    return next_run, task_name
+    # A retry of the same hop can have a different fire_at. Key both kinds
+    # by the intended occurrence, keeping its hop and actual wakeup distinct.
+    task_id = _task_id(automation.urlsafe_key, generation, next_run)
+    # Let queue errors reach the worker's retryable 503 boundary. The queue
+    # adapter treats an already-created named task as a successful retry.
+    task_name = task_queue.create_task(
+        f"{origin()}/process/automation-run",
+        {
+            "automation_key": automation.urlsafe_key,
+            "generation": generation,
+            "target_run_at": next_run.isoformat(),
+            "is_hop": is_hop,
+        },
+        schedule_at=fire_at,
+        task_id=f"{task_id}-hop" if is_hop else task_id,
+    )
+    return (next_run, task_name) if task_name else (None, None)
 
 
 def sync_automation_schedule(
@@ -175,15 +168,13 @@ def sync_automation_schedule(
     *,
     now: datetime | None = None,
 ) -> None:
-    """Invalidate any prior scheduled task, bump generation, and schedule next if active."""
-    previous_task = automation.scheduled_task_name
-    automation.schedule_generation = automation.schedule_generation + 1
-    if previous_task:
-        cancel_scheduled_task(previous_task)
-    if automation.enabled and automation.is_scheduled:
+    """Prepare a replacement. The caller cancels the old task only after saving."""
+    previous_generation = automation.schedule_generation
+    automation.schedule_generation = previous_generation + 1
+    try:
         next_run, task_name = schedule_next_task(automation, user, now=now)
-        automation.next_run_at = next_run
-        automation.scheduled_task_name = task_name
-    else:
-        automation.next_run_at = None
-        automation.scheduled_task_name = None
+    except Exception:
+        automation.schedule_generation = previous_generation
+        raise
+    automation.next_run_at = next_run
+    automation.scheduled_task_name = task_name

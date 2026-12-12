@@ -21,12 +21,14 @@ from config.storage import (
     storage_bucket_names,
 )
 
+from runner.context import REPOSITORY_ROOT
+
 from .runtime import DEFAULT_BROWSER_WORKERS, HostedE2EError, SERVICE, _describe, _gcloud
 
 
 ANCHOR_VERSION = "e2e-anchor"
 ANCHOR_REVISION = "2"
-ANCHOR_ROOT = APP_DIR / "runner/hosted_e2e_anchor"
+ANCHOR_ROOT = REPOSITORY_ROOT / "runner/hosted_e2e_anchor"
 APP_SETTINGS_RELATIVE_PATH = Path("config/files/lagniappe_settings.yaml")
 REDIS_CA_RELATIVE_PATH = Path("config/files/redis_ca.pem")
 

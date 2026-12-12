@@ -46,7 +46,7 @@ from installer.data_lifecycle.provider import (
     validate_database_id,
 )
 from installer.data_lifecycle.recovery_set import capture_assets, inventory_database
-from installer.data_lifecycle.staging import portable_records, stage_database
+from installer.data_lifecycle.staging import _query_pages, portable_records, stage_database
 from installer.data_lifecycle.state import ArchiveState, LifecycleCheckpoint, secure_directory
 from installer.data_lifecycle.validation import file_descriptor, validate_archive
 from installer.errors import ProviderNotFound, ProviderTimeout
@@ -182,7 +182,9 @@ class _Bucket:
     def list_blobs(self, prefix):
         return [blob for name, blob in sorted(self.blobs.items()) if name.startswith(prefix) and blob._exists]
 
-    def copy_blob(self, source, destination_bucket, destination_name, **_kwargs):
+    def copy_blob(self, source, destination_bucket, destination_name, **kwargs):
+        assert kwargs["source_generation"] == int(source.generation)
+        assert kwargs["if_source_generation_match"] == int(source.generation)
         copied = _Blob(
             destination_name,
             source.payload,
@@ -936,6 +938,21 @@ class _ScanClient:
 
     def query(self, kind, namespace=None):
         return _Query(self.rows.get((namespace or "", kind), []))
+
+
+def test_recovery_scan_follows_short_and_empty_pages_with_snapshot():
+    snapshot = datetime(2026, 1, 1, tzinfo=UTC)
+    pages = {None: ([1], b"a"), b"a": ([], b"b"), b"b": ([2], None)}
+
+    def fetch(*, limit, start_cursor, read_time):
+        assert limit == 250 and read_time == snapshot
+        rows, token = [REDACTED_SECRET]        return SimpleNamespace(pages=iter([rows]), next_page_token=token)
+
+    query = SimpleNamespace(fetch=fetch)
+    assert list(_query_pages(query, read_time=snapshot)) == [[1], [2]]
+    pages[b"b"] = ([], b"a")
+    with pytest.raises(DataLifecycleError, match="repeated"):
+        list(_query_pages(query, read_time=snapshot))
 
 
 def test_recovery_inventory_uses_one_read_time_and_requires_asset_generations():

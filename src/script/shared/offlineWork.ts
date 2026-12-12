@@ -1,3 +1,5 @@
+import { offlineDatabaseName } from "./offlineOwner.ts";
+
 interface OfflineWorkView {
 	elt: Element;
 	reportStartupError(error: unknown, element: Element, context: string): void;
@@ -14,12 +16,14 @@ export const inspectOfflineWork = async (view: OfflineWorkView) => {
 		mutations: Boolean(view.elt.querySelector("[lp-offline]")),
 		sync: Boolean(view.elt.querySelector("[lp-sync]")),
 	};
-	if (!globalThis.indexedDB) return { mutations: false, sync: false };
+	const database = offlineDatabaseName();
+	if (!database || !globalThis.indexedDB)
+		return { mutations: false, sync: false };
 	if (typeof globalThis.indexedDB.databases !== "function") return fallback;
 
 	try {
 		const databases = await globalThis.indexedDB.databases();
-		if (!databases.some(({ name }) => name === "offline-db")) {
+		if (!databases.some(({ name }) => name === database)) {
 			return { mutations: false, sync: false };
 		}
 		const { getAllOfflineRecords } = await import("./offline.ts");

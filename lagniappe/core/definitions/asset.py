@@ -269,6 +269,10 @@ class FileAsset(Asset[bytes | None, AssetUpload]):
         return None
 
     def get(self) -> bytes | None:
+        if self.generation:
+            return database_assets.download_file(
+                self.path, self.visibility.value, generation=self.generation
+            )
         return database_assets.download_file(self.path, self.visibility.value)
 
     def text(self) -> str:

@@ -19,6 +19,9 @@ function replaceGlobal(t, name, value) {
 }
 
 function createIndexedDB(t) {
+	replaceGlobal(t, "document", {
+		querySelector: () => ({ content: "account" }),
+	});
 	const state = { closeCount: 0, transactions: [] };
 	const db = {
 		close() {

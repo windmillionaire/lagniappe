@@ -16,5 +16,7 @@ SERVER_PORT: 8080
 AI_IMAGE_MODEL: offline-image-model
 APP_URL: https://offline.example.test
 ADMIN_EMAIL: owner@example.test
+CAPTURE_ERRORS: false
+IDENTITY_PLATFORM_CONFIG: {projectId: project-1}
 GOOGLE_CLIENT_ID: ""
 GOOGLE_LOGIN_URI: https://offline.example.test/users/login-google

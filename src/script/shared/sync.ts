@@ -20,6 +20,7 @@ import {
 	getSyncRecord,
 	updateSyncRecord,
 } from "./offline.ts";
+import { offlineDatabaseName, offlineHeaders } from "./offlineOwner.ts";
 import {
 	POLL_PROTOCOL_VERSION,
 	type PollDescriptor,
@@ -338,7 +339,8 @@ export class SyncManager {
 			let exists = true;
 			try {
 				const databases = await globalThis.indexedDB.databases();
-				exists = databases.some(({ name }) => name === "offline-db");
+				const database = offlineDatabaseName();
+				exists = databases.some(({ name }) => name === database);
 			} catch {
 				exists = true;
 			}
@@ -687,7 +689,7 @@ export class SyncManager {
 				client_id: this.view.PollingCoordinator?.clientId,
 				updates: batch,
 			},
-			{ keepalive },
+			{ keepalive, headers: offlineHeaders() },
 		);
 		if (response?.ok === false) {
 			for (const update of batch) {

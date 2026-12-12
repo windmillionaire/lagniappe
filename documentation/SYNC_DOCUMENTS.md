@@ -67,6 +67,9 @@ A submitted checkpoint is accepted only for the current generation and
 revision. A stale writer may append its commutative delta but cannot replace
 the checkpoint. It keeps its cursor, polls missing deltas, merges, and retries.
 This prevents both lost concurrent edits and Redis-only state.
+If a retry sends a changed YDoc without a delta, the checkpoint takes a
+new revision so peers at the previous cursor receive a snapshot. Repeating
+the same checkpoint without a delta leaves the revision unchanged.
 
 After 64 retained deltas, the server requests a checkpoint from an editable
 client. Editor blur can also send one. Accepted checkpoints persist document
@@ -190,7 +193,8 @@ still needs an online visit before it can be opened offline.
 Pending edits already contain a complete Yjs state and take precedence over
 retained reads when offline, avoiding duplicate nodes from legacy HTML seeds.
 
-IndexedDB stores one coalesced record per document: compact Yjs state/update,
+IndexedDB stores one coalesced record per document in the
+[account-specific offline database](SYNC_OFFLINE.md#account-ownership): compact Yjs state/update,
 latest HTML checkpoint, originating generation/revision, mention occurrences,
 and pending parent-lifecycle intent. It is not an edit log.
 

@@ -27,6 +27,7 @@ from ..properties import (
     task_scheduling,
     form_submission,
 )
+from ..properties.form_inputs import NumberInput
 from .entity import Entity, EntityProperties
 from . import Entities
 from lagniappe.core.tools.database import get as database_get
@@ -407,7 +408,10 @@ class Task(AssetMixin, SubmitterMixin, Entity):
         """Return visible required fields that have no value."""
         submission = self.properties.submission
         incomplete = [
-            s for s in submission.fields.values() if s.required and not s.value
+            field
+            for field in submission.fields.values()
+            if field.required
+            and (field.value is None if isinstance(field, NumberInput) else not field.value)
         ]
         if not incomplete:
             return []

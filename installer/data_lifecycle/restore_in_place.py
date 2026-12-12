@@ -304,7 +304,14 @@ def restore_generation_bound_assets(
         target_bucket = runtime.get(asset.get("role"))
         if target_bucket is None:
             raise DataLifecycleError(f"Recovery asset role is invalid: {asset.get('role')!r}")
-        copied = context.bucket.copy_blob(source, target_bucket, asset["path"])
+        generation = int(asset["recovery_generation"])
+        copied = context.bucket.copy_blob(
+            source,
+            target_bucket,
+            asset["path"],
+            source_generation=generation,
+            if_source_generation_match=generation,
+        )
         copied = copied or target_bucket.blob(asset["path"])
         copied.reload()
         new_generation = str(copied.generation or "")

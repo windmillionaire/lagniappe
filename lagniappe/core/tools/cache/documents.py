@@ -457,6 +457,13 @@ def apply_document_update(
                 item.get("user_hash")
                 for item in state.get("updates", [])
             }
+            # A retry can carry new state only in the checkpoint. Peers already
+            # at the previous revision must still cross the snapshot boundary.
+            if not update and ydoc != state.get("ydoc"):
+                state["revision"] = previous_revision + 1
+                checkpoint_authors.add(author_hash)
+                if projected_author:
+                    state.setdefault("authors", {})[projected_author["hash"]] = projected_author
             state["ydoc"] = ydoc
             state["base_revision"] = int(state["revision"])
             state["checkpoint_author_hash"] = (

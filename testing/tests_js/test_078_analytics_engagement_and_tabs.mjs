@@ -211,6 +211,44 @@ test("test_public_analytics_fallback_flushes_once_on_hidden_with_keepalive", asy
 	assert.equal(sent.length, 1);
 });
 
+test("test_public_hidden_open_waits_for_reading_and_falls_back_on_quota", async (t) => {
+	createBrowser(t, {
+		url: "https://lagniappe.site/public/article",
+		html: '<meta name="mode" content="public"><meta name="analytics" content="true"><meta name="analytics-action" content="public_view">',
+	});
+	let now = 1000;
+	replace(t, performance, "now", () => now);
+	replace(t, performance, "getEntriesByType", () => []);
+	replace(t, document, "visibilityState", "hidden");
+	replace(t, globalThis, "fetchLater", () => {
+		throw new Error("Quota");
+	});
+	const sent = [];
+	replace(t, globalThis, "fetch", async (_url, init) => {
+		sent.push(JSON.parse(init.body));
+		throw new Error("Offline");
+	});
+	const { analytics } = await esmock.strict(
+		"../../src/script/shared/analytics.ts",
+		{ "../../src/script/shared/request.ts": { request: {} } },
+	);
+	t.after(() => analytics.reset());
+	analytics.view();
+	await Promise.resolve();
+	assert.equal(sent.length, 0);
+	now = 20000;
+	replace(t, document, "visibilityState", "visible");
+	document.dispatchEvent(new window.Event("visibilitychange"));
+	now += 5000;
+	replace(t, document, "visibilityState", "hidden");
+	document.dispatchEvent(new window.Event("visibilitychange"));
+	await Promise.resolve();
+	assert.deepEqual(
+		sent.map((body) => body.read_seconds),
+		[5],
+	);
+});
+
 test("test_authenticated_analytics_fires_immediately_on_load", async (t) => {
 	createBrowser(t, {
 		url: "https://lagniappe.site/home",

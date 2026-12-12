@@ -334,7 +334,7 @@ export class TableSorting extends Widget<
 
 		if (!sort.initialized) return;
 		if (cell.dataset.sortValue !== undefined) {
-			sort.rowValues?.set(row, JSON.parse(cell.dataset.sortValue));
+			sort.rowValues?.set(row, sort.parseValue(cell.dataset.sortValue));
 		} else {
 			sort.rowValues?.delete(row);
 		}
@@ -1012,10 +1012,22 @@ class RadioSort {
 				`td[data-column="${this.column}"][data-sort-value]`,
 			);
 			if (cell?.dataset.sortValue === undefined) return;
-			rowValues.set(row, JSON.parse(cell.dataset.sortValue));
+			rowValues.set(row, this.parseValue(cell.dataset.sortValue));
 		});
 		this.initialized = true;
 		return this;
+	}
+
+	parseValue(raw: string): unknown {
+		const value: unknown = JSON.parse(raw);
+		if (this.ordering !== "time" || typeof value !== "string") return value;
+		// Rendered times use an ISO placeholder date. Compare wall-clock values
+		// without interpreting that date in the browser's timezone.
+		const time = /^(?:\d{4}-\d{2}-\d{2}T)?(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(
+			value,
+		);
+		if (!time) return null;
+		return Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3] ?? 0);
 	}
 
 	sortBy(value: string) {
@@ -1067,8 +1079,9 @@ class RadioSort {
 		const hidden: Row[] = [];
 		this.orchestrator.rows.forEach((row) => {
 			const value = rowValues.get(row);
-			if (value) visible.push(row);
-			else hidden.push(row);
+			if (value === undefined || value === null || value === "")
+				hidden.push(row);
+			else visible.push(row);
 		});
 
 		hidden.forEach((row) => {

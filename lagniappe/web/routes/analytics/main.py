@@ -393,8 +393,10 @@ def _event_datetime(event: Mapping[str, object]) -> datetime | None:
     return None
 
 
-def _build_timeline(events, period: str) -> tuple[list[dict[str, object]], int]:
-    now = datetime.now(UTC)
+def _build_timeline(
+    events, period: str, now: datetime
+) -> tuple[list[dict[str, object]], int]:
+    events = [event for event in events if event.get("action") in {"view", "public_view"}]
     buckets: list[tuple[str, str, str]] = []
     counts: Counter[str] = Counter()
     public_counts: Counter[str] = Counter()
@@ -414,8 +416,8 @@ def _build_timeline(events, period: str) -> tuple[list[dict[str, object]], int]:
             if event.get("action") == "public_view":
                 public_counts[key] += 1
     elif period in {"7d", "30d"}:
-        days = 7 if period == "7d" else 30
-        start_day = now.date() - timedelta(days=days - 1)
+        days = _PERIOD_DAYS[period]
+        start_day = _first_day(now, days).date()
         for offset in range(days):
             day = start_day + timedelta(days=offset)
             key = day.isoformat()
@@ -494,15 +496,16 @@ def _build_timeline(events, period: str) -> tuple[list[dict[str, object]], int]:
     return rows, peak
 
 
-def _period_start(period):
-    now = datetime.now(UTC)
-    if period == "today":
-        return datetime.combine(now.date(), time.min, tzinfo=UTC)
-    if period == "7d":
-        return now - timedelta(days=7)
-    if period == "30d":
-        return now - timedelta(days=30)
-    return None
+_PERIOD_DAYS = {"today": 1, "7d": 7, "30d": 30}
+
+
+def _first_day(now: datetime, days: int) -> datetime:
+    return datetime.combine(now.date(), time.min, tzinfo=UTC) - timedelta(days=days - 1)
+
+
+def _period_start(period: str, now: datetime | None = None) -> datetime | None:
+    days = _PERIOD_DAYS.get(period)
+    return _first_day(now or datetime.now(UTC), days) if days else None
 
 
 def _route_prefix(path):
@@ -671,16 +674,16 @@ def record_login(user: models.User, provider: str | None = None) -> None:
     )
 
 
-def _events(period, prefix=None, limit=QUERY_LIMIT):
-    events = analytics_database.events(start=_period_start(period), limit=limit)
+def _events(period, prefix=None, limit=QUERY_LIMIT, *, now=None):
+    events = analytics_database.events(start=_period_start(period, now), limit=limit)
     if prefix:
         events = [event for event in events if event.get("route_prefix") == prefix]
     return events
 
 
-def _ai_records(period, limit=QUERY_LIMIT):
+def _ai_records(period, limit=QUERY_LIMIT, *, now=None):
     return analytics_database.ai_observability_records(
-        start=_period_start(period),
+        start=_period_start(period, now),
         limit=limit,
     )
 
@@ -773,6 +776,7 @@ def _dashboard(
     events,
     *,
     period: str = "7d",
+    now: datetime | None = None,
     exact_total: int | None = None,
     site_host: str = "",
 ):
@@ -933,7 +937,7 @@ def _dashboard(
             }
         )
 
-    timeline, timeline_max = _build_timeline(events, period)
+    timeline, timeline_max = _build_timeline(events, period, now or datetime.now(UTC))
     resolved_total = exact_total if exact_total is not None else len(events)
     limited = len(events) >= QUERY_LIMIT or resolved_total > len(events)
 
@@ -1002,16 +1006,17 @@ def index() -> ResponseReturnValue:
         analytics_enabled=analytics_enabled,
         ai_observability_enabled=ai_observability_enabled,
     )
-    events = _events(period) if analytics_enabled else []
+    now = datetime.now(UTC)
+    events = _events(period, now=now) if analytics_enabled else []
     exact_total: int | None = None
     if analytics_enabled and len(events) >= QUERY_LIMIT:
         try:
             exact_total = analytics_database.count_events(
-                start=_period_start(period)
+                start=_period_start(period, now)
             )
         except Exception:
             exact_total = None
-    ai_records = _ai_records(period) if ai_observability_enabled else []
+    ai_records = _ai_records(period, now=now) if ai_observability_enabled else []
     deferred_operations = (
         DeferredJobs.recent(limit=100) if ai_observability_enabled else []
     )
@@ -1055,6 +1060,7 @@ def index() -> ResponseReturnValue:
                 _dashboard(
                     events,
                     period=period,
+                    now=now,
                     exact_total=exact_total,
                     site_host=request.host or "",
                 )
