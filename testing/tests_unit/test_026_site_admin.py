@@ -2,6 +2,7 @@
 
 from datetime import datetime, UTC
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from google.cloud.datastore import Entity as DatastoreEntity, Key
 import pytest
@@ -85,6 +86,49 @@ def test_public_document_images_only_include_embedded_page_assets():
     assert [(image.name, image.alt) for image in candidates] == [
         ("image_first", "First")
     ]
+
+
+def test_public_image_index_reads_each_url_once_and_preserves_first_matches():
+    class Image:
+        content_type = "image/png"
+        extension = "png"
+        fingerprint = "fp"
+
+        def __init__(self, url):
+            self.source = url
+            self.reads = 0
+
+        @property
+        def url(self):
+            self.reads += 1
+            return self.source
+
+    assets = {
+        "image_first": Image("/assets/one.png?v=old"),
+        "image_alias": Image("/assets/one.png#fragment"),
+        "image_second": Image("https://cdn.test/assets/two.png"),
+    }
+    page = _public_page(
+        '<img src="https://other.test/assets/one.png" alt="Wrong host">'
+        '<img src="/assets/two.png" alt="Missing host">'
+        '<img src="//cdn.test/assets/two.png?v=2" alt="Two">'
+        '<img src="/assets/one.png?v=new" alt="One">'
+        '<img src="/assets/one.png" alt="Repeated">',
+        assets=assets,
+    )
+
+    html, images = public_pages.public_document_html(
+        page, lambda image: f"/pages/public/public-id/images/{image.name}.png",
+    )
+
+    assert [(image.name, image.alt) for image in images] == [
+        ("image_second", "Two"), ("image_first", "One"),
+    ]
+    assert images[1].url == "/assets/one.png?v=old"
+    assert all(asset.reads == 1 for asset in assets.values())
+    assert html.count("<img") == 3
+    assert html.count("/pages/public/public-id/images/image_first.png") == 2
+    assert "Repeated" in html
 
 
 def test_public_document_images_skips_document_html_when_no_image_assets():
@@ -315,6 +359,10 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
     monkeypatch.setattr(public_pages, "sanitize_public_document_html", tracked_sanitize)
     monkeypatch.setattr(public_pages, "extract_public_toc", tracked_toc)
     monkeypatch.setattr(public_pages, "strip_tags", tracked_strip)
+    cache_key = Mock(wraps=public_pages._rendered_document_cache_key)
+    lookup = Mock(wraps=public_pages._read_rendered_document)
+    monkeypatch.setattr(public_pages, "_rendered_document_cache_key", cache_key)
+    monkeypatch.setattr(public_pages, "_read_rendered_document", lookup)
 
     class _TrackedDocument:
         @property
@@ -370,6 +418,7 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
     try:
         # 1. Cold render compiles once and avoids duplicate ToC/strip_tags parses inside metadata().
         first = render_meta()
+        assert cache_key.call_count == lookup.call_count == 1
         assert html_reads == 1
         assert sanitize_calls == 1
         assert toc_calls == 1
@@ -379,6 +428,7 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
 
         # 2. Warm render hits LRU with zero GCS reads and zero HTML/BS4/nh3 work.
         second = render_meta()
+        assert cache_key.call_count == lookup.call_count == 2
         assert second["document"] == first["document"]
         assert second["toc"] == first["toc"]
         assert html_reads == 1
@@ -420,12 +470,21 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
         render_meta()
         assert html_reads == 5
 
-        # 7. Unversioned documents bypass the cache cleanly.
+        # 7. Oversized entries skip storage but reuse metadata within each render.
+        monkeypatch.setattr(public_pages, "PUBLIC_RENDERED_DOCUMENT_MAX_ENTRY_BYTES", 1)
+        current_fingerprint = "doc-too-large"
+        for expected in (6, 7):
+            assert "Revised copy." in render_meta()["description"]
+            assert html_reads == toc_calls == strip_calls == expected
+
+        # 8. Unversioned documents bypass the cache cleanly.
+        reads_before = lookup.call_count
         current_fingerprint = None
         current_generation = None
         render_meta()
         render_meta()
-        assert html_reads == 7
+        assert html_reads == toc_calls == strip_calls == 9
+        assert lookup.call_count == reads_before
     finally:
         public_pages.clear_document_image_cache()
 

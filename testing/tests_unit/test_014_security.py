@@ -449,6 +449,31 @@ def test_public_document_policy_keeps_only_rewritten_owned_images():
 
 
 @pytest.mark.unit
+def test_owned_image_index_keeps_first_rewrite_and_distinguishes_local_references():
+    html = file_html.sanitize_public_document_html(
+        '<img src="http://cdn.test/a.png?v=1#thumb">'
+        '<img src="//cdn.test/a.png">'
+        '<img src="/a.png">'
+        '<img src="https://[invalid/a.png">'
+        '<img src="asset:photo">'
+        '<img src="asset:photo?variant=other">'
+        '<img src="asset:photo#unknown">'
+        '<img src="asset://other/photo">'
+        '<img src="other:photo">'
+        '<img src="photo">',
+        [
+            ("https://cdn.test/a.png?v=old", "/first.png"),
+            ("//cdn.test/a.png", "/second.png"),
+            ("asset:photo", "/local.png"),
+        ],
+    )
+
+    assert [img["src"] for img in BeautifulSoup(html, "html.parser").find_all("img")] == [
+        "/first.png", "/first.png", "/local.png",
+    ]
+
+
+@pytest.mark.unit
 def test_svg_removed_from_preview_mimetypes():
     """SVG should no longer be previewable inline."""
     assert "image/svg+xml" not in file_constants.PREVIEW_MIMETYPES

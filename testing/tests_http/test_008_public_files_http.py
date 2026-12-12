@@ -824,7 +824,6 @@ def test_public_directory_defaults_badges_and_public_page_footer(
     from bs4 import BeautifulSoup
     from lagniappe import CONFIG
     from lagniappe.core.tools import cache as core_cache
-    from lagniappe.core.tools.files.html import SafeHTML
 
     snapshot = {
         "schema": 2,
@@ -922,10 +921,9 @@ def test_public_directory_defaults_badges_and_public_page_footer(
     page.db["active"] = True
     monkeypatch.setattr(database_get, "public_pages", lambda pid: [page] if pid == "pubdoc1" else [])
     monkeypatch.setattr(Entities, "fetch", lambda *items, **kwargs: list(items))
-    monkeypatch.setattr(
-        public_page_service,
-        "public_document_html",
-        lambda *_args, **_kwargs: (SafeHTML("<p>Hello world</p>"), []),
+    page.test_spec.update(
+        document="<p>Hello world</p>",
+        assets={"document": {"type": "html", "fingerprint": "footer-doc-v1"}},
     )
 
     monkeypatch.setattr(
@@ -950,7 +948,14 @@ def test_public_directory_defaults_badges_and_public_page_footer(
     )
     pub_off = http_client.get("/pages/public/pubdoc1")
     assert pub_off.status_code == 200
+    assert "Hello world" in pub_off.get_data(as_text=True)
     assert 'data-role="public-footer"' not in pub_off.get_data(as_text=True)
+
+    # Even a warm document must pass the live page checks on every request.
+    page.db["restricted_to"] = ["admin"]
+    assert http_client.get("/pages/public/pubdoc1").status_code == 404
+    page.db.update(restricted_to=[], public=False)
+    assert http_client.get("/pages/public/pubdoc1").status_code == 404
 
 
 def test_page_and_file_visibility_routes_persist_show_in_directory_independently(
@@ -1061,7 +1066,6 @@ def test_public_home_intro_links_atom_feed_and_public_page_toc(
     from bs4 import BeautifulSoup
     from lagniappe import CONFIG
     from lagniappe.core.tools import cache as core_cache
-    from lagniappe.core.tools.files.html import sanitize_public_document_html
 
     snapshot = {
         "schema": 3,
@@ -1182,18 +1186,7 @@ def test_public_home_intro_links_atom_feed_and_public_page_toc(
     )
 
     # Fewer than 3 headings: max-w-5xl measure, no ToC rendered.
-    monkeypatch.setattr(
-        public_page_service,
-        "public_document_html",
-        lambda *_args, **_kwargs: (
-            sanitize_public_document_html(
-                "<h2>One</h2><p>Alpha</p><h2>Two</h2><p>Beta</p>",
-                [],
-                heading_anchors=True,
-            ),
-            [],
-        ),
-    )
+    page.properties.document._html = "<h2>One</h2><p>Alpha</p><h2>Two</h2><p>Beta</p>"
     short_resp = http_client.get("/pages/public/tocdoc1")
     assert short_resp.status_code == 200
     short_html = short_resp.get_data(as_text=True)
@@ -1203,20 +1196,11 @@ def test_public_home_intro_links_atom_feed_and_public_page_toc(
     assert 'data-role="public-toc-mobile"' not in short_html
 
     # 3+ top-level H2/H3 headings (plus a heading inside <details> that must be skipped).
-    monkeypatch.setattr(
-        public_page_service,
-        "public_document_html",
-        lambda *_args, **_kwargs: (
-            sanitize_public_document_html(
-                "<h2>Intro</h2><p>First</p>"
-                "<h3>Details</h3><p>Second</p>"
-                "<h2>Details</h2><p>Third</p>"
-                "<details><summary>More</summary><h2>Hidden Heading</h2></details>",
-                [],
-                heading_anchors=True,
-            ),
-            [],
-        ),
+    page.properties.document._html = (
+        "<h2>Intro</h2><p>First</p>"
+        "<h3>Details</h3><p>Second</p>"
+        "<h2>Details</h2><p>Third</p>"
+        "<details><summary>More</summary><h2>Hidden Heading</h2></details>"
     )
     long_resp = http_client.get("/pages/public/tocdoc1")
     assert long_resp.status_code == 200
@@ -1244,21 +1228,12 @@ def test_public_home_intro_links_atom_feed_and_public_page_toc(
     ]
 
     # Multi-H1 documents keep H1s in the ToC with relative indentation and preserve text-align.
-    monkeypatch.setattr(
-        public_page_service,
-        "public_document_html",
-        lambda *_args, **_kwargs: (
-            sanitize_public_document_html(
-                '<h1>Why Not React?</h1>'
-                '<blockquote><p style="text-align: right">— Neon</p></blockquote>'
-                '<h2>My Background</h2>'
-                '<h3>Early Days</h3>'
-                '<h1>The End</h1>',
-                [],
-                heading_anchors=True,
-            ),
-            [],
-        ),
+    page.properties.document._html = (
+        '<h1>Why Not React?</h1>'
+        '<blockquote><p style="text-align: right">— Neon</p></blockquote>'
+        '<h2>My Background</h2>'
+        '<h3>Early Days</h3>'
+        '<h1>The End</h1>'
     )
     multi_h1_resp = http_client.get("/pages/public/tocdoc1")
     assert multi_h1_resp.status_code == 200
@@ -1398,7 +1373,6 @@ def test_public_slugs_serve_redirect_claim_preserve_private_and_release(
 ):
     from bs4 import BeautifulSoup
     from lagniappe.core.tools.database import public_slugs
-    from lagniappe.core.tools.files.html import sanitize_public_document_html
 
     page, _task, file, _asset = _wire_page_and_file(
         monkeypatch,
@@ -1424,15 +1398,7 @@ def test_public_slugs_serve_redirect_claim_preserve_private_and_release(
             "PUBLIC_PAGE_INDEXING": True,
         },
     )
-    monkeypatch.setattr(public_page_service, "document_images", lambda _p: [])
-    monkeypatch.setattr(
-        public_page_service,
-        "public_document_html",
-        lambda *_args, **_kwargs: (
-            sanitize_public_document_html("<p>Slugged article</p>", [], heading_anchors=True),
-            [],
-        ),
-    )
+    page.properties.document._html = "<p>Slugged article</p>"
 
     claims: dict[str, dict[str, object]] = {}
 

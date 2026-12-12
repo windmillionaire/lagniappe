@@ -135,6 +135,14 @@ Embedded private images are rewritten to the anonymous, revocable
 assets still referenced by a currently public document. Unpublishing the page
 or removing the image reference makes the URL return 404.
 
+Public rendering indexes page-owned image URLs by authority and path.
+The first matching asset supplies the image, and the first occurrence sets
+its preview text. The sanitizer rewrites each allowed occurrence separately.
+One compiled document supplies the HTML, table of contents and excerpt for
+a request, even when it exceeds the cache limit. The in-process cache keys
+on the page, public ID, document revision, origin and image descriptors.
+Visibility and publishing settings are checked on each request.
+
 Anonymous document rendering is deliberately narrower than the private TipTap
 schema. It keeps semantic text, headings, emphasis, quotes, code, links, task
 lists, tables, and page-owned images with canonical bounded layout. Mentions

@@ -187,14 +187,13 @@ def public_home_links(settings: Mapping[str, object]) -> list[RenderedPublicLink
     return render_home_links(normalized["PUBLIC_HOME_LINKS"])
 
 
-def _same_asset_url(source, asset_url):
-    source = urlsplit(str(source or ""))
-    target = urlsplit(str(asset_url or ""))
-    if not source.path or source.path != target.path:
-        return False
-    if source.netloc or target.netloc:
-        return bool(source.netloc and source.netloc == target.netloc)
-    return True
+def _asset_url_key(value: object) -> tuple[str, str] | None:
+    """Match embedded assets by authority and path, ignoring version queries."""
+    try:
+        parsed = urlsplit(str(value or ""))
+    except ValueError:
+        return None
+    return (parsed.netloc, parsed.path) if parsed.path else None
 
 
 def _bounded_image_alt(value):
@@ -404,8 +403,13 @@ def _store_cached_image_names(
 
 def document_images(page: Page, *, document_html: str | None = None) -> list[DocumentImage]:
     """Return unique page-owned document images in their document order."""
-    assets = _page_image_assets(page)
-    if not assets:
+    by_url: dict[tuple[str, str], tuple[str, ImageAsset, str]] = {}
+    for name, asset in _page_image_assets(page).items():
+        url = asset.url or ""
+        if key := _asset_url_key(url):
+            # The first asset wins when several names share a URL.
+            by_url.setdefault(key, (name, asset, url))
+    if not by_url:
         return []
 
     raw_html = (
@@ -415,25 +419,17 @@ def document_images(page: Page, *, document_html: str | None = None) -> list[Doc
     )
     soup = BeautifulSoup(raw_html, "html.parser")
     candidates = []
-    seen = set()
     for node in soup.find_all("img"):
-        source = node.get("src")
-        match = next(
-            (
-                (name, asset)
-                for name, asset in assets.items()
-                if _same_asset_url(source, asset.url)
-            ),
-            None,
-        )
-        if not match or match[0] in seen:
+        key = _asset_url_key(node.get("src"))
+        # Only the first occurrence supplies alt text and document order.
+        match = by_url.pop(key, None) if key is not None else None
+        if match is None:
             continue
-        name, asset = match
-        seen.add(name)
+        name, asset, url = match
         candidates.append(
             DocumentImage(
                 name=name,
-                url=asset.url or "",
+                url=url,
                 alt=_bounded_image_alt(node.get("alt")),
                 content_type=asset.content_type,
                 fingerprint=asset.fingerprint,
@@ -496,13 +492,15 @@ def _validated_public_image_url(page, candidate, image_url, public_origin):
     return str(value)
 
 
-def public_document_html(page: Page, image_url: Callable[[DocumentImage], str], *, public_origin: str | None = None) -> tuple[SafeHTML, list[DocumentImage]]:
-    """Render anonymous-safe HTML with mentions and owned images transformed."""
+def _compiled_public_document(
+    page: Page, image_url: Callable[[DocumentImage], str], public_origin: str | None,
+) -> _CompiledPublicDocument:
+    """Return the same compiled result whether or not the LRU retains it."""
     cache_key = _rendered_document_cache_key(page, public_origin)
     if cache_key is not None:
         cached = _read_rendered_document(cache_key)
         if cached is not None:
-            return cached.document, list(cached.candidates)
+            return cached
 
     raw_html = page.properties.document.html or ""
     content = sanitize_mentions(raw_html)
@@ -520,18 +518,24 @@ def public_document_html(page: Page, image_url: Callable[[DocumentImage], str], 
     document = sanitize_public_document_html(
         content, image_sources, heading_anchors=True
     )
+    compiled = _CompiledPublicDocument(
+        document=document,
+        candidates=tuple(candidates),
+        toc=tuple(extract_public_toc(document)),
+        fallback_description=strip_tags(document)[:300].strip(),
+        size_bytes=len(document.encode()),
+    )
     if cache_key is not None:
-        toc = tuple(extract_public_toc(document))
-        fallback_description = strip_tags(document)[:300].strip()
-        compiled = _CompiledPublicDocument(
-            document=document,
-            candidates=tuple(candidates),
-            toc=toc,
-            fallback_description=fallback_description,
-            size_bytes=len(document.encode()),
-        )
         _store_rendered_document(cache_key, compiled)
-    return document, candidates
+    return compiled
+
+
+def public_document_html(
+    page: Page, image_url: Callable[[DocumentImage], str], *, public_origin: str | None = None,
+) -> tuple[SafeHTML, list[DocumentImage]]:
+    """Render anonymous-safe HTML with mentions and owned images transformed."""
+    compiled = _compiled_public_document(page, image_url, public_origin)
+    return compiled.document, list(compiled.candidates)
 
 
 def extract_public_toc(document: SafeHTML) -> list[TocHeading]:
@@ -562,26 +566,14 @@ def extract_public_toc(document: SafeHTML) -> list[TocHeading]:
 def metadata(page: Page, *, canonical_url: str, site_image_url: str, public_image_url: Callable[[DocumentImage], str], indexing: bool) -> dict[str, object]:
     """Build privacy-safe canonical, robots, Open Graph, and Twitter metadata."""
     settings = normalize_public_settings(page.public_settings)
-    document, candidates = public_document_html(
-        page,
-        public_image_url,
-        public_origin=canonical_url,
-    )
-    cache_key = _rendered_document_cache_key(page, canonical_url)
-    compiled = _read_rendered_document(cache_key) if cache_key is not None else None
-    if compiled is not None and compiled.document is document:
-        toc = list(compiled.toc)
-        fallback_description = compiled.fallback_description
-    else:
-        toc = extract_public_toc(document)
-        fallback_description = strip_tags(document)[:300].strip()
+    compiled = _compiled_public_document(page, public_image_url, canonical_url)
     title = settings["title"] or page.name
-    description = settings["description"] or fallback_description
+    description = settings["description"] or compiled.fallback_description
     description = description or f"Public page: {title}"
     selected = next(
         (
             candidate
-            for candidate in candidates
+            for candidate in compiled.candidates
             if candidate.name == settings["preview_image_asset"]
         ),
         None,
@@ -606,8 +598,8 @@ def metadata(page: Page, *, canonical_url: str, site_image_url: str, public_imag
         "image_width": None if selected else 512,
         "image_height": None if selected else 512,
         "twitter_card": "summary_large_image" if selected else "summary",
-        "document": document,
-        "toc": toc,
+        "document": compiled.document,
+        "toc": list(compiled.toc),
     }
 
 

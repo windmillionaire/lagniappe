@@ -552,33 +552,32 @@ def _canonical_image_style(value):
     return "; ".join(styles)
 
 
+def _resource_url_key(value: object) -> tuple[str, str, str] | None:
+    """Web URLs match by authority and path. Local references require their exact scheme."""
+    try:
+        url = urlsplit(str(value or ""))
+    except ValueError:
+        return None
+    if not url.path:
+        return None
+    if url.scheme in {"", "http", "https"}:
+        return ("", url.netloc, url.path)
+    if url.netloc or url.query or url.fragment:
+        return None
+    return (url.scheme, "", url.path)
+
+
 def _same_resource_url(source, target):
-    source_url = urlsplit(str(source or ""))
-    target_url = urlsplit(str(target or ""))
-    if not source_url.path or source_url.path != target_url.path:
-        return False
-    source_web = source_url.scheme in {"", "http", "https"}
-    target_web = target_url.scheme in {"", "http", "https"}
-    if not source_web or not target_web:
-        return (
-            source_url.scheme == target_url.scheme
-            and not source_url.netloc
-            and not target_url.netloc
-            and not source_url.query
-            and not target_url.query
-            and not source_url.fragment
-            and not target_url.fragment
-        )
-    if source_url.netloc or target_url.netloc:
-        return bool(source_url.netloc and source_url.netloc == target_url.netloc)
-    return True
+    key = _resource_url_key(source)
+    return key is not None and key == _resource_url_key(target)
 
 
-def _resolve_image_source(src, image_sources):
-    for original, rewritten in image_sources:
-        if _same_resource_url(src, original):
-            return rewritten
-    return None
+def _image_source_index(image_sources: Iterable[tuple[str, str]] | None) -> dict[tuple[str, str, str], str]:
+    sources = {}
+    for original, rewritten in image_sources or ():
+        if key := _resource_url_key(original):
+            sources.setdefault(key, rewritten)
+    return sources
 
 
 def _is_sole_in_paragraph(node):
@@ -611,19 +610,13 @@ def _bounded_caption_text(node):
 
 def _prepare_owned_images(content, image_sources):
     soup = BeautifulSoup(content, "html.parser")
-    sources = list(image_sources or [])
+    sources = _image_source_index(image_sources)
     figures_with_images = {
         id(figure) for figure in soup.find_all("figure") if figure.find("img")
     }
     for image in list(soup.find_all("img")):
-        match = next(
-            (
-                rewritten
-                for original, rewritten in sources
-                if _same_resource_url(image.get("src"), original)
-            ),
-            None,
-        )
+        key = _resource_url_key(image.get("src"))
+        match = sources.get(key) if key is not None else None
         if not match:
             image.decompose()
             continue
@@ -699,11 +692,12 @@ def _retain_original_images(
         if original_html
         else []
     )
-    sources = list(image_sources or [])
+    sources = _image_source_index(image_sources)
     soup = BeautifulSoup(content, "html.parser")
     for image in list(soup.find_all("img")):
         raw_src = image.get("src")
-        resolved_src = _resolve_image_source(raw_src, sources) if sources else None
+        key = _resource_url_key(raw_src)
+        resolved_src = sources.get(key) if key is not None else None
         matched_original = None
         for index, original in enumerate(originals):
             orig_src = original.get("src")
