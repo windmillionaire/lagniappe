@@ -20,7 +20,7 @@ Use the focused guides for stateful consumers:
 | Collection membership | Datastore site/channel fingerprints. | `channel` |
 | Deferred work | `DeferredJob.status_revision`; Redis is a verified read hint. | `operation` |
 | Notification invalidation | Durable aggregate; Redis generation/revision/membership projection. | Request-level `notification_state` |
-| File ingress | Ingress entity state and fingerprint. | `ingress` |
+| File ingress | Ingress modification timestamp, committed row cursor, and execution status. | `ingress` |
 | Collaborative document | Durable asset plus revisioned Redis working state. | `document` |
 | Offline form mutation | IndexedDB command until accepted by the server. | Replayed on reconnect |
 

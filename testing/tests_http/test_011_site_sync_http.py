@@ -1152,6 +1152,52 @@ def test_safe_html_filter_rejects_untyped_values():
 # ---------------------------------------------------------------------------
 
 
+def _poll(client, token: str, subscriptions: list[dict[str, object]]):
+    return client.post(
+        "/l/poll",
+        json={
+            "version": 1,
+            "client_id": "poll-contract-test",
+            "subscriptions": subscriptions,
+            "closed_documents": [],
+        },
+        headers={"X-CSRFToken": token, "X-Lagniappe-Request": "true"},
+    )
+
+
+def test_ingress_poll_detects_completion_within_one_batch(monkeypatch, authenticated_http_client):
+    _patch_user_key_property(monkeypatch)
+    client = authenticated_http_client(_fake_user())
+    token = _csrf_token(client)
+    key = "import-key"
+    modified = datetime(2026, 7, 16, tzinfo=UTC)
+    execution = {"cursor": 1, "total_rows": 2, "status": "queued"}
+    monkeypatch.setattr(Entities.INGRESS, "urlsafe_key", property(lambda self: key))
+    monkeypatch.setattr(Entities.INGRESS, "allowed", lambda self, action, user: True)
+    extra_read = Mock(side_effect=AssertionError("Poll must use the loaded ingress row"))
+    monkeypatch.setattr(database_get, "entity", extra_read)
+    monkeypatch.setattr(database_get, "entities", extra_read)
+
+    def fetch(*identifiers, **_kwargs):
+        if key not in identifiers:
+            return []
+        ingress = Entities.INGRESS(testing=True)
+        ingress.db.update(modified=modified, execution=json.dumps(execution))
+        return [ingress]
+
+    monkeypatch.setattr(Entities, "fetch", fetch)
+    descriptor = {"id": "import", "type": "ingress", "key": key, "revision": None}
+    midway = _poll(client, token, [descriptor]).get_json()["results"][0]
+    descriptor["revision"] = midway["revision"]
+    execution.update(cursor=2, status="completed")
+    finished = _poll(client, token, [descriptor]).get_json()["results"][0]
+    assert finished["status"] == "changed"
+    assert finished["payload"] == {"refresh": True}
+    descriptor["revision"] = finished["revision"]
+    assert _poll(client, token, [descriptor]).get_json()["results"][0]["status"] == "unchanged"
+    extra_read.assert_not_called()
+
+
 def test_poll_endpoint_batches_entity_channel_permissions_and_validation_errors(
     monkeypatch: pytest.MonkeyPatch,
     authenticated_http_client,
@@ -1199,18 +1245,6 @@ def test_poll_endpoint_batches_entity_channel_permissions_and_validation_errors(
             target_page for identifier in identifiers if identifier == target_page.urlsafe_key
         ],
     )
-
-    def _poll(client, token: str, subscriptions: list[dict[str, object]]):
-        return client.post(
-            "/l/poll",
-            json={
-                "version": 1,
-                "client_id": "poll-contract-test",
-                "subscriptions": subscriptions,
-                "closed_documents": [],
-            },
-            headers={"X-CSRFToken": token, "X-Lagniappe-Request": "true"},
-        )
 
     owner_client = authenticated_http_client(owner)
     owner_token = _csrf_token(owner_client)

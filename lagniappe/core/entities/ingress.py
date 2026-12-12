@@ -1,8 +1,10 @@
+import hashlib
 from typing import TYPE_CHECKING, Any, cast
 
 from ..definitions import (
     Fetch,
     FetchReason,
+    IngressRunStatus,
 )
 from ..mixins import AssetMixin
 from ..properties import common_related, file_assets, file_entity, file_ingress
@@ -35,6 +37,14 @@ class Ingress(AssetMixin, Entity):
         def properties(self) -> property_types.IngressProperties: ...
 
     entity_kind = "ingress"
+
+    @property
+    def fingerprint(self) -> str:
+        # All row commits in a batch share one modification timestamp.
+        execution = self.get_process("execution")
+        cursor = execution.get("cursor", 0)
+        status = execution.get("status", IngressRunStatus.IDLE.value)
+        return hashlib.md5(f"{super().fingerprint}:{cursor}:{status}".encode()).hexdigest()
 
     @property
     def exclude_from_index(self) -> frozenset[str]:

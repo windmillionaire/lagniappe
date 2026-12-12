@@ -16,6 +16,7 @@ from lagniappe.core.definitions import (
     IngressStage,
     IngressTransitionError,
 )
+from lagniappe.core.entities import Entities
 from lagniappe.core.properties.file_ingress import Stage
 from lagniappe.core.tools import ingress as ingress_tools
 from lagniappe.core.tools.database import ingress as database_ingress
@@ -377,6 +378,26 @@ def _database(monkeypatch, execution):
         lambda *_entities: [],
     )
     return entity, datastore
+
+
+def test_ingress_fingerprint_tracks_committed_cursor_and_status_independently(monkeypatch):
+    now = datetime(2026, 7, 16, tzinfo=UTC)
+    row, datastore = _database(monkeypatch, {"status": "queued", "cursor": 0, "total_rows": 3})
+    candidate = SimpleNamespace(key="ingress", db=dict(row))
+
+    def fingerprint():
+        entity = Entities.INGRESS(testing=True)
+        entity.db.update(datastore.transaction_instance.entity)
+        assert entity.modified == now
+        return entity.fingerprint
+
+    assert database_ingress.commit_ingress_row("ingress", 0, candidate, (), now)["committed"]
+    first = fingerprint()
+    assert database_ingress.commit_ingress_row("ingress", 1, candidate, (), now)["committed"]
+    second = fingerprint()
+    assert first != second
+    assert database_ingress.update_ingress_status("ingress", "stopped", now)["updated"]
+    assert fingerprint() != second
 
 
 def test_ingress_row_retry_keeps_generator_writes_and_masks(monkeypatch):
