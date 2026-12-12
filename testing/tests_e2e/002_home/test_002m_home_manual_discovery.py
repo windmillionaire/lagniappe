@@ -70,6 +70,10 @@ def test_public_manual_search_metadata_and_navigation(get_user):
     robots = robots_meta.get_attribute("content")
     assert response.headers["x-robots-tag"] == robots
 
+    # The section buttons render before the manual module binds navigation.
+    expect(anonymous.locate("#manual-page")).to_have_attribute(
+        "initialized", "", timeout=15_000
+    )
     with anonymous.page.expect_response("**/manual/section/forms") as response_info:
         anonymous.page.locator("button[data-section='forms']").first.click()
     fragment = response_info.value

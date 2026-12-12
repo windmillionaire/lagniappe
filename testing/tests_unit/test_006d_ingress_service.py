@@ -492,13 +492,15 @@ def test_import_retry_commits_the_page_and_result_once(
     rows = [{"entity": {"id": "garden"}}]
     page_key = datastore.Key("instances", "garden", project="test")
     owner = datastore.Key("users", "ada", project="test")
+    user = datastore.Entity(key=owner)
+    user.update(type="user", hash="ada", name="Ada")
 
     def plan(planner, row):
-        page = datastore.Entity(key=page_key)
-        page.update(type="page", hash="garden", name="Garden", user=owner)
-        return IngressMutationPlan(
-            planner.row_index, "garden", row, (Entities.PAGE(page),)
-        )
+        raw = datastore.Entity(key=page_key)
+        raw.update(type="page", hash="garden", name="Garden", user=owner)
+        page = Entities.PAGE(raw)
+        page.properties.user.attach({owner: Entities.USER(user)})
+        return IngressMutationPlan(planner.row_index, "garden", row, (page,))
 
     monkeypatch.setattr(ingress_tools.IngressMutationPlanner, "plan", plan)
     post_commit = Mock(wraps=service.execute_post_commit)
@@ -508,7 +510,8 @@ def test_import_retry_commits_the_page_and_result_once(
     persisted = []
 
     def interrupted_commit():
-        assert any(entity.key == page_key for entity in transaction.saved)
+        if not any(entity.key == page_key for entity in transaction.saved):
+            return commit()  # Leave failure-status writes alone.
         if interruption == "abort" and attempt.call_count == 1:
             raise Aborted("contention")
         commit()

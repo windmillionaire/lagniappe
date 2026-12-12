@@ -1,11 +1,15 @@
 """E2E verification of automatic browser/OS dark mode and light-paper isolation."""
 
+from uuid import uuid4
+
 import pytest
 from playwright.sync_api import expect
 
 from config import SETTINGS
-from testing.definitions import Forms, SitePages
+from testing.definitions import SitePages
+from testing.definitions.form_definitions import FormDefinition
 from testing.definitions.schema_fields import SchemaFields
+from testing.resources.form import Form
 
 pytestmark = pytest.mark.e2e
 
@@ -108,7 +112,13 @@ def test_automatic_dark_mode_surfaces_navigation_and_signature_isolation(
 
     # 2. Form Builder preview in dark mode keeps the signature pad isolated on light paper
     #    while solid submit buttons maintain >= 4.5:1 white-ink contrast.
-    form = Forms.test_signature_field_builder_unique_component.get(user)
+    # A form accepts only one signature. The builder story saves its own.
+    form = Form(
+        user=user,
+        definition=FormDefinition(
+            name=f"Dark mode signature {uuid4().hex[:8]}", form_type="task"
+        ),
+    ).create()
     builder = form.builder
     signature = SchemaFields.SIGNATURE.get(title="Dark Mode Signature")
     builder.add_field(signature)

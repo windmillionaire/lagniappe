@@ -701,7 +701,10 @@ def test_home_completion_retry_preserves_the_next_occurrence(offline_env, monkey
     task.due_date = datetime.now(UTC)
     task.properties.scheduled.section.update({"mode": "daily"})
     task.save()
-    original = Entities.fetch_one(task.key, request=Fetch.direct())
+    # Match the completion route's load depth before simulating a stale read.
+    original = Entities.fetch_one(
+        task.key, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS)
+    )
     client = offline_env.client_for(owner)
     headers = offline_env.csrf_headers(client)
     path = f"/tasks/{task.urlsafe_key}/complete"

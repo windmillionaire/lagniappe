@@ -50,6 +50,7 @@ from lagniappe.core.definitions import Fetch, FetchReason
 from lagniappe.core.entities import Entities
 from testing.definitions import DueDates, SitePages, Tasks
 from testing.definitions.task_definitions import TaskDefinition
+from testing.definitions.user_definitions import UserDefinition
 from testing.resources import Page, Task
 from testing.elements import (
     PostponeDropdown,
@@ -140,13 +141,17 @@ def test_create_task_form(get_admin, get_user):
 
 @pytest.mark.e2e
 def test_create_unscheduled_personal_task_updates_my_page_and_shows_feedback(
-    get_admin, get_user
+    get_user,
 ):
     """
     Verify creating an undated personal task from Home updates My Page count
     immediately and shows an actionable confirmation banner linking to My Page.
     """
-    user = get_admin()
+    # The worker's shared administrator may already have personal tasks.
+    identity = f"personal-tasks-{uuid4().hex}"
+    user = get_user(
+        UserDefinition(name=identity, email=f"{identity}@example.test", admin=True)
+    )
     home = user.go(SitePages.HOME)
     task_name = f"Unscheduled home task {uuid4().hex[:8]}"
 
