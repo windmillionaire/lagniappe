@@ -330,7 +330,7 @@ def test_delete_model_task_modal_cancel_escape_backdrop_and_focus_return(get_adm
         user=user,
         definition=ProjectDefinition(name=f"Model Delete Cancel Project {suffix}"),
     ).create()
-    model_name = f"Retained Model Task {suffix}"
+    model_name = "Bug"
     model_entity = Entities.MODEL_TASK.create(project.entity, {"name": model_name})
     model_entity.save()
 
@@ -342,6 +342,17 @@ def test_delete_model_task_modal_cancel_escape_backdrop_and_focus_return(get_adm
         expect(model_item).to_be_visible()
         menu_trigger = model_item.get_by_role("button", name="Model task actions")
         expect(menu_trigger).to_be_visible()
+
+        # A single-word title used to push the menu onto a line of its own.
+        title = model_item.locator("[data-menu-anchor] > [data-role='title']")
+        expect(title).to_have_text(model_name)
+        title_box = title.bounding_box()
+        trigger_box = menu_trigger.bounding_box()
+        assert title_box is not None and trigger_box is not None
+        assert title.evaluate("el => el.getClientRects().length") == 1
+        trigger_center = trigger_box["y"] + trigger_box["height"] / 2
+        assert title_box["y"] <= trigger_center <= title_box["y"] + title_box["height"]
+        assert title_box["x"] < trigger_box["x"] < title_box["x"] + title_box["width"]
 
         def _open_delete_modal():
             menu_trigger.click()
