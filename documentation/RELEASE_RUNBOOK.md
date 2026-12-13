@@ -195,7 +195,7 @@ non-draft release pull request is opened, reopened, or marked ready for review,
 the protected job executes the complete hosted suite on that candidate and
 verifies its Cloud Storage manifest against the candidate commit and frontend
 build ID. The unprivileged `Release validation` job then verifies that the pull
-request head still matches, exercises Python 3.14 installer bootstrap smoke,
+request head still matches, exercises Python 3.15 installer bootstrap smoke,
 runs Biome, `tsc`, Ruff, both `ty` type checks, all three contract checks, and
 `release-check`. The attestation job posts the **Release validation** commit
 status directly on the candidate commit without pushing bot commits to the

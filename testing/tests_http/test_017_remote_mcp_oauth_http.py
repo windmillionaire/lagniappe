@@ -307,7 +307,7 @@ def test_oauth_consent_rejects_replaced_request_and_changed_account(pilot, monke
     assert len(code_rows) == 1 and code_rows[0]["user"] == second.key
 
 
-# Flask-Login's remember-cookie implementation still uses utcnow on Python 3.14.
+# Flask-Login's remember-cookie implementation still uses utcnow on Python 3.15.
 # Keep this dependency warning scoped to the real callback that exercises it.
 @pytest.mark.filterwarnings(
     r"ignore:datetime\.datetime\.utcnow\(\) is deprecated.*:DeprecationWarning:flask_login\.login_manager"

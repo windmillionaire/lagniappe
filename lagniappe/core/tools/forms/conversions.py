@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 
 VERSION = 2
-MISSING = object()
+MISSING = sentinel("MISSING")
 INPUTS = frozenset({"text", "number", "email", "tel", "date", "time"})
 CHOICE = frozenset({"radio", "select", "multiple"})
 REPLACEMENTS = {

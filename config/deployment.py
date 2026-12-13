@@ -6,8 +6,17 @@ class DeploymentSettingsError(ValueError):
     """Raised when deployment settings cannot be applied safely."""
 
 
-# Interpret saved settings when they are next used by Admin or deployment.
-_CLASS_REPLACEMENTS = {"B1": "B2", "F1": "F2", "B4_1G": "B4", "F4_1G": "F4"}
+# Interpret legacy classes when they are next used by Admin or deployment.
+_CLASS_REPLACEMENTS = {
+    "B1": "F2",
+    "B2": "F2",
+    "F1": "F2",
+    "B4": "F4",
+    "B4_1G": "F4",
+    "B8": "F4",
+    "F4_1G": "F4",
+}
+_LEGACY_BASIC_CLASSES = frozenset({"B1", "B2", "B4", "B4_1G", "B8"})
 
 
 def _deployment_class(value: object) -> str:
@@ -17,7 +26,7 @@ def _deployment_class(value: object) -> str:
         raise DeploymentSettingsError("Instance class must be a string.")
     name = value.upper()
     name = _CLASS_REPLACEMENTS.get(name, name)
-    if name not in (*constants.BASIC_INSTANCE_CLASSES, *constants.AUTOMATIC_INSTANCE_CLASSES):
+    if name not in constants.AUTOMATIC_INSTANCE_CLASSES:
         raise DeploymentSettingsError(f"Unknown instance class {name!r}.")
     return name
 
@@ -27,7 +36,8 @@ GUNICORN_THREADS_PER_WORKER = 4
 
 def gunicorn_worker_count(instance_class: str) -> int:
     """Return the managed Gunicorn worker count for a normalized App Engine class."""
-    return 4 if instance_class in ("B4", "F4", "B8") else 2
+    normalized = _CLASS_REPLACEMENTS.get(instance_class.upper(), instance_class.upper())
+    return 4 if normalized == "F4" else 2
 
 
 def gunicorn_concurrency(instance_class: str) -> int:
@@ -63,6 +73,7 @@ def apply_instance_profile(
     descriptor["instance_class"] = app_settings["DEPLOY_INSTANCE_CLASS"] = instance_class
     descriptor["entrypoint"] = gunicorn_entrypoint(instance_class)
     app_settings.pop("DEPLOY_WORKER_COUNT", None)
+    app_settings.pop("DEPLOY_IDLE_TIMEOUT", None)
     if "DEPLOY_MIN_IDLE_INSTANCES" in app_settings:
         legacy_min = app_settings.pop("DEPLOY_MIN_IDLE_INSTANCES")
         app_settings.setdefault("DEPLOY_MIN_INSTANCES", legacy_min)
@@ -106,41 +117,44 @@ def normalize_deployment_settings(
     if not deployment_settings:
         return dict(defaults)
 
-    scaling_type = deployment_settings.get(
+    raw_scaling_type = deployment_settings.get(
         "DEPLOY_SCALING_TYPE", defaults["DEPLOY_SCALING_TYPE"]
     )
-    if not isinstance(scaling_type, str) or scaling_type not in constants.SCALING_TYPES:
-        raise DeploymentSettingsError("Scaling type must be automatic or basic.")
+    if not isinstance(raw_scaling_type, str) or raw_scaling_type not in (
+        *constants.SCALING_TYPES,
+        "basic",
+    ):
+        raise DeploymentSettingsError("Scaling type must be automatic.")
+
+    raw_instance_class = deployment_settings.get(
+        "DEPLOY_INSTANCE_CLASS", defaults["DEPLOY_INSTANCE_CLASS"]
+    )
+    instance_class = _deployment_class(raw_instance_class)
+    migrated_from_basic = raw_scaling_type == "basic" or (
+        isinstance(raw_instance_class, str)
+        and raw_instance_class.upper() in _LEGACY_BASIC_CLASSES
+        and raw_scaling_type != "automatic"
+    )
+    scaling_type = "automatic"
 
     max_instances = _deployment_int(
         deployment_settings, defaults, "DEPLOY_MAX_INSTANCES", "Instance count"
     )
-    instance_class = _deployment_class(
-        deployment_settings.get("DEPLOY_INSTANCE_CLASS", defaults["DEPLOY_INSTANCE_CLASS"])
-    )
-    min_instances = _deployment_int(
-        deployment_settings,
-        defaults,
-        "DEPLOY_MIN_INSTANCES",
-        "Minimum instances",
-        min_value=0,
-        legacy_key="DEPLOY_MIN_IDLE_INSTANCES",
-    )
-    idle_timeout = deployment_settings.get(
-        "DEPLOY_IDLE_TIMEOUT", defaults["DEPLOY_IDLE_TIMEOUT"]
-    )
-
-    valid_classes = (
-        constants.AUTOMATIC_INSTANCE_CLASSES
-        if scaling_type == "automatic"
-        else constants.BASIC_INSTANCE_CLASSES
-    )
-    if instance_class not in valid_classes:
-        raise DeploymentSettingsError(
-            f"{scaling_type.title()} scaling requires one of: {', '.join(valid_classes)}."
+    if migrated_from_basic:
+        # Legacy basic-scaling installs stored an unused DEPLOY_MIN_INSTANCES default
+        # of "1"; reset to "0" during migration so they continue scaling to zero.
+        min_instances = "0"
+    else:
+        min_instances = _deployment_int(
+            deployment_settings,
+            defaults,
+            "DEPLOY_MIN_INSTANCES",
+            "Minimum instances",
+            min_value=0,
+            legacy_key="DEPLOY_MIN_IDLE_INSTANCES",
         )
 
-    if scaling_type == "automatic" and int(min_instances) > int(max_instances):
+    if int(min_instances) > int(max_instances):
         raise DeploymentSettingsError(
             "Minimum instances cannot exceed max instances."
         )
@@ -150,7 +164,6 @@ def normalize_deployment_settings(
         "DEPLOY_INSTANCE_CLASS": instance_class,
         "DEPLOY_MAX_INSTANCES": max_instances,
         "DEPLOY_MIN_INSTANCES": min_instances,
-        "DEPLOY_IDLE_TIMEOUT": idle_timeout,
     }
 
 
@@ -205,6 +218,7 @@ def apply_deployment_settings(
 
     settings = normalize_deployment_settings(deployment_settings)
     target_app_settings.update(settings)
+    target_app_settings.pop("DEPLOY_IDLE_TIMEOUT", None)
 
     target_app_config["runtime"] = constants.RUNTIME
     target_app_config["instance_class"] = settings["DEPLOY_INSTANCE_CLASS"]
@@ -215,32 +229,17 @@ def apply_deployment_settings(
     else:
         inbound_services = [configured_inbound_services]
 
-    if settings["DEPLOY_SCALING_TYPE"] == "automatic":
-        target_app_config.pop("basic_scaling", None)
-        target_app_config["automatic_scaling"] = {
-            "min_instances": settings["DEPLOY_MIN_INSTANCES"],
-            "max_instances": settings["DEPLOY_MAX_INSTANCES"],
-            "max_concurrent_requests": gunicorn_concurrency(
-                str(settings["DEPLOY_INSTANCE_CLASS"])
-            ),
-        }
-        for service in constants.AUTOMATIC_INBOUND_SERVICES:
-            if service not in inbound_services:
-                inbound_services.append(service)
-        target_app_config["inbound_services"] = inbound_services
-    else:
-        target_app_config.pop("automatic_scaling", None)
-        target_app_config["basic_scaling"] = {
-            "max_instances": settings["DEPLOY_MAX_INSTANCES"],
-            "idle_timeout": settings["DEPLOY_IDLE_TIMEOUT"],
-        }
-        automatic_services = set(constants.AUTOMATIC_INBOUND_SERVICES)
-        inbound_services = [
-            service for service in inbound_services if service not in automatic_services
-        ]
-        if inbound_services:
-            target_app_config["inbound_services"] = inbound_services
-        else:
-            target_app_config.pop("inbound_services", None)
+    target_app_config.pop("basic_scaling", None)
+    target_app_config["automatic_scaling"] = {
+        "min_instances": settings["DEPLOY_MIN_INSTANCES"],
+        "max_instances": settings["DEPLOY_MAX_INSTANCES"],
+        "max_concurrent_requests": gunicorn_concurrency(
+            str(settings["DEPLOY_INSTANCE_CLASS"])
+        ),
+    }
+    for service in constants.AUTOMATIC_INBOUND_SERVICES:
+        if service not in inbound_services:
+            inbound_services.append(service)
+    target_app_config["inbound_services"] = inbound_services
 
     return target_app_config

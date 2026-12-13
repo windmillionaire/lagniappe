@@ -46,10 +46,7 @@ const WEEKDAY_NAMES = [
 ] as const;
 type Weekday = (typeof WEEKDAY_NAMES)[number];
 type PostponeValue =
-	| "tomorrow"
-	| `this-week-${Weekday}`
-	| `next-week-${Weekday}`
-	| null;
+	"tomorrow" | `this-week-${Weekday}` | `next-week-${Weekday}` | null;
 
 function _toDateStr(offset = 0) {
 	const d = new Date();

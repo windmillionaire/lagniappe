@@ -49,10 +49,11 @@
   {{ heading("When the Server Is Waking Up", icon="offline", kind="page") }}
   {% call card() %}
     <p class="text-base-medium leading-relaxed mb-3">
-      Lagniappe uses basic scaling by default, which lets App Engine stop the
-      server after it has been idle instead of charging to keep it running all
-      day. The first request after that is a cold start and can take longer
-      while the server starts.
+      Lagniappe uses automatic scaling with a minimum of zero instances by
+      default, which lets App Engine scale down to zero after the server has
+      been idle instead of charging to keep it running all day. The first
+      request after that is a cold start and can take longer while the server
+      starts.
     </p>
     <p class="text-base-medium leading-relaxed mb-3">
       While the server is waking up (or if you are offline), you can still view
@@ -64,8 +65,9 @@
     </p>
     <p class="text-base-medium leading-relaxed">
       If immediate first-page responses matter more than the additional cost,
-      the owner can choose automatic scaling under <strong>Admin</strong>,
-      <strong>Settings</strong>, then <strong>Deployment</strong>. Follow the
+      the owner can raise the minimum instance count under
+      <strong>Admin</strong>, <strong>Settings</strong>, then
+      <strong>Deployment</strong>. Follow the
       {{ link(
       url_for("manual.index", section="personalization"),
       "Deployment Settings"

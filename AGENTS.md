@@ -134,7 +134,7 @@ These instructions apply to the whole repository unless a more specific
 
 ## Source And Docs
 
-- Require Python 3.14 for setup, development and deployment. Type public APIs,
+- Require Python 3.15 for setup, development and deployment. Type public APIs,
   shared interfaces and external data at their boundaries. Use local inference
   for implementation details. Explain rule-specific suppressions at the site.
 - Run `venv/bin/python -m ty check` for the application.

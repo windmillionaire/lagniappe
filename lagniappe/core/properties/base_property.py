@@ -20,7 +20,7 @@ def build_field[Field](field_type: type[Field], owner: Entity | Site) -> Field:
     return cast("_FieldFactory[Field]", field_type)(entity=owner)
 
 
-UNSET = object()
+UNSET = sentinel("UNSET")
 _CHECKED_GETTERS: WeakSet[object] = WeakSet()
 
 

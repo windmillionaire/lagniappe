@@ -58,7 +58,7 @@ def merge_documents(*snapshots: str | bytes | None) -> str:
     return encode_document(doc)
 
 
-def document_structure(snapshot: str | bytes | None) -> str:
+def _document_structure(doc: Document) -> str:
     def project(node):
         if isinstance(node, XmlText):
             return ["text", node.diff()]
@@ -69,10 +69,14 @@ def document_structure(snapshot: str | bytes | None) -> str:
         ]
 
     return json.dumps(
-        project(_fragment(load_document(snapshot))),
+        project(_fragment(doc)),
         sort_keys=True,
         separators=(",", ":"),
     )
+
+
+def document_structure(snapshot: str | bytes | None) -> str:
+    return _document_structure(load_document(snapshot))
 
 
 def document_state(
@@ -94,7 +98,7 @@ def document_state(
         raise ValueError("Invalid document state vector")
 
     vector = sorted((integer(), integer()) for _ in range(integer()))
-    return vector, document_structure(snapshot), dict(report_receipts(doc).items()), dict(_replacements(doc).items())
+    return vector, _document_structure(doc), dict(report_receipts(doc).items()), dict(_replacements(doc).items())
 
 
 _BLOCK_CHILD_TAGS = {

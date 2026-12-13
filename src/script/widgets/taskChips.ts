@@ -13,12 +13,7 @@ import type { Task } from "../views/base/task.ts";
 import { startInlineRename } from "./inlineRename.ts";
 
 export type TaskChipField =
-	| "project"
-	| "form"
-	| "assigned_to"
-	| "schedule"
-	| "description"
-	| "files";
+	"project" | "form" | "assigned_to" | "schedule" | "description" | "files";
 
 type ComboboxSelectionDetail = {
 	name?: string;

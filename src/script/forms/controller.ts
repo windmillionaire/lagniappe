@@ -11,9 +11,7 @@ export type FormFragment = Node | string | false | null | undefined;
 type FormMessages = Record<string, string>;
 type SubmitButton = HTMLButtonElement & { __initialized?: boolean };
 type ValidatableControl =
-	| HTMLInputElement
-	| HTMLSelectElement
-	| HTMLTextAreaElement;
+	HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
 export interface FormControllerMountOptions {
 	target?: HTMLElement;

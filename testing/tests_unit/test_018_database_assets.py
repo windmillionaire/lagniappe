@@ -1430,9 +1430,9 @@ def test_save_site_deployment_persists_canonical_payload_and_prunes_old_keys(
     monkeypatch.setattr(site_database, "DATA", SimpleNamespace(datastore=Datastore()))
 
     deployment_data = {
-        "DEPLOY_SCALING_TYPE": "basic",
+        "DEPLOY_SCALING_TYPE": "automatic",
         "DEPLOY_WORKER_COUNT": "2",
-        "DEPLOY_INSTANCE_CLASS": "B2",
+        "DEPLOY_INSTANCE_CLASS": "F2",
         "DEPLOY_MAX_INSTANCES": "1",
         "DEPLOY_MIN_INSTANCES": "0",
         "DEPLOY_MIN_IDLE_INSTANCES": "1",
@@ -1441,9 +1441,9 @@ def test_save_site_deployment_persists_canonical_payload_and_prunes_old_keys(
     site_database.save_deployment(deployment_data)
 
     assert deployment_data == {
-        "DEPLOY_SCALING_TYPE": "basic",
+        "DEPLOY_SCALING_TYPE": "automatic",
         "DEPLOY_WORKER_COUNT": "2",
-        "DEPLOY_INSTANCE_CLASS": "B2",
+        "DEPLOY_INSTANCE_CLASS": "F2",
         "DEPLOY_MAX_INSTANCES": "1",
         "DEPLOY_MIN_INSTANCES": "0",
         "DEPLOY_MIN_IDLE_INSTANCES": "1",
@@ -1451,11 +1451,10 @@ def test_save_site_deployment_persists_canonical_payload_and_prunes_old_keys(
     }
     assert saved == [
         {
-            "DEPLOY_SCALING_TYPE": "basic",
-            "DEPLOY_INSTANCE_CLASS": "B2",
+            "DEPLOY_SCALING_TYPE": "automatic",
+            "DEPLOY_INSTANCE_CLASS": "F2",
             "DEPLOY_MAX_INSTANCES": "1",
             "DEPLOY_MIN_INSTANCES": "0",
-            "DEPLOY_IDLE_TIMEOUT": "15m",
             "version": 3,
         }
     ]

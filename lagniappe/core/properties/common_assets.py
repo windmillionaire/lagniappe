@@ -37,9 +37,9 @@ class Document(CacheMixin, FilterMixin, AIMixin, Property["Document", DocumentOw
     # Property Attributes
     _id = "document"
     _ydoc_id = "snapshot"
-    _ydoc = UNSET
-    _html = UNSET
-    _source_html = UNSET
+    _ydoc: str | None | UNSET = UNSET
+    _html: str | None | UNSET = UNSET
+    _source_html: str | None | UNSET = UNSET
     _icon = "document"
     _label = "Page"
 
@@ -66,7 +66,7 @@ class Document(CacheMixin, FilterMixin, AIMixin, Property["Document", DocumentOw
     @property
     def html(self) -> str | None:
         if self._html is not UNSET:
-            return cast("str | None", self._html)
+            return self._html
 
         html_asset = cast("HTMLAsset | None", self.entity.get_asset(self.id))
         self._html = html_asset.html() if html_asset else None
@@ -78,7 +78,7 @@ class Document(CacheMixin, FilterMixin, AIMixin, Property["Document", DocumentOw
         if self._source_html is UNSET:
             asset = cast("HTMLAsset | None", self.entity.get_asset(self.id))
             self._source_html = asset.get() if asset else None
-        return cast("str | None", self._source_html)
+        return self._source_html
 
     @html.setter
     def html(self, value: str | None) -> None:
@@ -89,7 +89,7 @@ class Document(CacheMixin, FilterMixin, AIMixin, Property["Document", DocumentOw
     @property
     def ydoc(self) -> str | None:
         if self._ydoc is not UNSET:
-            return cast("str | None", self._ydoc)
+            return self._ydoc
 
         ydoc_asset = cast("YDocAsset | None", self.entity.get_asset(self._ydoc_id))
         self._ydoc = ydoc_asset.get() if ydoc_asset else None

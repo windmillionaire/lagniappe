@@ -80,6 +80,9 @@ class CategoryMutation(StandardMutation["Category"]):
         builder.invalidate_public_discovery(reason="category-save")
 
 
+_MISSING = sentinel("_MISSING")
+
+
 class TaskMutation(StandardMutation["Task"]):
     def plan_save(
         self,
@@ -89,9 +92,8 @@ class TaskMutation(StandardMutation["Task"]):
         reason: str,
         depends_on: Iterable[Entity] = (),
     ) -> None:
-        sentinel = object()
-        staged = getattr(entity, "_completion_persisted_row", sentinel)
-        if staged is not sentinel:
+        staged = getattr(entity, "_completion_persisted_row", _MISSING)
+        if staged is not _MISSING:
             delattr(entity, "_completion_persisted_row")
             persisted_db = cast("Mapping[str, object] | None", staged)
         else:

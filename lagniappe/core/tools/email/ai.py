@@ -23,7 +23,7 @@ import uuid
 
 from bs4 import BeautifulSoup
 import requests
-from svix.webhooks import Webhook, WebhookVerificationError
+lazy from svix.webhooks import Webhook, WebhookVerificationError
 from werkzeug.datastructures import FileStorage, Headers
 from werkzeug.utils import secure_filename
 

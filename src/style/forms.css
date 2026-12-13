@@ -160,13 +160,13 @@ input[role="combobox"] {
 		}
 	}
 	&:has(
-			a:hover,
-			a:focus-visible,
-			[data-role="clear"]:hover,
-			[data-role="clear"]:focus-visible,
-			[data-role="history-fill"]:hover,
-			[data-role="history-fill"]:focus-visible
-		) {
+		a:hover,
+		a:focus-visible,
+		[data-role="clear"]:hover,
+		[data-role="clear"]:focus-visible,
+		[data-role="history-fill"]:hover,
+		[data-role="history-fill"]:focus-visible
+	) {
 		& > button[lp-select] {
 			outline: 0.5px solid var(--color-base-light);
 		}
@@ -235,9 +235,9 @@ input[role="combobox"] {
 	&
 		label:has(
 			:is([data-role="history-fill"], [data-role="clear"]):is(
-					:hover,
-					:focus-visible
-				)
+				:hover,
+				:focus-visible
+			)
 		) {
 		& :where(.form-input:not(:disabled)) {
 			outline: 0.5px solid var(--color-base-light);
@@ -819,11 +819,11 @@ button[lp-select]:disabled {
 	z-index: 20;
 
 	&:not(
-			:has(
-				> .form-footer-inner
-					> :not([data-visible="false"]):not([hidden]):not(.hidden)
-			)
-		) {
+		:has(
+			> .form-footer-inner
+				> :not([data-visible="false"]):not([hidden]):not(.hidden)
+		)
+	) {
 		display: none;
 	}
 }

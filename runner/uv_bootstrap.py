@@ -21,7 +21,6 @@ from dataclasses import dataclass
 from http.client import HTTPMessage
 from pathlib import Path, PurePosixPath
 from tarfile import open as open_tar_archive
-from types import MappingProxyType
 from typing import IO
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
@@ -76,7 +75,7 @@ class UvBootstrapManifest:
 
     version: str
     allowed_redirect_hosts: frozenset[str]
-    platforms: MappingProxyType
+    platforms: frozendict[str, UvArtifact]
 
 
 def _require_keys(value, expected, *, label):
@@ -263,7 +262,7 @@ def load_manifest(path: Path = BOOTSTRAP_MANIFEST) -> UvBootstrapManifest:
     return UvBootstrapManifest(
         version=version,
         allowed_redirect_hosts=allowed_hosts,
-        platforms=MappingProxyType(artifacts),
+        platforms=frozendict(artifacts),
     )
 
 

@@ -14,16 +14,10 @@ export interface EntityRevision {
 }
 
 export type UpstreamRetryOutcome =
-	| "not_attempted"
-	| "failed"
-	| "recovered"
-	| "service_worker";
+	"not_attempted" | "failed" | "recovered" | "service_worker";
 
 export type ConflictKind =
-	| "revision"
-	| "offline_fingerprint"
-	| "generation"
-	| "lock";
+	"revision" | "offline_fingerprint" | "generation" | "lock";
 
 interface ResponseMetadata {
 	ok: boolean;

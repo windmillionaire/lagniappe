@@ -6,9 +6,10 @@ of eager workflow imports lets shared policy and contracts load independently.
 
 
 def initialize() -> None:
-    from .core import ai_model
+    """Preload AI modules and tool schemas while deferring shared GenAI client construction."""
+    from . import core
 
-    ai_model.initialize()
+    _ = core.ai_model
 
 
 __all__ = ["initialize"]

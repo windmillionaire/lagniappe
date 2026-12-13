@@ -24,11 +24,11 @@ from runner.context import (
 
 def verify_python_version() -> None:
     """Require the Python minor used by the installer and deployed application."""
-    if sys.version_info[:2] != (3, 14):
+    if sys.version_info[:2] != (3, 15):
         from installer.errors import SetupError
 
         raise SetupError(
-            f"Python 3.14 is required (you are running {sys.version}).",
+            f"Python 3.15 is required (you are running {sys.version}).",
             repair_action=virtualenv_instructions(),
         )
 

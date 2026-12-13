@@ -207,7 +207,7 @@ def _valid_claim(row):
     }
 
 
-_UNSET = object()
+_UNSET = sentinel("_UNSET")
 
 
 def _validate_claim_args(

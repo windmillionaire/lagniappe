@@ -733,7 +733,7 @@ def _resolve_live_starter_links(
     return links
 
 
-_UNSET = object()
+_UNSET = sentinel("_UNSET")
 
 
 def starter_welcome_context(

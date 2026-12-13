@@ -164,10 +164,10 @@ def _verify_environment_python(*, editable: bool, run=subprocess.run) -> Path:
         prefix != expected_environment
         or base_prefix != MCP_BASE_PREFIX
         or base_prefix == prefix
-        or version != [3, 14]
+        or version != [3, 15]
     ):
         raise _repair_error(
-            "The synchronized MCP package interpreter is not the expected Python 3.14 environment."
+            "The synchronized MCP package interpreter is not the expected Python 3.15 environment."
         )
     for package_name in ("mcp", "pytest", "uv_build"):
         origin = origins.get(package_name)

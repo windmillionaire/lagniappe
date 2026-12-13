@@ -989,7 +989,7 @@ class ProviderContext:
         ):
             raise DataLifecycleError("Runtime service account is invalid.")
         main_source = '''import os\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\n\nclass Handler(BaseHTTPRequestHandler):\n    def _reply(self):\n        healthy = self.path in {"/_ah/start", "/_ah/warmup", "/_ah/stop"}\n        body = b"OK" if healthy else b"Restore maintenance in progress"\n        self.send_response(200 if healthy else 503)\n        self.send_header("Cache-Control", "no-store")\n        self.send_header("Content-Type", "text/plain; charset=utf-8")\n        self.send_header("Content-Length", str(len(body)))\n        self.end_headers()\n        self.wfile.write(body)\n    do_GET = _reply\n    do_POST = _reply\n    def log_message(self, *args):\n        return\n\nThreadingHTTPServer(("0.0.0.0", int(os.environ["PORT"])), Handler).serve_forever()\n'''
-        app_yaml = f'''runtime: python314\nentrypoint: python main.py\nservice_account: {service_account}\nautomatic_scaling:\n  max_instances: 1\nhandlers:\n- url: /.*\n  script: auto\n  secure: always\n'''
+        app_yaml = f'''runtime: python315\nentrypoint: python main.py\nservice_account: {service_account}\nautomatic_scaling:\n  max_instances: 1\nhandlers:\n- url: /.*\n  script: auto\n  secure: always\n'''
         with tempfile.TemporaryDirectory(prefix="lagniappe-restore-maintenance-") as raw:
             root = Path(raw)
             (root / "main.py").write_text(main_source, encoding="utf-8", newline="\n")

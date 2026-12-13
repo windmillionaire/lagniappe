@@ -7,14 +7,13 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from types import MappingProxyType
 
 from runner.uv_bootstrap import managed_uv_path
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 PROJECT_VIRTUALENV = REPOSITORY_ROOT / "venv"
-TOOL_PATHS = MappingProxyType(
+TOOL_PATHS = frozendict(
     {
         name: shutil.which(name)
         for name in (

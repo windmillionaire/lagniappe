@@ -1038,3 +1038,23 @@ def test_submission_contract_keeps_create_and_organize_report_only(monkeypatch):
     )
     assert instructions.startswith("Subject: Create this")
     assert [attachment.filename for attachment in attachments] == ["notes.txt"]
+
+
+def test_optional_sdks_stay_lazy_at_module_import():
+    import subprocess
+    import sys
+
+    probe = (
+        "import sys; "
+        "import lagniappe.core.tools.email.ai; "
+        "import lagniappe.core.tools.files.extract; "
+        "assert 'svix' not in sys.modules; "
+        "assert 'google.cloud.documentai' not in sys.modules"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

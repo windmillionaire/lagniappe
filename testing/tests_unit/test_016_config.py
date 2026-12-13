@@ -883,3 +883,22 @@ def test_config_build_id_refreshes_from_build_json_in_development_only(
     next_file.write_text(json.dumps({"build_id": "b5555555"}), encoding="utf-8")
     next_file.replace(build_json)
     assert prod_cfg.BUILD_ID == "b1111111"
+
+
+def test_runtime_settings_uses_immutable_hashable_frozendict():
+    import json
+    from config import Environment, RuntimeSettings
+
+    settings = RuntimeSettings(
+        Environment.TESTING,
+        {"APP_NAME": "Lagniappe", "NESTED": {"flag": True, "items": [1, 2]}},
+    )
+    assert isinstance(settings.values, frozendict)
+    assert isinstance(settings.values["NESTED"], frozendict)
+    assert hash(settings.values) == hash(settings.values)
+    assert json.loads(json.dumps(settings.values)) == {
+        "APP_NAME": "Lagniappe",
+        "NESTED": {"flag": True, "items": [1, 2]},
+    }
+    with pytest.raises(TypeError):
+        settings.values["APP_NAME"] = "Mutated"  # type: ignore[index]

@@ -95,12 +95,7 @@ export interface SyncComponent {
 }
 
 export type DocumentSaveState =
-	| "idle"
-	| "dirty"
-	| "saving"
-	| "saved"
-	| "offline"
-	| "error";
+	"idle" | "dirty" | "saving" | "saved" | "offline" | "error";
 
 export interface SyncWidget {
 	syncId: string;

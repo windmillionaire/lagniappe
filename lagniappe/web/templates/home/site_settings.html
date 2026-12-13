@@ -299,31 +299,17 @@
       {% endif %}
       {% call site_settings_section('deployment', 'SiteDeployment', 'Deployment', 'site_deployment', 'App Engine scaling and instances') %}
         <form data-role="deployment-settings" class="flex flex-col gap-4">
+          <input name="DEPLOY_SCALING_TYPE" type="hidden" value="automatic">
           <div class="grid grid-cols-1 gap-3 text-sm text-base-dark lg:grid-cols-2 lg:items-start">
             <div class="rounded-md border border-task-light/70 bg-task-bg p-3 text-task-dark">
               <strong class="block text-sm">Cost warning</strong>
-              Basic scaling can idle down to zero. With automatic scaling, a positive Min target keeps instances running and can increase hosting costs.
+              Automatic scaling with Min set to 0 scales down to zero when idle. A positive Min target keeps instances running and can increase hosting costs.
             </div>
             <div class="self-start rounded-md border border-base-light/70 bg-surface/90 p-3 text-base-medium">
               These settings are saved for the next setup update or upgrade. They do not redeploy the app immediately.
             </div>
           </div>
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <label class="{{ styles.label.column }}">
-              <span>Scaling</span>
-              <div class="{{ styles.select.wrapper }}"
-                   data-role="deployment-select"
-                   lp-select>
-                <select name="DEPLOY_SCALING_TYPE"
-                        data-placeholder="Choose scaling"
-                        class="{{ styles.select.default }}">
-                  <option value="basic">Basic</option>
-                  <option value="automatic">Automatic</option>
-                </select>
-                {{ render_icon("dropdown", styles.select.icon) }}
-              </div>
-              <span class="text-xs font-normal text-base-medium">Automatic scaling lets you set a minimum instance count.</span>
-            </label>
             <label class="{{ styles.label.column }}">
               <span>Instance Class</span>
               <div class="{{ styles.select.wrapper }}"
@@ -332,11 +318,8 @@
                 <select name="DEPLOY_INSTANCE_CLASS"
                         data-placeholder="Choose instance class"
                         class="{{ styles.select.default }}">
-                  <option value="F2" data-scaling="automatic">F2</option>
-                  <option value="F4" data-scaling="automatic">F4</option>
-                  <option value="B2" data-scaling="basic">B2</option>
-                  <option value="B4" data-scaling="basic">B4</option>
-                  <option value="B8" data-scaling="basic">B8</option>
+                  <option value="F2">F2</option>
+                  <option value="F4">F4</option>
                 </select>
                 {{ render_icon("dropdown", styles.select.icon) }}
               </div>
@@ -346,15 +329,6 @@
             </label>
             <div class="{{ styles.label.column }}">
               <span>Instances</span>
-              <label data-role="basic-instance-count" class="flex flex-col gap-1">
-                <span class="text-xs font-normal text-base-medium">Max</span>
-                <input name="DEPLOY_MAX_INSTANCES"
-                       type="number"
-                       min="1"
-                       max="20"
-                       step="1"
-                       class="{{ styles.input }}">
-              </label>
               <div data-role="automatic-instance-counts" class="grid grid-cols-2 gap-2">
                 <label class="flex min-w-0 flex-col gap-1">
                   <span class="text-xs font-normal text-base-medium">Min</span>
@@ -376,9 +350,8 @@
                 </label>
               </div>
               <span class="text-xs font-normal text-base-medium">
-                Automatic sets minimum and maximum running instances. Basic uses the maximum.
+                Automatic scaling sets minimum and maximum running instances. Min 0 scales to zero when idle.
               </span>
-              <input name="DEPLOY_IDLE_TIMEOUT" type="hidden">
             </div>
           </div>
           <p data-role="deployment-error"

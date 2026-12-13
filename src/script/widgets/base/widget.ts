@@ -3,11 +3,7 @@ import { captureError } from "../../shared/errors.ts";
 import type { WidgetLayer } from "../../types/widgets";
 
 export type ProtectionState =
-	| "clean"
-	| "active"
-	| "dirty"
-	| "queued"
-	| "conflict";
+	"clean" | "active" | "dirty" | "queued" | "conflict";
 
 export type WidgetTarget = HTMLElement & { _lp_widget?: unknown };
 

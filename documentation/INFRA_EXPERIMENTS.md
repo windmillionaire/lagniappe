@@ -151,10 +151,11 @@ This selector changes no content or HTTP cache semantics.
 ## Local measurement libraries
 
 The development dependencies include
-[web-vitals](https://github.com/GoogleChrome/web-vitals) and
-[Pyinstrument](https://pyinstrument.readthedocs.io/en/latest/guide.html), alongside
-the existing Playwright browser tools. They are installed by experiments setup;
-neither adds automatic collection to the normal site's frontend or backend.
+[web-vitals](https://github.com/GoogleChrome/web-vitals) alongside the existing
+Playwright browser tools, and Python 3.15 provides the built-in
+[`profiling.sampling`](https://docs.python.org/3.15/library/profiling.sampling.html)
+statistical profiler (Tachyon). Neither adds automatic collection to the normal
+site's frontend or backend.
 
 For browser experiments, inject the locally installed Web Vitals IIFE using
 Playwright's `browser_context.add_init_script(path=...)`, followed by a small
@@ -170,11 +171,14 @@ the TaskForm save button's label span becomes `Updated` while a separate success
 icon remains briefly; comparing the whole button text incorrectly includes the
 icon's disappearance delay. Verify stored values by reloading separately.
 
-For a local backend reproduction, use the normal interpreter and a standalone
-experiment script, for example:
+For local backend profiling, use Python 3.15's built-in statistical sampling
+profiler (`profiling.sampling`), either on a standalone experiment script or by
+attaching directly to a running local Flask/Gunicorn server process across
+threads:
 
 ```bash
-venv/bin/python -m pyinstrument -r html -o /tmp/experiment-profile.html /tmp/experiment.py
+venv/bin/python -m profiling.sampling run --flamegraph -o /tmp/experiment-profile.html /tmp/experiment.py
+venv/bin/python -m profiling.sampling attach -a -d 30 --flamegraph -o /tmp/server-profile.html <PID>
 ```
 
 This profiles Python executing locally; it cannot inspect the deployed server

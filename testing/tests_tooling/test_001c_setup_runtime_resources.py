@@ -2635,11 +2635,12 @@ def test_upgrade_restore_images_continues_when_no_remote_image_is_available(
 @pytest.mark.parametrize(
     ("scaling", "saved", "expected", "workers"),
     [
-        ("basic", "B1", "B2", 2),
+        ("basic", "B1", "F2", 2),
+        ("basic", "B2", "F2", 2),
         ("automatic", "F1", "F2", 2),
-        ("basic", "B4_1G", "B4", 4),
+        ("basic", "B4_1G", "F4", 4),
         ("automatic", "F4_1G", "F4", 4),
-        ("basic", "B8", "B8", 4),
+        ("basic", "B8", "F4", 4),
     ],
 )
 def test_deployment_applies_saved_class_with_managed_workers(scaling, saved, expected, workers):
@@ -2649,12 +2650,21 @@ def test_deployment_applies_saved_class_with_managed_workers(scaling, saved, exp
         "DEPLOY_SCALING_TYPE": scaling,
         "DEPLOY_INSTANCE_CLASS": saved,
         "DEPLOY_WORKER_COUNT": "20",
+        "DEPLOY_MIN_INSTANCES": "1",
+        "DEPLOY_IDLE_TIMEOUT": "15m",
     }
     descriptor = apply_deployment_settings({}, app, app)
+    assert app["DEPLOY_SCALING_TYPE"] == "automatic"
     assert app["DEPLOY_INSTANCE_CLASS"] == descriptor["instance_class"] == expected
+    assert app["DEPLOY_MIN_INSTANCES"] == ("0" if scaling == "basic" else "1")
     assert "DEPLOY_WORKER_COUNT" not in app
+    assert "DEPLOY_IDLE_TIMEOUT" not in app
+    assert "basic_scaling" not in descriptor
+    assert descriptor["automatic_scaling"]["min_instances"] == (
+        "0" if scaling == "basic" else "1"
+    )
     assert descriptor["entrypoint"] == (
-        f"gunicorn -t 3600 --worker-class gthread -w {workers} --threads 4 --keep-alive 0 -b :$PORT main:app"
+        f"gunicorn -t 600 --worker-class gthread -w {workers} --threads 4 --keep-alive 0 -b :$PORT main:app"
     )
 
 
@@ -2670,15 +2680,13 @@ def test_deployment_settings_normalize_validation(monkeypatch):
 
     constants = types.SimpleNamespace(
         DEFAULT_DEPLOYMENT_SETTINGS={
-            "DEPLOY_SCALING_TYPE": "basic",
+            "DEPLOY_SCALING_TYPE": "automatic",
             "DEPLOY_MAX_INSTANCES": "1",
-            "DEPLOY_IDLE_TIMEOUT": "15m",
-            "DEPLOY_INSTANCE_CLASS": "B2",
-            "DEPLOY_MIN_INSTANCES": "1",
+            "DEPLOY_INSTANCE_CLASS": "F2",
+            "DEPLOY_MIN_INSTANCES": "0",
         },
-        SCALING_TYPES=("automatic", "basic"),
+        SCALING_TYPES=("automatic",),
         AUTOMATIC_INSTANCE_CLASSES=("F2", "F4"),
-        BASIC_INSTANCE_CLASSES=("B2", "B4", "B8"),
     )
     _install_config_package(monkeypatch, constants)
 
@@ -2698,7 +2706,23 @@ def test_deployment_settings_normalize_validation(monkeypatch):
         "DEPLOY_INSTANCE_CLASS": "F2",
         "DEPLOY_MAX_INSTANCES": "2",
         "DEPLOY_MIN_INSTANCES": "2",
-        "DEPLOY_IDLE_TIMEOUT": "15m",
+    }
+
+    # Legacy basic scaling migrates cleanly to automatic scaling with min_instances="0"
+    # so previously scale-to-zero B2 installations do not start billing warm 24/7.
+    assert normalize_deployment_settings(
+        {
+            "DEPLOY_SCALING_TYPE": "basic",
+            "DEPLOY_INSTANCE_CLASS": "B2",
+            "DEPLOY_MAX_INSTANCES": "1",
+            "DEPLOY_MIN_INSTANCES": "1",
+            "DEPLOY_IDLE_TIMEOUT": "15m",
+        }
+    ) == {
+        "DEPLOY_SCALING_TYPE": "automatic",
+        "DEPLOY_INSTANCE_CLASS": "F2",
+        "DEPLOY_MAX_INSTANCES": "1",
+        "DEPLOY_MIN_INSTANCES": "0",
     }
 
     # Legacy DEPLOY_MIN_IDLE_INSTANCES migrates cleanly to DEPLOY_MIN_INSTANCES.
@@ -2712,13 +2736,13 @@ def test_deployment_settings_normalize_validation(monkeypatch):
     )["DEPLOY_MIN_INSTANCES"] == "1"
 
     with pytest.raises(
-        DeploymentSettingsError, match="^Scaling type must be automatic or basic\\.$"
+        DeploymentSettingsError, match="^Scaling type must be automatic\\.$"
     ):
         normalize_deployment_settings({"DEPLOY_SCALING_TYPE": "manual"})
 
     with pytest.raises(DeploymentSettingsError):
         normalize_deployment_settings(
-            {"DEPLOY_SCALING_TYPE": "automatic", "DEPLOY_INSTANCE_CLASS": "B2"}
+            {"DEPLOY_SCALING_TYPE": "automatic", "DEPLOY_INSTANCE_CLASS": "X9"}
         )
 
     with pytest.raises(DeploymentSettingsError):
@@ -2739,19 +2763,17 @@ def test_deployment_settings_apply_automatic_scaling_preserves_unowned_app_confi
     monkeypatch,
 ):
     constants = types.SimpleNamespace(
-        RUNTIME="python314",
-        GUNICORN_TIMEOUT_SECONDS=3600,
+        RUNTIME="python315",
+        GUNICORN_TIMEOUT_SECONDS=600,
         AUTOMATIC_INBOUND_SERVICES=("warmup",),
         DEFAULT_DEPLOYMENT_SETTINGS={
-            "DEPLOY_SCALING_TYPE": "basic",
+            "DEPLOY_SCALING_TYPE": "automatic",
             "DEPLOY_MAX_INSTANCES": "1",
-            "DEPLOY_IDLE_TIMEOUT": "15m",
-            "DEPLOY_INSTANCE_CLASS": "B2",
-            "DEPLOY_MIN_INSTANCES": "1",
+            "DEPLOY_INSTANCE_CLASS": "F2",
+            "DEPLOY_MIN_INSTANCES": "0",
         },
-        SCALING_TYPES=("automatic", "basic"),
+        SCALING_TYPES=("automatic",),
         AUTOMATIC_INSTANCE_CLASSES=("F2", "F4"),
-        BASIC_INSTANCE_CLASSES=("B2", "B4", "B8"),
     )
     _install_config_package(monkeypatch, constants)
 
@@ -2759,7 +2781,7 @@ def test_deployment_settings_apply_automatic_scaling_preserves_unowned_app_confi
 
     handlers = [{"url": "/.*", "script": "auto"}]
     app_yaml = {
-        "runtime": "python312",
+        "runtime": "python314",
         "entrypoint": "old",
         "instance_class": "B2",
         "basic_scaling": {"max_instances": 1, "idle_timeout": "15m"},
@@ -2781,7 +2803,7 @@ def test_deployment_settings_apply_automatic_scaling_preserves_unowned_app_confi
         },
     )
 
-    assert app_yaml["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 --keep-alive 0 -b :$PORT main:app"
+    assert app_yaml["entrypoint"] == "gunicorn -t 600 --worker-class gthread -w 2 --threads 4 --keep-alive 0 -b :$PORT main:app"
     assert app_yaml["instance_class"] == "F2"
     assert app_yaml["automatic_scaling"] == {
         "min_instances": "2",
@@ -2801,7 +2823,7 @@ def test_deployment_settings_apply_automatic_scaling_preserves_unowned_app_confi
         },
     )
 
-    assert app_yaml["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 4 --threads 4 --keep-alive 0 -b :$PORT main:app"
+    assert app_yaml["entrypoint"] == "gunicorn -t 600 --worker-class gthread -w 4 --threads 4 --keep-alive 0 -b :$PORT main:app"
     assert app_yaml["instance_class"] == "F4"
     assert app_yaml["automatic_scaling"] == {
         "min_instances": "2",
@@ -2815,38 +2837,36 @@ def test_deployment_settings_apply_automatic_scaling_preserves_unowned_app_confi
     assert app_yaml["default_expiration"] == "31536000s"
 
 
-def test_deployment_settings_apply_basic_scaling_preserves_unowned_app_config(
+def test_deployment_settings_migrates_legacy_basic_scaling_and_preserves_unowned_app_config(
     monkeypatch,
 ):
     constants = types.SimpleNamespace(
-        RUNTIME="python314",
-        GUNICORN_TIMEOUT_SECONDS=3600,
+        RUNTIME="python315",
+        GUNICORN_TIMEOUT_SECONDS=600,
         AUTOMATIC_INBOUND_SERVICES=("warmup",),
         DEFAULT_DEPLOYMENT_SETTINGS={
-            "DEPLOY_SCALING_TYPE": "basic",
+            "DEPLOY_SCALING_TYPE": "automatic",
             "DEPLOY_MAX_INSTANCES": "1",
-            "DEPLOY_IDLE_TIMEOUT": "15m",
-            "DEPLOY_INSTANCE_CLASS": "B2",
-            "DEPLOY_MIN_INSTANCES": "1",
+            "DEPLOY_INSTANCE_CLASS": "F2",
+            "DEPLOY_MIN_INSTANCES": "0",
         },
-        SCALING_TYPES=("automatic", "basic"),
+        SCALING_TYPES=("automatic",),
         AUTOMATIC_INSTANCE_CLASSES=("F2", "F4"),
-        BASIC_INSTANCE_CLASSES=("B2", "B4", "B8"),
     )
     _install_config_package(monkeypatch, constants)
 
     from config.deployment import apply_deployment_settings
 
     app_yaml = {
-        "runtime": "python312",
+        "runtime": "python314",
         "entrypoint": "old",
-        "instance_class": "F2",
-        "automatic_scaling": {"min_instances": 1, "max_instances": 4},
-        "inbound_services": ["mail", "warmup"],
+        "instance_class": "B2",
+        "basic_scaling": {"max_instances": 1, "idle_timeout": "15m"},
+        "inbound_services": ["mail"],
         "handlers": [{"url": "/.*", "script": "auto"}],
         "unknown": "preserved",
     }
-    app_settings = {}
+    app_settings = {"DEPLOY_IDLE_TIMEOUT": "15m"}
 
     apply_deployment_settings(
         app_yaml,
@@ -2856,32 +2876,26 @@ def test_deployment_settings_apply_basic_scaling_preserves_unowned_app_config(
             "DEPLOY_WORKER_COUNT": "2",
             "DEPLOY_INSTANCE_CLASS": "B2",
             "DEPLOY_MAX_INSTANCES": "1",
+            "DEPLOY_MIN_INSTANCES": "1",
+            "DEPLOY_IDLE_TIMEOUT": "15m",
         },
     )
 
-    assert app_yaml["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 --keep-alive 0 -b :$PORT main:app"
-    assert app_yaml["instance_class"] == "B2"
-    assert app_yaml["basic_scaling"] == {
+    assert app_yaml["runtime"] == "python315"
+    assert app_yaml["entrypoint"] == "gunicorn -t 600 --worker-class gthread -w 2 --threads 4 --keep-alive 0 -b :$PORT main:app"
+    assert app_yaml["instance_class"] == "F2"
+    assert app_yaml["automatic_scaling"] == {
+        "min_instances": "0",
         "max_instances": "1",
-        "idle_timeout": "15m",
+        "max_concurrent_requests": 8,
     }
-    assert "automatic_scaling" not in app_yaml
-    assert app_yaml["inbound_services"] == ["mail"]
+    assert "basic_scaling" not in app_yaml
+    assert app_yaml["inbound_services"] == ["mail", "warmup"]
     assert app_yaml["unknown"] == "preserved"
-
-    app_yaml["inbound_services"] = ["warmup"]
-    apply_deployment_settings(
-        app_yaml,
-        app_settings,
-        {
-            "DEPLOY_SCALING_TYPE": "basic",
-            "DEPLOY_WORKER_COUNT": "2",
-            "DEPLOY_INSTANCE_CLASS": "B2",
-            "DEPLOY_MAX_INSTANCES": "1",
-        },
-    )
-
-    assert "inbound_services" not in app_yaml
+    assert "DEPLOY_IDLE_TIMEOUT" not in app_settings
+    assert app_settings["DEPLOY_SCALING_TYPE"] == "automatic"
+    assert app_settings["DEPLOY_INSTANCE_CLASS"] == "F2"
+    assert app_settings["DEPLOY_MIN_INSTANCES"] == "0"
 
 
 def test_ai_settings_apply_preserves_unowned_app_config(monkeypatch):
@@ -3001,19 +3015,17 @@ def test_upgrade_restore_deployment_settings_applies_saved_app_config(monkeypatc
     )
 
     constants = types.SimpleNamespace(
-        RUNTIME="python314",
-        GUNICORN_TIMEOUT_SECONDS=3600,
+        RUNTIME="python315",
+        GUNICORN_TIMEOUT_SECONDS=600,
         AUTOMATIC_INBOUND_SERVICES=("warmup",),
         DEFAULT_DEPLOYMENT_SETTINGS={
-            "DEPLOY_SCALING_TYPE": "basic",
+            "DEPLOY_SCALING_TYPE": "automatic",
             "DEPLOY_MAX_INSTANCES": "1",
-            "DEPLOY_IDLE_TIMEOUT": "15m",
-            "DEPLOY_INSTANCE_CLASS": "B2",
-            "DEPLOY_MIN_INSTANCES": "1",
+            "DEPLOY_INSTANCE_CLASS": "F2",
+            "DEPLOY_MIN_INSTANCES": "0",
         },
-        SCALING_TYPES=("automatic", "basic"),
+        SCALING_TYPES=("automatic",),
         AUTOMATIC_INSTANCE_CLASSES=("F2", "F4"),
-        BASIC_INSTANCE_CLASSES=("B2", "B4", "B8"),
     )
     _install_config_package(monkeypatch, constants, settings=settings)
 
@@ -3028,7 +3040,7 @@ def test_upgrade_restore_deployment_settings_applies_saved_app_config(monkeypatc
         ("Checking for deployment settings", 1),
         ("Applying deployment settings", 1),
     ]
-    assert settings.DEPLOY["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 --keep-alive 0 -b :$PORT main:app"
+    assert settings.DEPLOY["entrypoint"] == "gunicorn -t 600 --worker-class gthread -w 2 --threads 4 --keep-alive 0 -b :$PORT main:app"
     assert settings.DEPLOY["instance_class"] == "F2"
     assert settings.DEPLOY["automatic_scaling"] == {
         "min_instances": "2",
