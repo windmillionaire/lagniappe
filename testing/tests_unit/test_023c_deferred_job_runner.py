@@ -691,6 +691,23 @@ def test_runner_uses_distinct_timeout_message_for_deadline_and_timeout_errors(mo
         assert job.error["message"] == GENERATION_TIMEOUT_MESSAGE
 
 
+def test_stale_answers_fail_visibly_without_reporting_a_server_error(monkeypatch):
+    job = RunnerJob(attempt=1)
+    error = exceptions.StaleFormAnswers()
+    adapter = RecordingAdapter(error=error)
+    registry = make_runner(monkeypatch, job, adapter)
+    captured = []
+    monkeypatch.setattr(exceptions, "capture", lambda exc, **kwargs: captured.append(exc))
+
+    result = registry.run(job.urlsafe_key)
+
+    assert result.state is DeferredJobRunState.FAILED
+    assert job.status == DeferredJobStatus.FAILED.value
+    assert job.error["message"] == str(error)
+    assert not job.error["retryable"]
+    assert captured == []
+
+
 def test_runner_persists_terminal_domain_failure_without_provider_retry(monkeypatch):
     job = RunnerJob(attempt=1)
     error = ValueError("invalid domain input")

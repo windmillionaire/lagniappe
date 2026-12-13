@@ -359,6 +359,7 @@ class _InMemoryBucket:
 @pytest.fixture
 def offline_env(monkeypatch: pytest.MonkeyPatch):
     """Wire real Entities and Flask routes onto an in-memory Datastore and Storage."""
+    monkeypatch.setattr(CONFIG, "GOOGLE_CLOUD_PROJECT", _PROJECT)
     ds = _InMemoryDatastore()
     private_bucket = _InMemoryBucket()
     public_bucket = _InMemoryBucket()

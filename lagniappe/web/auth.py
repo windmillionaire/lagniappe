@@ -392,6 +392,12 @@ def _load_session_user_context(entity_identifier=None, *, context_keys=(), conte
 
 @timed("auth", "context")
 def _load_request_context(entity_identifier=None, *, context_keys=(), context_entity_keys=()):
+    # A relative link copied from a different installation must not put a
+    # foreign key in the session lookup. Let permission() handle it as missing.
+    if entity_identifier:
+        key = database_get.datastore_key(entity_identifier)
+        if key is not None and key.project != CONFIG.GOOGLE_CLOUD_PROJECT:
+            entity_identifier = None
     user, entity = _load_session_user_context(
         entity_identifier, context_keys=context_keys, context_entity_keys=context_entity_keys,
     )

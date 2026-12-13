@@ -616,7 +616,7 @@ class DeferredJobRunner:
         *,
         capture_error=True,
     ):
-        if capture_error:
+        if capture_error and not isinstance(error, exceptions.StaleFormAnswers):
             exceptions.capture(
                 error,
                 context={

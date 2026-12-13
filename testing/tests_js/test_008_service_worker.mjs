@@ -1194,6 +1194,7 @@ test("test_static_asset_retry_budget_preserves_failure", async () => {
 		const pending = [];
 		const response = await context.handleStatic({
 			request: new Request("https://example.test/chunks/app.js"),
+			clientId: "requesting-tab",
 			waitUntil: (promise) => pending.push(promise),
 		});
 		await Promise.all(pending);
@@ -1785,7 +1786,7 @@ test("test_worker_classifies_only_unmarked_upstream_html_failures", async () => 
 	}
 });
 
-test("test_upstream_failure_notifies_controlled_clients_with_bounded_state", async () => {
+test("test_upstream_failure_notifies_only_the_requesting_tab_with_bounded_state", async () => {
 	const {
 		cacheNames,
 		clientMessages,
@@ -1809,7 +1810,15 @@ test("test_upstream_failure_notifies_controlled_clients_with_bounded_state", asy
 			"X-Cloud-Trace-Context": "trace-value",
 		},
 	});
-	await context.notifyUpstreamUnavailable(request, upstream, { stale: true });
+	for (const clientId of ["", "closed-tab"]) {
+		await context.notifyUpstreamUnavailable({ request, clientId }, upstream);
+	}
+	assert.equal(clientMessages.length, 0);
+	await context.notifyUpstreamUnavailable(
+		{ request, clientId: "requesting-tab" },
+		upstream,
+		{ stale: true },
+	);
 	if (clientMessages.length !== 1) {
 		throw new Error(
 			`Expected one client message, got ${clientMessages.length}`,
@@ -1875,6 +1884,7 @@ test("test_upstream_failure_uses_marked_stale_cache_without_caching_5xx", async 
 	const response = await context.handleCacheable(
 		{
 			request,
+			resultingClientId: "requesting-tab",
 			waitUntil(promise) {
 				waitUntil.push(Promise.resolve(promise));
 			},
@@ -1959,6 +1969,7 @@ test("test_mutation_upstream_failure_returns_uncertain_json_without_replay", asy
 	const response = await context.handleRequest(
 		{
 			request,
+			clientId: "requesting-tab",
 			waitUntil(promise) {
 				waitUntil.push(Promise.resolve(promise));
 			},
@@ -2471,6 +2482,7 @@ test("test_304_invalidation_reload_upstream_503_does_not_return_stale_cache", as
 	const response = await context.handleCacheable(
 		{
 			request,
+			clientId: "requesting-tab",
 			waitUntil: (promise) => waitUntil.push(Promise.resolve(promise)),
 		},
 		"/pages/example/tasks",

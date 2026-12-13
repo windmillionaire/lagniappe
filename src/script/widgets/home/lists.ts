@@ -491,6 +491,18 @@ export class ToolReportList extends BaseList {
 		}
 	}
 
+	async onDeleteLoadError(status?: number) {
+		if (this._destroyed) return;
+		this._deleteMessage =
+			status === 404
+				? "This report is no longer available."
+				: "Could not open the delete dialog. Please try again.";
+		this._renderFilters();
+		if (status === 404) {
+			await this.view._refreshHomeWidget(this.component, this);
+		}
+	}
+
 	_syncReportState() {
 		this.target.dataset.visible = Boolean(
 			this.visible || this.component.active === this,

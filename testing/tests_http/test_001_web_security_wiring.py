@@ -969,6 +969,24 @@ def test_task_view_etag_includes_rendered_page_fingerprint(http_client, monkeypa
     assert updated.headers["ETag"] != etag
 
 
+def test_foreign_asset_key_is_missing_before_session_lookup(http_client, monkeypatch):
+    from google.cloud.datastore import Key
+    from config.datastore import encode_urlsafe_key
+
+    looked_up = []
+
+    def session_context(identifier, **kwargs):
+        looked_up.append(identifier)
+        return SimpleNamespace(is_authenticated=True), None
+
+    monkeypatch.setattr(web_auth, "_load_session_user_context", session_context)
+    foreign = encode_urlsafe_key(Key("instances", 1, project="other-installation"))
+    local = encode_urlsafe_key(Key("instances", 1, project=CONFIG.GOOGLE_CLOUD_PROJECT))
+    for key in (foreign, local):
+        assert http_client.get(f"/assets/{key}/image.jpg").status_code == 404
+    assert looked_up == [None, local]
+
+
 def test_document_history_and_asset_redirect_caching_headers(http_client, monkeypatch):
     from google.cloud.datastore import Entity, Key
     from lagniappe.core.definitions.asset import FileAsset, ImageAsset

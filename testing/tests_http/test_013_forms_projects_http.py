@@ -14,6 +14,7 @@ from flask_wtf.csrf import generate_csrf
 from google.cloud import datastore
 import pytest
 
+from lagniappe import CONFIG
 from lagniappe.core import mutations as core_mutations
 from lagniappe.core.definitions import AI, Action, Resource
 from lagniappe.core.definitions.asset import AssetVisibility, HTMLAsset, ImageAsset
@@ -49,6 +50,7 @@ class _EntityStore:
     """In-memory entity store backing real Entities and Flask @permission routes."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(CONFIG, "GOOGLE_CLOUD_PROJECT", _PROJECT)
         self._by_key: dict[datastore.Key, object] = {}
         self._by_urlsafe: dict[str, object] = {}
         self._history_rows: dict[tuple[datastore.Key, int], object] = {}

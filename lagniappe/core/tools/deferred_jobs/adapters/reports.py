@@ -37,6 +37,7 @@ from lagniappe.core.tools.ai.reporting import uploads as report_uploads
 from lagniappe.core.tools.ai.reporting.completion import files as report_files
 from lagniappe.core.tools.ai.reporting.execution import ledger as report_ledger
 from lagniappe.core.tools.ai.reporting.execution import runner as report_runner
+from lagniappe.core.tools.ai.reporting.execution.failures import FailureReason
 from lagniappe.core.tools.database import agent_api as agent_api_store
 from lagniappe.core.tools.database.utility import ExactEntityState
 
@@ -530,6 +531,13 @@ class ReportExecutionAdapter(DeferredJobAdapter):
             ensure_active=lambda: self._ensure_execution_active(context),
         )
         if result.get("status") != "complete":
+            # The runner persisted the failure before returning its one-based action index.
+            failed_at = result.get("failed_at", 0)
+            actions = result.get("actions", [])
+            if 1 <= failed_at <= len(actions):
+                failure = actions[failed_at - 1].get("failure")
+                if failure and failure.get("code") == FailureReason.STALE_FORM_ANSWERS.name:
+                    raise exceptions.StaleFormAnswers()
             raise exceptions.ValidationError(
                 report.error or "This report could not be completed."
             )

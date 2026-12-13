@@ -14,7 +14,7 @@ from ...definitions import (
     MutationOperation,
 )
 from ...entities import Entities
-from ...exceptions import MutationConflict, ValidationError
+from ...exceptions import MutationConflict, StaleFormAnswers, ValidationError
 from ..database import get as database_get
 from ..database.utility import ExactEntityState
 from . import conversions, population
@@ -565,9 +565,7 @@ def mutation_guards(
                 and getattr(entity, "_submission_input_generation", entity.generation)
                 != form_generation
             ):
-                raise MutationConflict(
-                    "The form fields changed. Your older answers were not saved."
-                )
+                raise StaleFormAnswers()
             if persisted:
                 guards.append(
                     (persisted_key(entity), {name: persisted.get(name) for name in ANSWER_FIELDS})
@@ -576,9 +574,7 @@ def mutation_guards(
                     not attached
                     and (persisted.get("generation", 0) or 0) != entity.generation
                 ):
-                    raise MutationConflict(
-                        "The form fields changed. Your older answers were not saved."
-                    )
+                    raise StaleFormAnswers()
     return guards
 
 

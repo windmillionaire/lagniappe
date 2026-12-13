@@ -459,10 +459,15 @@ function boundedServer(response: Response) {
 }
 
 async function notifyUpstreamUnavailable(
-	request: Request,
+	event: FetchEvent,
 	response: Response,
 	{ stale = false } = {},
 ) {
+	const clientId = event.clientId || event.resultingClientId;
+	if (!clientId) return;
+	const client = await self.clients.get(clientId);
+	if (!client) return;
+	const { request } = event;
 	const pathname = new URL(request.url).pathname;
 	const method = String(request.method || "GET").toUpperCase();
 	const message = {
@@ -486,11 +491,7 @@ async function notifyUpstreamUnavailable(
 			retry_outcome: "service_worker",
 		},
 	};
-	const clients = await self.clients.matchAll({
-		type: "window",
-		includeUncontrolled: false,
-	});
-	for (const client of clients) client.postMessage?.(message);
+	client.postMessage(message);
 }
 
 function upstreamHeaders(
@@ -569,7 +570,7 @@ function handleUpstreamUnavailable(
 	cached?: Response | null,
 ) {
 	event.waitUntil(
-		notifyUpstreamUnavailable(request, response, { stale: Boolean(cached) }),
+		notifyUpstreamUnavailable(event, response, { stale: Boolean(cached) }),
 	);
 	return cached
 		? markedStaleResponse(cached, response)
