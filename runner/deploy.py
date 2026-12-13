@@ -131,14 +131,40 @@ def _is_ignored_runtime_path(relative_path, ignored_patterns):
     )
 
 
-def _runtime_python_files(app_dir, ignored_patterns):
-    for path in app_dir.rglob("*.py"):
-        relative_path = path.relative_to(app_dir)
-        if any(part == "__pycache__" for part in relative_path.parts):
-            continue
-        if _is_ignored_runtime_path(relative_path, ignored_patterns):
-            continue
-        yield path
+def _is_virtual_environment_dir(path: Path) -> bool:
+    return (path / "pyvenv.cfg").is_file()
+
+
+def _scan_runtime_python_files(app_dir, ignored_patterns):
+    python_files = []
+    stray_virtualenvs = []
+
+    for root, dirnames, filenames in os.walk(app_dir):
+        current_dir = Path(root)
+        kept_dirnames = []
+        for dirname in sorted(dirnames):
+            if dirname == "__pycache__":
+                continue
+            candidate_dir = current_dir / dirname
+            relative_dir = candidate_dir.relative_to(app_dir)
+            if _is_ignored_runtime_path(relative_dir, ignored_patterns):
+                continue
+            if _is_virtual_environment_dir(candidate_dir):
+                stray_virtualenvs.append(relative_dir)
+                continue
+            kept_dirnames.append(dirname)
+        dirnames[:] = kept_dirnames
+
+        for filename in sorted(filenames):
+            if not filename.endswith(".py"):
+                continue
+            path = current_dir / filename
+            relative_path = path.relative_to(app_dir)
+            if _is_ignored_runtime_path(relative_path, ignored_patterns):
+                continue
+            python_files.append(path)
+
+    return python_files, stray_virtualenvs
 
 
 def _module_name_for_path(app_dir, path):
@@ -224,7 +250,17 @@ def runtime_deploy_surface_issues(app_dir: Path | None = None) -> list[str]:
     requirements = _requirements_packages(app_dir)
     issues = []
 
-    for path in _runtime_python_files(app_dir, ignored_patterns):
+    python_files, stray_virtualenvs = _scan_runtime_python_files(
+        app_dir, ignored_patterns
+    )
+    for venv_dir in stray_virtualenvs:
+        issues.append(
+            f"{venv_dir.as_posix()}/: looks like a Python virtual environment "
+            "(contains pyvenv.cfg) and is not excluded by .gcloudignore; "
+            "delete it or move it outside the checkout before deploying"
+        )
+
+    for path in python_files:
         relative_path = path.relative_to(app_dir)
         for module_name, line_number, parse_error in _imported_modules(path, app_dir):
             if parse_error:

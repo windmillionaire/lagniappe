@@ -1170,6 +1170,37 @@ def test_runtime_deploy_surface_flags_ignored_local_imports_and_missing_requirem
         else:
             runner.__dict__.pop("deploy", None)
 
+def test_runtime_deploy_surface_flags_stray_virtualenv_without_scanning_site_packages(
+    tmp_path,
+):
+    from runner.deploy import runtime_deploy_surface_issues
+
+    app_dir = tmp_path / "demo-app"
+    (app_dir / "venv" / "lib").mkdir(parents=True)
+    (app_dir / "venv" / "pyvenv.cfg").write_text("version = 3.15.2\n", encoding="utf-8")
+    (app_dir / "venv" / "lib" / "ignored.py").write_text(
+        "import nonexistent_ignored_pkg\n", encoding="utf-8"
+    )
+    (app_dir / "venv-old" / "lib" / "site-packages").mkdir(parents=True)
+    (app_dir / "venv-old" / "pyvenv.cfg").write_text(
+        "version = 3.14.3\n", encoding="utf-8"
+    )
+    (app_dir / "venv-old" / "lib" / "site-packages" / "broken.py").write_text(
+        "import nonexistent_third_party_pkg\nx = '\\('\ndef bad(:\n",
+        encoding="utf-8",
+    )
+    (app_dir / "main.py").write_text("import json\n", encoding="utf-8")
+    (app_dir / ".gcloudignore").write_text("venv/\n.gcloudignore\n", encoding="utf-8")
+    (app_dir / "requirements.txt").write_text("", encoding="utf-8")
+
+    issues = runtime_deploy_surface_issues(app_dir)
+    assert len(issues) == 1
+    assert issues[0].startswith("venv-old/: looks like a Python virtual environment")
+    assert "pyvenv.cfg" in issues[0]
+    assert not any("nonexistent_third_party_pkg" in issue for issue in issues)
+    assert not any("nonexistent_ignored_pkg" in issue for issue in issues)
+
+
 def test_runtime_upload_boundary_has_no_local_orchestration_imports(settings_config):
     from runner.deploy import runtime_deploy_surface_issues
 

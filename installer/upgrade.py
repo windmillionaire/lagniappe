@@ -135,6 +135,7 @@ def _apply_update(
 
     f = installer.FORMATTER.initialize()
     reload(installer)
+    installer.verify_python_version(resume_command="upgrade" if upgrade else "update")
     reload(config)
     from config import SETTINGS, constants
     from installer import commands, create_config, deploy, gcloud, utils

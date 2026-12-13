@@ -2235,6 +2235,45 @@ def test_upgrade_refreshes_setup_dependencies_from_replaced_checkout(monkeypatch
     ]
 
 
+def test_package_install_rejects_older_python_after_upgrade_reload(monkeypatch):
+    from installer import package_install
+    from installer.errors import SetupError
+
+    monkeypatch.setattr(package_install.sys, "version_info", (3, 14, 2, "final", 0))
+    monkeypatch.setattr(
+        package_install.subprocess,
+        "check_call",
+        lambda *args, **kwargs: pytest.fail("must not invoke pip under unsupported Python"),
+    )
+
+    with pytest.raises(SetupError, match=r"Python 3\.15 is required") as pip_exc:
+        package_install.ensure_pip_is_available()
+    assert pip_exc.value.repair_action is not None
+    assert "Delete this checkout's existing venv directory" in pip_exc.value.repair_action
+    assert "upgrade" in pip_exc.value.repair_action
+
+    with pytest.raises(SetupError, match=r"Python 3\.15 is required") as deps_exc:
+        package_install.ensure_setup_dependencies()
+    assert deps_exc.value.repair_action is not None
+    assert "Delete this checkout's existing venv directory" in deps_exc.value.repair_action
+
+
+def test_verify_python_version_reports_delete_venv_guidance_inside_project_venv(
+    monkeypatch,
+):
+    import installer as setup_pkg
+    from installer.errors import SetupError
+
+    monkeypatch.setattr(setup_pkg.sys, "version_info", (3, 14, 2, "final", 0))
+    monkeypatch.setattr(setup_pkg, "project_virtualenv_active", lambda: True)
+
+    with pytest.raises(SetupError, match=r"Python 3\.15 is required") as exc_info:
+        setup_pkg.verify_python_version(resume_command="upgrade")
+    assert exc_info.value.repair_action is not None
+    assert "Delete this checkout's existing venv directory" in exc_info.value.repair_action
+    assert "upgrade" in exc_info.value.repair_action
+
+
 def test_update_reloads_config_and_setup_helpers(monkeypatch, capsys):
     import installer as setup_pkg
     from installer import upgrade

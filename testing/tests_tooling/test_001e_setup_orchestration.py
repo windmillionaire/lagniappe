@@ -652,6 +652,10 @@ def test_portable_runtime_paths_commands_and_virtualenv_instructions():
     assert "gcloud info" not in windows_launcher
     assert "python3.15 python3 python" in posix_launcher
     assert "Python.Python.3.15" in windows_launcher
+    assert "Delete the existing venv directory (or move it outside this checkout)" in posix_launcher
+    assert "Delete the existing venv directory (or move it outside this checkout)" in windows_launcher
+    assert "Rename the existing venv" not in posix_launcher
+    assert "Rename the existing venv" not in windows_launcher
     assert "-3.15" in windows_launcher
     assert "315 314 313" not in windows_launcher
     assert "winget install" in windows_launcher

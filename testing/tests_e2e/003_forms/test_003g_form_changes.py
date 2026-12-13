@@ -760,6 +760,28 @@ def test_checkbox_replacement_explains_and_preserves_boolean_choices(get_admin, 
     ] == [{"decision": "true"}, {"decision": "false"}]
 
 
+def _pair_y_positions(
+    container,
+    first_selector: str,
+    second_selector: str,
+) -> tuple[float, float]:
+    first_y, second_y = container.evaluate(
+        """(node, [firstSel, secondSel]) => {
+            const first = node.querySelector(firstSel);
+            const second = node.querySelector(secondSel);
+            if (!first || !second) {
+                throw new Error(`Missing compared elements: ${firstSel}, ${secondSel}`);
+            }
+            return [
+                first.getBoundingClientRect().top,
+                second.getBoundingClientRect().top,
+            ];
+        }""",
+        [first_selector, second_selector],
+    )
+    return float(first_y), float(second_y)
+
+
 # @style radio.fieldset.column
 # @style radio.label
 # @style radio.default
@@ -911,14 +933,18 @@ def test_saved_conversion_runs_after_save_and_preserves_originals(get_admin, get
     expect(modal.get_by_role("radio")).to_have_count(0)
     expect(modal.get_by_label("Revise these values with AI")).to_have_count(0)
     expect(modal.locator("header").get_by_role("button", name="Close", exact=True)).to_be_visible()
-    before = modal.locator("[data-role='migration-before']")
-    after = modal.locator("[data-role='migration-after']")
-    assert abs(before.bounding_box()["y"] - after.bounding_box()["y"]) < 2
+    before_y, after_y = _pair_y_positions(
+        modal, "[data-role='migration-before']", "[data-role='migration-after']"
+    )
+    assert abs(before_y - after_y) < 2
     viewport = user.page.viewport_size
     try:
         user.page.set_viewport_size({"width": 390, "height": 844})
         expect(invalid).to_be_visible()
-        assert after.bounding_box()["y"] > before.bounding_box()["y"]
+        before_y, after_y = _pair_y_positions(
+            modal, "[data-role='migration-before']", "[data-role='migration-after']"
+        )
+        assert after_y > before_y
         assert modal.evaluate(
             "node => node.scrollWidth <= node.clientWidth"
         )
@@ -990,13 +1016,19 @@ def test_saved_conversion_runs_after_save_and_preserves_originals(get_admin, get
     expect(archive_modified).not_to_be_checked()
     expect(archive_original).to_have_css("appearance", "none")
     expect(archive_original.locator("..")).to_have_css("font-weight", "600")
-    assert archive_modified.bounding_box()["y"] > archive_original.bounding_box()["y"]
+    original_y, modified_y = _pair_y_positions(
+        choices, "input[value='original']", "input[value='modified']"
+    )
+    assert modified_y > original_y
     expect(completed_form.locator("[data-role='original-completion-detail']")).to_be_visible()
     try:
         user.page.set_viewport_size({"width": 390, "height": 844})
         expect(archive_original).to_be_visible()
         expect(archive_modified).to_be_visible()
-        assert archive_modified.bounding_box()["y"] > archive_original.bounding_box()["y"]
+        original_y, modified_y = _pair_y_positions(
+            choices, "input[value='original']", "input[value='modified']"
+        )
+        assert modified_y > original_y
         assert choices.evaluate("node => node.scrollWidth <= node.clientWidth")
     finally:
         user.page.set_viewport_size(viewport)
