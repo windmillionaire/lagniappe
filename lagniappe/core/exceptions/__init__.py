@@ -38,6 +38,13 @@ class MutationConflict(ValidationError):
     """A compare-and-set rejected a stale mutation before durable writes."""
 
 
+class StaleFormAnswers(MutationConflict):
+    """The submitted answers predate the current form generation."""
+
+    def __init__(self) -> None:
+        super().__init__("The form fields changed. Your older answers were not saved.")
+
+
 class FormGenerationConflict(ValidationError):
     """Raised when a submitted form-generation does not match the current form definition."""
 

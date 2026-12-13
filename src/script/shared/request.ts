@@ -225,6 +225,7 @@ const _formatError = async (
 	if (!replaceErrorPage) {
 		return {
 			ok: false,
+			status: response.status,
 			error: _friendlyError(title || response.statusText || fallback, body),
 		};
 	}

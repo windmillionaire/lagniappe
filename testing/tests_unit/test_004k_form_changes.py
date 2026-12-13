@@ -16,7 +16,7 @@ from lagniappe.core.definitions import (
     MutationPhase,
 )
 from lagniappe.core.entities import Entities
-from lagniappe.core.exceptions import MutationConflict, ValidationError
+from lagniappe.core.exceptions import MutationConflict, StaleFormAnswers, ValidationError
 from lagniappe.core.mutations import executor
 from lagniappe.core.tools.forms import (
     definitions,
@@ -347,6 +347,25 @@ def test_mutation_guard_blocks_locked_and_stale_answer_writes(migration):
         property_mask=("modified",),
     )
     assert changes.mutation_guards([touch], []) == []
+
+
+@pytest.mark.parametrize("input_generation,stored_generation", [(0, 1), (1, 0)])
+def test_older_form_answers_are_rejected_before_writes(
+    migration, input_generation, stored_generation
+):
+    form = migration.rows[migration.form.key]
+    form.pop(changes.PENDING)
+    form["generation"] = 1
+    task = record("task", "existing", form=migration.form.key, generation=1)
+    task._submission_input_generation = input_generation
+    migration.rows[task.key] = deepcopy(task.db)
+    migration.rows[task.key]["generation"] = stored_generation
+    effect = MutationEffect(
+        MutationEffectType.UPSERT, MutationPhase.DURABLE, entity=task
+    )
+    with pytest.raises(StaleFormAnswers, match="older answers were not saved"):
+        changes.mutation_guards([effect], [])
+    assert not migration.writes
 
 
 def test_new_attachments_adopt_current_generation_without_accepting_stale_answers(

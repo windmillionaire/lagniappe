@@ -792,6 +792,32 @@ def test_external_report_duplicate_cleanup_cannot_overwrite_new_api_proposal(
     assert authoritative["process"] == "execution-cleaned-up"
 
 
+@pytest.mark.parametrize("stale", [True, False])
+def test_report_execution_preserves_only_the_failed_actions_stale_answer_conflict(
+    monkeypatch, stale
+):
+    from lagniappe.core import exceptions
+    from lagniappe.core.tools.ai.reporting.execution.failures import execution_failure
+
+    conflict = exceptions.StaleFormAnswers()
+    failure = execution_failure(conflict, scope="batch")
+    other = execution_failure(exceptions.MutationConflict("changed"), scope="action")
+    result = {
+        "status": "failed",
+        "failed_at": 2,
+        "actions": [{"failure": failure}, {"failure": failure if stale else other}],
+    }
+    report = SimpleNamespace(error=str(conflict))
+    context = SimpleNamespace(input=lambda name: report, actor=None, ensure_active=lambda: None)
+    adapter = report_adapters.ReportExecutionAdapter()
+    monkeypatch.setattr(adapter, "validate_apply", lambda context: None)
+    monkeypatch.setattr(report_adapters.report_runner, "run_report", lambda *a, **kw: result)
+
+    with pytest.raises(exceptions.ValidationError) as caught:
+        adapter.apply(context)
+    assert type(caught.value) is (exceptions.StaleFormAnswers if stale else exceptions.ValidationError)
+
+
 def test_report_execution_failure_preserves_a_retryable_ledger(monkeypatch):
     adapter = report_adapters.ReportExecutionAdapter()
 

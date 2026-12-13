@@ -82,13 +82,10 @@ export function createServiceWorkerContext() {
 			},
 			clients: {
 				claim: async () => {},
-				matchAll: async () => [
-					{
-						postMessage(message) {
-							clientMessages.push(message);
-						},
-					},
-				],
+				get: async (id) =>
+					id === "requesting-tab"
+						? { postMessage: (message) => clientMessages.push(message) }
+						: undefined,
 			},
 			location: new URL("https://example.test/"),
 			navigator: {},

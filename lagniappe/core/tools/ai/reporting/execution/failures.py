@@ -10,6 +10,7 @@ from .actions.common import PAGE_FORM_TYPE_ERROR, TASK_FORM_TYPE_ERROR
 
 
 class FailureReason(Enum):
+    STALE_FORM_ANSWERS = "The form fields changed. Review the latest form and answers before retrying."
     CONFLICT = "A record changed during execution. Refresh the affected records before retrying."
     PERMISSION = "Access to a required record or operation was denied. Check the current permissions."
     MISSING_REFERENCE = "A referenced record is unavailable. Check the action’s references."
@@ -43,7 +44,9 @@ def _known_reason(message: str) -> FailureReason | None:
 
 
 def execution_failure(error: Exception, *, scope: Literal["action", "batch"]) -> ExecutionFailure:
-    if isinstance(error, exceptions.MutationConflict):
+    if isinstance(error, exceptions.StaleFormAnswers):
+        reason = FailureReason.STALE_FORM_ANSWERS
+    elif isinstance(error, exceptions.MutationConflict):
         reason = FailureReason.CONFLICT
     elif isinstance(error, SchemaValidationError):
         reason = _known_reason(str(error)) or FailureReason.FORM_SCHEMA

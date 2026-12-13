@@ -115,6 +115,49 @@ function fixture(ToolReportList) {
 	return { widget, items, flashed, buttons, empty, clear, result, add, target };
 }
 
+test("test_missing_report_delete_dialog_preserves_the_list_and_refreshes_only_on_404", async (t) => {
+	createBrowser(t, {
+		html: `<main><div data-widget="ToolReportList">
+			<li lp-entity data-kind="report" data-key="obsolete"><button>Delete</button></li>
+		</div></main>`,
+	});
+	const { ToolReportList } = await loadToolReportList();
+	const { widget, result } = fixture(ToolReportList);
+	const refresh = t.mock.method(widget.view, "_refreshHomeWidget");
+	const trigger = document.querySelector("button");
+	trigger.closest("[data-widget]")._lp_widget = widget;
+	const captureError = t.mock.fn();
+	let status = 404;
+	const { DeleteModal } = await esmock.strict(
+		"../../src/script/shared/modal.ts",
+		{
+			"../../src/script/shared/errors.ts": { captureError },
+			"../../src/script/shared/request.ts": {
+				request: {
+					get: async (url, _params, options) => {
+						assert.equal(url, "/l/delete/obsolete");
+						assert.equal(options.replaceErrorPage, false);
+						return { ok: false, status };
+					},
+				},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: async (commit) => commit(),
+			},
+		},
+	);
+	await new DeleteModal(widget.view, trigger).init();
+	assert.equal(refresh.mock.callCount(), 1);
+	assert.equal(result.hidden, false);
+	assert.match(result.textContent, /no longer available/);
+	assert.equal(trigger.disabled, false);
+	status = 500;
+	await new DeleteModal(widget.view, trigger).init();
+	assert.equal(refresh.mock.callCount(), 1);
+	assert.match(result.textContent, /try again/i);
+	assert.equal(captureError.mock.callCount(), 0);
+});
+
 test("test_report_list_flashes_each_new_row_in_a_batch", async (t) => {
 	createBrowser(t);
 	const { ToolReportList } = await loadToolReportList();

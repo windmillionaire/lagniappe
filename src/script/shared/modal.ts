@@ -44,6 +44,9 @@ interface ModalView {
 
 type ModalElement = HTMLDialogElement & { _lp_modal?: Modal };
 type BeforeModalAttach = (modal: ModalElement) => unknown;
+type DeleteHost = HTMLElement & {
+	_lp_widget?: { onDeleteLoadError?(status?: number): Promise<void> };
+};
 type ModalTrigger = HTMLElement & { disabled?: boolean };
 
 const supportsClosedBy = () =>
@@ -237,23 +240,33 @@ export class Modal {
 		}
 	}
 
-	async load(route: string, beforeAttach?: BeforeModalAttach) {
+	async load(
+		route: string,
+		beforeAttach?: BeforeModalAttach,
+		onLoadError?: (status?: number) => Promise<void>,
+	) {
 		if (this._destroyed || this.view?._destroyed) return null;
 		this._capturePreviousFocus();
 		if (this.trigger) this.trigger.disabled = true;
 		try {
-			const modal = await request.get(route);
+			const modal = onLoadError
+				? await request.get(route, null, { replaceErrorPage: false })
+				: await request.get(route);
 			if (this._destroyed || this.view?._destroyed) {
 				if (this.trigger) this.trigger.disabled = false;
 				this._previousFocus = null;
 				return null;
 			}
 			if (!modal?.html) {
-				captureError(new Error("No modal HTML provided"), this.trigger, {
-					view: this.view?.dataset,
-					route,
-					modal,
-				});
+				if (onLoadError && modal?.ok === false) {
+					await onLoadError(modal.status);
+				} else {
+					captureError(new Error("No modal HTML provided"), this.trigger, {
+						view: this.view?.dataset,
+						route,
+						modal,
+					});
+				}
 				if (this.trigger) this.trigger.disabled = false;
 				this._previousFocus = null;
 				return null;
@@ -355,6 +368,7 @@ export class DeleteModal extends Modal {
 		}
 
 		let missingDeleteButton = false;
+		const widget = trigger.closest<DeleteHost>("[data-widget]")?._lp_widget;
 		await this.load(
 			trigger.dataset.deleteModalRoute || ENDPOINTS.delete(this.key),
 			(modalElt) => {
@@ -368,6 +382,7 @@ export class DeleteModal extends Modal {
 				this.deleteButton = deleteButton;
 				this.deleteButton.addEventListener("click", this.delete.bind(this));
 			},
+			widget?.onDeleteLoadError?.bind(widget),
 		);
 
 		if (missingDeleteButton) {

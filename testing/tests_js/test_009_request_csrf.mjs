@@ -436,6 +436,7 @@ test("test_request_can_return_html_error_without_replacing_page", async (t) => {
 			replaceErrorPage: false,
 		});
 		assert.equal(response.ok, false, method);
+		assert.equal(response.status, 500, method);
 		assert.equal(response.error, "Internal Server Error", method);
 		assert.equal(document.documentElement.innerHTML, before, method);
 	}
