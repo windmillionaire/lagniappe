@@ -1,6 +1,6 @@
 """Text extraction from files via Document AI OCR and direct reading."""
 
-from google.cloud import documentai
+lazy from google.cloud import documentai
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:

@@ -118,7 +118,7 @@ def _install_harness(
     events = []
     settings = types.SimpleNamespace(
         APP={},
-        DEPLOY={"runtime": "python314"},
+        DEPLOY={"runtime": "python315"},
         NODE={"version": "0.1"},
         GCLOUD_CONFIG={},
         save=lambda: events.append("settings.save"),
@@ -469,11 +469,11 @@ def test_setup_python_runtime_gate_precedes_every_cli_mode(monkeypatch):
         assert events == expected
 
     monkeypatch.setattr(setup_package, "verify_setup_runtime", verify_runtime)
-    monkeypatch.setattr(setup_package.sys, "version_info", (3, 13))
+    monkeypatch.setattr(setup_package.sys, "version_info", (3, 14))
     with pytest.raises(SetupError):
         setup_package.verify_setup_runtime()
 
-    monkeypatch.setattr(setup_package.sys, "version_info", (3, 14))
+    monkeypatch.setattr(setup_package.sys, "version_info", (3, 15))
     monkeypatch.setattr(setup_package, "project_virtualenv_active", lambda: False)
     with pytest.raises(SetupError):
         setup_package.verify_setup_runtime()
@@ -650,10 +650,10 @@ def test_portable_runtime_paths_commands_and_virtualenv_instructions():
     assert '"$LAGNIAPPE_VENV_PYTHON" -E -m installer "$@"' in posix_launcher
     assert '"$@"' in posix_launcher
     assert "gcloud info" not in windows_launcher
-    assert "python3.14 python3 python" in posix_launcher
-    assert "Python.Python.3.14" in windows_launcher
-    assert "-3.14" in windows_launcher
-    assert "314 313 312" not in windows_launcher
+    assert "python3.15 python3 python" in posix_launcher
+    assert "Python.Python.3.15" in windows_launcher
+    assert "-3.15" in windows_launcher
+    assert "315 314 313" not in windows_launcher
     assert "winget install" in windows_launcher
     assert "bundledpython" in windows_launcher
     assert 'rmdir /s /q "%LAGNIAPPE_VENV_DIR%"' in windows_launcher
@@ -1476,7 +1476,7 @@ def test_settings_save_characterizes_each_local_write_failure(
     )
 
     settings = object.__new__(config.Settings)
-    settings.DEPLOY = {"runtime": "python314"}
+    settings.DEPLOY = {"runtime": "python315"}
     settings.APP = {"APP_NAME": "Fault Probe"}
     settings.DEV = {}
     settings.NODE = {"version": "1.0.0"}
@@ -1506,7 +1506,7 @@ def test_settings_save_targets_only_requested_file(monkeypatch):
     monkeypatch.setattr(config, "write_generation_manifest", lambda: None)
 
     settings = object.__new__(config.Settings)
-    settings.DEPLOY = {"runtime": "python314"}
+    settings.DEPLOY = {"runtime": "python315"}
     settings.APP = {"APP_NAME": "Targeted Save"}
     settings.DEV = {}
     settings.NODE = {"version": "1.0.0"}

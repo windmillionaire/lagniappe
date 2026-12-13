@@ -96,7 +96,7 @@ and invokes only `mcp/.venv/bin/python -I` for adapter code. Environment rules:
 - Strips inherited `UV_*` variables, pins the current project interpreter,
   disables managed-Python downloads, ignores ambient uv config, and blocks
   third-party sdist builds while allowing the editable first-party package.
-- Local checks verify Python 3.14, the MCP SDK, pytest, `uv-build`, and the
+- Local checks verify Python 3.15, the MCP SDK, pytest, `uv-build`, and the
   editable adapter source inside `mcp/.venv`; hosted images require a
   non-editable install (built offline in two layers so only the locked
   `uv-build` backend is used, then synced without `--group test` for the

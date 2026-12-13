@@ -204,9 +204,11 @@ def test_site_settings_deployment_form_saves_and_updates_summary(
 
     expect(
         form.locator("[data-role='deployment-select'] input[role='combobox']")
-    ).to_have_count(2)
-    _select_deployment_option(owner, form, "DEPLOY_SCALING_TYPE", "Basic")
-    _select_deployment_option(owner, form, "DEPLOY_SCALING_TYPE", "Automatic")
+    ).to_have_count(1)
+    expect(form.locator("select[name='DEPLOY_INSTANCE_CLASS']")).to_have_value("F2")
+    _select_deployment_option(owner, form, "DEPLOY_INSTANCE_CLASS", "F4")
+    expect(form.locator("select[name='DEPLOY_INSTANCE_CLASS']")).to_have_value("F4")
+    _select_deployment_option(owner, form, "DEPLOY_INSTANCE_CLASS", "F2")
     expect(form.locator("select[name='DEPLOY_INSTANCE_CLASS']")).to_have_value("F2")
     expect(form.locator("[data-role='automatic-instance-counts']")).to_be_visible()
     expect(form.locator("[name='DEPLOY_WORKER_COUNT']")).to_have_count(0)
@@ -227,7 +229,6 @@ def test_site_settings_deployment_form_saves_and_updates_summary(
         "DEPLOY_INSTANCE_CLASS": "F2",
         "DEPLOY_MAX_INSTANCES": "2",
         "DEPLOY_MIN_INSTANCES": "1",
-        "DEPLOY_IDLE_TIMEOUT": "15m",
     }
 
     expect(deployment.locator("[data-role='section-summary']")).to_contain_text(

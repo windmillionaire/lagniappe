@@ -19,7 +19,7 @@ def _write_generation(root, app_updates=None):
 
     documents = {
         "lagniappe.yaml": {
-            "runtime": "python314",
+            "runtime": "python315",
             "service_account": (
                 "runtime@demo-project.iam.gserviceaccount.com"
             ),
@@ -143,7 +143,7 @@ def test_redacted_install_summary_is_allowlisted():
 
     lines = summary.install_summary_lines(
         settings,
-        deploy={"runtime": "python314"},
+        deploy={"runtime": "python315"},
         node={"version": "0.2"},
         gcloud_config={"NAME": "demo", "PROJECT": "demo-project"},
         deployed=True,
@@ -169,7 +169,7 @@ def test_redacted_install_summary_is_allowlisted():
     for omitted_detail in (
         "runtime@demo-project.iam.gserviceaccount.com",
         "lagniappe-tasks",
-        "python314",
+        "python315",
         "Signed URL API",
         "bucket:",
         "OCR processor",
@@ -221,7 +221,7 @@ def test_expected_resource_summary_is_allowlisted():
 
     lines = summary.expected_resource_lines(
         settings,
-        deploy={"runtime": "python314"},
+        deploy={"runtime": "python315"},
         gcloud_config={"PROJECT": "demo-project"},
     )
     text = "\n".join(lines)
@@ -231,7 +231,7 @@ def test_expected_resource_summary_is_allowlisted():
     assert "Task queue: lagniappe-tasks" in text
     assert "OCR processor: projects/demo/locations/us/processors/123" in text
     assert "Identity Platform project: demo-project" in text
-    assert "App Engine runtime: python314" in text
+    assert "App Engine runtime: python315" in text
     assert "History bucket:" in text
     for secret in (
         "bucket-source-secret",

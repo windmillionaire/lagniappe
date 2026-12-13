@@ -1347,3 +1347,29 @@ def test_document_actions_insert_isolated_images_rollback_and_cleanup_on_report_
     new_asset_name = next(name for name in final_owned if name != "image_orig1234")
     assert existing_page.get_asset(new_asset_name) is not None
     assert existing_page.get_asset(new_asset_name).path in saved_blobs
+
+
+def test_document_state_reuses_loaded_doc_once(monkeypatch):
+    from lagniappe.core.tools import document_crdt
+
+    snapshot, _receipt = document_crdt.append_fragment(
+        None, "<p>Hello world</p>", "rep-1"
+    )
+    expected_structure = document_crdt.document_structure(snapshot)
+
+    load_calls = 0
+    real_load = document_crdt.load_document
+
+    def tracked_load(*args, **kwargs):
+        nonlocal load_calls
+        load_calls += 1
+        return real_load(*args, **kwargs)
+
+    monkeypatch.setattr(document_crdt, "load_document", tracked_load)
+
+    vector, structure, receipts, replacements = document_crdt.document_state(snapshot)
+    assert load_calls == 1
+    assert vector
+    assert structure == expected_structure
+    assert "rep-1" in receipts
+    assert replacements == {}

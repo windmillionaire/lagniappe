@@ -66,10 +66,7 @@ export type ToolbarOptionCommand =
 type ImageCommand = "setImageAlignment" | "setImageFloat" | "setImageWidth";
 type ToolCommand = ToolbarOptionCommand | ImageCommand;
 type CommandWithArgument =
-	| "toggleHeading"
-	| "setTextAlign"
-	| "insertTable"
-	| ImageCommand;
+	"toggleHeading" | "setTextAlign" | "insertTable" | ImageCommand;
 export type ToolArgument = Parameters<ChainedCommands[CommandWithArgument]>[0];
 export type ToolActiveCheck = (editor: Editor) => boolean;
 export type ToolCommandRunner = (chain: ChainedCommands) => ChainedCommands;

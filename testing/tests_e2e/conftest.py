@@ -536,6 +536,10 @@ def get_user(browser, request, browser_failures, setup_test_server, fresh_resour
         )
 
         user.page = context.new_page()
+        # Closing the initial login context under parallel worker startup can
+        # leave a fresh Chromium page unfocused, causing main.ts to treat the
+        # view as inactive (skipping pings and pausing sync/polling).
+        user.page.bring_to_front()
 
         # Apply appropriate timeout based on test markers
         if request.node.get_closest_marker("ai"):

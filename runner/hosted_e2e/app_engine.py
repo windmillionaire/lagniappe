@@ -10,8 +10,8 @@ from pathlib import Path
 import yaml
 
 from config import APP_DIR, SETTINGS, _atomic_write_text
-from config.constants import APP_HANDLERS, DEFAULT_TEST_PREFIX
-from config.deployment import gunicorn_entrypoint
+from config.constants import APP_HANDLERS, AUTOMATIC_INBOUND_SERVICES, DEFAULT_TEST_PREFIX, RUNTIME
+from config.deployment import gunicorn_concurrency, gunicorn_entrypoint
 from config.hosted_e2e import hosted_test_service_cors_origin
 from config.storage import (
     BUCKET_CORS_HEADERS,
@@ -27,7 +27,7 @@ from .runtime import DEFAULT_BROWSER_WORKERS, HostedE2EError, SERVICE, _describe
 
 
 ANCHOR_VERSION = "e2e-anchor"
-ANCHOR_REVISION = "2"
+ANCHOR_REVISION = "3"
 ANCHOR_ROOT = REPOSITORY_ROOT / "runner/hosted_e2e_anchor"
 APP_SETTINGS_RELATIVE_PATH = Path("config/files/lagniappe_settings.yaml")
 REDIS_CA_RELATIVE_PATH = Path("config/files/redis_ca.pem")
@@ -55,7 +55,7 @@ def _ensure_anchor(infrastructure):
         _verify_soft_routing_guard(infrastructure)
     if existing_variables.get("HOSTED_E2E_ANCHOR_REVISION") != ANCHOR_REVISION:
         descriptor = {
-            "runtime": "python314",
+            "runtime": RUNTIME,
             "service": SERVICE,
             "service_account": infrastructure.runtime_email,
             "entrypoint": "gunicorn -b :$PORT main:app",
@@ -176,14 +176,19 @@ def _hosted_app_descriptor(
         "LAGNIAPPE_HOSTED_E2E_SESSION_KEY": session_key,
         "LAGNIAPPE_HOSTED_E2E_WORKERS": str(experiments_workers),
     }
-    instance_class = "B4" if experiments_workers > 3 else "B2"
+    instance_class = "F4" if experiments_workers > 3 else "F2"
     return {
-        "runtime": "python314",
+        "runtime": RUNTIME,
         "service": SERVICE,
         "service_account": infrastructure.runtime_email,
         "entrypoint": gunicorn_entrypoint(instance_class),
         "instance_class": instance_class,
-        "basic_scaling": {"max_instances": 1, "idle_timeout": "15m"},
+        "automatic_scaling": {
+            "min_instances": 0,
+            "max_instances": 1,
+            "max_concurrent_requests": gunicorn_concurrency(instance_class),
+        },
+        "inbound_services": list(AUTOMATIC_INBOUND_SERVICES),
         # Static build artifacts contain no application or test data. Keep them
         # on App Engine's native static path so isolated browser contexts do not
         # serialize thousands of chunk requests through the Gunicorn workers.

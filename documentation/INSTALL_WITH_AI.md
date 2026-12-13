@@ -41,7 +41,7 @@ Before starting, have:
 
 - A Google account with a Google Cloud billing account (or willingness to link
   one in the browser when prompted).
-- Python 3.14, Git, and the Google Cloud CLI (`gcloud`) installed (your AI
+- Python 3.15, Git, and the Google Cloud CLI (`gcloud`) installed (your AI
   assistant can check for these and guide you to official download links if any
   are missing).
 - A Redis Cloud account (free 30 MB Essentials tier for testing, or a paid
@@ -71,7 +71,7 @@ safety rules strictly and use conversational judgment for the rest:
    arguments, or workspace files, and NEVER hand-craft raw `gcloud` provisioning
    commands when `setup.sh` owns that step.
 2. **Workspace & prerequisites:** Agree on a clean local folder (or use the
-   cloned checkout you are already in) and verify that `git`, Python 3.14, and
+   cloned checkout you are already in) and verify that `git`, Python 3.15, and
    `gcloud` are installed. If any tool is missing, link the user to its official
    installer and wait until it is available. You can also check whether `gcloud`
    is already signed in (read-only) so you don't have to guess which Google

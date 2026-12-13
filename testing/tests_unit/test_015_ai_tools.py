@@ -4411,3 +4411,36 @@ def test_prompt_add_file_enforces_view_permission_when_user_provided():
     with pytest.raises(exceptions.ValidationError, match="permission"):
         prompt_denied.add_file(make_file(can_view=False), user=actor)
     assert prompt_denied.files == []
+
+
+def test_ai_initialize_defers_shared_client_creation_until_first_use(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from lagniappe.core.tools import ai
+    from lagniappe.core.tools.ai import core
+
+    created = []
+    monkeypatch.setattr(core.GenAI, "_client", None)
+    monkeypatch.setattr(
+        core,
+        "CONFIG",
+        SimpleNamespace(
+            GOOGLE_CLOUD_PROJECT="test-project",
+            AI_LOCATION="global",
+            google_credentials=object(),
+        ),
+    )
+    monkeypatch.setattr(
+        core.genai,
+        "Client",
+        lambda **kwargs: created.append(kwargs) or object(),
+    )
+
+    ai.initialize()
+    assert core.GenAI._client is None
+    assert created == []
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        clients = list(pool.map(lambda _: core.ai_model.client, range(4)))
+
+    assert len(created) == 1
+    assert len({id(client) for client in clients}) == 1

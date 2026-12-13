@@ -380,8 +380,8 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
 
     html_reads = 0
     sanitize_calls = 0
-    toc_calls = 0
-    strip_calls = 0
+    metadata_calls = 0
+    soup_calls = 0
     current_html = (
         "<h1>Title</h1><h2>One</h2><p>First body copy.</p>"
         '<h2>Two</h2><img src="/assets/page/image_first.png" alt="Fig 1">'
@@ -391,27 +391,27 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
     current_generation: str | None = "gen-1"
 
     orig_sanitize = public_documents.sanitize_public_document_html
-    orig_toc = public_documents.extract_public_toc
-    orig_strip = public_documents.strip_tags
+    orig_metadata = public_documents._extract_public_metadata
+    orig_soup = public_documents.BeautifulSoup
 
     def tracked_sanitize(*args, **kwargs):
         nonlocal sanitize_calls
         sanitize_calls += 1
         return orig_sanitize(*args, **kwargs)
 
-    def tracked_toc(*args, **kwargs):
-        nonlocal toc_calls
-        toc_calls += 1
-        return orig_toc(*args, **kwargs)
+    def tracked_metadata(*args, **kwargs):
+        nonlocal metadata_calls
+        metadata_calls += 1
+        return orig_metadata(*args, **kwargs)
 
-    def tracked_strip(*args, **kwargs):
-        nonlocal strip_calls
-        strip_calls += 1
-        return orig_strip(*args, **kwargs)
+    def tracked_soup(*args, **kwargs):
+        nonlocal soup_calls
+        soup_calls += 1
+        return orig_soup(*args, **kwargs)
 
     monkeypatch.setattr(public_documents, "sanitize_public_document_html", tracked_sanitize)
-    monkeypatch.setattr(public_documents, "extract_public_toc", tracked_toc)
-    monkeypatch.setattr(public_documents, "strip_tags", tracked_strip)
+    monkeypatch.setattr(public_documents, "_extract_public_metadata", tracked_metadata)
+    monkeypatch.setattr(public_documents, "BeautifulSoup", tracked_soup)
     cache_key = Mock(wraps=public_documents._rendered_document_cache_key)
     lookup = Mock(wraps=public_documents._RENDERED_DOCUMENT_CACHE.get)
     monkeypatch.setattr(public_documents, "_rendered_document_cache_key", cache_key)
@@ -469,13 +469,13 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
         )
 
     try:
-        # 1. Cold render compiles once and avoids duplicate ToC/strip_tags parses inside metadata().
+        # 1. Cold render compiles once and shares one BeautifulSoup parse for ToC + fallback description.
         first = render_meta()
         assert cache_key.call_count == lookup.call_count == 1
         assert html_reads == 1
         assert sanitize_calls == 1
-        assert toc_calls == 1
-        assert strip_calls == 1
+        assert metadata_calls == 1
+        assert soup_calls == 2  # 1 in document_images() + 1 shared in _extract_public_metadata()
         assert len(first["toc"]) == 3
         assert "First body copy." in first["description"]
 
@@ -486,8 +486,8 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
         assert second["toc"] == first["toc"]
         assert html_reads == 1
         assert sanitize_calls == 1
-        assert toc_calls == 1
-        assert strip_calls == 1
+        assert metadata_calls == 1
+        assert soup_calls == 2
 
         # 3. Live SEO settings update immediately without invalidating the document body cache.
         page.public_settings = {
@@ -528,7 +528,7 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
         current_fingerprint = "doc-too-large"
         for expected in (6, 7):
             assert "Revised copy." in render_meta()["description"]
-            assert html_reads == toc_calls == strip_calls == expected
+            assert html_reads == metadata_calls == expected
 
         # 8. Unversioned documents bypass the cache cleanly.
         reads_before = lookup.call_count
@@ -536,7 +536,7 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
         current_generation = None
         render_meta()
         render_meta()
-        assert html_reads == toc_calls == strip_calls == 9
+        assert html_reads == metadata_calls == 9
         assert lookup.call_count == reads_before
     finally:
         public_documents.clear_document_image_cache()

@@ -699,11 +699,11 @@ def _configure_mcp_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(mcp_environment, "MCP_PROJECT", project)
     monkeypatch.setattr(mcp_environment, "MCP_ENVIRONMENT", environment)
     monkeypatch.setattr(mcp_environment, "MCP_ENVIRONMENT_PYTHON", python)
-    monkeypatch.setattr(mcp_environment, "MCP_BASE_PYTHON", tmp_path / "python3.14")
+    monkeypatch.setattr(mcp_environment, "MCP_BASE_PYTHON", tmp_path / "python3.15")
     monkeypatch.setattr(
         mcp_environment,
         "MCP_BASE_PREFIX",
-        Path("/managed/python-3.14"),
+        Path("/managed/python-3.15"),
     )
     monkeypatch.setattr(
         mcp_environment,
@@ -716,7 +716,7 @@ def _configure_mcp_environment(monkeypatch, tmp_path):
             "--group",
             "test",
             "--python",
-            str(tmp_path / "python3.14"),
+            str(tmp_path / "python3.15"),
             "--no-managed-python",
             "--no-python-downloads",
             "--no-config",
@@ -741,22 +741,22 @@ def _mcp_environment_runner(
         if command[0] == str(python) and "-c" in command:
             payload = {
                 "prefix": str(environment),
-                "base_prefix": "/managed/python-3.14",
-                "version": [3, 14],
+                "base_prefix": "/managed/python-3.15",
+                "version": [3, 15],
                 "origins": {
                     "lagniappe_mcp": str(
                         adapter_origin
                         or project / "src/lagniappe_mcp/__init__.py"
                     ),
                     "mcp": str(
-                        environment / "lib/python3.14/site-packages/mcp/__init__.py"
+                        environment / "lib/python3.15/site-packages/mcp/__init__.py"
                     ),
                     "pytest": str(
-                        environment / "lib/python3.14/site-packages/pytest/__init__.py"
+                        environment / "lib/python3.15/site-packages/pytest/__init__.py"
                     ),
                     "uv_build": str(
                         environment
-                        / "lib/python3.14/site-packages/uv_build/__init__.py"
+                        / "lib/python3.15/site-packages/uv_build/__init__.py"
                     ),
                 },
             }
@@ -845,7 +845,7 @@ def test_mcp_environment_checks_prebuilt_environment_without_uv(
         python,
         events,
         adapter_origin=(
-            environment / "lib/python3.14/site-packages/lagniappe_mcp/__init__.py"
+            environment / "lib/python3.15/site-packages/lagniappe_mcp/__init__.py"
         ),
     )
 

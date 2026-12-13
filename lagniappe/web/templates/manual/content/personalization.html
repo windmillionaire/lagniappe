@@ -38,11 +38,11 @@
     <p class="text-base-medium mb-3">
       The <strong>Admin</strong> page also has a <strong>Settings</strong>,
       <strong>Deployment</strong> section for the App Engine settings Lagniappe
-      writes into its deployment files. The default uses basic scaling, which
-      lets a quiet app idle down. If you would rather keep the app warm and
-      reduce cold starts, you can switch to automatic scaling and choose a
+      writes into its deployment files. Lagniappe uses automatic scaling with
+      <strong>Min</strong> set to zero by default so a quiet app can idle down.
+      If you would rather keep the app warm and reduce cold starts, choose a
       positive <strong>Min</strong> running-instance target, usually at a
-      higher cost. Automatic scaling with Min set to zero can still idle down.
+      higher cost.
     </p>
     <p class="text-base-medium mb-3">
       Choose an instance class and instance counts here. Lagniappe sets the

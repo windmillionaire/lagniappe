@@ -1472,7 +1472,14 @@ def test_set_application_defaults_generates_fresh_settings(monkeypatch, tmp_path
     assert settings["AGENT_ACCESS_CODE"] == "url-token-32"
     assert "EXTERNAL_AGENT_API_ENABLED" not in settings
     app_yaml = yaml.safe_load((tmp_path / "lagniappe.yaml").read_text())
-    assert "inbound_services" not in app_yaml
+    assert app_yaml["instance_class"] == "F2"
+    assert app_yaml["automatic_scaling"] == {
+        "min_instances": "0",
+        "max_instances": "1",
+        "max_concurrent_requests": 8,
+    }
+    assert "basic_scaling" not in app_yaml
+    assert app_yaml["inbound_services"] == ["warmup"]
     assert token_calls == [16, 32]
     assert dev_config["gcloud_config"] == {
         "NAME": "fresh-app",
@@ -2127,7 +2134,7 @@ def test_setup_config_status_save_and_gcloud_login_helpers(monkeypatch, tmp_path
 
     from installer import config_file_status
 
-    (app_dir / "lagniappe.yaml").write_text("runtime: python314\n")
+    (app_dir / "lagniappe.yaml").write_text("runtime: python315\n")
     config_dir = app_dir / "config" / "files"
     config_dir.mkdir(parents=True, exist_ok=True)
     (config_dir / "lagniappe_dev.yaml").write_text("gcloud_config: {}\n")
@@ -2489,8 +2496,12 @@ def test_config_builders_preserve_inputs_and_generate_independent_documents(scal
     assert built_app["AI_ENABLED"] is False
     assert built_deploy["service_account"] == "independent@project-1.iam.gserviceaccount.com"
     assert built_deploy["custom"] == "preserved"
-    assert f"{scaling}_scaling" in built_deploy
+    assert "automatic_scaling" in built_deploy
+    assert "basic_scaling" not in built_deploy
+    assert built_deploy["instance_class"] == "F2"
+    assert built_deploy["automatic_scaling"]["min_instances"] == "0"
     assert "DEPLOY_WORKER_COUNT" not in built_app
+    assert "DEPLOY_IDLE_TIMEOUT" not in built_app
     assert "--worker-class gthread -w 2 --threads 4" in built_deploy["entrypoint"]
     urls = [handler["url"] for handler in built_deploy["handlers"]]
     assert urls.index("/pdfjs/wasm/(.*\\.js)$") < urls.index("/(.*\\.m?js)$")

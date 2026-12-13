@@ -60,13 +60,7 @@ export default createRollupConfig({
 		minify({ legalComments: "eof" }),
 		postcss({
 			extract: STYLE_PIPELINE.css.output,
-			plugins: [
-				tailwindcss(),
-				resolveFonts(),
-				cssnano({
-					preset: "default",
-				}),
-			],
+			plugins: [tailwindcss(), resolveFonts(), cssnano()],
 			sourceMap: false,
 			extensions: [".scss", ".css"],
 			modules: false,

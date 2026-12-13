@@ -4,14 +4,18 @@ import type { ENDPOINTS } from "../../shared/endpoints.ts";
 import { request } from "../../shared/index.ts";
 import {
 	type SiteActiveButton,
-	type SiteSelectHost,
 	SiteSetting,
 	type SiteSettingAttributes,
 } from "./base.ts";
 
-const DEFAULT_INSTANCE_CLASS: Record<string, string | undefined> = {
-	automatic: "F2",
-	basic: "B2",
+const LEGACY_INSTANCE_CLASS: Record<string, string | undefined> = {
+	B1: "F2",
+	B2: "F2",
+	F1: "F2",
+	B4: "F4",
+	B4_1G: "F4",
+	B8: "F4",
+	F4_1G: "F4",
 };
 type DeploymentEndpoints = ReturnType<typeof ENDPOINTS.SiteDeployment>;
 
@@ -22,8 +26,6 @@ interface DeploymentSettings {
 	DEPLOY_MAX_INSTANCES?: string | number | null;
 	DEPLOY_MIN_INSTANCES?: string | number | null;
 	DEPLOY_MIN_IDLE_INSTANCES?: string | number | null;
-	// The deployment endpoint passes this field through without normalizing it.
-	DEPLOY_IDLE_TIMEOUT?: unknown;
 }
 
 interface DeploymentResponse {
@@ -31,11 +33,10 @@ interface DeploymentResponse {
 }
 
 interface DeploymentFields {
-	scalingType: string;
+	scalingType: "automatic";
 	instanceClass: string;
 	maxInstances: string | number;
 	minInstances: string | number;
-	idleTimeout: unknown;
 }
 
 export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
@@ -74,12 +75,6 @@ export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
 				select.init();
 				this.destroyables.push(select);
 			});
-		this.deploymentForm
-			.querySelector("[name='DEPLOY_SCALING_TYPE']")
-			?.addEventListener("change", () => {
-				this._syncInstanceClassOptions();
-				this._syncInstanceControls();
-			});
 	}
 
 	updated(response: DeploymentResponse) {
@@ -99,39 +94,37 @@ export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
 		this._setDeploymentField("DEPLOY_INSTANCE_CLASS", data.instanceClass);
 		this._setDeploymentField("DEPLOY_MAX_INSTANCES", data.maxInstances);
 		this._setDeploymentField("DEPLOY_MIN_INSTANCES", data.minInstances);
-		this._setDeploymentField("DEPLOY_IDLE_TIMEOUT", String(data.idleTimeout));
 
-		this._syncInstanceClassOptions({ preserveCurrent: true });
-		this._syncInstanceControls();
 		this._updateDeploymentSummary(data);
 	}
 
 	_updateDeploymentSummary(deployment: DeploymentFields) {
-		const scaling =
-			deployment.scalingType === "automatic" ? "Automatic" : "Basic";
 		const maxInstances =
 			Number(deployment.maxInstances) === 1 ? "max instance" : "max instances";
-		const instanceText =
-			deployment.scalingType === "automatic"
-				? `${deployment.minInstances} min · ${deployment.maxInstances} ${maxInstances}`
-				: `${deployment.maxInstances} ${maxInstances}`;
 		this.updateSummary(
-			`${scaling} · ${deployment.instanceClass} · ${instanceText}`,
+			`Automatic · ${deployment.instanceClass} · ${deployment.minInstances} min · ${deployment.maxInstances} ${maxInstances}`,
 		);
 	}
 
 	_normalizeDeployment(deployment: DeploymentSettings): DeploymentFields {
 		const first = <T>(value: T | null | undefined, fallback: T) =>
 			value === undefined || value === null || value === "" ? fallback : value;
+		const rawClass = String(
+			first(deployment.DEPLOY_INSTANCE_CLASS, "F2"),
+		).toUpperCase();
+		const instanceClass = LEGACY_INSTANCE_CLASS[rawClass] || rawClass;
+		const migratedFromBasic = deployment.DEPLOY_SCALING_TYPE === "basic";
 		return {
-			scalingType: first(deployment.DEPLOY_SCALING_TYPE, "basic"),
-			instanceClass: first(deployment.DEPLOY_INSTANCE_CLASS, "B2"),
+			scalingType: "automatic",
+			instanceClass,
 			maxInstances: first(deployment.DEPLOY_MAX_INSTANCES, 1),
-			minInstances: first(
-				deployment.DEPLOY_MIN_INSTANCES ?? deployment.DEPLOY_MIN_IDLE_INSTANCES,
-				1,
-			),
-			idleTimeout: first(deployment.DEPLOY_IDLE_TIMEOUT, "15m"),
+			minInstances: migratedFromBasic
+				? 0
+				: first(
+						deployment.DEPLOY_MIN_INSTANCES ??
+							deployment.DEPLOY_MIN_IDLE_INSTANCES,
+						0,
+					),
 		};
 	}
 
@@ -149,82 +142,6 @@ export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
 					this.syncSelectBox(field, value ? String(value) : undefined);
 				}
 			});
-	}
-
-	_syncInstanceClassOptions({ preserveCurrent = false } = {}) {
-		if (!this.deploymentForm) return;
-		const scaling = this.deploymentForm.querySelector<HTMLSelectElement>(
-			"[name='DEPLOY_SCALING_TYPE']",
-		);
-		const instanceClass = this.deploymentForm.querySelector<HTMLSelectElement>(
-			"[name='DEPLOY_INSTANCE_CLASS']",
-		);
-		if (!instanceClass) return;
-		const scalingType = scaling?.value || "basic";
-
-		const options = Array.from(instanceClass.querySelectorAll("option"));
-		options.forEach((option) => {
-			const visible = option.dataset.scaling === scalingType;
-			option.disabled = !visible;
-			option.hidden = !visible;
-		});
-
-		const combobox =
-			instanceClass.closest<SiteSelectHost>("[lp-select]")?._lp_combobox;
-		if (combobox) {
-			combobox.items = options
-				.filter((option) => !option.disabled)
-				.map((option) => {
-					const details: Record<string, unknown> = JSON.parse(
-						option.dataset.details || "{}",
-					);
-					return {
-						id: option.value,
-						name: option.textContent,
-						kind: instanceClass.dataset.kind || "default",
-						...details,
-					};
-				});
-			combobox.updatePanel(combobox.results.create(combobox.items));
-		}
-
-		if (
-			!preserveCurrent ||
-			!options.some(
-				(option) => option.value === instanceClass.value && !option.disabled,
-			)
-		) {
-			this._setDeploymentField(
-				"DEPLOY_INSTANCE_CLASS",
-				DEFAULT_INSTANCE_CLASS[scalingType],
-			);
-		} else {
-			this.syncSelectBox(instanceClass, instanceClass.value);
-		}
-	}
-
-	_syncInstanceControls() {
-		if (!this.deploymentForm) return;
-		const scaling = this.deploymentForm.querySelector<HTMLSelectElement>(
-			"[name='DEPLOY_SCALING_TYPE']",
-		);
-		const automatic = scaling?.value === "automatic";
-		const basicGroup = this.deploymentForm.querySelector<HTMLElement>(
-			"[data-role='basic-instance-count']",
-		);
-		const automaticGroup = this.deploymentForm.querySelector<HTMLElement>(
-			"[data-role='automatic-instance-counts']",
-		);
-		if (!basicGroup || !automaticGroup) return;
-
-		basicGroup.dataset.visible = automatic ? "false" : "true";
-		automaticGroup.dataset.visible = automatic ? "true" : "false";
-		basicGroup.querySelectorAll("input").forEach((input) => {
-			input.disabled = automatic;
-		});
-		automaticGroup.querySelectorAll("input").forEach((input) => {
-			input.disabled = !automatic;
-		});
 	}
 
 	_showDeploymentError(message: string) {

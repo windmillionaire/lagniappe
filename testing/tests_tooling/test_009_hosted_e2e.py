@@ -2020,16 +2020,19 @@ def test_hosted_descriptor_preserves_native_static_handlers(workers):
         "redirect_http_response_code": 301,
     }
     processes = 4 if workers == 6 else 2
+    assert descriptor["runtime"] == "python315"
     assert descriptor["entrypoint"] == (
-        f"gunicorn -t 3600 --worker-class gthread -w {processes} --threads 4 --keep-alive 0 -b :$PORT main:app"
+        f"gunicorn -t 600 --worker-class gthread -w {processes} --threads 4 --keep-alive 0 -b :$PORT main:app"
     )
-    assert descriptor["instance_class"] == ("B4" if workers == 6 else "B2")
+    assert descriptor["instance_class"] == ("F4" if workers == 6 else "F2")
     assert descriptor["env_variables"]["LAGNIAPPE_HOSTED_E2E_WORKERS"] == str(workers)
-    assert descriptor["basic_scaling"] == {
+    assert descriptor["automatic_scaling"] == {
+        "min_instances": 0,
         "max_instances": 1,
-        "idle_timeout": "15m",
+        "max_concurrent_requests": processes * 4,
     }
-    assert "automatic_scaling" not in descriptor
+    assert descriptor["inbound_services"] == ["warmup"]
+    assert "basic_scaling" not in descriptor
     assert descriptor["env_variables"]["LAGNIAPPE_HOSTED_E2E_ROLE"] == "server"
     assert descriptor["env_variables"]["LAGNIAPPE_HOSTED_E2E_BUILD_ID"] == ("b1234567")
     assert descriptor["service_account"] == infrastructure.runtime_email

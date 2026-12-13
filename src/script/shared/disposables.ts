@@ -1,10 +1,7 @@
 import { captureError } from "./errors.ts";
 
 export type Disposable =
-	| (() => void)
-	| { destroy?(): void }
-	| { dispose?(): void }
-	| AbortController;
+	(() => void) | { destroy?(): void } | { dispose?(): void } | AbortController;
 
 function toCleanup(item: Disposable): (() => void) | null {
 	if (typeof item === "function") return item;

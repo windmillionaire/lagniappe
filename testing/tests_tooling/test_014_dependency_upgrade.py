@@ -38,7 +38,7 @@ def node_declarations(monkeypatch, tmp_path):
     )
     paths["docker"].write_text(
         "FROM node:26.5.0-bookworm-slim@sha256:" + "a" * 64 + " AS node-runtime\n"
-        "FROM python:3.14-slim\n"
+        "FROM python:3.15-slim\n"
     )
     for path in paths.values():
         path.chmod(0o640)
@@ -81,7 +81,7 @@ def test_node_alignment_publishes_all_declarations_and_skips_unchanged_files(
     }
     assert paths["docker"].read_text() == (
         "FROM node:26.8.2-bookworm-slim@sha256:" + "b" * 64 + " AS node-runtime\n"
-        "FROM python:3.14-slim\n"
+        "FROM python:3.15-slim\n"
     )
     if with_lock:
         assert json.loads(paths["lock"].read_text()) == {

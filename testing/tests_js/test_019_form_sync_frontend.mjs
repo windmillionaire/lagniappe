@@ -40,7 +40,16 @@ test("test_site_deployment_summarizes_class_and_instance_counts", async () => {
 		summary = text;
 	};
 	deployment._updateDeploymentSummary(deployment._normalizeDeployment({}));
-	assert.equal(summary, "Basic · B2 · 1 max instance");
+	assert.equal(summary, "Automatic · F2 · 0 min · 1 max instance");
+	deployment._updateDeploymentSummary(
+		deployment._normalizeDeployment({
+			DEPLOY_SCALING_TYPE: "basic",
+			DEPLOY_INSTANCE_CLASS: "B2",
+			DEPLOY_MIN_INSTANCES: "1",
+			DEPLOY_MAX_INSTANCES: "1",
+		}),
+	);
+	assert.equal(summary, "Automatic · F2 · 0 min · 1 max instance");
 	deployment._updateDeploymentSummary(
 		deployment._normalizeDeployment({
 			DEPLOY_SCALING_TYPE: "automatic",
@@ -161,7 +170,7 @@ test("test_site_settings_coordinates_section_widgets", async (t) => {
 		["true", "true"],
 		"invalid saved state falls back to Maintenance",
 	);
-	const response = { deployment: { DEPLOY_SCALING_TYPE: "basic" } };
+	const response = { deployment: { DEPLOY_SCALING_TYPE: "automatic" } };
 	settings.updated(response);
 	for (const widget of widgets.values()) {
 		assert.equal(widget.responses[0], response, "forwards aggregate response");

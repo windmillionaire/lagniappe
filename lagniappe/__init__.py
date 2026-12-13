@@ -90,7 +90,6 @@ class Config:
     CONFIG_SCHEMA_VERSION: int
     DEMO_GUEST_EMAIL: str
     DEPLOYER_EMAIL: str
-    DEPLOY_IDLE_TIMEOUT: str
     DEPLOY_INSTANCE_CLASS: str
     DEPLOY_MAX_INSTANCES: int | str
     DEPLOY_MIN_INSTANCES: int | str
@@ -141,8 +140,8 @@ class Config:
     VERSION: str
 
     def __init__(self, settings: RuntimeSettings | None = None) -> None:
-        if sys.version_info[:2] != (3, 14):
-            raise RuntimeError("Lagniappe 2.5 requires Python 3.14.")
+        if sys.version_info[:2] != (3, 15):
+            raise RuntimeError("Lagniappe 2.13 requires Python 3.15.")
         if settings is None:
             settings = load_runtime_settings(
                 Environment(os.environ.get("FLASK_ENV", "production"))

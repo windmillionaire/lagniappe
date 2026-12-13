@@ -24,7 +24,6 @@ from lagniappe.core.tools.files.html import (
     SafeHTML,
     public_toc_headings,
     sanitize_public_document_html,
-    strip_tags,
 )
 from lagniappe.core.tools.mentions.content import sanitize_mentions
 
@@ -314,7 +313,7 @@ def document_image_names(page: Page) -> frozenset[str]:
     if cache_key := _document_image_cache_key(page):
         cached = _read_cached_image_names(cache_key)
         if cached is not None:
-            return cached & assets.keys()
+            return cached.intersection(assets.keys())
     return frozenset(image.name for image in document_images(page))
 
 
@@ -385,11 +384,12 @@ def _compiled_public_document(
     document = sanitize_public_document_html(
         content, image_sources, heading_anchors=True
     )
+    toc, fallback_description = _extract_public_metadata(document)
     compiled = _CompiledPublicDocument(
         document=document,
         candidates=tuple(candidates),
-        toc=tuple(extract_public_toc(document)),
-        fallback_description=strip_tags(document)[:300].strip(),
+        toc=toc,
+        fallback_description=fallback_description,
         size_bytes=len(document.encode()),
     )
     if cache_key is not None:
@@ -397,21 +397,7 @@ def _compiled_public_document(
     return compiled
 
 
-def public_document_html(
-    page: Page, image_url: Callable[[DocumentImage], str], *, public_origin: str | None = None,
-) -> tuple[SafeHTML, list[DocumentImage]]:
-    """Render anonymous-safe HTML with mentions and owned images transformed."""
-    compiled = _compiled_public_document(page, image_url, public_origin)
-    return compiled.document, list(compiled.candidates)
-
-
-def extract_public_toc(document: SafeHTML) -> list[TocHeading]:
-    """Read anchored top-level public ToC headings from sanitized public HTML."""
-    raw = str(document or "")
-    if not raw or ("<h1" not in raw and "<h2" not in raw and "<h3" not in raw):
-        return []
-
-    soup = BeautifulSoup(raw, "html.parser")
+def _extract_public_toc_from_soup(soup: BeautifulSoup) -> list[TocHeading]:
     headings: list[TocHeading] = []
     for tag in public_toc_headings(soup):
         heading_id = str(tag.get("id") or "").strip()
@@ -428,6 +414,37 @@ def extract_public_toc(document: SafeHTML) -> list[TocHeading]:
             }
         )
     return headings
+
+
+def _extract_public_metadata(document: SafeHTML) -> tuple[tuple[TocHeading, ...], str]:
+    """Parse sanitized public HTML once for both ToC headings and fallback description."""
+    raw = str(document or "")
+    if not raw:
+        return (), ""
+    soup = BeautifulSoup(raw, "html.parser")
+    toc = (
+        tuple(_extract_public_toc_from_soup(soup))
+        if ("<h1" in raw or "<h2" in raw or "<h3" in raw)
+        else ()
+    )
+    description = re.sub(r"\s+", " ", soup.get_text(separator=" ")).strip()[:300].strip()
+    return toc, description
+
+
+def public_document_html(
+    page: Page, image_url: Callable[[DocumentImage], str], *, public_origin: str | None = None,
+) -> tuple[SafeHTML, list[DocumentImage]]:
+    """Render anonymous-safe HTML with mentions and owned images transformed."""
+    compiled = _compiled_public_document(page, image_url, public_origin)
+    return compiled.document, list(compiled.candidates)
+
+
+def extract_public_toc(document: SafeHTML) -> list[TocHeading]:
+    """Read anchored top-level public ToC headings from sanitized public HTML."""
+    raw = str(document or "")
+    if not raw or ("<h1" not in raw and "<h2" not in raw and "<h3" not in raw):
+        return []
+    return _extract_public_toc_from_soup(BeautifulSoup(raw, "html.parser"))
 
 
 def metadata(page: Page, *, canonical_url: str, site_image_url: str, public_image_url: Callable[[DocumentImage], str], indexing: bool) -> dict[str, object]:

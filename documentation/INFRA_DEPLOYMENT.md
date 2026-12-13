@@ -281,27 +281,30 @@ catalog. See the [official MCP guide](https://learn.chatgpt.com/docs/extend/mcp?
 ## Scaling and runtime settings
 
 `config/deployment.py` normalizes values shared by setup-generated YAML and the
-Administrator deployment-settings form. Automatic scaling includes the
-constants-owned warmup service; basic scaling removes only that managed entry.
-The one-hour Gunicorn timeout monitors the worker heartbeat. Each request
-thread relies on its I/O deadlines. Redis uses a five-second connect timeout
-and ten-second socket timeout. The GenAI client defaults to 120 seconds per
-request and SMTP uses 15 seconds. Deferred jobs also have an attempt deadline.
+Administrator deployment-settings form. Deployments use App Engine automatic
+scaling with the constants-owned warmup service and default to `F2` with
+`min_instances: 0` and `max_instances: 1`. The 10-minute Gunicorn timeout
+monitors the worker heartbeat and matches App Engine automatic scaling's
+request boundary. Each request thread relies on its I/O deadlines. Redis uses a
+five-second connect timeout and ten-second socket timeout. The GenAI client
+defaults to 120 seconds per request and SMTP uses 15 seconds. Deferred jobs
+also have an attempt deadline.
 
 Gunicorn uses the `gthread` worker with four request threads per process.
-B2 and F2 run two processes (8 concurrent slots). B4, F4 and B8 run four
-(16 concurrent slots). Automatic scaling sets `max_concurrent_requests` to match
-the configured Gunicorn slot count (8 on F2, 16 on F4) so App Engine admission
+`F2` runs two processes (8 concurrent slots); `F4` runs four (16 concurrent
+slots). Automatic scaling sets `max_concurrent_requests` to match the
+configured Gunicorn slot count (8 on `F2`, 16 on `F4`) so App Engine admission
 aligns with the instance's request threads. Threads can serve a page while
 another request waits on I/O. Each process shares one runtime Redis pool of up
 to eight connections.
-The application pool limit is 16 connections per B2/F2 instance and 32 per
-B4/F4/B8 instance. Budget for all running instances and other database clients.
+The application pool limit is 16 connections per `F2` instance and 32 per `F4`
+instance. Budget for all running instances and other database clients.
 
-Admin offers B2, B4 and B8 for basic scaling and F2 and F4 for automatic
-scaling. Setup manages the worker configuration. Existing
-B1/F1 settings resolve to B2/F2 when used, and the former B4_1G/F4_1G
-settings resolve to B4/F4, which have the same CPU and less RAM.
+Admin offers `F2` and `F4` with configurable `min_instances` (0–20) and
+`max_instances` (1–20). Setup manages the worker configuration. Legacy
+`basic` scaling settings migrate automatically to `automatic` scaling with
+`min_instances: 0` so upgraded installations continue scaling to zero:
+`B1`/`B2`/`F1` resolve to `F2`, and `B4`/`B4_1G`/`B8`/`F4_1G` resolve to `F4`.
 
 `config/ai_settings.py` and `ai_models.py` similarly normalize live model
 settings used by setup and Site Settings. Provider discovery is cached and

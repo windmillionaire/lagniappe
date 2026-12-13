@@ -4,7 +4,7 @@ This directory owns the Cloud Run MCP service: its HTTP server, API adapter,
 file transfers, pinned dependencies, Dockerfile and Cloud Build definition.
 `src/lagniappe_mcp/server.py` is the entry point; `presentation.py` handles MCP
 result serialization. The service is independent of the Flask application and
-uses its own Python 3.14 / uv environment and lockfile.
+uses its own Python 3.15 / uv environment and lockfile.
 
 Users connect to their site's Cloud Run `/mcp` URL and authorize through the
 Lagniappe website. Terminal uploads use the remote preparation and finalization

@@ -50,9 +50,9 @@
 	}
 
 	&[data-selected="true"]:not([data-just-selected="true"]):is(
-			:hover,
-			:focus-visible
-		) {
+		:hover,
+		:focus-visible
+	) {
 		outline-color: var(--color-delete-default);
 		& > [data-role="attribute-icons"] > [data-role="icon"] {
 			visibility: hidden;

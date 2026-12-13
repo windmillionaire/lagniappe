@@ -8,10 +8,7 @@ import Core from "./core.ts";
 import type { ViewRoot } from "./shell.ts";
 
 type ComponentReference =
-	| HTMLElement
-	| Pick<ViewComponent, "elt">
-	| string
-	| null;
+	HTMLElement | Pick<ViewComponent, "elt"> | string | null;
 
 export interface EntityLayoutOptions {
 	secondary?: ComponentReference;

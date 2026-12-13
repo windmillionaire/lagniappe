@@ -425,6 +425,9 @@ def apply_target(
         )
 
 
+_MISSING = sentinel("_MISSING")
+
+
 def mutation_guards(
     writes: Sequence[MutationEffect], deletes: Collection[MutationEffect]
 ) -> list[tuple[Key, Mapping[str, object] | None]]:
@@ -451,12 +454,11 @@ def mutation_guards(
     if not eligible:
         return []
 
-    sentinel = object()
     persisted_by_key: dict[Key, DatastoreEntity | None] = {}
     initial_keys: set[Key] = set()
     for _effect, entity, kind, _deleting in eligible:
-        staged_row = getattr(entity, "_mutation_persisted_row", sentinel)
-        if staged_row is not sentinel and entity.key is not None:
+        staged_row = getattr(entity, "_mutation_persisted_row", _MISSING)
+        if staged_row is not _MISSING and entity.key is not None:
             persisted_by_key[entity.key] = cast("DatastoreEntity | None", staged_row)
         elif entity.key is not None:
             initial_keys.add(entity.key)

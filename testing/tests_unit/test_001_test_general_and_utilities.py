@@ -1673,7 +1673,7 @@ def test_timed_project_filter_excludes_local_dependency_paths():
         diagnostics.PROJECT_ROOT
         / "venv"
         / "lib"
-        / "python3.14"
+        / "python3.15"
         / "site-packages"
         / "google"
         / "api_core"

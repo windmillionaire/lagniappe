@@ -226,7 +226,7 @@ class TaskHistoryIndex(Index):
         }
 
 
-_UNSET_LIMIT: object = object()
+_UNSET_LIMIT = sentinel("_UNSET_LIMIT")
 
 
 class PageIndex(Index):

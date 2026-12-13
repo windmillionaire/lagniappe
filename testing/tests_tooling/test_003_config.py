@@ -714,7 +714,7 @@ def test_python_config_package_resolves_expected_repo_files(monkeypatch, tmp_pat
     (app_dir / "main.py").write_text("")
     (app_dir / "package.json").write_text("{}")
     (app_dir / "index.yaml").write_text("indexes: []\n")
-    (app_dir / "lagniappe.yaml").write_text("runtime: python314\n")
+    (app_dir / "lagniappe.yaml").write_text("runtime: python315\n")
     (config_files_dir / "lagniappe_settings.yaml").write_text(
         yaml.safe_dump(
             {
@@ -1108,7 +1108,7 @@ def test_runtime_deploy_surface_flags_ignored_local_imports_and_missing_requirem
     )
     (app_dir / "package.json").write_text(json.dumps({"version": "1.0"}))
     (app_dir / "index.yaml").write_text("indexes: []\n")
-    (app_dir / "lagniappe.yaml").write_text("runtime: python314\n")
+    (app_dir / "lagniappe.yaml").write_text("runtime: python315\n")
     (config_files_dir / "lagniappe_settings.yaml").write_text("{}\n")
     (config_files_dir / "lagniappe_dev.yaml").write_text(
         "gcloud_config: {}\ndev_settings: {}\ntest_settings: {}\n"
@@ -1768,7 +1768,7 @@ def test_deploy_version_update_keeps_package_lock_in_sync(monkeypatch, tmp_path)
     (app_dir / "main.py").write_text("")
     (app_dir / "package.json").write_text(json.dumps({"version": "1.23"}))
     (app_dir / "index.yaml").write_text("indexes: []\n")
-    (app_dir / "lagniappe.yaml").write_text("runtime: python314\n")
+    (app_dir / "lagniappe.yaml").write_text("runtime: python315\n")
     (config_files_dir / "lagniappe_settings.yaml").write_text("{}\n")
     (config_files_dir / "lagniappe_dev.yaml").write_text("{}\n")
 
@@ -1857,7 +1857,7 @@ def test_deploy_modes_separate_dev_build_from_setup_publish(
     (app_dir / "requirements.txt").write_text("flask==3.1.3\n")
     (app_dir / "package.json").write_text(json.dumps({"version": "1.23"}))
     (app_dir / "index.yaml").write_text("indexes: [{kind: tasks, properties: [{name: due}]}]\n")
-    (app_dir / "lagniappe.yaml").write_text("runtime: python314\n")
+    (app_dir / "lagniappe.yaml").write_text("runtime: python315\n")
     (config_source_dir / "constants.py").write_text(
         'BUILD_ID = "b1111111"\nINDEX_YAML = {"indexes": []}\n',
         encoding="utf-8",

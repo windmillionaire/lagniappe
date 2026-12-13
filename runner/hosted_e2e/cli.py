@@ -82,7 +82,7 @@ def run_hosted_e2e_command(arguments: list[str]) -> int:
     add_environment_argument(create_parser)
     create_parser.add_argument("--workers", "--experiments-workers", dest="experiments_workers",
                                type=int, choices=range(1, 7), default=DEFAULT_BROWSER_WORKERS,
-                               help="Browser workers (default 6): 1–3 use B2; 4–6 use B4 and a larger Cloud Run driver.")
+                               help="Browser workers (default 6): 1–3 use F2; 4–6 use F4 and a larger Cloud Run driver.")
     execute_parser = commands.add_parser("execute", help="Run the Cloud Run E2E job.")
     execute_parser.add_argument("--experiments", nargs="?", const="pilot", choices=("pilot", "all"), help="Run coordinated E2E: pilot or all.")
     add_environment_argument(execute_parser)

@@ -25,7 +25,7 @@ The initial checkpoint imports a completed hosted setup and torn-down state from
 
 ## Configure the environment
 
-1. Add the repository to a private environment. Select Python 3.14, the Node release in `.nvmrc`, Git, GitHub CLI and the Google Cloud CLI. Run `bash runner/cloud_setup.sh` from a clean checkout of the revision containing this guide. It installs the Python, Node, browser and managed MCP dependencies. Publish that setup for future tasks.
+1. Add the repository to a private environment. Select Python 3.15, the Node release in `.nvmrc`, Git, GitHub CLI and the Google Cloud CLI. Run `bash runner/cloud_setup.sh` from a clean checkout of the revision containing this guide. It installs the Python, Node, browser and managed MCP dependencies. Publish that setup for future tasks.
 2. Create a dedicated service account `lagniappe-codex@PROJECT.iam.gserviceaccount.com` and a dedicated Workload Identity Federation pool and provider. In Codex choose **Google Cloud**, enter the full numeric-project provider resource and service account email, then expand **Subject and token claims**. Configure Google's OIDC provider with the displayed issuer and audience, map `google.subject=assertion.sub`, and restrict its attribute condition to that exact subject. Grant `roles/iam.workloadIdentityUser` on the dedicated service account to the pool's exact subject principal.
 3. As the installation operator, preview the grants with `venv/bin/python -m runner.cloud_operator_iam --project PROJECT --from-checkout INSTALLATION`. Repeat with `--apply` to reconcile them. Deployment and build roles apply to the experiments project. Signing and acting as a runtime identity, publishing settings, changing test bucket CORS, reading results, and managing the designated MCP service have resource-specific grants. Hosted infrastructure setup and MCP infrastructure repair remain installer operations.
 4. Allow the Google API, GitHub, package registry, browser download, app and MCP destinations needed by the selected commands. For hosted tests, the Google Cloud runner connects to Redis. A task running its own Redis-backed app or test server also needs a direct TCP route to the configured Redis endpoint.
@@ -72,7 +72,7 @@ LAGNIAPPE_CONFIG_ROOT="$PWD/testing/fixtures/offline-runtime" npm run build
 LAGNIAPPE_CONFIG_ROOT="$PWD/testing/fixtures/offline-runtime" venv/bin/python run.py test http
 ```
 
-This path uses Python 3.14 and the Node version in `.nvmrc`. It creates local
+This path uses Python 3.15 and the Node version in `.nvmrc`. It creates local
 `venv` and locked `mcp/.venv` directories and uses a writable npm cache under
 `venv`. An existing writable `npm_config_cache` can be reused across worktrees.
 The synthetic settings support credential-free source checks. The production

@@ -58,7 +58,7 @@ venv/bin/python run.py test -k "category"
 venv/bin/python run.py test -v --tb=long
 ```
 
-Normal hosted runs and CI use six coordinated browser workers on one B4
+Normal hosted runs and CI use six coordinated browser workers on one F4
 candidate; their unit/JavaScript/tooling coverage remains sequential and is
 merged with E2E evidence. Local `test e2e` and focused paths stay sequential.
 Coordinated protocol and smoke stories resolve their selectors against pytest's
@@ -165,7 +165,7 @@ of a helper they happen to import.
 
 ## Static typing, linting, and cross-boundary contracts
 
-The application and installer target Python 3.14. The root `ty` check covers
+The application and installer target Python 3.15. The root `ty` check covers
 config, the application, runner, installer and entry points. The adapter shares
 the same warning-as-error policy and resolves dependencies against its locked
 `mcp/.venv`.

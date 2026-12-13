@@ -5,7 +5,6 @@ from functools import lru_cache
 import hashlib
 from pathlib import Path
 import re
-from types import MappingProxyType
 from typing import NotRequired, TypedDict
 
 from bs4 import BeautifulSoup, Tag
@@ -185,7 +184,7 @@ def _get_parsed_topic(topic_id: str) -> _ParsedTopic:
 
 
 @lru_cache(maxsize=1)
-def topics() -> MappingProxyType[str, Topic]:
+def topics() -> frozendict[str, Topic]:
     """Load and validate the complete corpus once, without Flask or Redis."""
     parsed = {topic_id: _parse_topic(topic_id, source) for topic_id, source in _sources()}
     if not parsed:
@@ -200,7 +199,7 @@ def topics() -> MappingProxyType[str, Topic]:
                 raise ValueError(f"Unknown help link {href} in {topic.id}")
             if href.startswith("/manual/") and href.removeprefix("/manual/").split("#")[0] not in VALID_MANUAL_SECTIONS:
                 raise ValueError(f"Unknown manual link {href} in {topic.id}")
-    return MappingProxyType({topic_id: item.topic for topic_id, item in parsed.items()})
+    return frozendict({topic_id: item.topic for topic_id, item in parsed.items()})
 
 
 def get_topic(topic_id: str) -> Topic:

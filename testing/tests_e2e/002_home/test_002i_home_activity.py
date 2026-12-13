@@ -20,7 +20,11 @@ from testing.definitions.user_definitions import UserDefinition
 from testing.elements import Buttons, FormElements, List, Modal, notifications_panel
 from testing.resources import Task
 from testing.utility.network import scoped_browser_route
-from testing.utility.offline import wait_for_connectivity_replay, wait_for_offline_mutations
+from testing.utility.offline import (
+    wait_for_connectivity_replay,
+    wait_for_offline_mutations,
+    wait_for_sw_precached,
+)
 from testing.utility.test_file import TestFile as _TestFile
 from testing.utility.local_time import local_date_from_utc_datetime
 
@@ -176,6 +180,11 @@ def _open_and_close_create_form(home, toggle_selector, form_selector):
 
 
 def _warm_offline_create_widgets(home, *, note=True, task=True):
+    wait_for_sw_precached(
+        home.user,
+        "/chunks/submission.js",
+        "/chunks/offline-replay.js",
+    )
     if note:
         _open_and_close_create_form(
             home,
@@ -689,7 +698,7 @@ def test_offline_home_mutations_replay_when_online(get_admin, get_user, browser_
 
     _warm_offline_create_widgets(home, task=False)
 
-    with browser_failures.expect_offline(user):
+    with browser_failures.expect_offline(user, max_ping_count=3):
         user.offline = True
         expect(user.locate("[data-role='offline']")).to_be_visible()
         optimistic_item = _create_text_note_from_home(

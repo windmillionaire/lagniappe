@@ -10,7 +10,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import yaml
@@ -403,7 +402,7 @@ def verify_generation_manifest() -> bool:
 
 def _freeze_settings(value):
     if isinstance(value, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {key: _freeze_settings(item) for key, item in value.items()}
         )
     if isinstance(value, (list, tuple)):
