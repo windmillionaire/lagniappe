@@ -12,7 +12,7 @@ supported_python() {
 
 if [ -x "$LAGNIAPPE_VENV_PYTHON" ] && ! supported_python "$LAGNIAPPE_VENV_PYTHON"; then
     printf '%s\n' "This checkout's venv must use Python 3.15." \
-        "Rename the existing venv directory, then rerun ./setup.sh to create it with Python 3.15."
+        "Delete the existing venv directory (or move it outside this checkout), then rerun ./setup.sh to create it with Python 3.15."
     exit 1
 fi
 

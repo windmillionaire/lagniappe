@@ -48,8 +48,28 @@ _SETUP_DEPENDENCIES = (
 )
 
 
+REQUIRED_PYTHON_VERSION = (3, 15)
+
+
+def _verify_python_version() -> None:
+    """Stop before dependency changes if an upgrade now requires Python 3.15."""
+    if sys.version_info[:2] == REQUIRED_PYTHON_VERSION:
+        return
+    rerun = r".\setup.cmd upgrade" if os.name == "nt" else "./setup.sh upgrade"
+    remove_cmd = "rmdir /s /q venv" if os.name == "nt" else "rm -rf venv"
+    raise SetupError(
+        f"Python 3.15 is required (you are running {sys.version}).",
+        repair_action=(
+            "Delete this checkout's existing venv directory (or move it outside "
+            f"the checkout), then rerun {rerun} "
+            f"(for example: {remove_cmd} && {rerun})."
+        ),
+    )
+
+
 def ensure_pip_is_available() -> None:
     """Checks if pip is available, tries to install it if not, and provides guidance."""
+    _verify_python_version()
     try:
         # Try to run pip --version
         subprocess.check_call(
@@ -224,6 +244,7 @@ def _run_pip_check():
 
 def ensure_setup_dependencies() -> bool:
     """Validate/install the default setup dependency set in one pip transaction."""
+    _verify_python_version()
     pending = []
     for import_name, package_name, explanation in _SETUP_DEPENDENCIES:
         requirement, ready, detail = _dependency_status(

@@ -16,7 +16,7 @@ goto run_setup
 
 :wrong_environment_version
 echo This checkout's venv must use Python 3.15.
-echo Rename the existing venv directory, then rerun .\setup.cmd to create it with Python 3.15.
+echo Delete the existing venv directory (or move it outside this checkout), then rerun .\setup.cmd to create it with Python 3.15.
 exit /b 1
 
 :replace_cloud_sdk_environment

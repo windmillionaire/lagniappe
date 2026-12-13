@@ -1,5 +1,6 @@
 from typing import Self
 
+import os
 import sys
 
 from runner.console import (
@@ -22,14 +23,28 @@ from runner.context import (
 )
 
 
-def verify_python_version() -> None:
+def verify_python_version(*, resume_command: str | None = None) -> None:
     """Require the Python minor used by the installer and deployed application."""
     if sys.version_info[:2] != (3, 15):
         from installer.errors import SetupError
 
+        if project_virtualenv_active():
+            rerun = (
+                setup_command(resume_command)
+                if resume_command
+                else setup_command()
+            )
+            remove_cmd = "rmdir /s /q venv" if os.name == "nt" else "rm -rf venv"
+            repair_action = (
+                "Delete this checkout's existing venv directory (or move it outside "
+                f"the checkout), then rerun {rerun} "
+                f"(for example: {remove_cmd} && {rerun})."
+            )
+        else:
+            repair_action = virtualenv_instructions()
         raise SetupError(
             f"Python 3.15 is required (you are running {sys.version}).",
-            repair_action=virtualenv_instructions(),
+            repair_action=repair_action,
         )
 
 
