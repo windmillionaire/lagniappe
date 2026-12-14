@@ -659,7 +659,7 @@ form:
       hooks: [submission-outline]
       css: [src/style/forms.css]
     chip:
-      classes: inline-flex items-center rounded-md bg-kind-bg px-2.5 py-0.5 sm:text-sm font-medium text-kind-dark
+      classes: inline-flex max-w-full items-center gap-1.5 rounded-md bg-kind-bg px-2.5 py-0.5 sm:text-sm font-medium text-kind-dark
       intent: borderless tinted selected option chip inside a full-width multi-value read container
       surfaces: [frontend]
 
@@ -1233,7 +1233,7 @@ manual:
     hooks: [lp-popover-panel]
     css: [src/style/content.css]
   content:
-    classes: sm:rounded-lg sm:shadow-sm w-full sm:border bg-surface sm:border-base-light/50 sm:p-6
+    classes: rounded-lg shadow-sm w-full border bg-surface border-base-light/50 p-4 sm:p-6
     intent: content presentation within manual
     surfaces: [server]
     css: [src/style/content.css]
@@ -1313,7 +1313,7 @@ modal:
     intent: header presentation within modal
     surfaces: [server, frontend]
   dialog:
-    classes: "bg-surface border border-base-light/40 rounded-lg shadow-xl w-[min(56rem,calc(100vw-2rem))] max-h-[90dvh] flex flex-col overflow-hidden relative"
+    classes: "bg-surface border border-base-light/40 rounded-lg shadow-xl w-[min(56rem,calc(100dvw-2rem))] max-w-full max-h-[90dvh] flex flex-col overflow-hidden relative"
     intent: flex-column modal dialog container with edge-to-edge header and dedicated scrolling body
     surfaces: [server]
   dialogHeader:
@@ -1321,7 +1321,7 @@ modal:
     intent: non-scrolling edge-to-edge header for flex-column modal dialogs
     surfaces: [server]
   dialogBody:
-    classes: "min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6"
+    classes: "min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6"
     intent: dedicated scrollable body region below a full-width modal header
     surfaces: [server]
   actions:

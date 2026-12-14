@@ -31,10 +31,10 @@ Use **Import Data** when every row represents a workspace record rather than a f
 ## Importing spreadsheets (CSV and TSV)
 
 1. Format your `.csv` or `.tsv` file with a clear header row, remove blank rows or stray summary notes, and keep one type of record per file.
-   - To align column headers automatically with an existing Form or Category, open that Form's or Category's **⋯** action menu and choose **Download CSV template** for a ready-to-fill 1-row UTF-8 header file.
+    - To align column headers automatically with an existing Form or Category, open that Form's or Category's **⋯** action menu and choose **Download CSV template** for a ready-to-fill 1-row UTF-8 header file.
 2. Upload the `.csv` or `.tsv` file through **Navigation → Admin → Import Data** so Lagniappe can inspect headers, row counts, and inferred field types.
 3. Open the import wizard to choose **Page** or **Task**, select or create a matching form, map spreadsheet columns to form fields, and pick the target category/page context.
-   - On **Page** imports, you can map a long-form notes or Markdown column to **Document** to seed each new Page's collaborative document automatically.
+    - On **Page** imports, you can map a long-form notes or Markdown column to **Document** to seed each new Page's collaborative document automatically.
 4. Review **Verify Page Import** or **Verify Task Import** carefully, then start **Import**.
 
 While running, status displays **Importing** and finishes with **Import Complete**, listing created records alongside row-level warnings or errors (you can close the page and revisit the import file later). Choose accurate field types for dates, numbers, links, and multi-value columns, and keep in mind ordinary permissions govern every destination and record created.

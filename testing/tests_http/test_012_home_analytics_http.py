@@ -930,6 +930,8 @@ def test_manual_security_section_renders_expected_guidance(
     soup = BeautifulSoup(response.get_data(as_text=True), "html.parser")
     content = soup.select_one("[data-role='manual-content']")
     assert content is not None
+    content_classes = set(content.get("class") or [])
+    assert {"p-4", "sm:p-6", "rounded-lg", "border", "bg-surface"} <= content_classes
     text = _normalize_text(content)
     for expected in (
         "Protection at a Glance",

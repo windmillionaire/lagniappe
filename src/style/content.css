@@ -157,7 +157,9 @@
 /* @style help.content */
 .html-content.help-content {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 1rem;
+	min-inline-size: 0;
 	font-family: var(--font-sans);
 	font-size: 0.9375rem;
 	line-height: 1.65;
@@ -169,6 +171,7 @@
 	border: 1px solid var(--color-page-light);
 	border-inline-start: 3px solid var(--color-page-default);
 	border-radius: var(--radius-lg);
+	min-inline-size: 0;
 	padding: 1rem 1.125rem;
 }
 
@@ -185,6 +188,7 @@
 	border: 1px solid
 		color-mix(in oklab, var(--color-base-light) 50%, transparent);
 	border-radius: var(--radius-lg);
+	min-inline-size: 0;
 	padding: 1rem 1.125rem;
 }
 
@@ -207,10 +211,15 @@
 }
 
 /* @style help.content */
-.help-content :is(ul, ol) {
+.html-content.help-content :is(ul, ol) {
 	margin-inline-start: 0;
 	padding-inline-start: 1.35rem;
 	margin-block: 0.5rem 0.75rem;
+}
+
+/* @style help.content */
+.html-content.help-content li > :is(ul, ol) {
+	margin-block: 0.375rem 0.25rem;
 }
 
 /* @style help.content */
@@ -226,7 +235,7 @@
 /* @style help.content */
 .help-content :not(pre) > code {
 	white-space: normal;
-	overflow-wrap: break-word;
+	overflow-wrap: anywhere;
 	word-break: normal;
 	hyphens: none;
 	box-decoration-break: clone;
@@ -246,7 +255,7 @@
 	.help-content .help-section {
 		padding: 0.875rem;
 	}
-	.help-content :is(ul, ol) {
+	.html-content.help-content :is(ul, ol) {
 		padding-inline-start: 1.25rem;
 	}
 }
@@ -268,7 +277,7 @@
 	font-weight: 500;
 	line-height: 1.35;
 	white-space: normal;
-	overflow-wrap: break-word;
+	overflow-wrap: anywhere;
 	word-break: normal;
 	hyphens: none;
 	box-decoration-break: clone;
@@ -567,7 +576,7 @@ dialog.lp-modal {
 	border: 0;
 	background: transparent;
 	color: inherit;
-	max-width: calc(100vw - 2rem);
+	max-width: calc(100% - 2rem);
 	max-height: calc(100dvh - 2rem);
 	overflow: visible;
 }

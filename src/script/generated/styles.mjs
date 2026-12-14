@@ -138,7 +138,7 @@ const STYLES = {
     "submission": {
       "default": "submission-outline flex min-h-10 min-w-0 w-full flex-row items-center justify-start rounded-md bg-surface/80 px-3 py-1.25 font-medium shadow-xs sm:text-sm [overflow-wrap:anywhere]",
       "grows": "submission-outline min-w-0 w-full rounded-md bg-surface/80 px-3 py-2.5 font-medium shadow-xs sm:text-sm [overflow-wrap:anywhere]",
-      "chip": "inline-flex items-center rounded-md bg-kind-bg px-2.5 py-0.5 sm:text-sm font-medium text-kind-dark"
+      "chip": "inline-flex max-w-full items-center gap-1.5 rounded-md bg-kind-bg px-2.5 py-0.5 sm:text-sm font-medium text-kind-dark"
     }
   },
   "note": {

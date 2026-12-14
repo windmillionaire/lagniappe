@@ -133,6 +133,21 @@ def test_topic_rendering_preserves_safety_and_links(monkeypatch):
     assert 'Details without a heading.' in details and 'One more paragraph.' in details
 
 
+def test_import_data_renders_nested_step_sublists():
+    sections = reference.topic_sections('import_data', embedded=True)
+    spreadsheet_section = BeautifulSoup(sections[1], 'html.parser')
+    top_items = spreadsheet_section.select('ol > li')
+    assert len(top_items) == 4
+    first_subitems = top_items[0].select(':scope > ul > li')
+    third_subitems = top_items[2].select(':scope > ul > li')
+    assert len(first_subitems) == 1
+    assert 'Download CSV template' in first_subitems[0].get_text()
+    assert len(third_subitems) == 1
+    assert 'Document' in third_subitems[0].get_text()
+    assert ' - To align column' not in top_items[0].get_text()
+    assert ' - On Page imports' not in top_items[2].get_text()
+
+
 def test_context_is_separate_and_requires_authenticated_user(monkeypatch):
     monkeypatch.setattr(CONFIG, 'AI_EMAIL_PUBLIC', {'enabled': True, 'addresses': {'ai': 'ai@private.example'}})
     monkeypatch.setattr(CONFIG, 'AI_ENABLED', True)
