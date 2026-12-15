@@ -39,6 +39,12 @@ def absolute_entity_links(value: object, *, origin: str) -> object:
             and not url.startswith("//")
         ):
             result["url"] = f"{origin.rstrip('/')}{url}"
+        preview_url = result.get("preview_url")
+        if (
+            isinstance(preview_url, str)
+            and preview_url.startswith("/api/v1/document-images/")
+        ):
+            result["preview_url"] = f"{origin.rstrip('/')}{preview_url}"
         return result
     if isinstance(value, list):
         return [absolute_entity_links(child, origin=origin) for child in value]

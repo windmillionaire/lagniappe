@@ -20,11 +20,12 @@ Provides tools that let the AI query the app's data at generation time:
 - get_help: search, load, or list Lagniappe reference help articles
 """
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, cast, overload
 
 if TYPE_CHECKING:
     from ...entities.user import User
+    from .image_previews import ImagePreviewPart
     from .report_payloads import ReportToolPayloads
     from .reporting.url_images import StagedPreviewPart, StagedUrlImages
     from ...properties.file_assets import FilePart
@@ -36,6 +37,7 @@ from google.genai import types
 
 from .function_definitions import (
     search,
+    get_document_images,
     get_entity,
     get_file,
     get_forms,
@@ -60,9 +62,9 @@ from .references import normalize_hash_references
 from .function_definitions.output_schemas import OUTPUT_SCHEMAS, RESULT_PATHS
 
 # Default for direct tool-enabled prompts without a workflow-specific limit.
-type ToolMediaPart = FilePart | StagedPreviewPart
+type ToolMediaPart = FilePart | StagedPreviewPart | ImagePreviewPart
 type ToolResult = Mapping[str, object] | list[dict[str, object]]
-type ToolResponse = tuple[ToolResult, list[FilePart]]
+type ToolResponse = tuple[ToolResult, Sequence[ToolMediaPart]]
 
 
 class _CompletedCall(Protocol):
@@ -101,6 +103,7 @@ DECLARATIONS = {
     "get_entity": get_entity.GET_ENTITY,
     "get_entities": get_entity.GET_ENTITIES,
     "get_file": get_file.GET_FILE,
+    "get_document_images": get_document_images.GET_DOCUMENT_IMAGES,
     "get_category_pages": get_pages.GET_CATEGORY_PAGES,
     "get_category_forms": get_forms.GET_CATEGORY_FORMS,
     "get_page_details": get_page_details.GET_PAGE_DETAILS,
@@ -148,6 +151,7 @@ HANDLERS: dict[str, Callable[[Mapping[str, object], User], ToolResult | ToolResp
     "get_entity": get_entity.execute_get_entity,
     "get_entities": get_entity.execute_get_entities,
     "get_file": get_file.execute_get_file,
+    "get_document_images": get_document_images.execute_get_document_images,
     "get_category_pages": get_pages.execute_get_category_pages,
     "get_category_forms": get_forms.execute_get_category_forms,
     "get_page_details": get_page_details.execute_get_page_details,
@@ -226,6 +230,20 @@ def tool_catalog(*, names: Iterable[str] | None = None, names_only: bool = False
                 output_schema=definition["output_schema"],
                 result_paths=definition["result_paths"],
             )
+        elif transport == "rest" and name == "get_document_images":
+            definition = ToolDefinition(
+                name=definition["name"],
+                description=(
+                    f"{definition['description']} In this REST API, each "
+                    "available image includes an authenticated preview_url "
+                    "under /api/v1/document-images/ returning a bounded JPEG, "
+                    "PNG, or WebP preview (at most 512 KiB) when fetched with "
+                    "your Bearer API key."
+                ),
+                input_schema=definition["input_schema"],
+                output_schema=definition["output_schema"],
+                result_paths=definition["result_paths"],
+            )
         catalog.append(definition)
     return catalog
 
@@ -243,6 +261,10 @@ def execute_registered_tool(name: str, args: object, user: User, *, external: bo
         result = get_guidelines.execute_external_get_guidelines(normalized_args, user)
     elif external and name == "get_file":
         result = get_file.execute_get_file(normalized_args, user, external=True)
+    elif external and name == "get_document_images":
+        result = get_document_images.execute_get_document_images(
+            normalized_args, user, external=True
+        )
     elif name == "search_entities":
         search_handler = cast(_SearchHandler, HANDLERS[name])
         result = search_handler(normalized_args, user, candidate_search=True)
@@ -301,7 +323,9 @@ def summarize_function_calls(function_calls: Iterable[types.FunctionCall]) -> li
     ]
 
 
-def _mark_file_parts_omitted(result, *, tool_name: str | None = None):
+def _mark_file_parts_omitted(
+    result, *, tool_name: str | None = None, kept_count: int = 0
+):
     if not isinstance(result, dict):
         return result
 
@@ -312,6 +336,34 @@ def _mark_file_parts_omitted(result, *, tool_name: str | None = None):
             "Visual preview was omitted because this tool turn reached the "
             "per-turn image attachment limit."
         )
+        return marked
+
+    if tool_name == "get_document_images":
+        marked = dict(result)
+        raw_images = result.get("images")
+        if not isinstance(raw_images, list):
+            return marked
+        updated_images: list[object] = []
+        omitted_tokens: list[str] = list(result.get("omitted_images") or [])
+        attached_seen = 0
+        for item in raw_images:
+            if isinstance(item, dict) and item.get("attached") is True:
+                attached_seen += 1
+                if attached_seen > kept_count:
+                    updated_item = dict(item)
+                    updated_item["attached"] = False
+                    updated_item["reason"] = get_document_images.OMITTED_PREVIEW_REASON
+                    ref = updated_item.get("ref")
+                    if isinstance(ref, str) and ref and ref not in omitted_tokens:
+                        omitted_tokens.append(ref)
+                    updated_images.append(updated_item)
+                    continue
+            updated_images.append(item)
+        marked["images"] = updated_images
+        marked["returned_count"] = kept_count
+        marked["truncated"] = True
+        if omitted_tokens:
+            marked["omitted_images"] = omitted_tokens
         return marked
 
     original_file = result.get("original_file")
@@ -334,6 +386,7 @@ def execute_function_calls(
     debug: bool = False,
     trace: list[dict[str, object]] | None = None,
     max_file_parts: int | None = None,
+    max_image_previews: int | None = None,
     execution_control: DeferredExecutionControl | None = None,
     report_payloads: ReportToolPayloads | None = None,
     staged_url_images: StagedUrlImages | None = None,
@@ -348,6 +401,8 @@ def execute_function_calls(
         cache = {}
     responses = []
     file_parts: list[ToolMediaPart] = []
+    file_budget_used = 0
+    image_preview_budget_used = 0
     calls = cast("list[_CompletedCall]", list(function_calls))
     raw_args = [dict(fc.args) for fc in calls]
     normalized_args = normalize_hash_references(raw_args)
@@ -415,12 +470,34 @@ def execute_function_calls(
 
         allowed_parts = parts
         omitted_parts = 0
-        if max_file_parts is not None:
-            remaining = max(max_file_parts - len(file_parts), 0)
+        if fc.name == "get_document_images":
+            effective_limit = (
+                max_image_previews if max_image_previews is not None else max_file_parts
+            )
+            if effective_limit is not None:
+                remaining = max(effective_limit - image_preview_budget_used, 0)
+                allowed_parts = parts[:remaining]
+                omitted_parts = len(parts) - len(allowed_parts)
+                if omitted_parts:
+                    result = _mark_file_parts_omitted(
+                        result,
+                        tool_name=fc.name,
+                        kept_count=len(allowed_parts),
+                    )
+            image_preview_budget_used += len(allowed_parts)
+        elif max_file_parts is not None:
+            remaining = max(max_file_parts - file_budget_used, 0)
             allowed_parts = parts[:remaining]
             omitted_parts = len(parts) - len(allowed_parts)
             if omitted_parts:
-                result = _mark_file_parts_omitted(result, tool_name=fc.name)
+                result = _mark_file_parts_omitted(
+                    result,
+                    tool_name=fc.name,
+                    kept_count=len(allowed_parts),
+                )
+            file_budget_used += len(allowed_parts)
+        else:
+            file_budget_used += len(allowed_parts)
 
         trace_record["result"] = _result_summary(result)
         if report_payloads is not None:

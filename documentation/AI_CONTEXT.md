@@ -236,12 +236,20 @@ integer calls and exposes that choice through `effective_limit`.
 Initial attachments and tool-returned files use the `FileConsumer` boundary.
 Autofill receives a supplied original file directly and never waits for its
 summary. Other target attachments are listed with compact identifiers, filenames
-and MIME types; `get_file(include_original=true)` reads them when needed. Optional
-Page/Category background is referenced through `get_entities` instead of eagerly
-injecting documents and descriptions. Focused public web research remains
-available, including title-only requests. The report planner starts
-from saved summaries and file metadata, then reads further evidence
-as needed in the same conversation that authors the complete proposal.
+and MIME types; `get_file(include_original=true)` reads them when needed.
+Viewable `Page` and `Project` projections also include compact `document_images`
+metadata (for live embedded document images only, never orphaned blobs) and
+`has_image: true` when a Page Photo exists. `get_document_images` retrieves
+bounded visual previews (≤1024 px, ≤512 KiB JPEG/PNG/WebP, including GIF
+transcoding) for a Page Photo (`"page_image"`) and/or up to 6 live document
+images in one call (`all=true` or `images=[...]`), using a separate per-turn
+image-preview budget (`max_tool_image_previews_per_turn`) so batch image reads
+are not truncated by the full-file attachment limit. Optional Page/Category
+background is referenced through `get_entities` instead of eagerly injecting
+documents and descriptions. Focused public web research remains available,
+including title-only requests. The report planner starts from saved summaries
+and file metadata, then reads further evidence as needed in the same
+conversation that authors the complete proposal.
 
 ## Validation and cleanup
 

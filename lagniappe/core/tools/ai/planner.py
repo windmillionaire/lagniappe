@@ -302,6 +302,7 @@ def report_prompt(
         prompt.staged_url_images = StagedUrlImages(report, user)
     prompt.set_max_tool_iterations(REPORT_MAX_TOOL_ITERATIONS)
     prompt.set_max_tool_file_parts_per_turn(2)
+    prompt.set_max_tool_image_previews_per_turn(6)
     prompt.set_instructions_before_context()
     prompt.set_allowed_actions(allowed)
     prompt.set_response_schema(dict(report_response_schema()))

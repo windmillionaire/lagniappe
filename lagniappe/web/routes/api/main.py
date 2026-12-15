@@ -18,12 +18,22 @@ from urllib.parse import urlsplit
 from flask import g, make_response, request, url_for
 
 from lagniappe import CONFIG
+from lagniappe.core.definitions import Action, Fetch
+from lagniappe.core.entities import Entities
 from lagniappe.core.properties.ai_report_proposal import summarize_actions
 from lagniappe.core.tools.ai import external_api
 from lagniappe.core.tools.ai.external import definitions
 from lagniappe.core.tools.ai.external.openapi import build_openapi_document
 from lagniappe.core.tools.ai import functions as ai_functions
-from lagniappe.core.tools.ai.references import HASH_REFERENCE_REGEX, hash_reference
+from lagniappe.core.tools.ai.function_definitions.get_document_images import (
+    DOCUMENT_IMAGE_PATH_NAME_PATTERN,
+    load_document_image_preview,
+)
+from lagniappe.core.tools.ai.references import (
+    HASH_REFERENCE_REGEX,
+    hash_reference,
+    normalize_hash_references,
+)
 from lagniappe.core.tools.cache.rate_limit import client_ip
 
 from . import api, api_family
@@ -326,6 +336,48 @@ def _catalog_payload(catalog, view):
 @api_route
 def answer_context() -> ResponseReturnValue:
     return external_api.answer_context(g.agent_api_user)
+
+
+_ENTITY_HASH_SEGMENT_PATTERN = re.compile(r"^[0-9a-z]{12}$")
+
+
+@api.get("/document-images/<entity_id>/<image_name>")
+@api_route
+def get_document_image_preview(
+    entity_id: str, image_name: str
+) -> ResponseReturnValue:
+    """Return a bounded JPEG/PNG/WebP visual preview of a live Page/Project image."""
+    cleaned_entity = entity_id.strip()
+    if _ENTITY_HASH_SEGMENT_PATTERN.fullmatch(cleaned_entity):
+        reference = f"hash:{cleaned_entity}"
+    elif HASH_REFERENCE_REGEX.fullmatch(cleaned_entity):
+        reference = cleaned_entity
+    else:
+        raise APIProblem("not_found", "Image preview not found.", 404)
+
+    if not DOCUMENT_IMAGE_PATH_NAME_PATTERN.fullmatch(image_name):
+        raise APIProblem("not_found", "Image preview not found.", 404)
+
+    resolved_key = normalize_hash_references(reference)
+    if not isinstance(resolved_key, str) or resolved_key.startswith("hash:"):
+        raise APIProblem("not_found", "Image preview not found.", 404)
+
+    entity = Entities.fetch_one(resolved_key, request=Fetch.direct())
+    if (
+        not entity
+        or not isinstance(entity, (Entities.PAGE, Entities.PROJECT))
+        or not entity.allowed(Action.VIEW, g.agent_api_user)
+    ):
+        raise APIProblem("not_found", "Image preview not found.", 404)
+
+    preview = load_document_image_preview(entity, image_name, g.agent_api_user)
+    if preview is None:
+        raise APIProblem("not_found", "Image preview not found.", 404)
+    preview_bytes, preview_mime = preview
+    response = make_response(preview_bytes, 200)
+    response.headers["Content-Type"] = preview_mime
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @api.post("/plans")

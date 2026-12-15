@@ -1100,6 +1100,123 @@ def test_hosted_original_download_preserves_capability_but_rejects_credentials(v
     asyncio.run(scenario())
 
 
+def test_hosted_get_document_images_delivers_inline_image_blocks_without_leaking_credentials():
+    async def scenario():
+        requests, revoked, proof = [], set(), "header.payload.document-image-proof"
+        preview_bytes = b"\xff\xd8\xff\xe0hosted-preview-bytes"
+
+        def override(request):
+            if request.url.path == "/api/v1/tools":
+                catalog = _catalog(TOKEN_A)
+                catalog["tools"] = [
+                    {
+                        "name": "get_document_images",
+                        "description": "Retrieve visual previews of Page/Project images.",
+                        "input_schema": {
+                            "type": "object",
+                            "required": ["id"],
+                            "properties": {
+                                "id": {"type": "string"},
+                                "all": {"type": "boolean"},
+                            },
+                            "additionalProperties": False,
+                        },
+                        "output_schema": {
+                            "type": "object",
+                            "required": [
+                                "entity",
+                                "total_count",
+                                "returned_count",
+                                "truncated",
+                                "images",
+                            ],
+                            "properties": {
+                                "entity": {"type": "object"},
+                                "total_count": {"type": "integer"},
+                                "returned_count": {"type": "integer"},
+                                "truncated": {"type": "boolean"},
+                                "images": {"type": "array", "items": {"type": "object"}},
+                            },
+                            "additionalProperties": True,
+                        },
+                        "result_paths": {"primary_collection": "$.images", "pagination": None},
+                    }
+                ]
+                return httpx.Response(200, json=catalog)
+            if request.url.path.endswith("/tools/get_document_images"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "result": {
+                            "entity": {"hash": "hash:cedar0000001", "kind": "page", "name": "Cedar"},
+                            "total_count": 1,
+                            "returned_count": 1,
+                            "truncated": False,
+                            "images": [
+                                {
+                                    "ref": "doc-image:image_abc123",
+                                    "role": "document_image",
+                                    "alt": "Diagram",
+                                    "mimetype": "image/jpeg",
+                                    "attached": False,
+                                    "preview_url": f"{CONFIG.issuer}/api/v1/document-images/cedar0000001/image_abc123",
+                                }
+                            ],
+                        }
+                    },
+                )
+            if request.url.path == "/api/v1/document-images/cedar0000001/image_abc123":
+                return httpx.Response(
+                    200,
+                    content=preview_bytes,
+                    headers={
+                        "Content-Type": "image/jpeg",
+                        "Content-Length": str(len(preview_bytes)),
+                    },
+                )
+
+        app = hosted.create_app(
+            CONFIG,
+            adapter_factory=lambda token: _adapter(
+                token, requests, revoked, override=override, proof=proof
+            ),
+        )
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url=CONFIG.origin
+            ) as client,
+        ):
+            response = await _rpc(
+                client,
+                "tools/call",
+                params={
+                    "name": "get_document_images",
+                    "arguments": {"id": "hash:cedar0000001", "all": True},
+                },
+            )
+            assert response.status_code == 200
+            assert TOKEN_A not in response.text and proof not in response.text
+            result = response.json()["result"]
+            assert result["isError"] is False
+            structured = result["structuredContent"]
+            assert structured["returned_count"] == 1
+            assert "preview_url" not in json.dumps(structured)
+            assert structured["images"][0]["delivery"] == {
+                "kind": "image",
+                "mime_type": "image/jpeg",
+                "size_bytes": len(preview_bytes),
+                "content_index": 1,
+            }
+            assert len(result["content"]) == 2
+            assert result["content"][1]["type"] == "image"
+            assert result["content"][1]["mimeType"] == "image/jpeg"
+            assert base64.b64decode(result["content"][1]["data"]) == preview_bytes
+            assert (TOKEN_A, "/api/v1/document-images/cedar0000001/image_abc123") in requests
+
+    asyncio.run(scenario())
+
+
 def test_http_authentication_preflights_every_request_and_reconnects_on_revocation():
     async def scenario():
         requests, revoked = [], set()

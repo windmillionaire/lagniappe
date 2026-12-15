@@ -28,10 +28,11 @@ MARKDOWN_GENERATION_RULES = """
   ```` ```prompt ```` fenced code blocks for reusable AI prompts
 - Existing inline images in `existing_document` appear as opaque tokens:
   `![alt text](doc-image:<name>)` or `![alt text](doc-image:<name> "Caption")`.
-  Keep those exact `doc-image:<name>` tokens when editing in place so images
-  and their editor layout survive (you may move them or update alt/caption text
-  up to 500 characters); never invent unknown `doc-image:` tokens, external
-  image URLs, or inline CSS
+  Use `get_document_images` if you need to inspect those images (or a Page's
+  Page Photo) visually. Keep those exact `doc-image:<name>` tokens when editing
+  in place so images and their editor layout survive (you may move them or
+  update alt/caption text up to 500 characters); never invent unknown
+  `doc-image:` tokens, external image URLs, or inline CSS
 - Keep list items non-empty and use a logical heading hierarchy
 - When tools return an entity `url` and `name`, create an internal link with
   `[name](url)` using those returned values exactly; do not invent links

@@ -1,7 +1,12 @@
 """Bounded Markdown for an editable Page, checked against the replacement renderer."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 import re
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from lagniappe.core.definitions.asset import ImageAsset
 
 from bs4 import BeautifulSoup
 from bs4.element import NavigableString, Tag
@@ -71,6 +76,131 @@ def owned_document_image_sources(
             sources.append((f"{DOC_IMAGE_PREFIX}{name}", url))
             sources.append((url, url))
     return sources
+
+
+@dataclass(frozen=True)
+class EmbeddedDocumentImage:
+    """One owned image asset currently embedded in an entity's live document."""
+
+    name: str
+    token: str
+    alt: str
+    caption: str
+    mimetype: str
+    size: int | None
+    asset: ImageAsset
+
+
+def _owned_document_image_assets(
+    entity: object, *, field_id: str | None = None
+) -> dict[str, tuple[str, ImageAsset]]:
+    prefix = f"image_{field_id}_" if field_id else "image_"
+    images: dict[str, tuple[str, ImageAsset]] = {}
+    raw_assets = getattr(entity, "assets", None)
+    if not isinstance(raw_assets, dict):
+        return images
+    get_asset = getattr(entity, "get_asset", None)
+    if not callable(get_asset):
+        return images
+    for name, definition in raw_assets.items():
+        if (
+            not isinstance(name, str)
+            or not name.startswith(prefix)
+            or not isinstance(definition, dict)
+            or definition.get("type") != "image"
+        ):
+            continue
+        asset = get_asset(name)
+        url = getattr(asset, "url", None) if asset is not None else None
+        if asset is not None and isinstance(url, str) and url:
+            images[name] = (url, asset)
+    return images
+
+
+def embedded_document_images(
+    entity: object,
+    *,
+    source_html: str | None = None,
+) -> list[EmbeddedDocumentImage]:
+    """Return unique owned image assets actually embedded in the live document, in order."""
+    owned = _owned_document_image_assets(entity)
+    if not owned:
+        return []
+    if source_html is None:
+        properties = getattr(entity, "properties", None)
+        document = getattr(properties, "document", None) if properties is not None else None
+        raw_html = (
+            getattr(document, "source_html", None)
+            if document is not None
+            else None
+        )
+        if not isinstance(raw_html, str) and document is not None:
+            raw_html = getattr(document, "html", None)
+        html = raw_html if isinstance(raw_html, str) else ""
+    else:
+        html = source_html
+    if not html or "<img" not in html.casefold():
+        return []
+
+    soup = BeautifulSoup(html, "html.parser")
+    seen: set[str] = set()
+    embedded: list[EmbeddedDocumentImage] = []
+    for img in soup.find_all("img"):
+        src = img.get("src")
+        if not src:
+            continue
+        matched_name: str | None = None
+        matched_asset: ImageAsset | None = None
+        for name, (url, asset) in owned.items():
+            if _same_resource_url(src, url):
+                matched_name = name
+                matched_asset = asset
+                break
+        if matched_name is None or matched_asset is None or matched_name in seen:
+            continue
+        seen.add(matched_name)
+        alt = _bounded_plain_attribute(img.get("alt")) or ""
+        caption = ""
+        parent = img.parent
+        if isinstance(parent, Tag) and parent.name == "figure":
+            caption = _bounded_caption_text(parent.find("figcaption", recursive=False)) or ""
+        raw_size = getattr(matched_asset, "size", None)
+        size = int(raw_size) if isinstance(raw_size, int) and not isinstance(raw_size, bool) else None
+        mimetype = str(getattr(matched_asset, "content_type", None) or "image/jpeg")
+        embedded.append(
+            EmbeddedDocumentImage(
+                name=matched_name,
+                token=f"{DOC_IMAGE_PREFIX}{matched_name}",
+                alt=alt,
+                caption=caption,
+                mimetype=mimetype,
+                size=size,
+                asset=matched_asset,
+            )
+        )
+    return embedded
+
+
+def document_image_summaries(
+    entity: object,
+    *,
+    source_html: str | None = None,
+) -> list[dict[str, object]]:
+    """Return compact JSON-safe metadata for images currently embedded in a document."""
+    summaries: list[dict[str, object]] = []
+    for image in embedded_document_images(entity, source_html=source_html):
+        entry: dict[str, object] = {
+            "ref": image.token,
+            "mimetype": image.mimetype,
+        }
+        if image.alt:
+            entry["alt"] = image.alt
+        if image.caption:
+            entry["caption"] = image.caption
+        if image.size is not None:
+            entry["size"] = image.size
+        summaries.append(entry)
+    return summaries
 
 
 def _format_markdown_image(alt: str, token: str, caption: str | None = None) -> str:

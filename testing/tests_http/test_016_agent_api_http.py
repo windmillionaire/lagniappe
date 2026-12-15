@@ -2960,3 +2960,185 @@ def test_api_family_endpoint_returns_json_envelopes_for_errors(monkeypatch):
     assert len(captured) == 1
     assert isinstance(captured[0][0], RuntimeError)
     assert captured[0][1]["agent_api"]["path"] == "/api"
+
+
+def test_document_images_tool_and_preview_route_enforce_auth_and_origin(monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    from lagniappe.core.definitions import Action
+    from lagniappe.core.definitions.asset import ImageAsset
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.ai import references as ai_references
+    from lagniappe.web.routes.api import http as api_http
+    from testing.utility.test_entities import TestEntities
+
+    allowed_origin = "https://workspace.example.test"
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "GOOGLE_LOGIN_URI", allowed_origin)
+    monkeypatch.setattr(CONFIG, "APP_URL", allowed_origin)
+    monkeypatch.setattr(CONFIG, "BASE_URL", allowed_origin)
+
+    actor = Actor()
+    monkeypatch.setattr(
+        agent_auth,
+        "authenticate_credential",
+        lambda token: (
+            (actor, {"active": True, "expires_at": None, "generation": 1})
+            if token == "valid-key"
+            else (_ for _ in ()).throw(agent_auth.AgentAPICredentialError("invalid"))
+        ),
+    )
+    monkeypatch.setattr(
+        api_http,
+        "check_limit",
+        lambda _scope, _id, limit, _window: {
+            "allowed": True,
+            "count": 1,
+            "limit": limit,
+            "retry_after": 0,
+        },
+    )
+
+    buf_photo = BytesIO()
+    Image.new("RGB", (1400, 900), color=(30, 100, 180)).save(buf_photo, format="JPEG")
+    photo_bytes = buf_photo.getvalue()
+    buf_doc = BytesIO()
+    Image.new("RGBA", (320, 240), color=(20, 180, 90, 200)).save(buf_doc, format="PNG")
+    doc_bytes = buf_doc.getvalue()
+    buf_orphan = BytesIO()
+    Image.new("RGB", (64, 64), color=(200, 10, 10)).save(buf_orphan, format="JPEG")
+    orphan_bytes = buf_orphan.getvalue()
+
+    page_hash = "docimgpage01"
+    blobs = {
+        f"{page_hash}_image.jpg": photo_bytes,
+        f"{page_hash}_image_live1.png": doc_bytes,
+        f"{page_hash}_image_orphan1.jpg": orphan_bytes,
+    }
+    assets_meta = {
+        "image": {
+            "type": "image",
+            "path": f"{page_hash}_image.jpg",
+            "size": len(photo_bytes),
+        },
+        "image_live1": {
+            "type": "image",
+            "path": f"{page_hash}_image_live1.png",
+            "size": len(doc_bytes),
+        },
+        "image_orphan1": {
+            "type": "image",
+            "path": f"{page_hash}_image_orphan1.jpg",
+            "size": len(orphan_bytes),
+        },
+    }
+    page = TestEntities.get(
+        "PAGE",
+        {
+            "name": "Workshop Notes",
+            "hash": page_hash,
+            "assets": assets_meta,
+        },
+    )
+    real_assets = {
+        name: ImageAsset(defn, name=name, entity=page)
+        for name, defn in assets_meta.items()
+    }
+    monkeypatch.setattr(
+        page,
+        "get_asset",
+        lambda asset_name: real_assets.get(str(asset_name).split(".")[0]),
+    )
+    live_url = page.get_asset("image_live1").url
+    monkeypatch.setattr(
+        page.properties.document,
+        "_source_html",
+        f'<figure><img src="{live_url}" alt="Bench"><figcaption>Main bench</figcaption></figure>',
+    )
+    allow_view = {"allowed": True}
+    monkeypatch.setattr(
+        page,
+        "allowed",
+        lambda action, user=None: allow_view["allowed"] and action == Action.VIEW,
+    )
+    monkeypatch.setattr(
+        ai_references.cache,
+        "get_details_by_hash",
+        lambda hashes: (
+            {page_hash: {"id": page.urlsafe_key}} if page_hash in hashes else {}
+        ),
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        lambda identifier, **_k: page if identifier == page.urlsafe_key else None,
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.tools.database.assets.download_file",
+        lambda path, visibility, **kwargs: blobs.get(path),
+    )
+
+    client = app.test_client()
+    headers = {"Authorization": "Bearer valid-key"}
+
+    openapi = client.get("/api/v1/openapi.json", headers=headers)
+    assert openapi.status_code == 200
+    assert "/api/v1/document-images/{entity_id}/{image_name}" in openapi.json["paths"]
+
+    tool_resp = client.post(
+        "/api/v1/tools/get_document_images",
+        base_url="https://credential-thief.invalid",
+        headers=headers,
+        json={"arguments": {"id": f"hash:{page_hash}", "all": True}},
+    )
+    assert tool_resp.status_code == 200
+    result = tool_resp.json["result"]
+    assert result["total_count"] == 2
+    assert result["returned_count"] == 2
+    assert [item["preview_url"] for item in result["images"]] == [
+        f"{allowed_origin}/api/v1/document-images/{page_hash}/page_image",
+        f"{allowed_origin}/api/v1/document-images/{page_hash}/image_live1",
+    ]
+    assert "credential-thief.invalid" not in str(result)
+
+    photo_resp = client.get(
+        f"/api/v1/document-images/{page_hash}/page_image", headers=headers
+    )
+    assert photo_resp.status_code == 200
+    assert photo_resp.headers["Content-Type"].startswith("image/jpeg")
+    assert photo_resp.headers["X-Content-Type-Options"] == "nosniff"
+    assert photo_resp.headers["Cache-Control"] == "no-store"
+    with Image.open(BytesIO(photo_resp.data)) as resized:
+        assert max(resized.size) <= 1024
+
+    doc_resp = client.get(
+        f"/api/v1/document-images/{page_hash}/image_live1", headers=headers
+    )
+    assert doc_resp.status_code == 200
+    assert doc_resp.headers["Content-Type"].startswith("image/png")
+    assert doc_resp.data == doc_bytes
+
+    # Orphaned image, non-image asset, bad token, unauth, and denied viewer fail cleanly.
+    assert (
+        client.get(
+            f"/api/v1/document-images/{page_hash}/image_orphan1", headers=headers
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/api/v1/document-images/{page_hash}/document", headers=headers
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(f"/api/v1/document-images/{page_hash}/page_image").status_code == 401
+    )
+    allow_view["allowed"] = False
+    assert (
+        client.get(
+            f"/api/v1/document-images/{page_hash}/page_image", headers=headers
+        ).status_code
+        == 404
+    )

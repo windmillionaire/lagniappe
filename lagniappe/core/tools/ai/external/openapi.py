@@ -610,6 +610,47 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
         description="Run a permission-bounded read without creating a Plan or saving an answer. Use the same arguments/result envelope as Plan-scoped reads. Normal authentication, revocation, and general rate limits apply on every call.",
     )
     paths["/api/v1/tools/{tool_name}"] = {"post": plan_free}
+    paths["/api/v1/document-images/{entity_id}/{image_name}"] = {
+        "get": {
+            "operationId": "getDocumentImagePreview",
+            "summary": "Download a bounded Page or Project image preview",
+            "description": (
+                "Return a bounded JPEG, PNG, or WebP visual preview (at most "
+                "1024 px on its longest edge and 512 KiB) for a viewable Page "
+                "Photo ('page_image') or live embedded Page/Project document "
+                "image ('image_...'). Discover exact URLs via the "
+                "get_document_images read tool."
+            ),
+            "tags": ["Tools"],
+            "parameters": [
+                {
+                    "name": "entity_id",
+                    "in": "path",
+                    "required": True,
+                    "description": "The 12-character hash (or hash:<12-character-hash>) of the viewable Page or Project.",
+                    "schema": {"type": "string", "pattern": "^(?:hash:)?[0-9a-z]{12}$"},
+                },
+                {
+                    "name": "image_name",
+                    "in": "path",
+                    "required": True,
+                    "description": "Either 'page_image' (for a Page Photo) or an embedded document image asset name ('image_...').",
+                    "schema": {"type": "string", "pattern": "^(?:page_image|image_[A-Za-z0-9_-]{1,100})$"},
+                },
+            ],
+            "responses": {
+                "200": {
+                    "description": "Bounded raster image preview bytes.",
+                    "content": {
+                        "image/jpeg": {"schema": {"type": "string", "format": "binary"}},
+                        "image/png": {"schema": {"type": "string", "format": "binary"}},
+                        "image/webp": {"schema": {"type": "string", "format": "binary"}},
+                    },
+                },
+                "default": error_response,
+            },
+        }
+    }
     paths["/api/v1/answer-context"] = {
         "get": {
             "operationId": "answerQuestion",

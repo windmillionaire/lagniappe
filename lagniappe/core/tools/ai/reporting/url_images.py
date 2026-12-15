@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, TypedDict
 from urllib.parse import unquote, urlsplit
 import uuid
 
-from PIL import Image, ImageOps
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
@@ -36,6 +35,11 @@ from lagniappe.core.tools.http import (
     fetch_user_content,
 )
 
+from ..image_previews import (
+    IMAGE_PREVIEW_MAX_BYTES,
+    IMAGE_PREVIEW_MAX_EDGE,
+    build_image_preview,
+)
 from ..page_document import DOC_IMAGE_PREFIX
 from ..references import hash_reference, render_ai_markdown
 from .contracts.actions import DOCUMENT_ACTION_TYPES
@@ -47,8 +51,8 @@ MAX_ONSITE_URL_IMAGES = 3
 MAX_TOTAL_PLAN_IMAGE_BYTES = 50 * 1024 * 1024
 URL_IMAGE_USER_RATE_LIMIT = (100, 60 * 60)
 URL_IMAGE_HOST_BURST_RATE_LIMIT = (10, 60)
-URL_IMAGE_PREVIEW_MAX_EDGE = 1024
-URL_IMAGE_PREVIEW_DIRECT_MAX_BYTES = 512 * 1024
+URL_IMAGE_PREVIEW_MAX_EDGE = IMAGE_PREVIEW_MAX_EDGE
+URL_IMAGE_PREVIEW_DIRECT_MAX_BYTES = IMAGE_PREVIEW_MAX_BYTES
 
 _URL_IMAGE_EXTENSIONS = {
     "image/jpeg": "jpg",
@@ -128,47 +132,20 @@ def _inspect_and_build_preview(
     ref: str,
 ) -> tuple[int, int, StagedPreviewPart | None]:
     """Read pixel dimensions and build a bounded inline preview for Gemini visual verification."""
-    try:
-        with Image.open(BytesIO(image_bytes)) as opened:
-            transposed = ImageOps.exif_transpose(opened)
-            width, height = transposed.size
-            if (
-                media_type in {"image/jpeg", "image/png", "image/webp"}
-                and len(image_bytes) <= URL_IMAGE_PREVIEW_DIRECT_MAX_BYTES
-                and max(width, height) <= URL_IMAGE_PREVIEW_MAX_EDGE
-            ):
-                return width, height, {
-                    "bytes": image_bytes,
-                    "mime_type": media_type,
-                    "report_file_ref": ref,
-                }
-            preview = transposed.copy()
-            preview.thumbnail(
-                (URL_IMAGE_PREVIEW_MAX_EDGE, URL_IMAGE_PREVIEW_MAX_EDGE),
-                Image.Resampling.LANCZOS,
-            )
-            has_alpha = preview.mode in {"RGBA", "LA"} or "transparency" in preview.info
-            buffer = BytesIO()
-            if has_alpha:
-                if preview.mode != "RGBA":
-                    preview = preview.convert("RGBA")
-                preview.save(buffer, format="PNG", optimize=True)
-                preview_mime = "image/png"
-            else:
-                if preview.mode != "RGB":
-                    preview = preview.convert("RGB")
-                preview.save(buffer, format="JPEG", quality=82, optimize=True)
-                preview_mime = "image/jpeg"
-            preview_bytes = buffer.getvalue()
-            if not preview_bytes:
-                return width, height, None
-            return width, height, {
-                "bytes": preview_bytes,
-                "mime_type": preview_mime,
-                "report_file_ref": ref,
-            }
-    except Exception:
+    built = build_image_preview(
+        image_bytes,
+        media_type,
+        max_edge=URL_IMAGE_PREVIEW_MAX_EDGE,
+        max_bytes=URL_IMAGE_PREVIEW_DIRECT_MAX_BYTES,
+    )
+    if built is None:
         return 0, 0, None
+    width, height, preview_bytes, preview_mime = built
+    return width, height, {
+        "bytes": preview_bytes,
+        "mime_type": preview_mime,
+        "report_file_ref": ref,
+    }
 
 
 def _cleanup_uncommitted_file_asset(

@@ -1326,6 +1326,7 @@ def test_external_tool_catalog_uses_id_for_subject_entity_references():
     expected_required = {
         "get_entity": {"id"},
         "get_file": {"id"},
+        "get_document_images": {"id"},
         "get_category_pages": {"id"},
         "get_category_forms": {"id"},
         "get_page_details": {"id"},

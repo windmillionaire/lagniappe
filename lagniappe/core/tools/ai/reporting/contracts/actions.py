@@ -42,6 +42,7 @@ READ_ONLY_CONTEXT_TOOLS = (
     "get_entities",
     "get_schema",
     "get_file",
+    "get_document_images",
     "get_category_forms",
     "get_category_pages",
     "get_page_details",
