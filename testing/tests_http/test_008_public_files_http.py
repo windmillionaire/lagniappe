@@ -289,7 +289,8 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     body = view.get_data(as_text=True)
     iframe = BeautifulSoup(body, "html.parser").find("iframe")
     assert iframe is not None
-    assert "bg-white" in iframe["class"]
+    assert "bg-canvas" in iframe["class"]
+    assert "bg-white" not in iframe["class"]
     assert "[color-scheme:light]" not in iframe["class"]
     assert 'src="/files/public/art123/content?v=111122223333"' in body
     assert "max-w-7xl" in body

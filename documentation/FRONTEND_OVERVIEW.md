@@ -148,7 +148,11 @@ white-ink buttons and checked controls) bind light/dark OKLCH primitives with
 neutrals in Chromium). Signature pads/images and PDF pages stay on light
 paper (`color-scheme: light`). Public and signed-in HTML artifact iframes
 inherit the site’s color scheme so the embedded document can respond to
-`prefers-color-scheme`. Both keep a white background for transparent documents.
+`prefers-color-scheme`, and use semantic surface/canvas backdrops
+(`--color-surface` / `--color-canvas`) so dark-mode loads and transparent
+dark-scheme documents do not flash white; light-only documents without
+`color-scheme` still receive an opaque white canvas from the browser’s
+color-scheme mismatch rule.
 
 Read [INFRA_BUILD_STYLES.md](INFRA_BUILD_STYLES.md) before changing shared
 styles or icons. Read [INFRA_BUILD.md](INFRA_BUILD.md) for bundles, chunks,

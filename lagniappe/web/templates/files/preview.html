@@ -68,7 +68,7 @@
               sandbox="allow-scripts allow-forms allow-downloads"
               referrerpolicy="no-referrer"
               title="{{ file.name }}"
-              loading="lazy"
+              {% if not is_default %}loading="lazy"{% endif %}
               class="block h-[75vh] min-h-96 w-full border-t border-base-light/50 sm:rounded-b-lg"></iframe>
     {% elif file.mimetype == 'application/pdf' %}
       <div data-widget="PDFPreview"

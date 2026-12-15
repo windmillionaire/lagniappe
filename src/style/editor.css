@@ -1178,9 +1178,11 @@ body.editor-focus-mode {
 	overflow: hidden;
 }
 
-/* Inherit the browser scheme. Transparent artifacts still need a white backdrop. */
+/* Inherit the browser scheme and adapt the loading/transparent backdrop.
+   Light-only documents without color-scheme still get an opaque white canvas
+   from the browser's color-scheme mismatch rule. */
 #preview > iframe {
-	background-color: white;
+	background-color: var(--color-surface);
 }
 
 [data-fullscreen="true"] {
@@ -1239,6 +1241,7 @@ body.editor-focus-mode {
 		min-height: 0;
 		height: 100%;
 		border-top: 0;
+		background-color: var(--color-canvas);
 	}
 	&#preview > [data-widget="PDFPreview"] {
 		flex: 1 1 auto;
