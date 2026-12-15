@@ -34,7 +34,7 @@ def clear_topic_caches():
 def test_topics_are_canonical_and_portable():
     corpus = reference.topics()
     assert 'form_creation' not in corpus
-    assert {'navigation', 'search', 'filters', 'documents', 'offline',
+    assert {'navigation', 'search', 'filters', 'documents', 'offline', 'html_artifacts',
             'messages_notifications', 'task_scheduling', 'task_history',
             'ai_email', 'automations', 'external_ai', 'account_security', 'analytics',
             'backups_archives', 'notes', 'tables'} <= corpus.keys()
@@ -155,15 +155,23 @@ def test_context_is_separate_and_requires_authenticated_user(monkeypatch):
     monkeypatch.setattr(CONFIG, 'MCP_RESOURCE', 'https://private.example/mcp')
     monkeypatch.setattr(CONFIG, 'MCP_NAME', 'private-site')
     monkeypatch.setattr(CONFIG, 'CUSTOM_DOMAIN', 'private.example')
-    guest = SimpleNamespace(is_authenticated=False, is_public=True)
-    member = SimpleNamespace(is_authenticated=True, is_public=False)
-    public_user = SimpleNamespace(is_authenticated=True, is_public=True)
+    guest = SimpleNamespace(is_authenticated=False, is_public=True, is_demo_guest=False)
+    member = SimpleNamespace(is_authenticated=True, is_public=False, is_demo_guest=False)
+    public_user = SimpleNamespace(is_authenticated=True, is_public=True, is_demo_guest=False)
+    demo_guest = SimpleNamespace(is_authenticated=True, is_public=False, is_demo_guest=True)
     assert reference.topic_context('ai_email', guest) == {}
+    assert reference.topic_context('ai_email', public_user) == {}
+    assert reference.topic_context('ai_email', demo_guest) == {}
     assert reference.topic_context('external_ai', public_user) == {}
+    assert reference.topic_context('external_ai', demo_guest) == {}
     assert reference.topic_context('ai_email', member) == {'email_address': 'ai@private.example'}
     assert reference.topic_context('external_ai', member)['mcp_url'] == 'https://private.example/mcp'
     assert reference.topic_context('external_ai', member)['skill_url'].endswith('/api/v1/client-skill.md')
     assert all('private.example' not in topic.markdown + topic.text for topic in reference.topics().values())
+    monkeypatch.setattr(CONFIG, 'AI_ENABLED', False)
+    assert reference.topic_context('ai_email', member) == {}
+    assert reference.topic_context('external_ai', member) == {}
+    monkeypatch.setattr(CONFIG, 'AI_ENABLED', True)
     monkeypatch.setattr(CONFIG, 'AI_EMAIL_PUBLIC', {'enabled': False})
     monkeypatch.setattr(CONFIG, 'EXTERNAL_AI_ENABLED', False)
     assert reference.topic_context('ai_email', member) == {}

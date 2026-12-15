@@ -4,8 +4,11 @@ category: permissions_and_users
 keywords:
   - user settings
   - account settings
+  - update user settings
   - email preferences
   - notification digest
+  - timezone
+  - dark mode
   - ai access
   - ai tier
   - none ask create
@@ -15,6 +18,7 @@ keywords:
   - api key
   - manage ai connections
   - user groups
+  - remove user from page
   - reassign page
 related:
   - account_security
@@ -23,18 +27,27 @@ related:
   - messages_notifications
   - external_ai
 ---
-Manage account preferences, notification emails, AI access tiers, automatic plan execution, and API connections in User Settings.
+Manage personal notification preferences, automatic AI execution, API connections, User Groups, AI access tiers, and user-page links in User Settings.
 
-Reach your own settings from **Navigation → Account Settings** (which opens **My Page → Settings**), or inspect another user's **User settings** tab when you are authorized to manage users.
+Reach your own settings from **Navigation menu → Account Settings** (which opens **My Page → Info → Settings**; unavailable to read-only demo guests). **Administrators and the Owner** can also inspect another user's **Info → User settings** panel (non-admins with `Users` grants cannot). Save form changes with **Update User Settings**.
 
-## Personal preferences
+## Personal preferences (visible only on your own Settings)
 
-- **Notification email**: Managed users choose no notification email, email after five minutes, or a daily digest at **8:00 AM** in your local timezone. Public users instead see **Allow site email** consent (`Allow ... to email me`).
-- **Automatic plan execution**: When site and account settings allow it, toggle **Run safe AI plans automatically by default (on-site, API, and MCP)** (plans with form schema changes, review items, or flagged issues still pause for browser review).
-- **Owner inbound controls**: On the Owner's own settings, **Allow managed users to** lets the Owner opt in or out of **Send messages and mention me** and **Assign tasks to me** without affecting Owner workspace access.
-- **External connections**: Managed users can issue or revoke **External agent API** keys and open **Manage AI connections** for external AI clients regardless of on-site AI provider tier (never share keys in help requests).
+Administrators cannot view or modify another user's personal preferences below:
 
-## Account administration
+- **Email Notifications** *(managed accounts)*: Choose **No email**, **Email after five minutes**, or **Daily digest at 8:00 AM local time** (**default**). Signed-in public accounts instead see **Allow ... to email me** (unchecked by default). See [Messages and Notifications](/help/messages_notifications).
+- **Automatic plan execution** *(shown when site AI and **Admin → Site Settings → AI Models → Allow automatic plan execution** are enabled)*: Toggle **Run safe AI plans automatically by default (on-site, API, and MCP)**. Even when enabled, plans still pause for browser review if they make form schema changes, delete records, remove or replace an existing Page Image, update a published public HTML artifact, contain review items or flagged issues, or request explicit review (inbound AI email always requires review).
+- **Owner inbound controls** *(Owner's own Settings only)*: Under **Allow managed users to**, separately toggle **Send messages and mention me** and **Assign tasks to me** (both default to **off**; neither reduces Owner workspace access).
+- **External agent API & Manage AI connections** *(managed accounts, when External AI is enabled)*: Generate, regenerate, or revoke your single personal API key (`lgn_`, 30-day expiry) and open **Manage AI connections** (when Remote MCP is configured) to review or revoke external OAuth clients regardless of your on-site AI tier.
+- **Timezone and Dark Mode (automatic)**: There are no manual timezone or theme pickers here — Lagniappe automatically detects your browser's IANA timezone (fallback `UTC`) and follows your OS/browser light or dark color scheme (`prefers-color-scheme`).
 
-- **Ordinary accounts**: Administrators can update ordinary users' **User Group(s)**, **Email**, and AI provider tier (**None**, **Ask**, **Create**—where **Create** includes **Ask**), and manage **User Page** options (**Remove user from page**, **Reassign Page**).
-- **Restrictions on changes**: You cannot change your own email here, the configured Owner's email cannot be modified in-app, and only the Owner manages privileged Administrator accounts (even the Owner's AI tier can be lowered without reducing Owner permissions). See [Account Security](/help/account_security) for passwords and sessions.
+## Account administration (Administrators and Owner)
+
+- **Managing ordinary users**: Administrators and the Owner can edit an ordinary user's **Name**, **Email**, **User Group(s)**, **AI Access** (**None**, **Ask**, or **Create** — hidden when site AI is off), **Restrict Access** (page restrictions), and **User Page** link.
+- **What `User Page` actions do**:
+  - **Remove user from page**: Does **not** delete the user — detaches them from this page (converting it into a regular workspace page, or moving it to **Uncategorized Pages** if uncategorized), automatically creates a **fresh blank personal page** for them, and recalculates permissions.
+  - **Reassign Page**: Links the user to another non-user workspace page (creatable inline when you hold **Models: Create**), converts their previous page into an ordinary workspace page, and recalculates permissions.
+- **Restrictions on account edits**:
+  - Your own **Email** is always read-only, and editing another user's **Email** updates only the Lagniappe record (not Google Identity Platform credentials) while invalidating their active session.
+  - Additional Administrators **cannot** edit their **own** `Name`, `Email`, `User Group(s)`, `AI Access`, or `User Page`, nor edit any other Administrator or the Owner — only the **Owner** manages Administrator accounts (and the configured Owner's email cannot be changed in-app).
+  - Deleting a user lives under **Page actions → Delete** on the user's page, not inside Settings — see [Creating Users](/help/create_user) and [Account Security](/help/account_security).

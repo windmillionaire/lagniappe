@@ -42,12 +42,12 @@ HELP_CATEGORIES: tuple[tuple[str, str, str], ...] = (
     (
         "ai_and_automation",
         "AI Assistant & Connections",
-        "On-site planning and answers, email submissions, and external AI integrations.",
+        "On-site plans, automations, email submissions, and external AI integrations.",
     ),
     (
         "site_administration",
         "Site Administration",
-        "Owner configuration for site access, AI models, analytics, public discovery, backups, and operations.",
+        "Administrator and Owner configuration for site access, AI models, analytics, public discovery, backups, and operations.",
     ),
 )
 VALID_HELP_CATEGORIES = frozenset(category_id for category_id, _, _ in HELP_CATEGORIES)
@@ -272,13 +272,14 @@ def topic_context(topic_id: str, user: object | None = None) -> dict[str, str]:
     """Return safe installation context only for an authenticated reader."""
     if not user or not getattr(user, "is_authenticated", False):
         return {}
-    if topic_id == "ai_email":
+    is_managed = not getattr(user, "is_public", True) and not getattr(user, "is_demo_guest", False)
+    if topic_id == "ai_email" and is_managed:
         from lagniappe import CONFIG
 
         public = CONFIG.AI_EMAIL_PUBLIC
-        if public.get("enabled"):
+        if CONFIG.AI_ENABLED and public.get("enabled"):
             return {"email_address": public["addresses"]["ai"]}
-    if topic_id == "external_ai" and not getattr(user, "is_public", True):
+    if topic_id == "external_ai" and is_managed:
         from lagniappe import CONFIG
 
         if CONFIG.AI_ENABLED and CONFIG.EXTERNAL_AI_ENABLED:

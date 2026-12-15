@@ -4,24 +4,35 @@ category: site_administration
 keywords:
   - site public pages
   - public directory
+  - public homepage
+  - atom feed
+  - rss feed
   - search discovery
   - sitemap
   - robots.txt
-  - update public page
+  - public manual
   - allow this page to appear in search results
 related:
   - document_settings
   - site_settings
+  - site_image
   - search
 ---
-Control whether published pages and files on this site can appear on the public homepage (`/public/`), in an optional Atom/RSS feed (`/public/feed.xml`), and in search engine discovery (`robots.txt` and `sitemap.xml`).
+Control whether published pages and files can appear on the site's public homepage (`/public/`), in an optional Atom feed (`/public/feed.xml`), and in search-engine discovery (`robots.txt` and `sitemap.xml`).
 
-Published pages and files always have shareable direct links when toggled public—site-wide controls manage the public homepage and search crawling independently.
+Published pages and files always have shareable direct links when switched to Public — site-wide controls under **Admin → Site Settings → Public Pages** (**Save Public Page Settings**, all off by default, take effect immediately) govern the public directory and search crawling independently. See [Personalization](/manual/personalization#public-home) and [Notes & Documents](/manual/documents#publishing).
 
-## Site settings vs. per-page settings
+## Site-wide Public Pages controls and limits
 
-- **Public homepage (`/public/`)**: Enable under **Admin → Site Settings → Public Pages** to expose the public directory along with an optional short intro (also used for `/public/` link previews) and up to four links (shown on `/public/` and in public page footers). Only explicitly published metadata and selected display category labels appear in the catalog; private records and unrelated category memberships stay hidden.
-- **Optional Atom/RSS feed (`/public/feed.xml`)**: Off by default inside the public homepage settings. Enable when you want feed readers to follow new homepage entries (note that RSS readers poll periodically and will wake scale-to-zero App Engine instances, so this fits always-warm or CDN-fronted deployments best).
-- **Search indexing**: Independently controls `sitemap.xml` advertisement in `robots.txt` and `index, follow` headers on eligible public pages and files. Turning it off never revokes direct public links or hides `/public/`.
-- On an individual page or publishable file, **Publishing** displays its public link with a quick **Copy link** button, a **Show on the public homepage** toggle (with directory category and order), and an independent **Allow to appear in search results** checkbox. Note that search engines and link previews may keep cached snapshots until refreshed.
-- Private workspace search remains completely separate: signed-in teammates search permitted workspace records and general Help from the header Search box ([Searching Lagniappe](/help/search)).
+- **Enable public homepage (`/public/`)**: Exposes the public catalog of opted-in published pages and files (showing only explicitly published titles, descriptions, preview images, and chosen directory category labels — private records and unrelated categories stay hidden). Enabling it reveals:
+  - **Public homepage intro (optional)**: Plain text up to **500 characters** (also used as `/public/` social link preview description).
+  - **Homepage & footer links (optional, up to 4)**: Shown on `/public/` and in public page footers. Each link takes a label (up to **40 characters**) and URL (up to **300 characters**, accepting `https://`, `mailto:`, or relative `/path` only — no `http://`).
+  - **Enable Atom/RSS feed (`/public/feed.xml`)**: Off by default. Serves an RFC 4287 **Atom 1.0** feed (`max-age=900` + ETag, newest-first; returns `404` unless both the public homepage and feed are enabled). Because feed readers poll periodically and can wake scale-to-zero App Engine instances, this fits always-warm or CDN-fronted deployments best.
+- **Allow search indexing of public pages**: Independently controls `Allow: /sitemap.xml` and `Sitemap:` in `robots.txt`, serves `/sitemap.xml` (returns **`404`** when off; caps at **50,000 URLs**), and sends `index, follow` (rather than `noindex, follow`) via both the HTTP `X-Robots-Tag` header and the HTML robots meta tag on eligible public pages and files. Turning it off never revokes direct public links or hides `/public/`.
+- **Quick preview links**: The panel provides direct links to **Open `/public/`**, **Open `robots.txt`**, **Open `sitemap.xml`**, and (when enabled) **Open `feed.xml`**.
+- **Public Manual and empty homepage**: When deployment config enables `PUBLIC_MANUAL`, `/public/` shows a collapsed **Manual** section even if the public homepage toggle is off, and manual chapters are included in `sitemap.xml` when search indexing is on. When `/public/` has no published items, intro, links, or public manual, anonymous visitors are redirected to Sign in.
+
+## Per-item Publishing controls vs. workspace Search
+
+- On an individual unrestricted page (**Document → Publishing**) or publishable file/artifact (**Preview → Publishing**), **Publishing** shows the direct link (**Copy link**), optional `/public/your-slug` custom URL, **Show this page/file on the public homepage** (checked by default), and **Allow this page/file to appear in search results** (checked by default). Restricted pages and files cannot be published — see [Publishing Pages and Files](/help/document_settings).
+- Search engines and social link previews may keep cached snapshots after changes. Private workspace search remains completely separate — signed-in teammates search permitted records and Help from the top-right Search box ([Searching Lagniappe](/help/search)).

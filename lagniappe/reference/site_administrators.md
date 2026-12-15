@@ -12,18 +12,23 @@ related:
   - permissions
   - create_user
   - site_settings
+  - site_configuration
   - site_installation_access
 ---
-Administrators operate day-to-day workspace content, users, user groups, data imports, backups, and site settings, while the primary Owner controls who holds Administrator status.
+Administrators operate day-to-day workspace content, ordinary users, User Groups, data imports, backups, analytics, and site settings, while the primary Owner controls who holds Administrator status.
 
-The Administrator roster appears under **Admin → Site Settings** for the **Owner**.
+All Administrators can view the **Administrators** roster read-only under **Admin → Site Settings → Administrators** (showing **Primary Owner**, email, and sign-in status), while adding and removing Administrators is exclusive to the **Owner**. See [Security](/manual/security#owner) and [Installation](/manual/installation#delegated).
 
-## Adding or removing Administrators
+## Adding, removing, and role boundaries
 
-- As the **Owner**, add an eligible managed user to grant Administrator privileges, or remove an additional Administrator when they should return to ordinary managed permissions. Removing Administrator status keeps their regular account intact—use **Users** when an account should be deleted completely.
-- **Privileged boundaries**: Additional Administrators cannot edit or delete the Owner or another Administrator, and cannot open secret-bearing **Configuration** or **Installation Access** handoff controls.
+- **Eligibility**: Only existing **managed (non-public)** accounts not already listed as an Administrator or Owner appear in **Managed user** (`Search managed users...` → **Add Administrator**). Adopt a signed-in public account as a managed user under **Users** first before promoting them.
+- **Removing an Administrator**: Click **Remove Administrator** and confirm. Removing Administrator status returns the person to ordinary managed permissions while keeping their account, personal page, content, and User Group memberships intact — use the footer link **Open Users to create or permanently delete an account** when an account should be deleted completely.
+- **Owner immutability and Admin boundaries**:
+  - The primary **Owner** is fixed by deployment setting `ADMIN_EMAIL` and **cannot be demoted or deleted by anyone** (including the Owner).
+  - Additional Administrators cannot edit or delete the Owner, another Administrator, or their **own** identity/role fields in Users, and cannot open Owner-only **Configuration** or **Installation Access** controls.
+  - On delegated installations, a temporary bootstrap administrator (`BOOTSTRAP_ADMIN_EMAIL`) permits installer sign-in only until the permanent Owner's first sign-in.
 
 ## Application roles vs. cloud & AI access
 
-- Holding Administrator status inside Lagniappe does **not** grant Google Cloud IAM roles, external service dashboards, or automatic site-funded AI credits (users still keep their own **None / Ask / Create** tier).
-- If an installer helped deploy the site under a temporary Administrator role, removing them here is only part of handoff—complete [Installation Access and Handoff](/help/site_installation_access) with `./setup.sh handoff` so cloud bindings and setup metadata match.
+- Holding Administrator status inside Lagniappe does **not** grant Google Cloud IAM roles, external service console access, or automatic site AI access — promoted Administrators keep their existing **None / Ask / Create** tier (whereas the primary Owner defaults to **Create** on initial account creation).
+- If a delegated installer helped deploy the site under a temporary Administrator role, removing them here is only Step 1 — complete [Installation Access and Handoff](/help/site_installation_access) with `./setup.sh handoff` (Windows: `.\setup.cmd handoff`) so cloud IAM bindings and setup metadata match.

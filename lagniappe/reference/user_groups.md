@@ -8,20 +8,36 @@ keywords:
   - group permissions
   - team permissions
   - new group
+  - delete group
+  - rename group
+  - audit members
   - public group
 related:
   - create_user_group
   - permissions
   - user_settings
+  - restrictions
   - public_permissions
 ---
-User Groups let authorized administrators maintain shared permission sets for teams and roles so updating one group updates every member cleanly.
+User Groups let Administrators and the Owner maintain shared permission roles across teams so updating one group immediately updates every member.
 
-Open **Navigation → Users → User Groups** (from the Users header icon) to inspect and manage all roles across your workspace.
+Only **Administrators and the Owner** see **Navigation menu → Users → User Groups**. See [Creating User Groups](/help/create_user_group) for initial setup and [Permissions](/manual/permissions) for interactive access examples.
 
-## Managing groups and tracing access
+## Managing groups, renaming, and live updates
 
-- **Controls**: Select **New Group** (`+`) to create a role, pick **Public** to adjust the signed-in public-user policy, or open any existing group to rename it and update permissions. Assign people during user creation or under [User Settings](/help/user_settings).
-- **Combining memberships**: Multiple groups add their grants together—removing an action from one group leaves any equivalent grant from another group or personal permission untouched. Page and form [Restrictions](/help/restrictions) still enforce membership checks separately.
-- **Specific vs. broad grants**: Use specific category or project grants when a role applies only to one part of the workspace. Naming a group `"Administrators"` or `"Owners"` does **not** grant application Administrator or Owner status; the Owner manages those roles separately.
-- **Auditing someone's access**: Check a user's **User Settings** to list their groups, then inspect each group here (plus any page or form restrictions on target records).
+- **Controls**: Click **New Group** (`+`) to create a role, pick **Public** to manage the signed-in [Public Permissions](/help/public_permissions) policy, or open any existing group to rename **Group Name** (empty names and exact lowercase `public` are rejected) and update its permissions (**Update User Group**).
+- **Immediate propagation**: Saving a group's permissions immediately recalculates effective permissions for every member and invalidates their cached browser pages.
+- **How multiple groups combine**: Regular managed users receive workspace permissions **solely from their User Group memberships** (strongest grant across all groups wins) plus automatic **Edit** on their own **My Page**. Removing a grant from one group leaves any equivalent grant from another group intact, while [Page and Form Restrictions](/help/restrictions) narrow access separately.
+- **Names are just labels**: Naming a group `"Administrators"` or `"Owners"` grants no elevated privileges — the Owner manages true Administrator status under [Administrators](/help/site_administrators).
+
+## Auditing group membership
+
+- The group editor itself does **not** list individual members.
+- To see everyone in a group, open **Navigation menu → Users** (**User Index**) and filter the **Groups** column (clicking any group badge in **User Index** jumps directly to that group's permissions).
+- To audit one person's full access, open their **User settings** to see their **User Group(s)**, inspect each group here, and check any [Page and Form Restrictions](/help/restrictions) on sensitive pages or forms.
+
+## Deleting a User Group
+
+- Open any non-Public group and click the header trash (**Delete**) button (`Public` cannot be deleted), then confirm **Delete ... Group**.
+- **Effect on members**: Removes the group from all members, recalculates their permissions from remaining groups (leaving users with no remaining groups able to access only their own **My Page**), and invalidates their browser caches.
+- **Important caveat for Restrictions**: Deleting a User Group does **not** strip its reference from existing Page or Form restrictions. Any page or form restricted **only** to that deleted group will lock out all non-administrators until an Administrator edits and re-saves that record's restrictions.

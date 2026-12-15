@@ -6,30 +6,45 @@ keywords:
   - schedule
   - recurrence
   - repeating task
-  - after completion
-  - on a schedule
-  - periodically
+  - none
+  - completion
+  - periodic
+  - skipped
+  - timezone
+  - postpone
   - snooze
   - change due date
+  - midnight
   - calendar rule
+  - ai
 related:
   - tasks
   - personal_task
   - task_history
 ---
-Set one-time due dates or repeating schedules on any task—all dates and reopenings follow your timezone.
+Set one-time due dates or repeating schedules on any task — all dates, skipped-occurrence checks, and reopenings follow your browser-detected timezone.
 
-Open a task's **Schedule** detail chip (or pick **Today**, **Tomorrow**, **Next week**, or **Clear** quick due-date shortcuts) to configure timing.
+Open a task's **Schedule** detail chip (or the **Schedule** control inside Home's **New Task** composer) to set a **Due Date** using the date picker or the **Today**, **Tomorrow**, **Next week** (+7 days), and **Clear** shortcuts, configure **Repeat**, and click **Save Schedule**. Lagniappe automatically detects your browser's timezone (`Intl.DateTimeFormat`, falling back to `UTC` if unsynced — there is no manual timezone picker in User Settings). See [Tasks](/manual/tasks#scheduling).
 
-## Repeating schedule modes
+## Repeating schedule modes (`Repeat`)
 
-- **Doesn't repeat**: One-time due date with no automatic reopening.
-- **After completion**: Sets the next due date a chosen number of **Days**, **Weeks**, **Months**, or **Years** after you complete the task.
-- **On a schedule**: Follows calendar patterns (**Daily**, **Weekly**, **Monthly**, or **Yearly**—Monthly and Yearly phrases are interpreted by AI when you save). Calendar rules track real dates: the 31st skips shorter months, and Feb 29 waits for a leap year, whereas interval rules preserve end-of-month clamping.
-- **Periodically**: Enter a **Start Date** and describe **How often does it repeat?** in plain English—AI turns your description into a repeating schedule when you save.
+- **None**: One-time due date with no automatic reopening.
+- **Completion**: Repeats a chosen **Every** interval (minimum `1`) of **Days**, **Weeks**, **Months**, or **Years** after the date you complete the task. Uses interval clamping at month ends (for example, Jan 31 + 1 month becomes Feb 28/29).
+- **Schedule**: Repeats on fixed calendar dates:
+  - **Daily** and **Weekly** (choose specific `Mon`–`Sun` days) work on every installation without AI.
+  - **Monthly** (**When each month?**) and **Yearly** (**When each year?**) interpret natural-language phrases with AI when you save and require site AI enabled plus **Create** AI access (hidden otherwise).
+  - Calendar rules follow real calendar dates: the 31st skips shorter months, and Feb 29 waits for a leap year.
+- **Periodic** *(requires site AI enabled + **Create** AI access; hidden otherwise)*: Enter a **Start Date** and describe **How often does it repeat?** in plain English. Sets the task's initial due date to **Start Date**, anchors all future intervals to **Start Date** (not completion date), and uses end-of-month clamping.
 
-After saving, the task's schedule chip shows its due date and a summary beginning with **repeats**; completing scheduled work queues automatic reopening (the task may briefly stay marked complete until the reopen job runs). Clearing the schedule or manually reopening cancels any pending automatic reopen.
+## Saved chips, skipped runs, and automatic reopening
 
-## Postponing vs. changing schedules
+- **How saved schedules display**: Saved tasks display two separate chips — a **due date** chip (with `(skipped once)`, `(skipped twice)`, or `(skipped N times)` if overdue on a **Schedule** or **Periodic** rule, since overdue completions skip past missed dates) and a **schedule** chip (showing the interval after completion, `daily`, `weekly`, or your saved phrase).
+- **When automatic reopening happens**:
+  - If the next due date is **within 7 days**, completing the task **reopens it immediately** with the next due date set and archives the finished run in [Task Completion and History](/help/task_history).
+  - If the next due date is **more than 7 days away**, the task stays marked complete until an automatic background reopen runs at **next local midnight (`00:00` tomorrow)** in your timezone.
+- **Clearing or manually reopening**: Clearing a schedule cancels any pending midnight auto-reopen. Manually reopening a completed task also cancels pending auto-reopen and **clears its due date** (unlike automatic reopening, which sets the next scheduled due date).
 
-Use quick **Change due date** / postponement controls on Home or Active Tasks to shift an upcoming date without rewriting its underlying recurrence rule. Every reopened run starts with a clean submission while preserving past completions in [Task Completion and History](/help/task_history).
+## Postponing vs. changing due dates
+
+- **Home `Change due date` (snooze)**: Available **only on Home** (requires a live connection) with **Tomorrow**, **This Week…** (remaining days through Sunday; hidden on Sunday), **Next Week…** (Monday–Friday), and **No Due Date**. Snoozing preserves the original due date internally (`postponed_from`) so **Schedule** and **Periodic** tasks stay on their original cadence when completed.
+- **Direct due-date edits**: Editing **Due Date** inside a task's **Schedule** chip or via inline table editing on **Active Tasks** or **Projects** overwrites `due_date` directly *without* `postponed_from`, which shifts the recurrence anchor for **Schedule** and **Periodic** tasks.

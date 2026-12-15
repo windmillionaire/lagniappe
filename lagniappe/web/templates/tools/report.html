@@ -530,6 +530,9 @@
             {% endcall %}{%- endif -%}
           </span>
         </div>
+        <div class="{{ styles.layout.nav.group }}" data-role="actions">
+          {{ controls.help("ai_tools") }}
+        </div>
       </nav>
       {% if report.origin == "automation" and (report.automation_manifest or {}).get("skipped_empty") %}
         <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-base-medium">

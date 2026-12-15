@@ -3,32 +3,52 @@ title: Messages and Notifications
 category: tasks_and_collaboration
 keywords:
   - messages
+  - direct message
   - notifications
   - message a user
   - clear all notifications
+  - clear conversation
+  - delete message
+  - include a link to this page
+  - unread
   - mention
   - mentions
   - email digest
   - five minute email
   - suppress email
+  - allow site email
+  - automations
+  - autofill
 related:
   - user_settings
   - tasks
   - documents
   - navigation
 ---
-Exchange direct messages with eligible teammates and catch mentions, task assignments, and finished AI work from the top-right notification menu.
+Exchange direct messages with eligible managed teammates and track mentions, task assignments, completed AI work, imports, and form updates from the top-right notification menu.
 
-Open **Navigation → Messages** for full conversations, or click the notification badge in the top-right header to **Message a user** or **Clear all notifications**.
+Open **Navigation menu → Messages** for full conversations, or open the top-right **Notifications** bell to view alerts, click **Message a user** (when eligible recipients exist), or click **Clear all notifications**. Note that **Clear all notifications** deletes **only ordinary notifications** — unread direct messages (`N new message(s)`) stay listed until you read or clear those conversations. See [Collaboration](/manual/collaboration#notifications).
 
-## Conversations and document mentions
+## Direct messages, links, and conversation controls
 
-- **Direct messages**: Only eligible managed users can exchange messages. Opening a notification jumps directly to the task, document, conversation, or result it refers to.
-- **Document mentions**: Type **@** in a collaborative document to mention and notify an eligible teammate. Mentioning someone does **not** grant them access to a private page or project, so pick recipients who can already view that record.
-- **Owner opt-ins**: The Owner separately opts in to receiving messages/mentions and task assignments under [User Settings](/help/user_settings) without reducing Owner permissions.
+- **Eligibility**: Direct messaging is for **managed users only** (hidden and blocked for public accounts and demo guests; you cannot message yourself).
+  - Starting a new conversation requires Administrator/Owner status, `Users: View`, membership in a shared/viewable User Group, or — to message the Site Owner — the Owner opting into **Send messages and mention me** under [User Settings](/help/user_settings).
+  - Replying in an existing conversation remains allowed as long as both accounts stay active managed users (even if group membership or Owner opt-in changes later). If a participant is deleted, the thread remains read-only labeled `(deleted)` next to their name.
+- **Composer and verified page links**: Messages support up to **1,000 characters**. Opening **Message a user** from the notification menu while viewing a shareable record offers **Include a link to this page**, which the server verifies against the recipient's permissions and blocks if they cannot view that page or record.
+- **Deleting, clearing, pagination, and read receipts**:
+  - Per-message **Delete** and **Clear conversation** hide messages **only for you** (the other participant's copy stays intact; clearing zeroes your unread count and removes the thread until a new message arrives, showing only messages sent after clearing).
+  - Lagniappe does **not** send read receipts to senders. Lists paginate at **25 conversations**, **50 messages**, and **25 notifications** per page (**Load older…**).
 
-## Notification email preferences
+## Document `@` mentions and in-app notification types
 
-- Managed accounts choose **no notification email**, **five-minute email**, or an **8:00 AM local-time daily digest** in [User Settings](/help/user_settings) (in-app notifications always appear regardless of email choice).
-- **Suppression rules**: Five-minute email can be suppressed when you were recently active in the app, and message mail can be suppressed after you read, clear, hide, or reply to the conversation. A daily digest may still include events you already viewed in the app.
-- **Public accounts**: Use a separate site-email consent toggle rather than managed-user digest preferences.
+- **Document `@` mentions**: Supported **only** inside collaborative Page and Project documents (not notes, task descriptions, or messages). Mentions deliver on save/reconnect and never grant access — mentioning someone who cannot view a private record sends no notification. Public and exported HTML renders mentions as plain `@Name` text.
+- **What triggers in-app notifications**: Direct messages, `@` mentions, task assignments, AI Plans & Reports, **Automations** (finished, ready for review, failed, or auto-paused), **Form Autofill**, **Document AI**, **File processing/summaries**, **AI email failures**, **background form schema updates**, **CSV/TSV data imports**, and **offline sync confirmations**.
+
+## Email notification preferences and suppression rules
+
+- **Managed accounts** (**Navigation menu → Account Settings → Email Notifications**): Choose **No email**, **Email after five minutes**, or **Daily digest at 8:00 AM local time** (**default** for managed accounts). In-app notifications always appear regardless of email preference; switching to **No email** cancels already-queued notification emails.
+- **`Email after five minutes` coalescing and suppression**:
+  - Direct messages use a **rolling 5-minute quiet window** per conversation so rapid back-to-back messages combine into one email after 5 quiet minutes.
+  - Suppressed if you were active in the app within the last **10 minutes**; ordinary notifications are also suppressed if deleted/cleared before the 5-minute timer fires, and message emails are suppressed if you read, cleared, deleted, or replied to the conversation first.
+- **`Daily digest at 8:00 AM local time`**: Follows your browser-synced timezone (fallback `UTC`), groups messages by sender, caps at **100 items** per email (with an overflow note), and **does not suppress** items you already viewed or cleared in the app.
+- **Public accounts**: Do not receive managed notification digests; instead they see **Allow ... to email me** (unchecked by default) in their Account Settings.

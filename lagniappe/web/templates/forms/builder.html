@@ -148,6 +148,7 @@
         </button>
       </label>
       {% if can_edit_form %}{{ save() }}{% endif %}
+      {{ help('form_builder') }}
     </div>
   </div>
   {% if not can_edit_form %}

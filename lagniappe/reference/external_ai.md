@@ -7,29 +7,46 @@ keywords:
   - rest api
   - client skill
   - claude
+  - claude code
   - chatgpt
   - oauth
+  - api key
+  - revoke
   - manage ai connections
   - external agent api
   - automatic plan execution
+  - page image
+  - artifact
   - answer question
 related:
   - ai_tools
+  - html_artifacts
   - permissions
   - user_settings
   - account_security
 ---
-Connect compatible external AI assistants via MCP or the REST API to search your workspace, answer questions, and draft reviewable plans within your permissions.
+Connect compatible external AI assistants via Remote MCP or the REST API to search your workspace, answer questions, draft artifacts, and prepare reviewable plans within your permissions.
 
-The installation must enable external AI access, and you must sign in with a managed, non-public account. When enabled for your account, your server's **Connection name**, **MCP server**, and **Skill URL** appear automatically below this article. For step-by-step setup guides for Claude, ChatGPT, Codex, Antigravity, and Pi—plus a guide to vendor terms like Connectors, Plugins, Apps, and Skills—see [Connect Your AI (MCP)](/manual/mcp).
+Both `AI_ENABLED` and `EXTERNAL_AI_ENABLED` must be enabled on the installation, and you must sign in with an active managed (non-public) account (demo guests are read-only). When enabled for your account, your **Skill URL (requires your API key)** — and, when Remote MCP is configured, your **Connection name** and **MCP server** URL — appear automatically below this article. For step-by-step setup guides for Claude, Claude Code, ChatGPT, Codex, Antigravity, and Pi, see [External AI & MCP](/manual/mcp).
 
-## Connecting an assistant
+## Connecting via Remote MCP or the REST API
 
-- **Remote MCP**: Add this site's MCP server URL to your assistant and follow the sign-in prompt. On the **Manage AI connections** screen (**Navigation → Account Settings** / **My Page → Settings**), verify the displayed account email and choose **Allow** (or **Cancel** if it is the wrong account). No local package installation is required.
-- **REST API clients**: Generate a personal token under **External agent API** in **Account Settings** and point HTTP-capable tools to `/api/v1/client-skill.md`. Always store tokens in secret configuration rather than shared prompts or repository files.
+- **Remote MCP (OAuth 2.0 + PKCE)**:
+  - Add this site's MCP server URL to your assistant and start sign-in from the assistant. Your browser redirects to Lagniappe's **AI connections** consent screen (`/oauth/authorize`), where you verify the displayed account email and choose **Allow** (or **Cancel**). No local package installation is required.
+  - Supports **6** separately revocable OAuth clients: **ChatGPT**, **Codex**, **Antigravity**, **Claude**, **Claude Code**, and **Pi**. Dynamic Client Registration (DCR) is **not** supported — use the REST API with a personal API key for other clients.
+  - Access tokens last **8 hours** and refresh tokens last **30 days**. Signing out of Lagniappe in the browser does **not** disconnect OAuth clients — review or disconnect anytime under **Navigation menu → Account Settings → Manage AI connections** (**Revoke ... access**).
+- **REST API (API key)**:
+  - Open **Navigation menu → Account Settings → External agent API** and click **Generate API key** (**Regenerate API key** / **Revoke API key** once active). Each user has **1 active key** (`lgn_` prefix, shown once, expires after **30 days**, up to **5 generate/revoke changes per hour**, Bearer authentication only).
+  - Point HTTP-capable tools to `/api/v1/client-skill.md` (requires your Bearer API key). Store API keys in secret configuration, never in shared prompts or repository files.
 
-## Answering questions vs. running Plans
+## Read-only tools vs. Plans and automatic execution
 
-- Ordinary questions and task lookups run directly through read-only tools without creating a saved Plan.
-- Requests for saved answers or workspace updates start a Plan. By default, review and execute proposals in Lagniappe; when both the site and your **Automatic plan execution** user setting allow it, safe plans can run automatically while form schema updates, deletes, review items, and flagged issues still pause for browser review.
-- External AI access works independently of your site **None / Ask / Create** provider tier because external clients use their own AI provider, while workspace permissions remain strictly enforced. Revoke keys or OAuth connections in **Account Settings** anytime.
+- **Plan-free read-only queries**: Ordinary questions and lookups run directly without creating a saved Plan across **20 read-only tools** (including `search_entities`, `get_entity`/`get_entities`, `get_file`, `get_page_details`, `get_page_tasks`, `get_task_history`, `get_my_tasks`, `query_workspace_filter`, `get_schema`, `get_guidelines`, `preview_form_schema_update`, and `get_help`) plus `answer_question` and `get_actor`.
+- **Plans, artifacts, and revisions**: Workspace changes, saved answers, page images, file uploads, and [Interactive HTML Artifacts](/help/html_artifacts) use Plan tools (`start_plan`, `get_plan`, `submit_plan`, `create_artifact`, `update_artifact`, `page_image`, `upload_files` / `prepare_file_uploads` + `finalize_file_uploads`, and `execute_plan`). Unexecuted API-origin plans **cannot be revised from the Lagniappe browser UI** — revise them through your assistant via `submit_plan` (and use `revises_plan_id` for post-execution corrective plans).
+- **Automatic execution**: When both site-wide **Allow automatic plan execution** and your [User Settings](/help/user_settings) preference are enabled, safe plans can run automatically — while form schema updates, record deletions, removing or replacing an existing Page Image, updating a published public HTML artifact, review items, flagged issues, and plans marked `require_review: true` still pause for browser review.
+
+## Permissions, rate limits, and plan caps
+
+- **Independent of site AI tier**: External AI connections work regardless of your on-site **None / Ask / Create** tier because external clients use their own model provider, while your Lagniappe workspace permissions and restrictions remain strictly enforced (disabling External AI blocks existing keys and OAuth grants immediately).
+- **Rate limits**: **60 requests/minute**, **100 Plan starts/hour**, and **100 URL image fetches/hour** (**10/minute per target host**).
+- **Plan caps**: **100 tool calls/plan**, **100 actions/plan**, **10 files/plan** (**30 MiB/file**, **50 MiB total**; **10 MiB** max for Page Images and inline document images), **64 KiB** instructions, **1 MiB** JSON envelope, and **750 KiB** serialized artifact/migration guard (**512 KiB** HTML artifact). See [Create a Plan](/help/ai_tools) for browser review and execution.
