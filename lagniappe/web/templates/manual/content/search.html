@@ -1,36 +1,42 @@
 {% from "manual/macros.html" import chapter_header, heading, callout, nav_buttons %}
 {% from "manual/examples.html" import example, option %}
-<div class="space-y-6">
-  {{ chapter_header("Search & Filters", icon="search", kind="page") }}
-  <p class="text-lg leading-relaxed">
-    Use <strong>Search</strong> when you remember a word or a name.
-    Use a <strong>filter</strong> when you know which conditions the results need to meet.
-    Both show only records you can view.
-  </p>
+<div class="space-y-8 leading-relaxed">
+  <header class="space-y-3">
+    {{ chapter_header("Search & Filters", icon="search", kind="page") }}
+    <p class="text-lg leading-relaxed text-base-dark">
+      Use <strong>Search</strong> when you remember a word or a name across your
+      workspace. Use a <strong>filter</strong> when you know which conditions
+      records inside a category or project need to meet. Both show only records
+      you have permission to view.
+    </p>
+  </header>
 
-  <section>
+  <section class="space-y-4">
     {{ heading("Which tool fits the question?", anchor="find-records") }}
     {% call example(
       "At the community garden",
-      "Find a photo of the tomatoes, then switch to Filter to find a place to plant more.",
+      "Narrow search results by picking one or more record types, then switch to Filter to combine conditions and find a bed to plant in.",
       "find",
       [("matches", "Search", "search"), ("beds", "Filter", "filter.active")]
     ) %}
-      <div data-manual-panel="matches" class="space-y-3">
-        <p>You searched for <strong>tomatoes</strong>. Choose <strong>Files</strong> to narrow the results to photos and other files.</p>
-        <div data-manual-controls hidden class="flex flex-wrap items-center justify-between gap-2">
-          <label class="flex items-center gap-2" for="example-facet">
-            <span class="font-semibold">Show</span>
-            <select id="example-facet" class="{{ styles.input }}" autocomplete="off">
-              <option value="">All results</option>
-              <option value="page">Pages</option>
-              <option value="task">Tasks</option>
-              <option value="file">Files</option>
-            </select>
-          </label>
+      <div data-manual-panel="matches" data-match-mode="any" class="space-y-3">
+        <p>You searched for <strong>tomatoes</strong>. Toggle one or more <strong>facets</strong> below — selecting several shows every matching type, and <strong>All</strong> clears the selection.</p>
+        <div data-manual-controls hidden class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" data-role="example-facet-reset" aria-pressed="true" data-active="true"
+                    class="min-h-10 cursor-pointer rounded-md border border-base-light/60 px-3 py-1.5 text-sm font-semibold text-base-dark hover:bg-base-bg data-[active=true]:border-page-default data-[active=true]:bg-page-bg data-[active=true]:text-page-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default">
+              All
+            </button>
+            {% for value, label in [("page", "Pages"), ("task", "Tasks"), ("file", "Files")] %}
+              <label for="example-facet-{{ value }}" class="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-md border border-base-light/60 px-3 py-1.5 text-sm font-semibold text-base-dark hover:bg-base-bg has-[:checked]:border-page-default has-[:checked]:bg-page-bg has-[:checked]:text-page-dark">
+                <input type="checkbox" id="example-facet-{{ value }}" value="{{ value }}" autocomplete="off" class="size-4 accent-page-default">
+                <span>{{ label }}</span>
+              </label>
+            {% endfor %}
+          </div>
           <span role="status" data-count class="font-semibold text-page-dark"></span>
         </div>
-        <ul class="divide-y divide-base-light/40 rounded-lg bg-base-bg/60 px-3">
+        <ul class="divide-y divide-base-light/40 rounded-lg bg-base-bg/60 px-3.5">
           {% set match %}<mark class="rounded-xs bg-task-bg text-task-dark">tomatoes</mark>{% endset %}
           {% for kind, label, title, detail in [
             ("page", "Page", "Bed 4", "Crop · Cherry " ~ match),
@@ -40,7 +46,7 @@
             <li data-match="{{ kind }}" class="flex items-start gap-3 py-3">
               <span class="mt-0.5 shrink-0">{{ render_icon((kind), "text-kind-default", kind) }}</span>
               <div class="grow">
-                <p class="font-semibold">{{ title }}</p>
+                <p class="font-semibold text-base-dark">{{ title }}</p>
                 <p class="text-sm text-base-medium">{{ detail }}</p>
               </div>
               <span class="text-sm text-base-medium">{{ label }}</span>
@@ -49,9 +55,9 @@
         </ul>
       </div>
 
-      <div data-manual-panel="beds" class="space-y-3">
+      <div data-manual-panel="beds" data-match-mode="all" class="space-y-3">
         <p>Which bed is <strong>available</strong> and gets <strong>full sun</strong>? Try each condition on its own, then select both.</p>
-        <div data-manual-controls hidden class="flex flex-wrap items-center justify-between gap-x-3">
+        <div data-manual-controls hidden class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <fieldset class="flex flex-wrap items-center gap-x-3">
             <legend class="sr-only">Garden Beds filter conditions</legend>
             {{ option("available", "Available") }}
@@ -64,55 +70,94 @@
           <thead class="text-base-medium">
             <tr>
               {% for column in ["Bed", "Sunlight", "Available"] %}
-                <th scope="col" class="px-2 py-2 text-start">{{ column }}</th>
+                <th scope="col" class="px-3 py-2.5 text-start">{{ column }}</th>
               {% endfor %}
             </tr>
           </thead>
           <tbody>
             {% for number, sunny, available in [(1, False, True), (2, True, True), (3, False, False), (4, True, False)] %}
               <tr data-match="{{ 'sun' if sunny }} {{ 'available' if available }}" class="border-t border-base-light/40">
-                <th scope="row" class="px-2 py-2 text-start font-semibold">Bed {{ number }}</th>
-                <td class="px-2 py-2">{{ 'Full sun' if sunny else 'Part shade' }}</td>
-                <td class="px-2 py-2">{{ 'Yes' if available else 'No' }}</td>
+                <th scope="row" class="px-3 py-2.5 text-start font-semibold text-base-dark">Bed {{ number }}</th>
+                <td class="px-3 py-2.5">{{ 'Full sun' if sunny else 'Part shade' }}</td>
+                <td class="px-3 py-2.5">{{ 'Yes' if available else 'No' }}</td>
               </tr>
             {% endfor %}
           </tbody>
         </table>
-        <p>Each row must meet every condition you select. Clearing a condition brings back the beds it excluded.</p>
+        <p>Unlike search facets, filter conditions combine — each row must meet every condition you select. Clearing a condition brings back the beds it excluded.</p>
       </div>
     {% endcall %}
   </section>
 
-  <section class="space-y-3">
+  <section class="space-y-4">
     {{ heading("Find a word across the workspace", anchor="search") }}
-    <p>Type a few distinctive words in <strong>Search</strong> in the header. Choose a suggestion or press <strong>Enter</strong> for all results. Look for highlighted words in the snippets. A match can come from a name, description, document, form answer or searchable file content.</p>
-    <p>The tabs above the results are called <strong>facets</strong>. Pick a type such as Pages, Tasks or Files, or choose <strong>Help</strong> for articles about the app. Clear the facet to see all matches again.</p>
-    <p>When you’re choosing a form, category or assignee inside a record, the picker searches eligible names. Use the header to look for a phrase inside a document.</p>
+    <p>
+      Type a few distinctive words in <strong>Search</strong> in the top bar,
+      then pick a suggestion or press <strong>Enter</strong> for all results.
+      Highlighted snippets show where each word matched — across names,
+      descriptions, documents, form answers, and
+      <a href="{{ url_for('manual.index', section='documents', _anchor='file-search') }}" class="font-semibold text-page-dark underline">indexed file text</a>.
+      (Quick notes aren’t indexed in Search.)
+    </p>
+    <p>
+      The toggle buttons above the results are <strong>facets</strong>
+      (Categories, Pages, Projects, Tasks, Help, Files, Forms, and Users). You
+      can toggle one or several types at once, or select <strong>All</strong> to
+      clear your selection. Choose <strong>Help</strong> to search articles
+      about how Lagniappe works.
+    </p>
+    <p>
+      When you’re choosing a form, category, or assignee inside a record, that
+      picker searches only eligible names. Use the top bar when you want to
+      search inside document text or form answers.
+    </p>
   </section>
 
-  <section class="space-y-3">
+  <section class="space-y-4">
     {{ heading("Build and save a filter", anchor="filters") }}
     <ol class="list-decimal space-y-3 ps-5 marker:font-semibold marker:text-page-dark">
-      <li>Open a <strong>category</strong> to filter its pages or a <strong>project</strong> to filter its tasks. Select <strong>+ Filter</strong>.</li>
-      <li>Pick a field, choose how to compare it and provide a value. For example, you can look for a checkbox that’s checked, text containing a word or a date between two dates. Select <strong>Apply</strong>.</li>
-      <li>Watch the rows and match count update. Add another condition to narrow the list, remove one to widen it or select <strong>Clear</strong> to start over.</li>
-      <li>Choose <strong>Save filter</strong> to keep the conditions. Reopen them from <strong>Filters</strong> to see which beds match now.</li>
+      <li>Open a <strong>category</strong> to filter its pages, or open a <strong>project’s Tasks tab</strong> to filter its tasks. Select <strong>+ Filter</strong>.</li>
+      <li>Pick a field, choose how to compare it, and enter a value — for example, a checked box, text containing a word, or a date range. Select <strong>Apply</strong>.</li>
+      <li>Watch the rows and match count update live. Add more conditions to narrow the list, remove one to widen it, or select <strong>Clear</strong> to start over.</li>
+      <li>If you have edit permission, choose <strong>Save filter</strong> to keep those conditions under <strong>Filters</strong> for quick reuse later.</li>
     </ol>
-    {% call callout("tip", False) %}
-      <strong>Missing a field?</strong> Check the category’s default form or the forms on the project’s model tasks. Your access also affects which fields you can use. Newly saved values can take a moment to appear in search and filters.
+    {% call callout("tip") %}
+      <strong>Missing a field?</strong> Categories expose fields from their
+      default form as well as forms attached to pages in that category; projects
+      expose forms attached to their model tasks. Your permissions also govern
+      which fields appear, and newly saved values can take a moment to refresh
+      in search and filters.
     {% endcall %}
   </section>
 
-  <section class="space-y-3">
+  <section class="space-y-4">
     {{ heading("Read and edit the table", anchor="tables") }}
-    <p>Use <strong>Choose visible columns</strong> on desktop or <strong>Table controls</strong> on mobile. Hiding a column leaves its filters in effect. Select a sortable heading to change the row order.</p>
-    <p>On desktop, open <strong>Category actions</strong> and choose <strong>Edit table inline</strong> to change supported page fields. In <strong>Active Tasks</strong>, choose <strong>Edit table</strong>. Checking a task’s completion box takes effect immediately.</p>
+    <p>
+      Use <strong>Choose visible columns</strong> (or <strong>Columns</strong>
+      on project tasks, and <strong>Table controls</strong> on mobile category
+      and task tables) to show or hide columns — hiding a column keeps its
+      filters active. Select any sortable column heading to change row order.
+    </p>
+    <p>
+      To update fields directly in a table, open
+      <strong>Category actions → Edit table inline</strong> on desktop, select
+      <strong>Edit</strong> on a desktop project tasks table, or select
+      <strong>Edit table</strong> in <strong>Active Tasks</strong>. Ticking a
+      task’s completion checkbox takes effect right away.
+    </p>
   </section>
 
-  <section>
+  <section class="space-y-4">
     {{ heading("Filters and AI", anchor="filters-and-ai") }}
-    <p>If AI is available, ask a question like “Which pages in Garden Beds have full sun and are marked available?” The assistant can check the available fields and run a read-only filter with your permissions. Two people can get different results from the same question.</p>
+    <p>
+      When AI is available, you can ask questions like “Which pages in Garden
+      Beds have full sun and are marked available?” The assistant checks the
+      available fields and runs a read-only filter using your permissions — so
+      two people with different access can get different answers to the same
+      question.
+    </p>
   </section>
+
   {{ nav_buttons(
     prev={"key": "permissions", "name": "Permissions", "kind": "user"},
     next={"key": "collaboration", "name": "Collaboration", "kind": "user"}

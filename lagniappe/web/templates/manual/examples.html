@@ -17,9 +17,9 @@
   </fieldset>
 {% endmacro %}
 
-{% macro example(title, prompt, name, choices) %}
+{% macro example(title, prompt, name, choices=None) %}
   <div data-manual-example="{{ name }}" class="@container rounded-xl border border-base-light/50 overflow-hidden">
-    <div class="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 bg-project-bg px-4 py-3 lg:px-6">
+    <div class="grid grid-cols-[1fr_auto] gap-x-3 gap-y-2 bg-project-bg px-4 py-4 lg:px-6">
       <div class="min-w-0 self-end">
         <p class="text-xs font-bold uppercase tracking-wide text-project-dark">Interactive example</p>
         <h3 class="mt-1 text-xl font-semibold text-base-dark">{{ title }}</h3>
@@ -45,23 +45,25 @@
       {% elif name == "repair" %}
         {% include "manual/cedar_street.html" %}
       {% endif %}
-      <p class="col-span-full leading-snug @md:col-span-1">{{ prompt }}</p>
+      <p class="col-span-full leading-relaxed text-base-dark/90 @md:col-span-1">{{ prompt }}</p>
     </div>
-    <div class="p-4 lg:p-6 space-y-4">
-      {{ choice_group(title, name, choices) }}
+    <div class="p-4 sm:p-5 lg:p-6 space-y-4">
+      {% if choices %}
+        {{ choice_group(title, name, choices) }}
+      {% endif %}
       {{ caller() }}
     </div>
-    <p class="border-t border-base-light/30 bg-base-bg/50 px-4 py-2 text-sm text-base-medium lg:px-6">
+    <p class="border-t border-base-light/30 bg-base-bg/50 px-4 py-2.5 text-sm text-base-medium lg:px-6">
       This example uses fictional records. Nothing changes in your workspace.
     </p>
   </div>
 {% endmacro %}
 
 {% macro option(key, label, checked=False) %}
-  <label for="example-{{ key }}" class="flex min-h-11 items-center gap-3 cursor-pointer rounded-md px-2 hover:bg-base-bg has-disabled:cursor-default has-disabled:text-base-medium">
+  <label for="example-{{ key }}" class="flex min-h-11 items-center gap-3 cursor-pointer rounded-md px-2.5 py-1.5 leading-snug hover:bg-base-bg has-disabled:cursor-default has-disabled:text-base-medium">
     <input type="checkbox" id="example-{{ key }}" value="{{ key }}" autocomplete="off"
            class="size-5 shrink-0 accent-page-default" {% if checked %}checked{% endif %}>
-    {{ label }}
+    <span>{{ label }}</span>
   </label>
 {% endmacro %}
 
@@ -71,6 +73,6 @@
       <span class="absolute start-0 top-0.5">{{ render_icon((icon), "text-kind-default", kind) }}</span>
       {{ title }}
     </dt>
-    <dd class="leading-snug">{{ detail }}</dd>
+    <dd class="mt-1 leading-relaxed text-base-medium">{{ detail }}</dd>
   </div>
 {% endmacro %}

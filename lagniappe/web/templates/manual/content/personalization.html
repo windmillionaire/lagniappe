@@ -1,50 +1,59 @@
 {% from "manual/macros.html" import chapter_header, heading, disclosure, setup_commands, link, nav_buttons %}
-{% from "manual/examples.html" import example, fact %}
-<div class="space-y-6">
-  {{ chapter_header("Personalization", icon="personalization", kind="project") }}
-  <p class="text-lg leading-relaxed">
-    Open <strong>Account Settings</strong> in the navigation menu to change your own preferences.
-    To change the site for everyone, an administrator can open <strong>Admin → Site Settings</strong>.
-  </p>
+{% from "manual/examples.html" import example, option, fact %}
+<div class="space-y-8 leading-relaxed">
+  <header class="space-y-3">
+    {{ chapter_header("Personalization", icon="personalization", kind="project") }}
+    <p class="text-lg leading-relaxed text-base-dark">
+      Open <strong>Account Settings</strong> in the navigation menu to adjust
+      your own preferences. To customize the site for everyone, an administrator
+      can open <strong>Admin → Site Settings</strong>.
+    </p>
+  </header>
 
-  <section class="space-y-3">
-    {{ heading("Your Preferences", anchor="preferences") }}
-    <p>Account Settings opens the <strong>Settings</strong> tab on <strong>My Page</strong>. If you have a managed account, look for <strong>Email Notifications</strong>. You’ll still see notifications in the app whichever option you choose.</p>
+  <section class="space-y-4">
+    {{ heading("Your preferences", anchor="preferences") }}
+    <p>
+      <strong>Account Settings</strong> opens the <strong>Settings</strong>
+      panel inside your <strong>My Page → Info</strong> tab. Managed users can
+      pick how often they receive <strong>Email Notifications</strong> — in-app
+      notifications always appear regardless of your email setting.
+    </p>
     {% call example(
       "When will I get an email?",
-      "It’s Friday at 4 pm. You’ve just been assigned Pepper’s vet checkup. Try each email setting to see when you’d hear about it.",
+      "It’s Friday at 4 pm and you’ve just been assigned Pepper’s vet checkup. Switch email settings and toggle whether you’re already active in Lagniappe to see what happens.",
       "delivery",
-      [("soon", "Five minutes", "time"), ("digest", "Daily digest", "date"), ("off", "No email", "email")]
+      [("soon", "Email after five minutes", "time"), ("digest", "Daily digest at 8:00 AM", "date"), ("off", "No email", "email")]
     ) %}
+      <fieldset data-manual-controls hidden>
+        <legend class="sr-only">Whether you are active in the app</legend>
+        {{ option("active", "I’m already active in Lagniappe (or already saw it) at 4:02 pm") }}
+      </fieldset>
       <div class="space-y-3" aria-live="polite" aria-atomic="true">
-        {% for key, label, delivery, reason in [
-          ("soon", "Email after five minutes", "Friday, 4:05 pm", "That’s when the email is due. If you’ve been active on the site recently, Lagniappe can skip this email."),
-          ("digest", "Daily digest", "Saturday, 8 am", "The assignment goes into your next morning digest in your local time, even if you’ve already seen it in the app."),
-          ("off", "No email", "No notification email", "The assignment still appears in the app. You can open it from your notifications.")
-        ] %}
-          <div data-manual-panel="{{ key }}" class="space-y-3">
-            <h4 class="sr-only">{{ label }}</h4>
-            <dl class="grid gap-3 rounded-lg bg-base-bg/60 p-4 @sm:grid-cols-2">
-              <div>
-                <dt class="text-sm font-semibold text-base-medium">In the app</dt>
-                <dd class="text-lg font-semibold">Friday, 4 pm</dd>
-              </div>
-              <div>
-                <dt class="text-sm font-semibold text-base-medium">By email</dt>
-                <dd class="text-lg font-semibold text-page-dark">{{ delivery }}</dd>
-              </div>
-            </dl>
-            <p>{{ reason }}</p>
+        <dl class="grid gap-3 rounded-lg bg-base-bg/60 p-4 @sm:grid-cols-2">
+          <div>
+            <dt class="text-sm font-semibold text-base-medium">In the app</dt>
+            <dd class="mt-0.5 text-lg font-semibold text-base-dark">Friday, 4:00 pm</dd>
           </div>
-        {% endfor %}
+          <div>
+            <dt class="text-sm font-semibold text-base-medium">By email</dt>
+            <dd class="mt-0.5 text-lg font-semibold text-page-dark" data-delivery-time>Friday, 4:05 pm</dd>
+          </div>
+        </dl>
+        <p class="rounded-lg bg-page-bg px-4 py-3 text-sm leading-relaxed text-page-dark" data-reason>
+          Scheduled five minutes after the assignment. If you’re active on the site before then, Lagniappe skips the email.
+        </p>
       </div>
     {% endcall %}
-    <p>Public accounts have a single checkbox for site email. If you’re trying the demo as a guest, you can explore the example here without signing in or sending mail.</p>
-    {% call disclosure("Other account settings", "Account email, AI connections and who can contact the Owner", "user", "user") %}
+    <p>
+      Signed-in public accounts have a single checkbox for site email. If you’re
+      exploring the public demo as a guest, you can test the example above
+      without signing in or sending mail.
+    </p>
+    {% call disclosure("Other account settings", "Sign-in email, AI connections, and who can contact the Owner.", "user", "user") %}
       <ul class="list-disc space-y-2 ps-5">
-        <li>Your sign-in email is read-only here. An administrator can change it for a regular user.</li>
-        <li>When enabled, <strong>Automatic plan execution</strong> sets the default for Home requests and affects connected assistants. Under <strong>External agent API</strong> you can manage <a href="{{ url_for('manual.index', section='mcp', _anchor='disconnect') }}" class="font-semibold text-page-dark underline">connections and keys</a>.</li>
-        <li>On the Owner’s account, <strong>Allow managed users to</strong> has separate options for messages and mentions, and for task assignments.</li>
+        <li>Your sign-in email is read-only here; an administrator can update it for regular users.</li>
+        <li>When allowed by the site, <strong>Automatic plan execution</strong> sets the default checkbox for Home requests and governs connected assistants. Under <strong>External agent API</strong> you can open <a href="{{ url_for('manual.index', section='mcp', _anchor='disconnect') }}" class="font-semibold text-page-dark underline">Manage AI connections</a> or manage an API key.</li>
+        <li>On the Owner’s account, <strong>Allow managed users to</strong> controls messages and mentions separately from task assignments.</li>
       </ul>
     {% endcall %}
   </section>
@@ -52,59 +61,74 @@
   <section class="space-y-4">
     {{ heading("Which image should I change?", anchor="images") }}
     <dl class="space-y-4">
-      {{ fact("image", "page", "A photo on one page", "On a page you can edit, open Info and use Page Image → Upload image. Pepper’s photo belongs on her page. It won’t change the icon on anyone’s home screen.") }}
-      {{ fact("public", "user", "A preview for a shared document", "Open the page’s Document and choose Publishing. Check the public title, description and preview image before sharing the link. Choose an image you’re comfortable showing to anyone.") }}
-      {{ fact("personalization", "project", "The site icon", "In Admin → Site Settings → Site Image, upload a square image with a simple central shape. The preview shows the icons for browser tabs and home screens. The new icons become public when you update and deploy.") }}
+      {{ fact("image", "page", "A photo on one page", "On desktop, open a page’s Info tab and use Page Image → Upload (or Edit to replace, paste, generate, or remove an existing photo). On mobile, use the page’s Image tab. Pepper’s photo stays on her page and won’t change your site icon.") }}
+      {{ fact("public", "user", "A preview for a shared document or file", "Open the page’s Document tab (or a file’s Preview tab) and choose Publishing. Check the public title, description, and sharing preview image before sharing — page documents pick from images already inside the document (falling back to the site icon), while non-image public files and HTML artifacts can also upload a custom preview.") }}
+      {{ fact("personalization", "project", "The site icon", "In Admin → Site Settings → Site Image, upload a square image with a simple central shape. The preview shows browser-tab and home-screen icons; run update and deploy to publish them.") }}
     </dl>
   </section>
 
-  <section class="space-y-3">
+  <section class="space-y-4">
     {{ heading("Customize the public homepage", anchor="public-home") }}
-    <p>Under <strong>Admin → Site Settings → Public Pages</strong>, enable the public homepage to create a directory at <code>/public/</code>. Add a short introduction and links, then choose <strong>Save Public Page Settings</strong>.</p>
-    <ul class="list-disc space-y-2 ps-5">
-      <li><strong>Choose what appears.</strong> In an individual public page or file’s publishing settings, turn on <strong>Show on the public homepage</strong> and choose its category and order.</li>
-      <li><strong>Offer a feed.</strong> If you enable the Atom feed, readers can follow homepage entries at <code>/public/feed.xml</code>. Feed readers check for updates periodically and can wake an idle site.</li>
-      <li><strong>Decide about search engines.</strong> Site-wide indexing lets crawlers discover eligible public items through the sitemap. Individual items can opt out.</li>
+    <p>
+      Under <strong>Admin → Site Settings → Public Pages</strong>, enable the
+      public homepage to publish a directory at <code>/public/</code>. Add a
+      short introduction and optional links, then choose
+      <strong>Save Public Page Settings</strong>.
+    </p>
+    <ul class="list-disc space-y-2.5 ps-5">
+      <li><strong>Choose what appears:</strong> In an individual page’s or file’s <strong>Publishing</strong> settings, <strong>Show this page/file on the public homepage</strong> is checked by default for newly published items. Uncheck it to share by direct link only, or pick a public directory category and optional sort order.</li>
+      <li><strong>Offer a feed:</strong> Turning on the Atom feed lets readers follow homepage updates at <code>/public/feed.xml</code>. Feed readers poll periodically and can wake an idle site.</li>
+      <li><strong>Decide about search engines:</strong> Site-wide indexing lets crawlers discover eligible public items via <code>/sitemap.xml</code>, while individual items can opt out independently.</li>
     </ul>
-    <p>Removing a listing or turning off indexing leaves the public link working. To stop sharing, make the item private in its publishing settings.</p>
+    <p>
+      Removing a homepage listing or turning off search indexing leaves the
+      direct public link working. To stop sharing completely, switch the item
+      back to private in its publishing settings.
+    </p>
   </section>
 
-  <section aria-labelledby="site-changes" class="space-y-3">
+  <section aria-labelledby="site-changes" class="space-y-4">
     {{ heading("Changes that need setup", anchor="site-changes") }}
-    <p>These steps are for the person who deploys the site. Run the command for your computer from this installation’s working folder. Check the account and project before approving changes.</p>
-    {% call disclosure("Apply new icons or deployment settings", "Use the installed version of the code to update the site.", "installation", "project") %}
-      <div class="space-y-3">
-        <p>Under <strong>Site Settings → Deployment</strong>, choose the instance class and minimum and maximum counts. A minimum of zero lets the app idle down. A positive minimum can shorten cold starts and increase hosting costs. Review {{ link("https://cloud.google.com/appengine/docs/standard/how-instances-are-managed", "App Engine scaling") }} before changing it.</p>
-        <p>After saving icons or deployment settings, run <strong>update</strong> and accept deployment when ready.</p>
-        {{ setup_commands("update") }}
-        <p>If the old icon persists, refresh your browser or re-add the shortcut. To install a newer release, see <a href="{{ url_for('manual.index', section='installation', _anchor='maintenance') }}" class="font-semibold text-page-dark underline">Check or update a site</a>. If you maintain a fork, merge the release yourself before running update.</p>
-      </div>
+    <p>
+      The steps below are for the person who deploys the site. Run the command
+      for your computer from the installation’s working folder, and verify the
+      active Google account and project before approving changes.
+    </p>
+    <p>
+      <strong>Prefer to use an AI assistant?</strong> Every setup command below
+      also supports <code>--agent</code>, so the same desktop AI assistant you
+      used for installation can walk through updates, custom domains, email
+      providers, and AI email with you — opening the one-time local browser
+      window whenever a token or password is needed so nothing is pasted into
+      chat (see
+      <a href="{{ url_for('manual.index', section='installation', _anchor='assistant') }}" class="font-semibold text-page-dark underline">Install with an AI assistant</a>).
+    </p>
+    {% call disclosure("Apply new icons or deployment settings", "Redeploy configuration changes using the installed code.", "installation", "project") %}
+      <p>Under <strong>Site Settings → Deployment</strong>, choose the instance class and minimum/maximum counts. A minimum of zero lets App Engine idle down between visits; a positive minimum reduces cold starts while increasing hosting costs. Review {{ link("https://cloud.google.com/appengine/docs/standard/how-instances-are-managed", "App Engine scaling") }} before changing it.</p>
+      <p>After saving site icons or deployment settings, run <strong>update</strong> and accept deployment when prompted:</p>
+      {{ setup_commands("update") }}
+      <p>If an old icon lingers, refresh your browser or re-add your home-screen shortcut. To install a newer release, see <a href="{{ url_for('manual.index', section='installation', _anchor='maintenance') }}" class="font-semibold text-page-dark underline">Check or update a site</a>. If you maintain a fork, merge the release yourself before running update.</p>
     {% endcall %}
-    {% call disclosure("Use a custom domain", "Connect a domain you control to the existing site.", "link", "page") %}
-      <div class="space-y-3">
-        <p>Setup checks the {{ link("https://docs.cloud.google.com/appengine/docs/standard/mapping-custom-domains", "App Engine domain mapping") }}. Copy the exact DNS records it returns to your DNS provider.</p>
-        {{ setup_commands("url") }}
-        <p>For Cloudflare, setup can add DNS-only records using a temporary token with Zone Read and DNS Edit for the chosen zone. Keep the default App Engine address handy while DNS and the certificate take effect.</p>
-      </div>
+    {% call disclosure("Use a custom domain", "Connect a domain you control to your existing site.", "link", "page") %}
+      <p>Setup checks the {{ link("https://docs.cloud.google.com/appengine/docs/standard/mapping-custom-domains", "App Engine domain mapping") }} and returns the exact DNS records to add at your DNS provider:</p>
+      {{ setup_commands("url") }}
+      <p>With Cloudflare, setup can add DNS-only records automatically using a temporary token with Zone Read and DNS Edit for that zone. Keep the default App Engine address handy while DNS and the TLS certificate finish propagating.</p>
     {% endcall %}
     {% call disclosure("Change the sender for sign-in email", "Configure verification and password reset messages.", "email", "user") %}
-      <div class="space-y-3">
-        <p>Sites without a custom domain use a Gmail or Google Workspace mailbox. With a custom domain, you can configure a provider that supports authenticated SMTP.</p>
-        {{ setup_commands("email") }}
-        <p>Verify the sending domain and publish the provider’s DNS records. Enter its SMTP host, port, encryption, credentials and sender. Setup supports STARTTLS and implicit TLS. It sends a real test message before saving and offers to deploy the change.</p>
-        <p>The {{ link("https://resend.com/docs/send-with-smtp", "Resend shortcut") }} supplies the server settings. Use a Sending key restricted to your verified domain. A key for <code>mail.example.com</code> needs a sender on that exact domain.</p>
-      </div>
+      <p>Sites without a custom domain use a Gmail or Google Workspace mailbox; with a custom domain, you can configure any provider supporting authenticated SMTP:</p>
+      {{ setup_commands("email") }}
+      <p>Verify your sending domain and publish the provider’s DNS records, then enter its SMTP host, port, encryption (STARTTLS or implicit TLS), credentials, and sender. Setup sends a real test message before saving and offers to deploy.</p>
+      <p>The {{ link("https://resend.com/docs/send-with-smtp", "Resend shortcut") }} fills in the server settings automatically. Use a Sending key restricted to your verified domain — a key for <code>mail.example.com</code> requires a sender on that exact domain.</p>
     {% endcall %}
-    {% call disclosure("Receive requests by email", "Set up a separate inbox for built-in AI.", "generate", "form") %}
-      <div class="space-y-3">
-        <p>Start with a custom domain, Resend for authentication email, working AI models and background jobs. Setup uses a dedicated receiving subdomain and a separate key for incoming mail. The existing sender handles replies.</p>
-        {{ setup_commands("ai-email") }}
-        <p>After deployment, see <a href="{{ url_for('manual.index', section='ai', _anchor='ai-email') }}" class="font-semibold text-page-dark underline">AI Email</a> for how to submit and review requests.</p>
-      </div>
+    {% call disclosure("Receive requests by email", "Set up a dedicated inbox for built-in AI.", "generate", "form") %}
+      <p>Requires a custom domain, Resend for sign-in email, configured AI models, and background jobs. Setup configures a dedicated receiving subdomain and separate incoming key while reusing your existing sender for replies:</p>
+      {{ setup_commands("ai-email") }}
+      <p>After deployment, see <a href="{{ url_for('manual.index', section='ai', _anchor='ai-email') }}" class="font-semibold text-page-dark underline">AI Email</a> for how users submit and review requests.</p>
     {% endcall %}
   </section>
+
   {{ nav_buttons(
     prev={"key": "security", "name": "Security", "kind": "user"},
-    next={"key": "ai", "name": "AI Integration", "kind": "form"}
+    next={"key": "data", "name": "Data & Backups", "kind": "file"}
   ) }}
 </div>

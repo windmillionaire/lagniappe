@@ -1207,7 +1207,7 @@ manual:
     intent: button presentation within manual
     surfaces: [server]
   codeShell:
-    classes: bg-code border border-base-light/25 rounded-lg my-3.5 w-full min-w-0 max-w-full overflow-hidden
+    classes: bg-code border border-base-light/25 rounded-lg my-2.5 w-full min-w-0 max-w-full overflow-hidden
     intent: command block shell with a copy control
     surfaces: [server]
   codeSingle:
@@ -1237,12 +1237,12 @@ manual:
     hooks: [lp-popover-panel]
     css: [src/style/content.css]
   content:
-    classes: rounded-lg shadow-sm w-full border bg-surface border-base-light/50 p-4 sm:p-6
+    classes: rounded-lg shadow-sm w-full border bg-surface border-base-light/50 p-4 sm:p-6 lg:p-8
     intent: content presentation within manual
     surfaces: [server]
     css: [src/style/content.css]
   heading:
-    classes: flex items-center gap-3 text-2xl font-semibold text-base-dark mb-4
+    classes: flex items-center gap-3 text-xl sm:text-2xl font-semibold text-base-dark mb-4
     intent: section heading with vertically centered leading icon
     surfaces: [server]
   conceptTitle:

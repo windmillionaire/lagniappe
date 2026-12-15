@@ -1,5 +1,5 @@
 {% macro chapter_header(title, icon=None, kind=None) %}
-  <h1 class="text-2xl font-bold text-base-dark flex items-center gap-2.5 mb-4">
+  <h1 class="text-2xl sm:text-3xl font-bold text-base-dark flex items-center gap-2.5">
     {% if icon %}
       {{ render_icon((icon), "text-kind-default", kind or 'page') }}
     {% endif %}
@@ -22,11 +22,11 @@
 {% endmacro %}
 
 {% macro subheading(title) %}
-  <h3 class="text-xl font-semibold text-base-dark mb-3">{{ title }}</h3>
+  <h3 class="text-lg font-semibold text-base-dark mb-3">{{ title }}</h3>
 {% endmacro %}
 
 {% macro card() %}
-  <div data-role="manual-card" class="space-y-3">{{ caller() }}</div>
+  <div data-role="manual-card" class="space-y-4">{{ caller() }}</div>
 {% endmacro %}
 
 {% macro disclosure(title, summary, icon="overview", kind="page", role=None) %}
@@ -35,38 +35,38 @@
     <summary class="flex cursor-pointer list-none items-center gap-3 px-5 py-4 text-base-dark [&::-webkit-details-marker]:hidden">
       <span class="flex min-w-0 flex-1 items-start gap-3">
         <span class="mt-0.5 shrink-0 text-kind-default">{{ render_icon((icon), "icon-lg") }}</span>
-        <span class="min-w-0">
-          <span class="block text-lg font-semibold">{{ title }}</span>
+        <span class="min-w-0 space-y-0.5">
+          <span class="block text-base sm:text-lg font-semibold leading-snug">{{ title }}</span>
           <span class="block text-sm font-normal leading-relaxed text-base-medium">{{ summary }}</span>
         </span>
       </span>
       <span aria-hidden="true"
             class="shrink-0 text-base-default transition-transform group-open/disclosure:rotate-180">{{ render_icon("down", styles.disclosure.chevron) }}</span>
     </summary>
-    <div class="border-t border-base-light/40 px-5 py-5">{{ caller() }}</div>
+    <div class="border-t border-base-light/40 px-5 py-5 space-y-4 leading-relaxed">{{ caller() }}</div>
   </details>
 {% endmacro %}
 
-{% macro callout(kind="info", margin_bottom=True) %}
+{% macro callout(kind="info", margin_bottom=False) %}
   {% if kind == "warning" %}
-    <div class="mt-3 p-4 bg-task-bg border-l-4 border-task-default {{ "mb-4" if margin_bottom else "" }}">
-      <div class="text-sm text-task-dark">{{ caller() }}</div>
+    <div class="rounded-e-md p-4 bg-task-bg border-l-4 border-task-default {{ "mb-4" if margin_bottom else "" }}">
+      <div class="text-sm leading-relaxed text-task-dark">{{ caller() }}</div>
     </div>
   {% elif kind == "tip" %}
-    <div class="mt-3 p-4 bg-page-bg border-l-4 border-page-default {{ "mb-4" if margin_bottom else "" }}">
-      <div class="text-sm text-page-dark">{{ caller() }}</div>
+    <div class="rounded-e-md p-4 bg-page-bg border-l-4 border-page-default {{ "mb-4" if margin_bottom else "" }}">
+      <div class="text-sm leading-relaxed text-page-dark">{{ caller() }}</div>
     </div>
   {% elif kind == "success" %}
-    <div class="mt-3 p-4 bg-project-bg border-l-4 border-project-default {{ "mb-4" if margin_bottom else "" }}">
-      <div class="text-sm text-project-dark">{{ caller() }}</div>
+    <div class="rounded-e-md p-4 bg-project-bg border-l-4 border-project-default {{ "mb-4" if margin_bottom else "" }}">
+      <div class="text-sm leading-relaxed text-project-dark">{{ caller() }}</div>
     </div>
   {% elif kind == "error" %}
-    <div class="mt-3 p-4 bg-delete-bg border-l-4 border-delete-default {{ "mb-4" if margin_bottom else "" }}">
-      <div class="text-sm text-delete-dark">{{ caller() }}</div>
+    <div class="rounded-e-md p-4 bg-delete-bg border-l-4 border-delete-default {{ "mb-4" if margin_bottom else "" }}">
+      <div class="text-sm leading-relaxed text-delete-dark">{{ caller() }}</div>
     </div>
   {% else %}
-    <div class="mt-3 p-4 bg-base-bg border-l-4 border-base-light {{ "mb-4" if margin_bottom else "" }}">
-      <div class="text-sm text-base-medium">{{ caller() }}</div>
+    <div class="rounded-e-md p-4 bg-base-bg border-l-4 border-base-light {{ "mb-4" if margin_bottom else "" }}">
+      <div class="text-sm leading-relaxed text-base-medium">{{ caller() }}</div>
     </div>
   {% endif %}
 {% endmacro %}
@@ -100,33 +100,33 @@
   {% endif %}
 {% endmacro %}
 
-{% macro setup_commands(command) %}
-  <div class="grid gap-3 lg:grid-cols-2">
+{% macro setup_commands(command="") %}
+  <div class="grid gap-4 lg:grid-cols-2">
     <div class="min-w-0">
-      <p class="mb-2 text-sm font-semibold">Windows PowerShell</p>
-      {{ code(".\\setup.cmd " ~ command) }}
+      <p class="text-sm font-semibold text-base-dark">Windows PowerShell</p>
+      {{ code(".\\setup.cmd" ~ (" " ~ command if command else "")) }}
     </div>
     <div class="min-w-0">
-      <p class="mb-2 text-sm font-semibold">macOS / Linux</p>
-      {{ code("./setup.sh " ~ command) }}
+      <p class="text-sm font-semibold text-base-dark">macOS / Linux</p>
+      {{ code("./setup.sh" ~ (" " ~ command if command else "")) }}
     </div>
   </div>
 {% endmacro %}
 
 {% macro concept(title, icon=None, kind=None, level=3) %}
-  <div class="rounded-lg border border-base-light/50 bg-surface p-4">
+  <div class="rounded-lg border border-base-light/50 bg-surface p-4 space-y-2">
     <h{{ level }} class="{{ styles.manual.conceptTitle }}">
       {% if icon %}
         {{ render_icon((icon), "text-kind-default", kind or 'page') }}
       {% endif %}
       {{ title }}
     </h{{ level }}>
-    <p class="text-base-medium text-sm">{{ caller() }}</p>
+    <p class="text-base-medium text-sm leading-relaxed">{{ caller() }}</p>
   </div>
 {% endmacro %}
 
 {% macro nav_buttons(prev=None, next=None) %}
-  <div class="flex flex-row gap-4 flex-wrap justify-center mt-6">
+  <div class="flex flex-row gap-4 flex-wrap justify-center pt-6 border-t border-base-light/40">
     {% if prev %}
       <button type="button"
               data-section="{{ prev.key }}"
@@ -147,10 +147,10 @@
 {% endmacro %}
 
 {% macro step(number, title, level=3) %}
-  <div class="flex items-start gap-3 mb-4">
-    <span class="shrink-0 w-7 h-7 bg-file-solid text-white rounded-full flex items-center justify-center font-semibold text-sm">{{ number }}</span>
-    <div class="flex-1 min-w-0">
-      <h{{ level }} class="font-semibold text-base-dark mb-1">{{ title }}</h{{ level }}>
+  <div class="flex items-start gap-3.5">
+    <span class="shrink-0 mt-0.5 w-7 h-7 bg-file-solid text-white rounded-full flex items-center justify-center font-semibold text-sm">{{ number }}</span>
+    <div class="flex-1 min-w-0 space-y-2.5 leading-relaxed">
+      <h{{ level }} class="font-semibold text-base-dark">{{ title }}</h{{ level }}>
       {{ caller() }}
     </div>
   </div>

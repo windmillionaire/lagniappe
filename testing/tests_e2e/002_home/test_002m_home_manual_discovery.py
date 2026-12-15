@@ -84,7 +84,7 @@ def test_public_manual_search_metadata_and_navigation(get_user):
     expect(anonymous.page).to_have_title(f"Forms — {CONFIG.APP_NAME} Manual")
     expect(anonymous.locate("meta[name='description']")).to_have_attribute(
         "content",
-        "Compare page and task forms, try a conditional question and learn how to change a form that already has answers.",
+        "Compare page and task forms, try a conditional question, and learn how to change a form that already has answers.",
     )
     expect(anonymous.locate("link[rel='canonical']")).to_have_attribute(
         "href", re.compile(r"/manual/forms$")
@@ -101,7 +101,7 @@ def test_public_manual_search_metadata_and_navigation(get_user):
     expect(anonymous.page).to_have_title(f"Forms — {CONFIG.APP_NAME} Manual")
     expect(anonymous.locate("meta[name='description']")).to_have_attribute(
         "content",
-        "Compare page and task forms, try a conditional question and learn how to change a form that already has answers.",
+        "Compare page and task forms, try a conditional question, and learn how to change a form that already has answers.",
     )
     expect(anonymous.locate("link[rel='canonical']")).to_have_attribute(
         "href", re.compile(r"/manual/forms$")

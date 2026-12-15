@@ -1,136 +1,164 @@
 {% from "manual/macros.html" import chapter_header, heading, callout, disclosure, link, nav_buttons %}
-{% from "manual/examples.html" import example, fact %}
-<div class="space-y-6">
-  {{ chapter_header("Security", icon="security", kind="user") }}
-  <p class="text-lg leading-relaxed">
-    Each site runs in its own Google Cloud project and uses a Redis Cloud database.
-    Before adding sensitive information, check who manages the site, who can open the record
-    and which services will receive its contents.
-  </p>
+{% from "manual/examples.html" import example, option, fact %}
+<div class="space-y-8 leading-relaxed">
+  <header class="space-y-3">
+    {{ chapter_header("Security", icon="security", kind="user") }}
+    <p class="text-lg leading-relaxed text-base-dark">
+      Each Lagniappe site runs inside its own Google Cloud project with its own
+      Redis Cloud database. Before storing sensitive information, check who
+      manages the site, who can open the record, and which optional services
+      will receive its contents.
+    </p>
+  </header>
 
-  <section>
-    {{ heading("Who can see a file?", anchor="file-access") }}
+  <section class="space-y-4">
+    {{ heading("Where does a record’s data go?", anchor="file-access") }}
     {% call example(
-      "Book swap flyer.pdf",
-      "Ava attached a flyer to the organizers’ private page. Compare three things she can do with the same file.",
-      "privacy",
-      [("private", "Keep private", "private"), ("public", "Publish", "public"), ("summary", "Ask AI", "generate")]
+      "Book swap event page",
+      "Toggle optional features on an unrestricted workspace page to see which services or visitors receive its content.",
+      "privacy"
     ) %}
-      <div aria-live="polite">
-        <div data-manual-panel="private" class="space-y-3">
-          <h4 class="text-lg font-semibold">Keep the flyer on the private page</h4>
-          <dl class="space-y-4">
-            {{ fact("users", "user", "Who can read it", "People who can view the page and file, including the Owner and Administrators. A link to the private file still requires access.") }}
-            {{ fact("file", "file", "Where it goes", "Cloud Storage holds the upload. The site may also keep extracted text and search data. A private file is still readable by the services that process it.") }}
-          </dl>
-        </div>
-        <div data-manual-panel="public" class="space-y-3">
-          <h4 class="text-lg font-semibold">Publish the flyer by itself</h4>
-          <dl class="space-y-4">
-            {{ fact("public", "page", "Who can read it", "Anyone with the public link, including someone who never signed in. The organizers’ other files, tasks and private page stay private.") }}
-            {{ fact("visibility.visible", "task", "What to check", "Read the entire PDF before publishing. Hiding a listing leaves the direct link working. Making the file private again cannot recall copies people already downloaded.") }}
-          </dl>
-        </div>
-        <div data-manual-panel="summary" class="space-y-3">
-          <h4 class="text-lg font-semibold">Ask for a summary of the private flyer</h4>
-          <dl class="space-y-4">
-            {{ fact("generate", "form", "What the provider receives", "If Ava uses built-in AI, the prompt and relevant file content can go to Vertex AI. A connected external assistant uses its own provider and privacy terms.") }}
-            {{ fact("permissions", "user", "Who can read it", "Asking for a summary leaves the file’s sharing settings unchanged. The answer can contain private details, so check it before forwarding it or adding it to a public document.") }}
-          </dl>
-        </div>
+      <div class="grid items-start gap-4 @2xl:grid-cols-2">
+        <fieldset data-manual-controls hidden class="space-y-0.5">
+          <legend class="sr-only">Optional actions taken on this record</legend>
+          {{ option("ocr", "Extract text from an attached PDF (OCR)") }}
+          {{ option("builtin-ai", "Ask built-in AI for a summary") }}
+          {{ option("mcp", "Query it from a connected assistant (MCP)") }}
+          {{ option("public", "Publish the document or PDF via a public link") }}
+        </fieldset>
+        <dl class="divide-y divide-base-light/40 rounded-lg bg-base-bg/60 px-4 py-1 text-sm">
+          {% for key, name, note, always in [
+            ("core", "Google Cloud & Redis Cloud", "Hosting, Datastore, Cloud Storage, search, and sync", True),
+            ("ocr", "Google Document AI", "Optical character recognition for scans", False),
+            ("builtin-ai", "Google Vertex AI", "Built-in summaries, plans, and autofill", False),
+            ("mcp", "External assistant’s provider", "Subject to that client’s own privacy terms", False),
+            ("public", "Anyone with the public link", "Read-only; blocked on restricted pages", False)
+          ] %}
+            <div data-boundary="{{ key }}" data-active="{{ 'true' if always else 'false' }}"
+                 class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-2.5">
+              <dt class="min-w-0">
+                <span class="block font-semibold text-base-dark">{{ name }}</span>
+                <span class="block text-xs text-base-medium">{{ note }}</span>
+              </dt>
+              <dd data-boundary-state data-active="{{ 'true' if always else 'false' }}"
+                  class="font-semibold text-base-medium data-[active=true]:text-page-dark">
+                {{ "Receives data" if always else "Not used" }}
+              </dd>
+            </div>
+          {% endfor %}
+        </dl>
       </div>
+      <p data-manual-controls hidden role="status" aria-atomic="true"
+         class="rounded-lg bg-page-bg px-4 py-3 text-sm leading-relaxed text-page-dark" data-reason></p>
+      <p class="text-sm text-base-medium">
+        Publishing a document or previewable file works only on unrestricted
+        pages and leaves other tasks, notes, and private attachments hidden.
+        Making an item private again closes the link immediately, though it
+        can’t recall copies someone already downloaded.
+      </p>
     {% endcall %}
   </section>
 
   <section class="space-y-4">
-    {{ heading("Protection at a Glance", anchor="protection") }}
+    {{ heading("Protection at a glance", anchor="protection") }}
     <dl class="space-y-4">
-      {{ fact("security", "user", "Server-Enforced Access", "The server checks your account and permissions before returning private records, search results, filtered rows and downloads. A direct link to private content goes through those checks too.") }}
-      {{ fact("login", "page", "Your account", "Google Identity Platform handles sign-in. Use Account Settings to review AI connections and API keys. Sign out on shared devices. This browser may cache pages and keep pending work on the device.") }}
-      {{ fact("users", "user", "Site roles", "The Owner and Administrators can manage site content, regular users, groups and exports. They bypass page and form restrictions. Only the Owner can manage the Administrator roster or download installation settings in the app.") }}
-      {{ fact("installation", "task", "Cloud access", "Google Cloud permissions are separate from app roles. Someone with cloud access may also be able to read stored data or manage the deployment. Review access to Google Cloud, Redis and the email provider separately.") }}
+      {{ fact("security", "user", "Server-enforced access", "The server checks your account and permissions before returning private records, search results, filtered rows, or downloads — including direct links.") }}
+      {{ fact("login", "page", "Your account", "Google Identity Platform handles sign-in. Review AI connections and API keys in Account Settings, and sign out on shared devices because this browser may cache pages or keep pending offline work.") }}
+      {{ fact("users", "user", "Site roles", "The Owner and Administrators can manage content, regular users, groups, and exports, and they bypass page and form restrictions. Only the Owner can manage Administrators or download installation settings in the app.") }}
+      {{ fact("installation", "task", "Cloud access", "Google Cloud permissions are separate from app roles. Anyone with cloud access may be able to read stored data or alter the deployment, so review Google Cloud, Redis, and email-provider access separately.") }}
     </dl>
-    <p>Try the <a href="{{ url_for('manual.index', section='permissions', _anchor='who-can-see-what') }}" class="font-semibold text-page-dark underline">Permissions example</a> to compare two regular users’ access to the same page.</p>
+    <p>
+      Try the
+      <a href="{{ url_for('manual.index', section='permissions', _anchor='who-can-see-what') }}" class="font-semibold text-page-dark underline">Permissions example</a>
+      to compare how two regular users see the same page.
+    </p>
   </section>
 
-  <section aria-labelledby="data" class="space-y-3">
+  <section aria-labelledby="data" class="space-y-4">
     {{ heading("Where information goes", anchor="data") }}
-    {% call disclosure("Hosting, files and backups", "App Engine, Datastore and Cloud Storage", "database", "page") %}
-      <div class="space-y-3">
-        <p>{{ link("https://docs.cloud.google.com/appengine/docs/standard/overview", "App Engine") }} runs the application. Firestore in Datastore mode stores records and metadata. Cloud Storage holds files, documents and backup objects.</p>
-        <p>Google Cloud {{ link("https://docs.cloud.google.com/docs/security/encryption/default-encryption", "encrypts stored customer data by default") }}. Lagniappe processes readable content on the server for features such as search and document editing. It does not provide end-to-end encryption.</p>
-        <p>Downloaded exports and backups need protection wherever you keep them. Changes to app permissions cannot take back a copy someone has already saved.</p>
-      </div>
+    {% call disclosure("Hosting, files, and backups", "App Engine, Datastore, and Cloud Storage.", "database", "page") %}
+      <p>{{ link("https://docs.cloud.google.com/appengine/docs/standard/overview", "App Engine") }} runs the application, Firestore in Datastore mode stores records and metadata, and Cloud Storage holds files, documents, and backup objects.</p>
+      <p>Google Cloud {{ link("https://docs.cloud.google.com/docs/security/encryption/default-encryption", "encrypts stored customer data by default") }}. Because Lagniappe processes readable content on the server for search and live editing, it does not provide end-to-end encryption.</p>
+      <p>Protect downloaded exports, portable archives, and backups wherever you store them — later permission changes can’t revoke copies already saved.</p>
     {% endcall %}
-    {% call disclosure("Email, address lookup and text extraction", "Which providers may receive messages, addresses and files", "email", "user") %}
+    {% call disclosure("Email, address lookup, and text extraction", "Which providers may receive messages, addresses, and files.", "email", "user") %}
       <ul class="list-disc space-y-2 ps-5">
-        <li>Account verification and password reset messages use the configured email provider. Notification emails can include details about activity on the site.</li>
-        <li>If the site uses inbound AI email, Resend handles incoming messages. Lagniappe verifies the webhook signature and checks the sender’s account before processing the request.</li>
-        <li>Address lookup uses Google Places. When text extraction is enabled, Document AI can receive files for optical character recognition (OCR).</li>
+        <li>Account verification, password reset, and notification emails travel through your configured email provider, and notifications can include details about site activity.</li>
+        <li>When inbound AI email is enabled, Resend delivers incoming messages; Lagniappe verifies the webhook signature and checks the sender’s account before running anything.</li>
+        <li>Address lookup uses Google Places, and optional OCR sends supported scans to Document AI.</li>
       </ul>
     {% endcall %}
-    {% call disclosure("AI, connected assistants and automations", "What can run automatically and where to review access", "generate", "form") %}
-      <div class="space-y-3">
-        <p>Built-in AI and scheduled automations use the initiating user’s access. External assistants connected through MCP or the API use the connected account’s permissions. Access to site-funded AI is a separate setting.</p>
-        <p>By default, proposed changes wait for review. If the site allows automatic execution and the user opts in, eligible plans can run immediately. Changes to form structure, deletions and flagged items still need review.</p>
-        <p>In <strong>Account Settings</strong>, use <strong>Manage AI connections</strong> to review connected clients and <strong>External agent API</strong> to revoke a key. Check the client’s own data policy before sharing sensitive records.</p>
-      </div>
+    {% call disclosure("AI, connected assistants, and automations", "What can run automatically and where to review access.", "generate", "form") %}
+      <p>Built-in AI and scheduled automations run with the initiating user’s access, and assistants connected over MCP or the API use the connected account’s permissions. Access to site-funded AI is controlled separately.</p>
+      <p>By default, proposed changes wait for browser review. Even when both the site and your account allow automatic execution, plans with deletions, form structure changes, page-image removals or replacements, published HTML artifact updates, flagged issues, or explicit review requests still pause for approval.</p>
+      <p>Open <strong>Account Settings → External agent API</strong> to use <strong>Manage AI connections</strong> or revoke an API key, and check each external assistant’s data policy before sharing sensitive records.</p>
     {% endcall %}
-    {% call disclosure("Diagnostics and analytics", "What administrators and error-reporting services may see", "info", "page") %}
-      <div class="space-y-3">
-        <p>Sites can send error reports to the maintainer or to their own Sentry destination. Reports may include URLs, endpoints and other diagnostic details. Review the {{ link(url_for("home.reporting_privacy"), "maintainer’s reporting privacy notice") }} before enabling that destination.</p>
-        <p>Optional analytics can record visited paths and visit metadata for administrators. Separate AI usage logging records timing and usage metrics. It excludes prompts, outputs, tool arguments, file contents and record IDs. Cleanup of entries older than 30 days runs as activity occurs.</p>
-      </div>
+    {% call disclosure("Diagnostics and analytics", "What administrators and error-reporting services may see.", "info", "page") %}
+      <p>Sites can optionally send error reports to the maintainer or their own Sentry project; reports may include URLs, endpoints, and diagnostic details. Review the {{ link(url_for("home.reporting_privacy"), "maintainer’s reporting privacy notice") }} before enabling that option.</p>
+      <p>Optional site analytics record visited paths and visit metadata for administrators. Separate AI observability logs timing and usage metrics while excluding prompts, outputs, tool arguments, file contents, and record IDs, pruning entries older than 30 days as activity occurs.</p>
     {% endcall %}
   </section>
 
-  <section class="space-y-3">
-    {{ heading("Redis Cloud Boundary", anchor="redis") }}
-    <p>Redis holds search text, filters, cached values and live editing state. Treat it as sensitive even though the primary records live in Google Cloud.</p>
-    <p>Think of Redis TLS as HTTPS for the server-to-server link between App Engine and Redis. On that connection, the password controls who may connect. TLS verifies the server’s identity and encrypts the password and data in transit.</p>
-    <p>Paid Redis Cloud Essentials and Pro plans support TLS. Free Essentials plans do not. Check {{ link("https://redis.io/docs/latest/operate/rc/security/database-security/tls-ssl/", "Redis Cloud’s TLS guide") }} when choosing a plan.</p>
-    {% call disclosure("Configure a verified connection", "Commands, certificates and network controls for the person running the site", "security", "user") %}
-      <ol class="list-decimal space-y-2 ps-5">
-        <li>Choose TLS during installation. For an existing site, open the installation folder and run <code class="inline-block max-w-full align-middle">.\setup.cmd security</code> in Windows PowerShell or <code class="inline-block max-w-full align-middle">./setup.sh security</code> on macOS or Linux.</li>
-        <li>Follow the prompts for the Redis Cloud certificate ZIP or <code>redis_ca.pem</code>. With the setup assistant, use the local browser window. For file-based setup, the certificate path is <code class="inline-block max-w-full align-middle">config/files/redis_ca.pem</code>.</li>
-        <li>Use server authentication. Lagniappe does not support mutual TLS client certificates. Setup verifies the certificate and hostname before redeployment.</li>
+  <section class="space-y-4">
+    {{ heading("Redis Cloud boundary", anchor="redis") }}
+    <p>
+      Redis stores search text, filter values, cached entries, and live editing
+      state. Treat it as sensitive even though your primary records live in
+      Google Cloud.
+    </p>
+    <p>
+      Think of Redis TLS as HTTPS for the server-to-server link between App
+      Engine and Redis: the password controls who can connect, while TLS
+      verifies the server’s identity and encrypts both the password and your
+      data in transit.
+    </p>
+    <p>
+      Paid Redis Cloud Essentials and Pro plans support TLS; free Essentials
+      plans do not. Check
+      {{ link("https://redis.io/docs/latest/operate/rc/security/database-security/tls-ssl/", "Redis Cloud’s TLS guide") }}
+      before picking a plan.
+    </p>
+    {% call disclosure("Configure a verified connection", "Commands, certificates, and network controls for the site operator.", "security", "user") %}
+      <ol class="list-decimal space-y-2.5 ps-5">
+        <li>Enable TLS during setup — or, on an existing site, run <code class="inline-block max-w-full align-middle">.\setup.cmd security</code> in Windows PowerShell or <code class="inline-block max-w-full align-middle">./setup.sh security</code> on macOS or Linux.</li>
+        <li>Unzip the certificate download from Redis Cloud and supply <code>redis_ca.pem</code> (in the local browser window for assistant setup, or at <code class="inline-block max-w-full align-middle">config/files/redis_ca.pem</code>; both file-based and Secret Manager setups deploy that public CA bundle from <code>config/files/redis_ca.pem</code>).</li>
+        <li>Use server authentication — Lagniappe doesn’t use mutual TLS client certificates. Setup checks the certificate and hostname before redeploying.</li>
       </ol>
-      <p class="mt-3">Check your plan’s {{ link("https://redis.io/docs/latest/operate/rc/security/shared-responsibility-model/", "shared responsibilities") }}, {{ link("https://redis.io/docs/latest/operate/rc/security/encryption-at-rest/", "storage encryption") }} and network options, including {{ link("https://redis.io/docs/latest/operate/rc/security/cidr-whitelist/", "IP allow lists") }}, {{ link("https://redis.io/docs/latest/operate/rc/security/database-security/block-public-endpoints/", "public endpoint controls") }} and {{ link("https://redis.io/docs/latest/operate/rc/security/private-service-connect/", "Private Service Connect") }}.</p>
+      <p>Lagniappe handles TLS verification through <code>setup security</code>; any other plan-level settings, such as storage encryption, are managed directly in the Redis Cloud console.</p>
     {% endcall %}
   </section>
 
-  <section class="space-y-3">
-    {{ heading("Owner Checklist", anchor="owner") }}
-    <ul class="list-disc space-y-3 ps-5">
-      <li>Enable 2-Step Verification on the account that manages the cloud project. Check that you can recover that account.</li>
-      <li>Review Administrators, groups, public pages, public files and connected assistants when people change roles. Test private access with a regular account and public links while signed out.</li>
-      <li>Keep a private copy of the <a class="font-semibold text-page-dark underline" href="{{ url_for('manual.index', section='installation', _anchor='settings') }}">recovery settings</a> and a separate backup of records and files. File-based settings can contain passwords and API keys.</li>
-      <li>Review the Redis connection and optional services above before storing sensitive material.</li>
+  <section class="space-y-4">
+    {{ heading("Owner checklist", anchor="owner") }}
+    <ul class="list-disc space-y-2.5 ps-5">
+      <li>Turn on 2-Step Verification on the Google account managing the cloud project, and make sure you can recover it.</li>
+      <li>Review Administrators, groups, public pages, public files, and connected assistants whenever roles change. Test private access with a regular account and public links while signed out.</li>
+      <li>Keep a protected copy of your <a class="font-semibold text-page-dark underline" href="{{ url_for('manual.index', section='installation', _anchor='settings') }}">recovery settings</a> and a separate <a class="font-semibold text-page-dark underline" href="{{ url_for('manual.index', section='data', _anchor='backups') }}">backup of your records and files</a>.</li>
+      <li>Review your Redis connection and optional services above before storing sensitive material.</li>
     </ul>
-    {% call disclosure("Protect installation credentials", "Local settings, Secret Manager and delegated handoff", "configuration", "task") %}
-      <div class="space-y-3">
-        <p>Only the Owner can open <strong>Admin → Site Settings → Maintenance → Configuration</strong>. Its preview hides sensitive values. Treat the settings download as confidential.</p>
-        <p>Assistant-guided installation uses a one-time local browser window to collect credentials. Google Cloud Secret Manager stores the runtime secrets under <code>lagniappe-runtime-secrets</code> by default. To migrate a file-based install, use <code>./setup.sh secrets migrate</code> or <code>.\setup.cmd secrets migrate</code> in PowerShell.</p>
-        <p>If someone installed the site for you, your first Owner sign-in ends automatic creation of the temporary installer account. Remove the installer’s in-app access and complete the <a class="font-semibold text-page-dark underline" href="{{ url_for('manual.index', section='installation', _anchor='delegated') }}">delegated handoff</a>. Verify project access and control of billing, DNS, Redis and email separately.</p>
-      </div>
+    {% call disclosure("Protect installation credentials", "Local settings, Secret Manager, and delegated handoff.", "configuration", "task") %}
+      <p>Only the Owner can open <strong>Admin → Site Settings → Maintenance → Configuration</strong>. The on-screen preview redacts sensitive values, while the downloaded file should be treated as confidential.</p>
+      <p>Assistant-guided installation collects credentials in a one-time local browser window and stores runtime secrets in Google Cloud Secret Manager under <code>lagniappe-runtime-secrets</code> (version alias <code>current</code>) by default. To migrate a file-based site, run <code>./setup.sh secrets migrate</code> (or <code>.\setup.cmd secrets migrate</code> in PowerShell). To view or export those raw secrets later, open <strong>Google Cloud Console → Security → Secret Manager</strong> or run <code class="inline-block max-w-full align-middle">gcloud secrets versions access current --secret=lagniappe-runtime-secrets --project=YOUR_PROJECT_ID</code>.</p>
+      <p>On a delegated install, the Owner’s first sign-in ends automatic creation of the temporary installer account. Remove the installer’s in-app access, finish the <a class="font-semibold text-page-dark underline" href="{{ url_for('manual.index', section='installation', _anchor='delegated') }}">delegated handoff</a>, and verify control of project IAM, billing, DNS, Redis, and email separately.</p>
     {% endcall %}
   </section>
 
-  <section aria-labelledby="technical" class="space-y-3">
+  <section aria-labelledby="technical" class="space-y-4">
     {{ heading("Technical details", anchor="technical") }}
-    {% call disclosure("Browser sessions and server checks", "Sign-in, cookies, requests and background jobs", "login", "user") %}
+    {% call disclosure("Browser sessions and server checks", "Sign-in, cookies, requests, and background jobs.", "login", "user") %}
       <ul class="list-disc space-y-2 ps-5">
-        <li>The server verifies Identity Platform tokens against the configured project, issuer and user. Login routes rate-limit repeated attempts and validate redirects.</li>
-        <li>Production session cookies use Secure, HttpOnly and SameSite=Lax. Browser forms use {{ link("https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/CSRF", "anti-forgery tokens") }} alongside permission checks.</li>
-        <li>Responses use HSTS, framing and content-type restrictions, referrer controls and a {{ link("https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP", "Content Security Policy") }}. Cache checks and invalidation signals help refresh stale private views.</li>
-        <li>Internal Cloud Tasks callbacks verify a signed identity token for the expected service account.</li>
+        <li>The server verifies Identity Platform tokens against the configured project, issuer, and user. Login routes rate-limit repeated attempts and validate redirects.</li>
+        <li>Production session cookies use <code>Secure</code>, <code>HttpOnly</code>, and <code>SameSite=Lax</code>, and browser forms enforce {{ link("https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/CSRF", "anti-forgery tokens") }} alongside permission checks.</li>
+        <li>Responses send HSTS, framing and content-type restrictions, referrer controls, and a {{ link("https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP", "Content Security Policy") }}, with cache invalidation signals to refresh stale private views.</li>
+        <li>Internal Cloud Tasks callbacks verify a signed identity token from the expected service account.</li>
       </ul>
     {% endcall %}
-    {% call disclosure("Documents and interactive HTML files", "How the browser separates an artifact from your session", "code", "page") %}
-      <p>Lagniappe sanitizes rich text before rendering it. HTML artifacts run scripts in a sandboxed iframe with a separate origin. The preview has no access to the parent page’s cookies. Its own content policy blocks network requests through fetch and prevents form submission.</p>
-      <p class="mt-3">These controls apply inside the viewer. A downloaded HTML file opened separately runs outside the viewer’s sandbox.</p>
+    {% call disclosure("Documents and interactive HTML files", "How the browser isolates an artifact from your session.", "code", "page") %}
+      <p>Lagniappe sanitizes rich text before rendering it. Interactive HTML artifacts run in a sandboxed iframe on an opaque origin with no access to your cookies, and their Content Security Policy blocks outbound <code>fetch</code> requests and form submission.</p>
+      <p>Those protections apply inside the preview viewer; opening a downloaded HTML file directly on your computer runs it outside the sandbox.</p>
     {% endcall %}
   </section>
+
   {{ nav_buttons(
     prev={"key": "installation", "name": "Installation", "kind": "task"},
     next={"key": "personalization", "name": "Personalization", "kind": "project"}

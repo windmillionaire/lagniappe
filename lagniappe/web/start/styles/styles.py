@@ -365,15 +365,15 @@ STYLES = {
 	"manual": {
 		"exampleChoice": "flex h-full min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1 text-center font-semibold leading-tight text-base-default hover:bg-surface/70 peer-checked:bg-surface peer-checked:text-page-dark peer-checked:shadow-sm peer-checked:ring-1 peer-checked:ring-page-default peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-page-default",
 		"button": "flex grow flex-row items-center justify-center gap-2 rounded-md bg-kind-solid px-3 py-1.5 text-base font-semibold text-white shadow-sm",
-		"codeShell": "bg-code border border-base-light/25 rounded-lg my-3.5 w-full min-w-0 max-w-full overflow-hidden",
+		"codeShell": "bg-code border border-base-light/25 rounded-lg my-2.5 w-full min-w-0 max-w-full overflow-hidden",
 		"codeSingle": "flex items-center justify-between gap-2 px-3 py-2",
 		"codeInline": "text-code-ink font-mono text-sm min-w-0 flex-1 overflow-x-auto whitespace-pre py-1",
 		"codeToolbar": "flex justify-end px-2 pt-2",
 		"copyButton": "min-h-9 min-w-9 rounded-md border border-code-ink/30 px-2 py-1 text-xs font-semibold text-code-ink hover:bg-code-ink/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-code-ink sm:min-h-0 sm:min-w-0",
 		"code": "text-code-ink px-4 pb-4 pt-2 font-mono text-sm block w-full min-w-0 max-w-full overflow-x-auto whitespace-pre",
 		"mobilePanel": "lp-popover-panel p-1 scroll-py-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent max-h-[min(30rem,68vh)] min-w-64 overflow-y-auto rounded-md bg-surface shadow-lg outline outline-base-light/50",
-		"content": "rounded-lg shadow-sm w-full border bg-surface border-base-light/50 p-4 sm:p-6",
-		"heading": "flex items-center gap-3 text-2xl font-semibold text-base-dark mb-4",
+		"content": "rounded-lg shadow-sm w-full border bg-surface border-base-light/50 p-4 sm:p-6 lg:p-8",
+		"heading": "flex items-center gap-3 text-xl sm:text-2xl font-semibold text-base-dark mb-4",
 		"conceptTitle": "flex items-center gap-2.5 text-lg font-semibold mb-2",
 		"navButton": "flex items-center gap-3 rounded-md px-3 py-1.5 font-semibold shadow-sm outline w-full focus-visible:outline-2 hover:outline-2 bg-surface hover:bg-page-bg outline-base-light text-base-dark focus-visible:outline-page-default hover:outline-page-default data-[active=true]:bg-page-bg data-[active=true]:outline-2 data-[active=true]:outline-page-default data-[active=true]:text-page-dark"
 	},

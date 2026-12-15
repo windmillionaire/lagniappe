@@ -460,27 +460,27 @@ def test_manual_ajax_section_navigation_and_popstate(get_admin):
         user.page.locator("button[data-section='forms']").first.click()
     expect(user.page).to_have_url(re.compile(r".*/manual/forms$"))
     expect(user.page).to_have_title(f"Forms — {CONFIG.APP_NAME} Manual")
-    expect(content.get_by_role("heading", name="What Forms Are For", exact=True)).to_be_visible()
+    expect(content.get_by_role("heading", name="What forms are for", exact=True)).to_be_visible()
     assert user.page.evaluate("window.__manualNavigationToken") == "preserved"
 
     with user.page.expect_response("**/manual/section/tasks"):
         user.page.locator("button[data-section='tasks']").first.click()
     expect(user.page).to_have_url(re.compile(r".*/manual/tasks$"))
     expect(user.page).to_have_title(f"Tasks — {CONFIG.APP_NAME} Manual")
-    expect(content.get_by_role("heading", name="Tasks Live on Pages", exact=True)).to_be_visible()
+    expect(content.get_by_role("heading", name="Tasks live on pages", exact=True)).to_be_visible()
     assert user.page.evaluate("window.__manualNavigationToken") == "preserved"
 
     with user.page.expect_response("**/manual/section/forms"):
         user.page.go_back()
     expect(user.page).to_have_url(re.compile(r".*/manual/forms$"))
     expect(user.page).to_have_title(f"Forms — {CONFIG.APP_NAME} Manual")
-    expect(content.get_by_role("heading", name="What Forms Are For", exact=True)).to_be_visible()
+    expect(content.get_by_role("heading", name="What forms are for", exact=True)).to_be_visible()
 
     with user.page.expect_response("**/manual/section/tasks"):
         user.page.go_forward()
     expect(user.page).to_have_url(re.compile(r".*/manual/tasks$"))
     expect(user.page).to_have_title(f"Tasks — {CONFIG.APP_NAME} Manual")
-    expect(content.get_by_role("heading", name="Tasks Live on Pages", exact=True)).to_be_visible()
+    expect(content.get_by_role("heading", name="Tasks live on pages", exact=True)).to_be_visible()
 
 
 # @template manual/macros.html::code
@@ -595,7 +595,7 @@ def test_public_manual_loads_without_login_or_auth_bootstrap(get_user):
         "data-readonly", "true"
     )
     expect(anonymous.locate("[data-role='manual-content']")).to_contain_text(
-        "Protection at a Glance"
+        "Protection at a glance"
     )
     assert "/users/login" not in anonymous.page.url
     assert auth_bootstrap_paths == []

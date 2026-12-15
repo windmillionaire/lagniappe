@@ -1,101 +1,176 @@
 {% from "manual/macros.html" import chapter_header, heading, disclosure, setup_commands, callout, nav_buttons, link %}
 {% from "manual/examples.html" import example, option, fact %}
-<div class="space-y-6">
-  {{ chapter_header("AI Integration", icon="generate", kind="form") }}
-  <p class="text-lg leading-relaxed">
-    On Home, open <strong>Plans &amp; Reports</strong> to ask about your records or propose changes.
-    You can start with a question, files or both. Built-in AI is optional. The example below works even on a site with AI turned off.
-  </p>
+{% set managed_reader = current_user.is_authenticated and not current_user.is_public and not current_user.is_demo_guest %}
+<div class="space-y-8 leading-relaxed">
+  <header class="space-y-3">
+    {{ chapter_header("AI Integration", icon="generate", kind="form") }}
+    <p class="text-lg leading-relaxed text-base-dark">
+      On Home, open <strong>Plans &amp; Reports</strong> to ask questions about
+      your records or propose changes — starting from text, files, or both.
+      Built-in AI is completely optional, and the example below works even when
+      AI is turned off.
+    </p>
+  </header>
 
-  <section class="space-y-3">
-    {{ heading("What AI Can Do", anchor="sample-plan") }}
+  <section class="space-y-4">
+    {{ heading("What AI can do", anchor="sample-plan") }}
     {% call example(
       "Pepper’s checkup",
-      "Compare a question about the appointment with a request for a new task. This example works without contacting an AI service.",
+      "Compare asking a question about the appointment with proposing a new task. This example runs locally without contacting an AI service.",
       "plan",
       [("question", "Ask a question", "question"), ("proposal", "Plan a change", "task")]
     ) %}
       <div data-manual-panel="question" class="space-y-3">
-        <h4 class="text-lg font-semibold">“When is Pepper’s next vet visit?”</h4>
+        <h4 class="text-lg font-semibold text-base-dark">“When is Pepper’s next vet visit?”</h4>
         <div class="space-y-2 rounded-lg bg-base-bg/60 p-4">
           <p class="text-sm font-semibold text-base-medium">Answer</p>
           <p>Pepper’s annual checkup is <strong>May 12 at 3 pm</strong> at Maple Street Vet.</p>
           <p class="flex items-start gap-2 text-sm text-base-medium">{{ render_icon("task", "icon-sm text-task-default") }} Pepper → Annual vet checkup</p>
         </div>
-        <p>You can check the date against the original task. The report saves the answer and leaves the appointment alone.</p>
+        <p>You can check the answer against the original task. The report saves the answer without changing anything on Pepper’s page.</p>
       </div>
       <div data-manual-panel="proposal" class="space-y-3">
-        <h4 class="text-lg font-semibold">“Remind me to call the clinic the day before.”</h4>
+        <h4 class="text-lg font-semibold text-base-dark">“Remind me to call the clinic the day before.”</h4>
         <div class="space-y-2 rounded-lg bg-base-bg/60 p-4">
-          <p class="text-sm font-semibold text-base-medium">Proposed task on Pepper’s page</p>
-          <p><strong>Call Maple Street Vet</strong> · Due May 11</p>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="text-sm font-semibold text-base-medium">Proposed changes on Pepper’s page</p>
+            <span data-plan-badge data-state="review"
+                  class="rounded bg-task-bg px-2 py-0.5 text-xs font-semibold text-task-dark data-[state=auto]:bg-project-bg data-[state=auto]:text-project-dark">
+              Needs review
+            </span>
+          </div>
+          <p><strong>Add task:</strong> Call Maple Street Vet · Due May 11</p>
+          <p data-plan-delete hidden class="text-delete-dark"><strong>Delete task:</strong> Old vaccine reminder</p>
         </div>
-        <p>In this example, the administrator allows automatic execution. Try turning it on for this request, then add a deletion to the same plan.</p>
-        <div data-manual-controls hidden>
-          <fieldset class="space-y-1">
-            <legend class="sr-only">Try different requests on Home</legend>
+        <p>Suppose your administrator allows automatic execution. Try toggling auto-run on and adding a deletion to see what pauses for review.</p>
+        <div data-manual-controls hidden class="space-y-3">
+          <fieldset class="space-y-0.5">
+            <legend class="sr-only">Try different plan options on Home</legend>
             {{ option("automatic", "Run safe changes automatically") }}
             {{ option("delete", "Also delete an old reminder") }}
           </fieldset>
-          <p role="status" aria-atomic="true" class="mt-3 rounded-lg bg-page-bg p-3 text-page-dark" data-reason></p>
+          <p role="status" aria-atomic="true" class="rounded-lg bg-page-bg px-4 py-3 text-sm leading-relaxed text-page-dark" data-reason></p>
         </div>
       </div>
     {% endcall %}
-    <p><strong>Ask</strong> access gives you <strong>Ask AI</strong> for questions and supporting files. With <strong>Create</strong>, the same button opens <strong>Create a Plan</strong>. You can still ask a question, and you can also propose changes. With <strong>None</strong>, built-in model calls are off for your account.</p>
-    <p>AI can look up records you can see and suggest changes you’re allowed to make. An administrator sets the AI level for regular users. Groups and permissions still determine which records each person can use.</p>
+    <p>
+      <strong>Ask</strong> access gives you <strong>Ask AI</strong> for
+      questions and supporting files; <strong>Create</strong> turns the same
+      button into <strong>Create a Plan</strong> so you can both ask questions
+      and propose workspace changes. With <strong>None</strong>, built-in model
+      calls are off for your account.
+    </p>
+    <p>
+      AI can only inspect records you can view and suggest changes you’re
+      allowed to make. An administrator chooses each regular user’s AI access
+      level, while your usual groups and permissions continue to govern every
+      record.
+    </p>
   </section>
 
-  <section class="space-y-3">
+  <section class="space-y-4">
     {{ heading("Review a plan", anchor="review") }}
     <ol class="list-decimal space-y-3 ps-5 marker:font-semibold marker:text-page-dark">
-      <li><strong>Describe the outcome.</strong> Choose <strong>+</strong> under Plans &amp; Reports, enter your request and choose <strong>Start</strong>. If you attach a file just for reference, say “Keep this file with the report.” Files sent alone are a request to organize them.</li>
-      <li><strong>Check the Answer and Plan tabs.</strong> A report shows the tabs that apply. Verify names, dates, file destinations and any changes to existing records. Skip unwanted actions or choose <strong>Revise Plan</strong> to ask for a correction.</li>
-      <li><strong>Apply the changes.</strong> If the plan is waiting for your approval, choose <strong>Execute Proposal</strong> when ready. Check <strong>Result</strong> for the actions that succeeded or failed. Use <strong>Retry Proposal</strong> or <strong>Undo Completed Actions</strong> when available.</li>
+      <li>
+        <strong>Describe the outcome.</strong> Select <strong>+</strong> beside
+        <strong>Plans &amp; Reports</strong> on Home, enter your request, and
+        choose <strong>Start</strong>. With <strong>Create</strong> access,
+        uploading files by themselves asks AI to organize them; if a file is
+        only for reference, say “Keep this file with the report.”
+      </li>
+      <li>
+        <strong>Check the Answer and Plan tabs.</strong> Review names, dates,
+        file destinations, and edits to existing records. You can skip
+        individual actions, or choose <strong>Revise Plan</strong> (or
+        <strong>Revise Response</strong> on an answer-only report) to ask for an
+        adjustment.
+      </li>
+      <li>
+        <strong>Apply and follow up.</strong> When a plan is waiting for
+        approval, choose <strong>Execute Proposal</strong>, then open
+        <strong>Result</strong> to confirm what succeeded. If something failed
+        or needs a follow-up change, use <strong>Retry Proposal</strong> or
+        <strong>Create corrective plan</strong> (which builds a new linked plan
+        for your review while keeping completed work intact).
+      </li>
     </ol>
-    {% call disclosure("Find or remove a saved report", "Active, Executed and Answers on Home", "history", "page") %}
-      <div class="space-y-3">
-        <p>Combine <strong>Active</strong> for work in progress or waiting for review, <strong>Executed</strong> for completed proposals and <strong>Answers</strong> for saved answers without changes. Your browser remembers the filters. The counts include hidden reports.</p>
-        <p>Use the title menu to rename or delete one report. Selecting <strong>Executed</strong> alone offers <strong>Delete all executed proposals</strong>. Deleting reports removes their undo history and report-only uploads. Changes already applied to the workspace remain.</p>
-      </div>
+    {% call disclosure("Find or remove a saved report", "Active, Executed, and Answers views on Home.", "history", "page") %}
+      <p>Switch between <strong>Active</strong> (in progress or awaiting review), <strong>Executed</strong> (completed proposals), and <strong>Answers</strong> (saved answers without workspace changes). Your browser remembers the last tab you chose, and the badge counts show all loaded reports in each tab.</p>
+      <p>Open a report’s title menu to rename or delete it. On the <strong>Executed</strong> tab, you can also clear completed proposals in bulk with <strong>Delete all executed proposals</strong> (or <strong>Delete executed proposals on this page</strong> when paginated). Deleting reports removes report-only uploads while leaving workspace changes already applied untouched.</p>
     {% endcall %}
-    {% call disclosure("Use AI while editing", "Forms, documents, images, files and interactive tools", "edit", "form") %}
+    {% call disclosure("Use AI while editing", "Forms, documents, images, files, and interactive tools.", "edit", "form") %}
       <ul class="list-disc space-y-2 ps-5">
-        <li>Describe a form to draft its fields. Use Autofill on a page or task to suggest answers from instructions or files. Compare suggestions with the source before saving.</li>
-        <li>Draft editable document text, generate images or request a file summary. Check important details in the original.</li>
-        <li>Ask for a category, project, model tasks or pages. Name the existing records you want to reuse.</li>
-        <li>Request an interactive HTML file such as a chart or calculator on a page. It runs in an isolated preview and can show a snapshot of the data you included.</li>
+        <li>Describe a form in the Form Builder to draft its fields, or use <strong>Autofill</strong> on a page or task to suggest answers from instructions or files (always compare suggestions against the source before saving).</li>
+        <li>Draft editable document text, generate page or document images, or request a file summary — verify important details in the original.</li>
+        <li>Generate draft categories, projects, model tasks, or pages, naming any existing records you want reused.</li>
+        <li>Request an interactive HTML artifact — such as a chart, calculator, or dashboard — attached to a page and previewed inside an isolated sandbox.</li>
       </ul>
     {% endcall %}
   </section>
 
-  <section class="space-y-3">
+  <section class="space-y-4">
     {{ heading("When will changes run?", anchor="execution") }}
-    <p>The default is browser review. If an administrator enables <strong>Allow automatic plan execution</strong> under <strong>Admin → Site Settings → AI Models</strong>, check which setting applies to your request.</p>
+    <p>
+      By default, every plan waits for you in the browser. If an administrator
+      enables <strong>Allow automatic plan execution</strong> under
+      <strong>Admin → Site Settings → AI Models</strong>, here’s how each
+      surface decides:
+    </p>
     <dl class="space-y-4">
-      {{ fact("home", "page", "On Home", "With Create access, check Run safe changes automatically for this request. Account Settings sets the starting value. Clear the box to review this plan yourself.") }}
-      {{ fact("automations", "project", "In an automation", "Each automation has its own run mode. Choose Answer only, Review plan first or Auto-run safe changes when available.") }}
-      {{ fact("integration", "form", "In a connected assistant", "The account preference lets API and MCP clients run eligible plans without another browser approval. A client can still submit a plan for review.") }}
-      {{ fact("email", "user", "By email", "Email proposals always wait for you to sign in, review the plan and execute it.") }}
+      {{ fact("home", "page", "On Home", "With Create access, check Run safe changes automatically for that request (Account Settings sets your default). Clear the box whenever you want to review a plan first.") }}
+      {{ fact("automations", "project", "In an automation", "Each automation has its own run mode: Answer only, Review plan first, or Auto-run safe changes when available.") }}
+      {{ fact("integration", "form", "In a connected assistant", "Your account preference lets MCP and API clients execute eligible plans directly, though a client can still request browser review.") }}
+      {{ fact("email", "user", "By email", "Proposals submitted by email always wait for you to sign in, review the plan, and execute it.") }}
     </dl>
-    {% call callout("tip", False) %}
-      <strong>Why did the whole plan pause?</strong> Standard automatic execution stops for deletions, changes to a form’s fields, removing or replacing a page image, updating a published HTML artifact, flagged issues or an explicit review request. Check the reason on the plan.
+    {% call callout("tip") %}
+      <strong>Why did the whole plan pause?</strong> Standard automatic
+      execution stops for deletions, changes to a form’s fields, removing or
+      replacing a page image, updating a published HTML artifact, flagged
+      issues, or an explicit review request. Check the plan header for the exact
+      reason.
     {% endcall %}
   </section>
 
-  <section class="space-y-3">
+  <section class="space-y-4">
     {{ heading("Automations", anchor="automations") }}
-    <p>For a recurring question like “Which tasks are due this weekend?”, open <strong>Automations → +</strong> on Home. Describe what you want and choose <strong>Draft Automation</strong>. Check the prompt, run mode, timing and delivery options before saving.</p>
-    <p>Choose <strong>Play</strong> for a manual run with optional location, voice, text or image input. A scheduled run uses the saved instructions at a daily, weekly or monthly local time. It can notify you in the app or by email.</p>
-    <p>Open the automation’s <strong>Run History</strong> to see its results and review pending changes. These runs stay separate from Plans &amp; Reports. You can edit the instructions or pause a schedule.</p>
+    <p>
+      For a question or routine you run regularly — like “Which tasks are due
+      this weekend?” — open <strong>Automations → +</strong> on Home, describe
+      what you want, and select <strong>Draft Automation</strong>. Review the
+      prompt, run mode, schedule, and delivery options before saving.
+    </p>
+    <p>
+      Run a manual automation anytime using its play button on Home (or
+      <strong>Run now</strong> on its detail page), with any runtime location,
+      voice, text, or image inputs you configured (if image input is enabled on
+      an automation, you’ll be asked to attach an image when running it).
+      Scheduled runs execute at a daily, weekly, or monthly local time and can
+      notify you in the app or by email.
+    </p>
+    <p>
+      Open an automation’s <strong>Run History</strong> to read past results and
+      review pending proposals — automation runs stay separate from
+      <strong>Plans &amp; Reports</strong>, and you can edit instructions or
+      pause a schedule anytime.
+    </p>
   </section>
 
-  <section class="space-y-3">
+  <section class="space-y-4">
     {{ heading("AI Email", anchor="ai-email") }}
     <div data-role="ai-email-description" class="space-y-3">
-      <p>When enabled, registered users can send a question, request or files to a single AI address. Send from the email on your account. Ask access allows answers and Create access allows proposals.</p>
-      <p>The receipt confirms that the request arrived. Open the saved report to read the answer or review proposed changes. Replies with new instructions above the reply marker start a new request.</p>
+      <p>
+        When enabled, managed users can send a question, request, or files to a
+        single AI address from the email address on their account.
+        <strong>Ask</strong> access returns saved answers; <strong>Create</strong>
+        access can also prepare proposals.
+      </p>
+      <p>
+        A receipt confirms your message arrived, and you open the saved report
+        to read the answer or review proposed changes. Replying with new
+        instructions above the reply marker starts a fresh request.
+      </p>
     </div>
-    {% if current_user.is_authenticated and not current_user.is_demo_guest and CONFIG.AI_EMAIL_PUBLIC.enabled %}
+    {% if managed_reader and CONFIG.AI_ENABLED and CONFIG.AI_EMAIL_PUBLIC.enabled %}
       <p data-role="ai-email-account-details" class="wrap-anywhere">
         Send to <a href="mailto:{{ CONFIG.AI_EMAIL_PUBLIC.addresses.ai }}" class="font-semibold text-page-dark underline">{{ CONFIG.AI_EMAIL_PUBLIC.addresses.ai }}</a>.
         You can attach up to 20 files, with a 30 MiB limit per file and 50 MiB total.
@@ -103,20 +178,25 @@
     {% endif %}
   </section>
 
-  <section class="space-y-3">
+  <section class="space-y-4">
     {{ heading("Where your request goes", anchor="provider") }}
-    <p>Built-in AI sends prompts and relevant content to Vertex AI through the site’s Google Cloud project. For an assistant that uses its own provider, see <a href="{{ url_for('manual.index', section='mcp') }}" data-section="mcp" class="font-semibold text-page-dark underline">Connect Your AI (MCP)</a>. External access is separate from the built-in AI level.</p>
-    {% call disclosure("Models, privacy and cost", "Settings for the person running the site", "siteSettings", "task") %}
-      <div class="space-y-3">
-        <p>Review <strong>Admin → Site Settings → AI Models</strong> for the primary, utility and image models. Use the installation folder to change whether built-in AI and external access are enabled.</p>
-        {{ setup_commands("ai") }}
-        <p>Google’s managed model terms restrict training on customer data. Check {{ link("https://docs.cloud.google.com/vertex-ai/generative-ai/docs/vertex-ai-zero-data-retention", "Google’s retention guidance") }} for logging, caching, abuse monitoring and grounding. Turning off caching alone doesn’t guarantee zero retention.</p>
-        <p>Usage is billed to the cloud project. Check {{ link("https://cloud.google.com/vertex-ai/generative-ai/pricing", "model pricing") }} and set {{ link("https://docs.cloud.google.com/billing/docs/how-to/budgets", "budget alerts") }}. Alerts warn you about spending without capping it.</p>
-      </div>
+    <p>
+      Built-in AI sends prompts and relevant content to Google Vertex AI through
+      your site’s Google Cloud project. To connect an assistant that runs on
+      your own subscription and provider instead, see
+      <a href="{{ url_for('manual.index', section='mcp') }}" data-section="mcp" class="font-semibold text-page-dark underline">External AI &amp; MCP</a>
+      — external access works independently of your built-in AI level.
+    </p>
+    {% call disclosure("Models, privacy, and cost", "Settings for the person running the site.", "siteSettings", "task") %}
+      <p>Choose your primary, utility, and image models under <strong>Admin → Site Settings → AI Models</strong>. To enable or disable built-in AI or external access, run the command below from your installation folder:</p>
+      {{ setup_commands("ai") }}
+      <p>Google’s managed model terms restrict training on customer data; check {{ link("https://docs.cloud.google.com/vertex-ai/generative-ai/docs/vertex-ai-zero-data-retention", "Google’s retention guidance") }} for logging, caching, abuse monitoring, and grounding (turning off caching alone doesn’t guarantee zero retention).</p>
+      <p>Usage bills to your Google Cloud project — review {{ link("https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing", "model pricing") }} and set {{ link("https://docs.cloud.google.com/billing/docs/how-to/budgets", "budget alerts") }} (alerts warn without capping spending).</p>
     {% endcall %}
   </section>
+
   {{ nav_buttons(
-    prev={"key": "personalization", "name": "Personalization", "kind": "project"},
-    next={"key": "mcp", "name": "Connect Your AI (MCP)", "kind": "form"}
+    prev={"key": "data", "name": "Data & Backups", "kind": "file"},
+    next={"key": "mcp", "name": "External AI & MCP", "kind": "form"}
   ) }}
 </div>

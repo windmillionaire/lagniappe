@@ -3,30 +3,48 @@
 {% set managed_reader = current_user.is_authenticated and not current_user.is_public and not current_user.is_demo_guest %}
 {% set show_connection_details = managed_reader and CONFIG.AI_ENABLED and CONFIG.EXTERNAL_AI_ENABLED %}
 {% set show_remote = not show_connection_details or CONFIG.MCP_RESOURCE %}
-<div class="space-y-6">
-  {{ chapter_header("Connect Your AI (MCP)", icon="integration", kind="form") }}
-  <p class="text-lg leading-relaxed">
-    Use your own assistant to look up records or prepare changes in Lagniappe.
-    Remote MCP (Model Context Protocol) connects the assistant to your account through a server URL and a browser sign-in.
-  </p>
-  <nav aria-label="Connection guide" class="flex flex-wrap gap-x-5 gap-y-2 font-semibold text-page-dark underline">
-    {% if show_remote %}<a href="#clients">Choose your assistant</a>{% endif %}
-    <a href="#check">Test the connection</a>
-    <a href="#disconnect">Revoke access</a>
-  </nav>
+<div class="space-y-8 leading-relaxed">
+  <header class="space-y-3">
+    {{ chapter_header("External AI & MCP", icon="integration", kind="form") }}
+    <p class="text-lg leading-relaxed text-base-dark">
+      Use the AI assistant you already pay for — such as ChatGPT, Claude, Codex,
+      Antigravity, or Pi — to search your Lagniappe records, edit documents, or
+      prepare changes directly from chat or your terminal. Remote MCP (Model
+      Context Protocol) connects the assistant to your account through a server
+      URL and a standard browser sign-in.
+    </p>
+    <nav aria-label="Connection guide" class="flex flex-wrap gap-x-5 gap-y-2 pt-1 font-semibold text-page-dark underline">
+      {% if show_remote %}<a href="#clients">Choose your assistant</a>{% endif %}
+      <a href="#check">Test the connection</a>
+      <a href="#disconnect">Revoke access</a>
+    </nav>
+  </header>
 
-  <section class="space-y-3">
+  <section class="space-y-4">
+    {{ heading("Why connect an external assistant?", anchor="why-connect") }}
+    <dl class="grid gap-5 lg:grid-cols-3">
+      {{ fact("generate", "form", "Use your own subscription", "Your assistant runs on your own model provider with no extra Vertex AI token cost on the Lagniappe server — even if your built-in AI level is set to None.") }}
+      {{ fact("files", "file", "Bridge local files", "Desktop and terminal assistants can read local PDFs, receipts, Obsidian vaults, or Notion exports and organize them straight into Lagniappe without copy-paste.") }}
+      {{ fact("security", "user", "Same permissions and guardrails", "Every tool call runs through Lagniappe’s server-side checks. Your assistant sees only what you can see, and sensitive changes still pause for browser review.") }}
+    </dl>
+  </section>
+
+  <section class="space-y-4">
     {{ heading("Get the connection details", anchor="connection") }}
-    <p>You need a managed account on a site that allows external AI. Your assistant uses its own model and privacy terms. It can work even if your built-in AI level is <strong>None</strong>. Your usual workspace permissions still apply.</p>
+    <p>
+      You need a managed account on a site with external AI enabled. Because
+      your assistant calls its own provider, its prompts and responses follow
+      that provider’s privacy terms.
+    </p>
     {% if show_connection_details %}
       <div data-role="external-ai-account-details" class="min-w-0 space-y-3">
         {% if CONFIG.MCP_RESOURCE %}
           <div>
-            <p class="mb-1 text-sm font-semibold">Connection name</p>
+            <p class="text-sm font-semibold text-base-dark">Connection name</p>
             {{ code(CONFIG.MCP_NAME) }}
           </div>
           <div>
-            <p class="mb-1 text-sm font-semibold">MCP server URL</p>
+            <p class="text-sm font-semibold text-base-dark">MCP server URL</p>
             {{ code(CONFIG.MCP_RESOURCE) }}
           </div>
         {% else %}
@@ -36,116 +54,134 @@
     {% else %}
       <div data-role="external-ai-generic-details" class="space-y-2 rounded-lg bg-base-bg/60 p-4">
         {% if managed_reader %}
-          <p><strong>External AI is off on this site.</strong> The Owner can change access from the installation folder. The guides below use examples.</p>
+          <p><strong>External AI is off on this site.</strong> The Owner can enable it from the installation folder. The guides below show placeholder values.</p>
         {% else %}
-          <p><strong>Viewing a sample.</strong> Sign in to your own site with a managed account and return here for its connection details. Public accounts and demo guests see examples.</p>
+          <p><strong>Viewing a sample.</strong> Sign in to your own site with a managed account and return here for its real connection details. Public accounts and demo guests see placeholders.</p>
         {% endif %}
-        <p>Replace <code>lagniappe-remote</code> and <code class="inline-block max-w-full align-middle">https://MCP-ENDPOINT/mcp</code> in the examples with the name and full server URL from your site.</p>
+        <p>Replace <code>lagniappe-remote</code> and <code class="inline-block max-w-full align-middle">https://MCP-ENDPOINT/mcp</code> in the commands below with the name and full server URL from your site.</p>
       </div>
     {% endif %}
-    <p>A remote MCP client uses <strong>OAuth</strong>. You sign in to Lagniappe in your browser and approve that client. Only the separate <a href="#rest" class="font-semibold text-page-dark underline">REST API</a> instructions need a personal API key.</p>
+    <p>
+      Remote MCP clients use <strong>OAuth</strong> — you sign in to Lagniappe
+      in your browser and approve that client. Only the separate
+      <a href="#rest" class="font-semibold text-page-dark underline">REST API</a>
+      path needs a personal API key.
+    </p>
   </section>
 
   {% if show_remote %}
     {% set mcp_url = CONFIG.MCP_RESOURCE if show_connection_details else 'https://MCP-ENDPOINT/mcp' %}
     {% set mcp_name = CONFIG.MCP_NAME if show_connection_details else 'lagniappe-remote' %}
-    <section data-role="external-ai-help" aria-labelledby="clients" class="space-y-3">
+    <section data-role="external-ai-help" aria-labelledby="clients" class="space-y-4">
       {{ heading("Choose your assistant", anchor="clients") }}
-      <p>Open the guide for your app. When Lagniappe asks for permission, check the site, client and account email. Choose <strong>Allow</strong> only if all three are right. If the account is wrong, cancel and sign in with the intended account first.</p>
+      <p>
+        Open the guide for your app. When Lagniappe’s consent screen appears,
+        verify the site URL, client name, and signed-in email before choosing
+        <strong>Allow</strong> — if the account is wrong, cancel and sign in
+        with the right account first.
+      </p>
 
       {% call disclosure("ChatGPT", "Add a custom MCP server on the web.", "integration", "form", role="external-ai-chatgpt-setup") %}
-        <div class="space-y-3">
-          <ol class="list-decimal space-y-2 ps-5">
-            <li>Open <strong>Plugins</strong> in ChatGPT on the web. Choose <strong>+</strong> and <strong>Add custom MCP server</strong>. Your workspace may limit who can add a server.</li>
-            <li>Enter the connection name and MCP server URL from <a href="#connection" class="font-semibold text-page-dark underline">your connection details</a>. Choose <strong>OAuth</strong>, review the permissions and create the plugin.</li>
-            <li>Follow the sign-in prompt. In a new chat, select the plugin from the tools menu or mention it by name.</li>
-          </ol>
-          <p>If you see Apps or Connectors, check {{ link("https://developers.openai.com/api/docs/guides/developer-mode/", "OpenAI’s custom MCP guide") }} for the controls available to your workspace.</p>
-        </div>
+        <ol class="list-decimal space-y-2 ps-5">
+          <li>Open <strong>Plugins</strong> in ChatGPT on the web, choose <strong>+</strong>, and select <strong>Add custom MCP server</strong> (your workspace may limit who can add a server).</li>
+          <li>Enter the connection name and MCP server URL from <a href="#connection" class="font-semibold text-page-dark underline">your connection details</a>, pick <strong>OAuth</strong>, review permissions, and create the plugin.</li>
+          <li>Complete the browser sign-in prompt. In a new chat, select the plugin from the tools menu or mention it by name.</li>
+        </ol>
+        <p>If your interface shows Apps or Connectors instead, check {{ link("https://developers.openai.com/api/docs/guides/developer-mode/", "OpenAI’s custom MCP guide") }} for the controls available on your plan.</p>
       {% endcall %}
 
       {% call disclosure("Claude and Claude Code", "Use a custom connector or add a remote HTTP server in the terminal.", "integration", "form", role="external-ai-claude-setup") %}
-        <div class="space-y-3">
-          <p><strong>Claude web or desktop.</strong> Open <strong>Customize → Connectors</strong>. Choose <strong>+ Add → Add custom connector</strong> and enter the name and full server URL. If a workspace owner has already added the connector, select <strong>Connect</strong> to sign in.</p>
-          <p><strong>Claude Code.</strong> Run this command in your project, then use <code>/mcp</code> in Claude Code to select the server and authenticate.</p>
-          {{ code('claude mcp add --transport http ' ~ mcp_name ~ ' ' ~ mcp_url) }}
-          <p>See {{ link("https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp", "Claude’s connector guide") }} or the {{ link("https://code.claude.com/docs/en/mcp", "Claude Code MCP guide") }} for client options.</p>
-        </div>
+        <p><strong>Claude web or desktop:</strong> Open <strong>Customize → Connectors</strong>, select <strong>+ Add → Add custom connector</strong>, and enter the name and full server URL. If a workspace owner already added it, select <strong>Connect</strong> to sign in.</p>
+        <p><strong>Claude Code:</strong> Run this command in your project, then use <code>/mcp</code> inside Claude Code to select the server and sign in:</p>
+        {{ code('claude mcp add --transport http ' ~ mcp_name ~ ' ' ~ mcp_url) }}
+        <p>See {{ link("https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp", "Claude’s connector guide") }} or the {{ link("https://code.claude.com/docs/en/mcp", "Claude Code MCP guide") }} for client options.</p>
       {% endcall %}
 
       {% call disclosure("Codex", "Add the server with the Codex CLI and sign in.", "code", "page", role="external-ai-codex-setup") %}
-        <div class="space-y-3">
-          <p>Run this in a terminal with Codex installed. Keep the supplied OAuth client ID in the command.</p>
-          {{ code('codex mcp add ' ~ mcp_name ~ ' --url ' ~ mcp_url ~ ' --oauth-client-id lagniappe-codex') }}
-          <p>Follow the browser sign-in link. If sign-in doesn’t start or you need to reconnect, run the login command.</p>
-          {{ code('codex mcp login ' ~ mcp_name) }}
-          <p>Restart any existing Codex sessions after login. To use the connection in ChatGPT on the web, follow the ChatGPT instructions separately.</p>
-        </div>
+        <p>Run this command in a terminal with Codex installed, keeping the supplied OAuth client ID:</p>
+        {{ code('codex mcp add ' ~ mcp_name ~ ' --url ' ~ mcp_url ~ ' --oauth-client-id lagniappe-codex') }}
+        <p>Follow the browser sign-in link. If sign-in doesn’t start automatically or you need to reconnect later, run:</p>
+        {{ code('codex mcp login ' ~ mcp_name) }}
+        <p>Restart any existing Codex sessions after logging in. To use the connection in ChatGPT on the web, follow the ChatGPT steps separately.</p>
       {% endcall %}
 
       {% call disclosure("Antigravity", "Configure a remote server with the Antigravity CLI.", "code", "page", role="external-ai-antigravity-setup") %}
-        <div class="space-y-3">
-          <p>Add an HTTP server and follow the browser prompt. The client supplies its own OAuth registration information.</p>
-          {{ code('agy mcp add --type http ' ~ mcp_name ~ ' ' ~ mcp_url) }}
-          <p>See the {{ link("https://antigravity.google/docs/cli/mcp/", "Antigravity MCP guide") }} for configuration options.</p>
-        </div>
+        <p>Add the HTTP server and follow the browser sign-in prompt (Antigravity supplies its own OAuth registration details):</p>
+        {{ code('agy mcp add --type http ' ~ mcp_name ~ ' ' ~ mcp_url) }}
+        <p>See the {{ link("https://antigravity.google/docs/cli/mcp/", "Antigravity MCP guide") }} for additional options.</p>
       {% endcall %}
 
       {% call disclosure("Pi", "Use Pi’s built-in MCP client and browser sign-in.", "code", "page", role="external-ai-pi-setup") %}
-        <div class="space-y-3">
-          <p>Add the server with <code>cimd</code> so Pi identifies itself using its published client information.</p>
-          {{ code('pi mcp add ' ~ mcp_name ~ ' --url ' ~ mcp_url ~ ' --oauth-client-registration cimd') }}
-          <p>Sign in from Pi’s <code>/mcp</code> menu or use the terminal.</p>
-          {{ code('pi mcp login ' ~ mcp_name) }}
-          <p>See {{ link("https://docs.pi.dev/latest/mcp", "Pi’s MCP guide") }} for per-project configuration.</p>
-        </div>
+        <p>Add the server with <code>cimd</code> so Pi identifies itself using its published client metadata:</p>
+        {{ code('pi mcp add ' ~ mcp_name ~ ' --url ' ~ mcp_url ~ ' --oauth-client-registration cimd') }}
+        <p>Sign in from Pi’s <code>/mcp</code> menu or via the terminal:</p>
+        {{ code('pi mcp login ' ~ mcp_name) }}
+        <p>See {{ link("https://docs.pi.dev/latest/mcp", "Pi’s MCP guide") }} for per-project configuration.</p>
       {% endcall %}
     </section>
   {% endif %}
 
-  <section class="space-y-3">
+  <section class="space-y-4">
     {{ heading("Check the connection", anchor="check") }}
-    <p>In a new chat, select the connection and try a read-only request first.</p>
-    <blockquote class="rounded-e-lg border-s-4 border-page-light bg-page-bg/60 p-4">
+    <p>Start a fresh chat, pick your Lagniappe connection, and run a quick read-only test first:</p>
+    <blockquote class="rounded-e-lg border-s-4 border-page-light bg-page-bg/60 p-4 text-base-dark">
       “Which Lagniappe account am I using? List up to three tasks due this week. Answer here without saving a plan or changing anything.”
     </blockquote>
-    <p>Compare the account and tasks with Home. If the list is empty, ask for a page you know you can open. Check the signed-in account and page permissions before reconnecting.</p>
-    {% call disclosure("What gets saved?", "A lookup, a saved answer and a proposed change have different results.", "notes", "page") %}
+    <p>
+      Compare the returned account and tasks against Home. If the list comes
+      back empty, ask for a specific page you know you can view and verify the
+      signed-in account before reconnecting.
+    </p>
+    {% call disclosure("What gets saved in Lagniappe?", "Lookups, saved answers, and proposed changes work differently.", "notes", "page") %}
       <dl class="space-y-4">
-        {{ fact("search", "page", "Look something up", "A read-only lookup can answer directly in chat. No report is needed in Lagniappe.") }}
-        {{ fact("document", "project", "Save an answer", "Ask for a saved report when you want to keep the answer in Lagniappe. It appears in Plans & Reports.") }}
-        {{ fact("task", "task", "Prepare a change", "Ask the assistant to find the existing page first, then prepare a plan. For example, attach the clinic’s PDF to Pepper’s checkup. Check the destination and any changes to existing records.") }}
+        {{ fact("search", "page", "Look something up", "A read-only lookup answers right in chat without creating any report in Lagniappe.") }}
+        {{ fact("document", "project", "Save an answer", "Ask for a saved report when you want to keep the write-up inside Lagniappe’s Plans & Reports.") }}
+        {{ fact("task", "task", "Prepare a change", "Ask the assistant to check existing pages first and then prepare a plan — for example, attaching a clinic PDF to Pepper’s checkup — and verify destinations before running.") }}
       </dl>
-      <p class="mt-3">For a larger move, administrators can copy a migration prompt from <strong>Admin → Import Data</strong>. Give the assistant access only to the files you intend to import.</p>
+      <p>For bulk migrations from another app, administrators can copy a ready-made migration prompt from <strong>Admin → Import Data</strong> (give the assistant access only to the folder you intend to import).</p>
     {% endcall %}
-    <p>Normally you open a proposal in Lagniappe to review and execute it. If both the site and your account allow automatic execution, the assistant can run eligible plans directly. See <a href="{{ url_for('manual.index', section='ai', _anchor='execution') }}" class="font-semibold text-page-dark underline">when changes run</a> for exceptions.</p>
+    <p>
+      By default, proposed changes wait in Lagniappe for you to review and
+      execute. When both your site and your account allow automatic execution,
+      the assistant can execute eligible plans directly — see
+      <a href="{{ url_for('manual.index', section='ai', _anchor='execution') }}" class="font-semibold text-page-dark underline">When will changes run?</a>
+      for the safety exceptions that always pause for review.
+    </p>
   </section>
 
-  <section class="space-y-3">
+  <section class="space-y-4">
     {{ heading("Disconnect an assistant", anchor="disconnect") }}
-    <p>Open <strong>Account Settings → External agent API → Manage AI connections</strong>. Revoke the connection for the client you want to disconnect. Other clients keep their own connections. Signing out of the browser leaves those connections in place.</p>
-    <p>If you issued an API key, use <strong>Revoke API key</strong> separately. Regenerating the key invalidates the old one for every tool using it.</p>
+    <p>
+      Open <strong>Account Settings → External agent API → Manage AI connections</strong>
+      and revoke any client you want to disconnect — other clients keep their
+      own connections. Signing out of Lagniappe in your browser leaves OAuth
+      connections active until you revoke them.
+    </p>
+    <p>
+      If you generated a personal REST API key, revoke it separately with
+      <strong>Revoke API key</strong>. Regenerating the key immediately
+      invalidates the old one for every script or tool using it.
+    </p>
   </section>
 
-  <section aria-labelledby="rest" class="space-y-3">
+  <section aria-labelledby="rest" class="space-y-4">
     {{ heading("Other HTTP clients", anchor="rest") }}
-    {% call disclosure("REST API and client skill", "For a script or assistant that can make authenticated HTTP requests without MCP.", "configuration", "file", role="external-ai-skill-setup") %}
-      <div class="space-y-3">
-        <p>In <strong>Account Settings → External agent API</strong>, choose <strong>Generate API key</strong>. The full key appears once. Save it in the client’s secret settings. Keep it out of chats, shared documents and source control.</p>
-        <p>Have the client fetch the skill URL using the key as a Bearer token. The skill describes the available API calls.</p>
-        {% if show_connection_details %}
-          {% set site_origin = ('https://' ~ CONFIG.CUSTOM_DOMAIN) if CONFIG.CUSTOM_DOMAIN else CONFIG.APP_URL %}
-          <div>
-            <p class="mb-1 text-sm font-semibold">Skill URL</p>
-            {{ code(site_origin.rstrip('/') ~ '/api/v1/client-skill.md') }}
-          </div>
-        {% else %}
-          <p>Replace the example host with your site’s web address.</p>
-          {{ code('https://YOUR-LAGNIAPPE-SITE/api/v1/client-skill.md') }}
-        {% endif %}
-      </div>
+    {% call disclosure("REST API and client skill", "For scripts or assistants that make authenticated HTTP requests without MCP.", "configuration", "file", role="external-ai-skill-setup") %}
+      <p>In <strong>Account Settings → External agent API</strong>, select <strong>Generate API key</strong>. The full key is shown once — save it in your client’s secret store and keep it out of chats, shared documents, and source control.</p>
+      <p>Have your client fetch the skill URL below using the key as a Bearer token; it documents the available API endpoints and schemas.</p>
+      {% if show_connection_details %}
+        {% set site_origin = ('https://' ~ CONFIG.CUSTOM_DOMAIN) if CONFIG.CUSTOM_DOMAIN else CONFIG.APP_URL %}
+        <div>
+          <p class="text-sm font-semibold text-base-dark">Skill URL</p>
+          {{ code(site_origin.rstrip('/') ~ '/api/v1/client-skill.md') }}
+        </div>
+      {% else %}
+        <p>Replace the placeholder host with your site’s web address:</p>
+        {{ code('https://YOUR-LAGNIAPPE-SITE/api/v1/client-skill.md') }}
+      {% endif %}
     {% endcall %}
   </section>
+
   {{ nav_buttons(
     prev={"key": "ai", "name": "AI Integration", "kind": "form"},
     next={"key": "under-the-hood", "name": "Under the Hood", "kind": "page"}

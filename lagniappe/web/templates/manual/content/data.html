@@ -1,0 +1,208 @@
+{% from "manual/macros.html" import chapter_header, heading, callout, disclosure, setup_commands, nav_buttons %}
+{% from "manual/examples.html" import fact %}
+<div class="space-y-8 leading-relaxed">
+  <header class="space-y-3">
+    {{ chapter_header("Data & Backups", icon="database", kind="file") }}
+    <p class="text-lg leading-relaxed text-base-dark">
+      Your records live in your own Google Cloud project. Here’s how to bring
+      existing data into Lagniappe, export it when you need it, protect it with
+      backups, and handle routine site maintenance.
+    </p>
+  </header>
+
+  <section class="space-y-4">
+    {{ heading("Which tool fits the job?", anchor="overview") }}
+    <p>
+      Lagniappe separates everyday imports and exports from disaster-recovery
+      backups and site configuration. Pick the tool that matches what you’re
+      trying to do:
+    </p>
+    <div class="overflow-x-auto rounded-lg border border-base-light/50">
+      <table class="w-full text-start text-sm">
+        <thead class="bg-base-bg/70 text-base-medium">
+          <tr>
+            <th scope="col" class="px-3 py-2.5 text-start font-semibold">Tool</th>
+            <th scope="col" class="px-3 py-2.5 text-start font-semibold">What it handles</th>
+            <th scope="col" class="px-3 py-2.5 text-start font-semibold">When to use it</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-base-light/40">
+          <tr>
+            <th scope="row" class="px-3 py-2.5 text-start font-semibold text-base-dark">Import Data (CSV / TSV)</th>
+            <td class="px-3 py-2.5">Rows become Pages or Tasks (with optional Document text).</td>
+            <td class="px-3 py-2.5">Bulk-loading spreadsheets via <strong>Admin → Import Data</strong>.</td>
+          </tr>
+          <tr>
+            <th scope="row" class="px-3 py-2.5 text-start font-semibold text-base-dark">AI migration (MCP / API)</th>
+            <td class="px-3 py-2.5">Folders of Markdown, attachments, Notion/Obsidian exports, or JSON.</td>
+            <td class="px-3 py-2.5">Moving rich notes and files from another app using your own AI assistant.</td>
+          </tr>
+          <tr>
+            <th scope="row" class="px-3 py-2.5 text-start font-semibold text-base-dark">Export CSV</th>
+            <td class="px-3 py-2.5">Visible records in one category or project.</td>
+            <td class="px-3 py-2.5">Opening a table of pages or tasks in a spreadsheet app.</td>
+          </tr>
+          <tr>
+            <th scope="row" class="px-3 py-2.5 text-start font-semibold text-base-dark">Manual backup</th>
+            <td class="px-3 py-2.5">Exact database snapshot plus copies of every referenced file.</td>
+            <td class="px-3 py-2.5">Restoring or rolling back your live site with <code>restore</code>.</td>
+          </tr>
+          <tr>
+            <th scope="row" class="px-3 py-2.5 text-start font-semibold text-base-dark">Portable archive</th>
+            <td class="px-3 py-2.5">Independent, offline-readable copy of records, documents, and files.</td>
+            <td class="px-3 py-2.5">Long-term archiving, offline reading, or leaving Lagniappe cleanly.</td>
+          </tr>
+          <tr>
+            <th scope="row" class="px-3 py-2.5 text-start font-semibold text-base-dark">Settings file</th>
+            <td class="px-3 py-2.5">Site configuration only (no records or uploaded files).</td>
+            <td class="px-3 py-2.5">Setting up a new working folder to manage an existing cloud site.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Importing spreadsheets and migrating data", anchor="importing") }}
+    <p>
+      When every row in a spreadsheet represents a record — such as properties,
+      contacts, inventory items, or scheduled tasks — use
+      <strong>Admin → Import Data</strong> instead of attaching the CSV as a
+      plain file.
+    </p>
+    <ol class="list-decimal space-y-3 ps-5 marker:font-semibold marker:text-page-dark">
+      <li>
+        <strong>Prepare a clean <code>.csv</code> or <code>.tsv</code> file</strong>
+        with one type of record per file and a clear header row. To match an
+        existing form automatically, open a category’s or form’s actions menu
+        and choose <strong>Download CSV template</strong> for a ready-to-fill
+        header file.
+      </li>
+      <li>
+        <strong>Upload and map columns</strong> in
+        <strong>Admin → Import Data</strong>. Choose <strong>Page</strong> or
+        <strong>Task</strong>, pick or create a form, and match columns to form
+        fields. On page imports, you can also map a long-form notes or Markdown
+        column straight into each page’s <strong>Document</strong>.
+      </li>
+      <li>
+        <strong>Review and run.</strong> Check
+        <strong>Verify Page Import</strong> or <strong>Verify Task Import</strong>
+        before starting. You can leave the page while it runs and come back to
+        review created records and any row-level warnings.
+      </li>
+    </ol>
+    <p>
+      <strong>Moving from Obsidian, Notion, Apple Notes, or Trello?</strong>
+      Open <strong>Admin → Import Data</strong> and copy the prompt in the
+      <strong>Import from another tool with AI</strong> card into an assistant
+      connected via
+      <a href="{{ url_for('manual.index', section='mcp') }}" data-section="mcp" class="font-semibold text-page-dark underline">External AI &amp; MCP</a>.
+      It inspects your existing categories, forms, and projects first to avoid
+      duplicates and leaves uncertain changes for your review.
+    </p>
+    <p>
+      To take a table back out to a spreadsheet at any time, open
+      <strong>Category actions → Export CSV</strong> or
+      <strong>Project actions → Export tasks CSV</strong>.
+    </p>
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Backups and restores", anchor="backups") }}
+    <p>
+      Open <strong>Admin → Backups &amp; Archives</strong> to check Google Cloud
+      data protection (Point-in-Time Recovery and scheduled automatic backups)
+      and copy the exact commands for your installation. Creating backups,
+      building archives, and restoring data run from your installation folder
+      rather than in-browser buttons.
+    </p>
+    <dl class="grid gap-5 lg:grid-cols-2">
+      {{ fact("history", "page", "Automatic Google backups", "Managed and expired on Google Cloud’s schedule. They cover the database, and an automatic backup must be prepared as a manual backup before restoring it with its matching files.") }}
+      {{ fact("download", "file", "Manual backups", "Capture one consistent database snapshot together with copies of every referenced file version. Manual backups stay in your cloud bucket until you delete them.") }}
+    </dl>
+    <p>
+      From your installation working folder, create a manual backup before major
+      changes or upgrades:
+    </p>
+    {{ setup_commands("backup create") }}
+    <p>
+      Before restoring any backup, run a dry-run check first so you can inspect
+      what will be affected before replacing live data:
+    </p>
+    {{ setup_commands("restore BACKUP_ID --dry-run") }}
+    <p class="text-sm text-base-medium">
+      Replace <code>BACKUP_ID</code> with an ID from
+      <code>backup list</code> or <strong>Admin → Backups &amp; Archives</strong>,
+      then drop <code>--dry-run</code> when you’re ready to restore.
+    </p>
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Portable archives", anchor="archives") }}
+    <p>
+      A portable archive packages your records, documents, and uploaded files
+      into a self-contained bundle you can inspect on any computer — even
+      without Google Cloud or a running Lagniappe server. Generate one from any
+      manual backup:
+    </p>
+    {{ setup_commands("archive BACKUP_ID") }}
+    <p>
+      You can verify an archive completely offline with
+      <code>./setup.sh archive validate "ARCHIVE_PATH"</code> (or
+      <code>.\setup.cmd archive validate "ARCHIVE_PATH"</code> in PowerShell).
+    </p>
+    {% call callout("warning") %}
+      <strong>Portable archives are for offline reading and exit, not restoring a site.</strong>
+      To roll back or restore a Lagniappe installation, use a manual backup with
+      <code>restore</code>. Keep your
+      <a href="{{ url_for('manual.index', section='installation', _anchor='settings') }}" class="font-semibold text-task-dark underline">recovery settings file</a>
+      backed up separately from your data — it contains configuration only, not
+      records or uploaded files (and if you use Secret Manager, runtime secrets
+      live in <code>lagniappe-runtime-secrets</code> in Google Cloud Secret
+      Manager; see
+      <a href="{{ url_for('manual.index', section='installation', _anchor='settings') }}" class="font-semibold text-task-dark underline">Save your recovery settings</a>
+      for how to view or export them).
+    {% endcall %}
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Site maintenance and analytics", anchor="maintenance") }}
+    <p>
+      Administrators also have two built-in views for keeping an active site
+      healthy after updates or checking how it’s being used.
+    </p>
+    {% call disclosure("Apply Updates and Refresh Cache", "In-app data migrations and rebuilding the Redis search index.", "siteSettings", "task") %}
+      <ul class="list-disc space-y-2 ps-5">
+        <li>
+          <strong>Apply Updates</strong> (under
+          <strong>Admin → Site Settings → Maintenance</strong>) runs data
+          migrations required by a newer Lagniappe version. If an update needs
+          attention, inspect the listed record links and retry once fixed.
+        </li>
+        <li>
+          <strong>Refresh Cache</strong> rebuilds the Redis search index and
+          packaged Help entries from your stored records. Use it after an
+          upgrade or a Redis reset rather than as routine upkeep; searches may
+          return partial results while it runs. It stays disabled until pending
+          site updates finish.
+        </li>
+      </ul>
+    {% endcall %}
+    {% call disclosure("Analytics and AI observability", "Optional usage summaries and in-flight AI job tracking.", "analytics", "page") %}
+      <p>
+        Open <strong>Navigation → Analytics</strong> (Administrators and Owner)
+        to review optional <strong>Site Activity</strong> (page views, public
+        views, logins, and top pages) and <strong>AI Observability</strong>
+        (generation counts, tokens, breakdowns by workflow and model, and any
+        in-flight or stale AI calls). Both panels include controls to prune older
+        records.
+      </p>
+    {% endcall %}
+  </section>
+
+  {{ nav_buttons(
+    prev={"key": "personalization", "name": "Personalization", "kind": "project"},
+    next={"key": "ai", "name": "AI Integration", "kind": "form"}
+  ) }}
+</div>

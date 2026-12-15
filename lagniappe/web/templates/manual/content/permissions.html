@@ -2,8 +2,8 @@
 {% from "manual/examples.html" import example, option, fact %}
 
 {% macro result(key, title) %}
-  <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
-    <dt>{{ title }}</dt>
+  <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5">
+    <dt class="text-base-dark">{{ title }}</dt>
     <dd data-result="{{ key }}" class="font-semibold text-page-dark data-[access=hidden]:text-base-medium"></dd>
   </div>
 {% endmacro %}
@@ -12,25 +12,25 @@
   <div data-manual-panel="{{ key }}" class="space-y-3">
     <h4 class="text-lg font-semibold text-base-dark">{{ title }}</h4>
     <p>{{ explanation }}</p>
-    <div data-manual-controls hidden>
-      <div class="grid items-start gap-3 @2xl:grid-cols-2">
+    <div data-manual-controls hidden class="space-y-3">
+      <div class="grid items-start gap-4 @2xl:grid-cols-2">
         {{ caller() }}
         {% if key == "assignment" %}
           <table class="w-full rounded-lg bg-base-bg/60 text-start text-sm @sm:text-base">
             <caption class="sr-only">Access to the car page and its tasks</caption>
             <thead>
               <tr class="text-base-medium">
-                <th scope="col" class="px-2 py-2 text-start">Item</th>
-                <th scope="col" class="px-2 py-2">Dana</th>
-                <th scope="col" class="px-2 py-2">Riley</th>
+                <th scope="col" class="px-3 py-2.5 text-start">Item</th>
+                <th scope="col" class="px-3 py-2.5">Dana</th>
+                <th scope="col" class="px-3 py-2.5">Riley</th>
               </tr>
             </thead>
             <tbody>
               {% for field, item in rows %}
                 <tr class="border-t border-base-light/40">
-                  <th scope="row" class="px-2 py-2 text-start font-normal">{{ item }}</th>
-                  <td class="px-2 py-2 text-center">Edit</td>
-                  <td data-result="{{ field }}" class="px-2 py-2 text-center font-semibold text-page-dark data-[access=hidden]:text-base-medium"></td>
+                  <th scope="row" class="px-3 py-2.5 text-start font-normal text-base-dark">{{ item }}</th>
+                  <td class="px-3 py-2.5 text-center">Edit</td>
+                  <td data-result="{{ field }}" class="px-3 py-2.5 text-center font-semibold text-page-dark data-[access=hidden]:text-base-medium"></td>
                 </tr>
               {% endfor %}
             </tbody>
@@ -41,30 +41,34 @@
           </dl>
         {% endif %}
       </div>
-      <p class="mt-3 rounded-lg bg-page-bg px-4 py-3 text-page-dark" role="status" data-reason></p>
+      <p class="rounded-lg bg-page-bg px-4 py-3 text-sm leading-relaxed text-page-dark" role="status" data-reason></p>
     </div>
   </div>
 {% endmacro %}
 
-<div class="space-y-6">
-  {{ chapter_header("Permissions", icon="permissions", kind="user") }}
-  <p class="text-lg leading-relaxed">
-    A <strong>permission</strong> lets someone do something, like edit a page.
-    A <strong>restriction</strong> narrows who can use that permission.
-    You still need a permission even if you belong to an allowed group.
-  </p>
-  <section>
+<div class="space-y-8 leading-relaxed">
+  <header class="space-y-3">
+    {{ chapter_header("Permissions", icon="permissions", kind="user") }}
+    <p class="text-lg leading-relaxed text-base-dark">
+      A <strong>permission</strong> lets someone do something, like view or edit
+      a category. A <strong>restriction</strong> narrows who can use that
+      permission. Belonging to an allowed group never grants access on its own —
+      you still need a permission first.
+    </p>
+  </header>
+
+  <section class="space-y-4">
     {{ heading("Who can see what?", anchor="who-can-see-what") }}
     {% call example(
       "The family car",
-      "Try changing one setting at a time. Each example starts with its own permissions.",
+      "Toggle one setting at a time to see how permissions, restrictions, task assignments, and publishing interact. Each tab is an independent scenario.",
       "access",
       [("assignment", "Share a task", "task"), ("restrictions", "Restrict a page", "permissions"), ("publishing", "Publish a document", "public")]
     ) %}
       {% call scenario("assignment", "Can Riley see driving practice without seeing the lease payment?",
-        "Dana can edit the family car page. Riley, Dana’s teenager, can receive tasks. Only Dana belongs to the Parents group, and only the lease payment uses the payment form.",
+        "Dana can edit the unrestricted family car page. Riley, Dana’s teenager, can receive tasks. Only Dana belongs to the Parents group, and only the lease payment uses the payment form.",
         [("page", "Car page"), ("practice", "Practice driving Saturday"), ("payment", "Lease payment")]) %}
-        <fieldset>
+        <fieldset class="space-y-0.5">
           <legend class="sr-only">Riley’s access to the family car</legend>
           {{ option("view", "Let Riley view the car page", True) }}
           {{ option("restrict", "Limit the payment form to Parents", True) }}
@@ -73,19 +77,20 @@
       {% endcall %}
 
       {% call scenario("restrictions", "Why can Riley see the bike but not the car?",
-        "Riley can view the Vehicles category. The car page requires the Family group and its form requires the Drivers group. The bike page has no restrictions.",
+        "The car page requires the Family group and its form requires the Drivers group. The bike page has no restrictions. Try toggling both groups and the category view permission.",
         [("car", "Car page"), ("bike", "Bike page")]) %}
-        <fieldset>
-          <legend class="sr-only">Riley’s group memberships</legend>
+        <fieldset class="space-y-0.5">
+          <legend class="sr-only">Riley’s permission and group memberships</legend>
+          {{ option("vehicles", "Let Riley view the Vehicles category", True) }}
           {{ option("family", "Include Riley in Family", True) }}
           {{ option("drivers", "Include Riley in Drivers") }}
         </fieldset>
       {% endcall %}
 
       {% call scenario("publishing", "Who can read the carpool schedule?",
-        "The schedule is in the car page’s document. The registration is a separate, private file. Publishing shares the whole document, including any images in it.",
+        "The schedule is in the unrestricted car page’s document, while the registration is a separate private file. Publishing shares the whole document, including any images inside it.",
         [("link", "Schedule via direct link"), ("directory", "Public homepage listing"), ("private", "Registration file and tasks")]) %}
-        <fieldset>
+        <fieldset class="space-y-0.5">
           <legend class="sr-only">Publishing choices for the carpool schedule</legend>
           {{ option("publish", "Publish the document", True) }}
           {{ option("list", "Show it on the public homepage") }}
@@ -95,54 +100,58 @@
   </section>
 
   <section class="space-y-4">
-    {{ heading("Permission Layers", anchor="permission-layers") }}
+    {{ heading("Permission layers", anchor="permission-layers") }}
     <dl class="space-y-4">
-      {{ fact("group", "user", "Combine the grants", "Start with someone’s individual permissions and all their groups. The strongest applicable grant wins. If one group allows viewing and another allows editing, the person can edit. Delete includes edit, and edit includes view.") }}
-      {{ fact("category", "category", "Check how far they reach", "A global permission can cover all Models (categories, projects, pages and tasks), Forms or Users. A specific grant can cover one category, project, page or group. Removing a narrow grant leaves any broader permission in place.") }}
-      {{ fact("form", "form", "Check each restriction", "A restriction on a form applies to every page or task that uses it. A page restriction applies to one page. Tasks and files can inherit restrictions. A regular user must belong to at least one group in each applicable list. Administrators Only excludes all regular users.") }}
-      {{ fact("task", "task", "Check assignments separately", "An eligible assignee can view and edit their task without opening its page or unrelated work. Assignment cannot bypass a restriction.") }}
+      {{ fact("group", "user", "Combine group grants", "Regular users get permissions from all the groups they belong to (plus edit access on their own My Page). The strongest applicable grant wins: Delete includes Edit, and Edit includes View.") }}
+      {{ fact("category", "category", "Check how far grants reach", "A global permission can cover all Models (categories, projects, pages, and tasks), Forms, or Users, while a specific grant targets one category, project, page, or group. Removing a narrow grant leaves any broader permission in place.") }}
+      {{ fact("form", "form", "Check every restriction", "A form restriction applies to every page or task using that form; a page restriction applies to one page, and tasks and files inherit it. A regular user must belong to at least one group in each applicable restriction. Administrators Only excludes all regular users.") }}
+      {{ fact("task", "task", "Check assignments separately", "An eligible assignee can view and edit their task even without view permission on its page, as long as no page or form restriction blocks them. Assignment can never bypass a restriction.") }}
     </dl>
     <p>
-      To let someone create pages in an existing category, grant <strong>Edit</strong>
-      on that category. Creating a new category or project requires its own
-      <strong>Create</strong> permission.
+      To let someone create pages inside an existing category, grant
+      <strong>Edit</strong> on that category. Creating new categories or
+      projects requires the global <strong>Models → Create</strong> permission.
     </p>
-    {% call callout("tip", False) %}
-      <strong>Check with a regular, non-administrator account.</strong>
-      The Owner and Administrators bypass content restrictions. Look at who can
-      view the page, then check the page, form and group settings. A direct link,
-      search, filters and AI all respect the user’s access.
+    {% call callout("tip") %}
+      <strong>Test with a regular, non-administrator account.</strong> The Owner
+      and Administrators bypass content restrictions. Search, filters, direct
+      links, and AI all enforce the signed-in user’s access on the server.
     {% endcall %}
   </section>
 
-  <section class="space-y-3">
+  <section class="space-y-4">
     {{ heading("Public links and public accounts", anchor="public-access") }}
     <p>
-      Anyone with a published document’s link can read it. Hiding the listing
-      from the public homepage or turning off search discovery leaves that link
-      working. Make the document private to stop access through the link.
+      Anyone with a published document’s link can read it without signing in.
+      Removing the listing from the public homepage or turning off search
+      discovery leaves that direct link working; switch the item back to private
+      to close the link.
     </p>
     <p>
-      Publishing a document leaves private form answers, tasks, notes and other
-      uploads private. Files can be published separately. Signed-in public
-      accounts follow the site’s <strong>Public</strong> permissions policy.
+      Publishing a document keeps form answers, tasks, notes, and other uploads
+      private. Previewable files (such as PDFs, images, audio, and video) and
+      interactive HTML artifacts can be published on their own, provided their
+      page or task has no access restrictions. Signed-in public accounts follow
+      the site’s <strong>Public</strong> permissions policy.
     </p>
   </section>
 
-  <section class="space-y-3">
+  <section class="space-y-4">
     {{ heading("Who manages access?", anchor="roles") }}
     <p>
-      The single <strong>Owner</strong> chooses Administrators and can download
-      installation settings that contain secrets. <strong>Administrators</strong>
-      manage ordinary users, groups, content, exports and site settings. They
-      cannot manage the Owner or other Administrators or retrieve installation secrets.
+      The single <strong>Owner</strong> appoints Administrators and can download
+      installation settings that may contain secrets.
+      <strong>Administrators</strong> manage regular users, groups, content,
+      exports, and site settings, but they can’t modify the Owner or other
+      Administrators or retrieve installation secrets.
     </p>
     <p>
-      Access to site-funded AI is granted separately. A Lagniappe role also
-      leaves Google Cloud permissions unchanged. Keep a recovery plan for the
-      cloud project as well as the application.
+      Access to site-funded built-in AI is granted separately from roles, and
+      Lagniappe roles never change Google Cloud IAM permissions. Keep a recovery
+      plan for the cloud project alongside the app.
     </p>
   </section>
+
   {{ nav_buttons(
     prev={"key": "tasks", "name": "Tasks", "kind": "task"},
     next={"key": "search", "name": "Search & Filters", "kind": "page"}
