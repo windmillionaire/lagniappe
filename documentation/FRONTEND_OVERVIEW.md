@@ -145,8 +145,10 @@ scales (`bg`, `light`, `default`, `dark`, plus `solid`/`solid-hover` fills for
 white-ink buttons and checked controls) bind light/dark OKLCH primitives with
 `light-dark()` and a `@media (prefers-color-scheme: dark)` fallback. Keep
 `color-mix()` calls in `oklab` (never `oklch`, which mishandles low-chroma
-neutrals in Chromium). Signature pads/images, PDF pages, and HTML artifact
-iframes intentionally stay isolated on light paper (`color-scheme: light`).
+neutrals in Chromium). Signature pads/images and PDF pages stay on light
+paper (`color-scheme: light`). Public and signed-in HTML artifact iframes
+inherit the site’s color scheme so the embedded document can respond to
+`prefers-color-scheme`. Both keep a white background for transparent documents.
 
 Read [INFRA_BUILD_STYLES.md](INFRA_BUILD_STYLES.md) before changing shared
 styles or icons. Read [INFRA_BUILD.md](INFRA_BUILD.md) for bundles, chunks,

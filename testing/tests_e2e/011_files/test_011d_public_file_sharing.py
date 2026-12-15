@@ -524,6 +524,9 @@ def test_html_artifact_preview_runs_in_isolated_sandbox_iframe(
 
         iframe = owner.locate("#preview iframe[data-widget='FilePreview']")
         expect(iframe).to_be_visible()
+        # Emulated media preferences alone can mask a forced light scheme on an iframe.
+        expect(iframe).to_have_css("color-scheme", "light dark")
+        expect(iframe).to_have_css("background-color", "rgb(255, 255, 255)")
         expect(iframe).to_have_attribute(
             "sandbox", "allow-scripts allow-forms allow-downloads"
         )

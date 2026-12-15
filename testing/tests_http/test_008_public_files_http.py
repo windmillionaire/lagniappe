@@ -262,6 +262,8 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     monkeypatch: pytest.MonkeyPatch,
     http_client,
 ):
+    from bs4 import BeautifulSoup
+
     html = b"<style>h1{color:teal}</style><h1>Artifact</h1><script>void 0</script>"
     page, _task, file, asset = _wire_page_and_file(
         monkeypatch,
@@ -285,6 +287,10 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     view = http_client.get("/files/public/art123")
     assert view.status_code == 200
     body = view.get_data(as_text=True)
+    iframe = BeautifulSoup(body, "html.parser").find("iframe")
+    assert iframe is not None
+    assert "bg-white" in iframe["class"]
+    assert "[color-scheme:light]" not in iframe["class"]
     assert 'src="/files/public/art123/content?v=111122223333"' in body
     assert "max-w-7xl" in body
     assert 'sandbox="allow-scripts allow-forms allow-downloads"' in body
