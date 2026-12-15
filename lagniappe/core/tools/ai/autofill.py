@@ -52,8 +52,9 @@ AUTOFILL_RULES = """
 - The supplied original file is ready to use: do not wait for a summary. Other
   listed files can be read with get_file(include_original=true) when needed.
 - Optional page/category context is available through get_entities using the listed
-  references. Read it only if relevant answers need that context; do not explore
-  unrelated entities, sibling tasks, or task history. Batch independent reads.
+  references (and page/document images via get_document_images when present). Read
+  it only if relevant answers need that context; do not explore unrelated entities,
+  sibling tasks, or task history. Batch independent reads.
 - Once you have enough evidence, return the proposed updates. Unsupported fields
   can be omitted without blocking the rest of the form.
 """
@@ -275,11 +276,16 @@ def form_autofill_prompt(**kwargs: Unpack[AutofillPromptOptions]) -> Prompt:
     tool_names = []
     if attached_files:
         tool_names.append("get_file")
-    if kwargs.get("context_references"):
+    context_references = kwargs.get("context_references")
+    if context_references:
         tool_names.append("get_entities")
+        if "page" in context_references:
+            tool_names.append("get_document_images")
     if tool_names and kwargs.get("user"):
         prompt.enable_tools(*tool_names)
         prompt.set_max_tool_iterations(AUTOFILL_MAX_TOOL_ITERATIONS)
+        if "get_document_images" in tool_names:
+            prompt.set_max_tool_image_previews_per_turn(6)
 
     prompt.add_context("target_record", kwargs.get("target"))
     prompt.add_context("parent_page", kwargs.get("parent_page"))

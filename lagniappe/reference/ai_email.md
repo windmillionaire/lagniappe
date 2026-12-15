@@ -7,26 +7,38 @@ keywords:
   - inbound email
   - send plan by email
   - attachments
+  - rate limit
+  - no auto execute
+  - reply marker
+  - to header
   - email reply
   - evidence
 related:
   - ai_tools
+  - automations
   - user_settings
   - upload_file
   - external_ai
 ---
-Send a question or file attachments by email to Lagniappe's unified AI address to start a Plan from your inbox.
+Send a question or file attachments by email to Lagniappe's unified AI address to start a Plan directly from your inbox.
 
-Your message must come from the email address registered on your Lagniappe account, and AI email must be enabled on the installation. When configured, this site's receiving address is displayed to signed-in readers below this article.
+Your message must come from an active **managed** Lagniappe account (public and inactive accounts are silently ignored) with **Ask** or **Create** AI access, and both site AI and AI email must be enabled on the installation. When configured for your account, this site's receiving address is displayed to signed-in managed users below this article. See [AI Integration](/manual/ai#ai-email).
 
-## Sending a request
+## Sending a request and limits
 
-- Include a subject, body, or attachment. Files sent without instructions ask the planner to organize them; explicitly say when files are evidence-only and should support an answer without being filed.
-- Email requests use the same planner as **Create a Plan** on Home: **Ask** access permits questions and answers, while **Create** access is required to prepare proposals. Ordinary workspace permissions apply throughout.
-- Up to **20 files** are accepted per message, within a **30 MiB** per-file limit and a **50 MiB** total attachment limit.
+- **Addressing and sender match**: Send to the site's `ai@` receiving address in the **`To`** header (`Cc`/`Bcc`-only messages are rejected). The sender address must match the **exact** email saved on your Lagniappe account (local-part spelling is preserved — Gmail `+` aliases and dot variants do not match). Automated, bulk, mailing-list, and out-of-office messages are silently ignored.
+- **Instructions and attachments**: Include a subject, body, or attachment. Adding a brief instruction in the subject or body tells the planner whether to answer a question, organize attached files, or treat attachments as evidence-only without filing them onto pages or tasks. Intentional inline images above the reply marker are included, while email-signature and quoted-reply images are filtered out.
+- **Exact limits**:
+  - **Subject + body**: Up to **64 KiB** combined UTF-8 text.
+  - **Attachments**: Up to **20 non-empty files** per email, **30 MiB** per file, and **50 MiB** total (0-byte attachments are rejected).
+  - **Rate limits**: Up to **30 emails per hour** and **200 emails per day** per user.
+- **Permissions and AI tiers**: Uses the same planner as [Create a Plan](/help/ai_tools) — **Ask** permits questions and evidence analysis, while **Create** is required to prepare workspace proposals. Ordinary record permissions apply throughout.
 
-## Reviewing and replying to results
+## Reviewing results, receipts, and replies
 
-- An acceptance receipt confirms intake. Open the saved plan in Lagniappe to read the answer, inspect proposed actions, and choose **Execute Proposal** when ready (sending email never executes mutations automatically unless you have enabled automatic execution for safe plans).
-- Pre-handoff ingestion failures return a failure receipt; once the plan job starts, completion and errors follow your normal notification-email settings without sending duplicate result emails.
-- Replying to an email with new instructions above its reply marker creates a **new** request rather than revising the existing plan.
+- **Never auto-executes**: Inbound email headers (SPF/DKIM) are not treated as an execution boundary, so **email-initiated plans NEVER execute mutations automatically** — even if automatic plan execution is enabled on the site or in your Account Settings. Always sign in to Lagniappe, review the saved plan, and click **Execute Proposal** yourself.
+- **Receipts and notifications**:
+  - Preflight rejections for a recognized managed sender (such as missing AI access, empty message, or size/rate limits) return an **`AI email was not accepted`** email.
+  - Accepted messages return an **`AI email accepted`** receipt with a direct link to the saved report once attachments finish downloading.
+  - Pre-handoff ingestion failures create an in-app error notification and send an **`AI report could not be completed`** email; once the plan job starts, completion and errors follow your normal [Messages and Notifications](/help/messages_notifications) email preferences without sending duplicate receipts.
+- **Replying creates a new request**: Receipts include `--- Reply above this line to start a new report ---`. Replying with new instructions above that marker starts a **new** plan rather than revising the existing one.

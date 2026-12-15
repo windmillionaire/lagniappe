@@ -99,6 +99,7 @@ class Prompt:
         self._thinking_level = None
         self._max_tool_iterations = None
         self._max_tool_file_parts_per_turn = None
+        self._max_tool_image_previews_per_turn = None
         self._allowed_actions = None
         self._model_tier = "primary"
         self._service_tier = None
@@ -289,6 +290,15 @@ class Prompt:
     def set_max_tool_file_parts_per_turn(self, count: int) -> Self:
         """Limit original file parts attached after one function-call turn."""
         self._max_tool_file_parts_per_turn = count
+        return self
+
+    @property
+    def max_tool_image_previews_per_turn(self) -> int | None:
+        return self._max_tool_image_previews_per_turn
+
+    def set_max_tool_image_previews_per_turn(self, count: int) -> Self:
+        """Limit bounded document/page image previews attached after one tool turn."""
+        self._max_tool_image_previews_per_turn = count
         return self
 
     @property

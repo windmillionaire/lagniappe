@@ -930,17 +930,19 @@ def test_manual_security_section_renders_expected_guidance(
     soup = BeautifulSoup(response.get_data(as_text=True), "html.parser")
     content = soup.select_one("[data-role='manual-content']")
     assert content is not None
+    content_classes = set(content.get("class") or [])
+    assert {"p-4", "sm:p-6", "rounded-lg", "border", "bg-surface"} <= content_classes
     text = _normalize_text(content)
     for expected in (
-        "Protection at a Glance",
-        "Server-Enforced Access",
-        "Redis Cloud Boundary",
-        "Free Essentials plans do not",
+        "Protection at a glance",
+        "Server-enforced access",
+        "Redis Cloud boundary",
+        "free Essentials plans do not",
         "HTTPS for the server-to-server link",
-        "the password controls who may connect",
+        "the password controls who can connect",
         "./setup.sh security",
         ".\\setup.cmd security",
-        "Redis Cloud certificate ZIP",
+        "Unzip the certificate download from Redis Cloud",
         "config/files/redis_ca.pem",
     ):
         assert expected in text
@@ -995,8 +997,13 @@ def test_ai_manual_keeps_account_addresses_authenticated(
     assert 'data-role="ai-email-description"' in section_html
     assert 'data-role="ai-email-account-details"' not in section_html
     assert 'data-role="external-ai-account-details"' not in section_html
-    assert "@" not in section_html
+    # Container query classes use @. Check the rendered prose and any hidden address markup.
+    section = BeautifulSoup(section_html, "html.parser")
+    assert "@" not in section.get_text()
+    assert not section.select('a[href^="mailto:"]')
+    assert "inbox-ai@example.test" not in section_html
 
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
     owner = _make_user()
     owner_client = authenticated_http_client(owner)
     enabled_page = owner_client.get("/manual/ai")
@@ -1009,11 +1016,58 @@ def test_ai_manual_keeps_account_addresses_authenticated(
     assert enabled_desc is not None
     assert "single AI address" in _normalize_text(enabled_desc)
 
+    public_user = _make_user(email="public@example.test", is_admin=False, is_owner=False)
+    public_user.is_public = True
+    public_client = authenticated_http_client(public_user)
+    public_ai = public_client.get("/manual/ai")
+    assert public_ai.status_code == 200
+    assert "inbox-ai@example.test" not in public_ai.get_data(as_text=True)
+
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", False)
+    ai_off_page = owner_client.get("/manual/ai")
+    assert ai_off_page.status_code == 200
+    assert "inbox-ai@example.test" not in ai_off_page.get_data(as_text=True)
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+
     monkeypatch.setattr(CONFIG, "AI_EMAIL_PUBLIC", {"enabled": False, "addresses": {}})
     disabled_page = owner_client.get("/manual/ai")
     assert disabled_page.status_code == 200
     disabled_soup = BeautifulSoup(disabled_page.get_data(as_text=True), "html.parser")
     assert disabled_soup.select("[data-role='ai-email-account-details']") == []
+
+
+def test_manual_demo_guest_sees_examples_without_live_connection_details(
+    monkeypatch: pytest.MonkeyPatch,
+    authenticated_http_client,
+):
+    _patch_entity_keys(monkeypatch)
+    monkeypatch.setattr(
+        public_pages, "runtime_settings", lambda *_a, **_k: {"PUBLIC_PAGE_INDEXING": False}
+    )
+    monkeypatch.setattr(CONFIG, "PUBLIC_MANUAL", True)
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "MCP_NAME", "private-connector")
+    monkeypatch.setattr(CONFIG, "MCP_RESOURCE", "https://private.example.test/mcp")
+    monkeypatch.setattr(
+        CONFIG, "AI_EMAIL_PUBLIC",
+        {"enabled": True, "addresses": {"ai": "inbox-ai@example.test"}},
+    )
+    monkeypatch.setattr(CONFIG, "DEMO_GUEST_EMAIL", "guest@example.test")
+    guest = _make_user(email="guest@example.test", is_admin=False, is_owner=False)
+    assert guest.is_demo_guest
+    client = authenticated_http_client(guest)
+    for prefix in ("/manual", "/manual/section"):
+        ai = client.get(f"{prefix}/ai")
+        assert ai.status_code == 200
+        assert 'data-role="ai-email-description"' in ai.text
+        assert "inbox-ai@example.test" not in ai.text
+        mcp = client.get(f"{prefix}/mcp")
+        assert mcp.status_code == 200
+        assert 'data-role="external-ai-generic-details"' in mcp.text
+        assert "https://MCP-ENDPOINT/mcp" in mcp.text
+        assert "https://private.example.test/mcp" not in mcp.text
+        assert "private-connector" not in mcp.text
 
 
 # ---------------------------------------------------------------------------
@@ -1933,15 +1987,17 @@ def test_manual_chapters_introduce_the_product_without_reference_embeds(
         lambda *_a, **_k: {"PUBLIC_PAGE_INDEXING": False},
     )
     chapters = (
-        ("overview", "Core Concepts"),
-        ("quickstart", "Saving Work: Forms and Documents"),
-        ("forms", "What Forms Are For"),
-        ("tasks", "Tasks Live on Pages"),
-        ("permissions", "Permission Layers"),
+        ("overview", "Core concepts"),
+        ("quickstart", "Saving work: forms and documents"),
+        ("documents", "Note, document, or file?"),
+        ("forms", "What forms are for"),
+        ("tasks", "Tasks live on pages"),
+        ("permissions", "Permission layers"),
         ("search", "Filters and AI"),
-        ("collaboration", "Shared Forms"),
-        ("personalization", "Your Preferences"),
-        ("ai", "What AI Can Do"),
+        ("collaboration", "Shared forms"),
+        ("personalization", "Your preferences"),
+        ("data", "Which tool fits the job?"),
+        ("ai", "What AI can do"),
     )
     for section, introduction in chapters:
         response = http_client.get(f"/manual/{section}")
@@ -1957,6 +2013,40 @@ def test_manual_chapters_introduce_the_product_without_reference_embeds(
         assert introduction in headings, f"Missing heading {introduction!r} in {section}"
         assert content.select("[data-role='manual-topic'], [data-role='help-body']") == []
         assert content.select("a[href^='/help/']") == []
+
+
+def test_manual_examples_are_the_same_on_public_and_sign_in_only_sites(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+    authenticated_http_client,
+):
+    _patch_entity_keys(monkeypatch)
+    monkeypatch.setattr(
+        public_pages, "runtime_settings", lambda *_a, **_k: {"PUBLIC_PAGE_INDEXING": False}
+    )
+    sections = (
+        "overview", "quickstart", "documents", "forms", "tasks", "permissions",
+        "search", "collaboration", "security", "personalization", "ai",
+    )
+    monkeypatch.setattr(CONFIG, "PUBLIC_MANUAL", True)
+    examples = {}
+    for section in sections:
+        response = http_client.get(f"/manual/{section}")
+        assert response.status_code == 200
+        example = BeautifulSoup(response.text, "html.parser").select_one("[data-manual-example]")
+        assert example is not None
+        assert example.select("input[type=radio], input[type=checkbox]")
+        assert not example.select("form, [lp-control], [lp-submit]")
+        examples[section] = example
+
+    monkeypatch.setattr(CONFIG, "PUBLIC_MANUAL", False)
+    client = authenticated_http_client(_make_user())
+    for section in sections:
+        for path in (f"/manual/{section}", f"/manual/section/{section}"):
+            response = client.get(path)
+            assert response.status_code == 200
+            rendered = BeautifulSoup(response.text, "html.parser")
+            assert rendered.select_one("[data-manual-example]") == examples[section]
 
 
 def test_manual_delegated_installation_separates_owner_and_installer_checklists(
@@ -1979,7 +2069,7 @@ def test_manual_delegated_installation_separates_owner_and_installer_checklists(
     headings = {
         h.get_text(strip=True) for h in delegated.find_all(["h1", "h2", "h3", "h4"])
     }
-    assert "Delegated Installation" in headings
+    assert "Delegated installation" in headings
 
     owner = delegated.select_one("[data-role='delegated-owner-checklist']")
     installer = delegated.select_one("[data-role='delegated-installer-checklist']")
@@ -2008,20 +2098,20 @@ def test_manual_delegated_installation_separates_owner_and_installer_checklists(
 
     owner_text = _normalize_text(owner)
     for snippet in (
-        "Apps / Additional Google services / Google Cloud Platform / Service status",
+        "Apps → Additional Google services → Google Cloud Platform → Service status",
         "ON for everyone",
         "Inherited: On",
         "Override",
-        "does not need permission to create projects",
+        "doesn’t need permission to create projects",
         "Project info",
         "record the exact Project ID for the installer",
-        "confirm on the Billing page that billing is enabled",
-        "use the search box at the top of Google Cloud console to search for IAM",
+        "confirm billing is enabled before the installer runs setup",
+        "search for IAM at the top of the console",
         "View by principals",
-        "directly, with no inherited source or condition",
+        "with no inherited source or condition",
         "the Owner line itself must have no entry in Inheritance",
         "Never give the installer the Owner’s Google password",
-        "setup will enable Places API itself",
+        "setup enables the Places API automatically",
     ):
         assert snippet in owner_text
     owner_terms = owner.select("a[href='https://console.developers.google.com/terms/cloud']")
@@ -2041,20 +2131,18 @@ def test_manual_delegated_installation_separates_owner_and_installer_checklists(
     for snippet in (
         "separate browser profile",
         "Agree and continue",
-        "You do not need to select Start free",
-        "Do not create a project or manually enable any APIs",
-        "it displays the active gcloud CLI email",
-        "verifies that account’s CLI token before showing any project choices",
+        "Don’t click Start free",
+        "create a project, or manually enable APIs",
+        "Confirm the active gcloud CLI email",
         "Are you installing Lagniappe for a different permanent Owner?",
         "lists only active projects where the authenticated installer has a "
         "direct, unconditional Project Owner role",
         "never offers project creation in delegated mode",
-        "automatically enables Google Sign-In, and gives the confirmed "
-        "installer temporary Lagniappe Administrator access",
-        "does not ask additional yes-or-no questions for them",
+        "enables Google Sign-In, and grants the installer temporary Lagniappe "
+        "Administrator access",
+        "without extra yes/no prompts",
         "./setup.sh handoff",
-        "only after the permanent Owner has reviewed the agreement and "
-        "explicitly authorized you to do so",
+        "only after the permanent Owner has explicitly authorized you to do so",
     ):
         assert snippet in installer_text
     assert (

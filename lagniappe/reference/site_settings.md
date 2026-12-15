@@ -15,15 +15,38 @@ related:
   - site_public_pages
   - site_image
   - site_service_providers
+  - site_configuration
+  - site_installation_access
+  - import_data
   - backups_archives
   - analytics
 ---
-Open **Navigation → Admin** to manage site-wide settings, run data imports, review maintenance and backups, and inspect links to outside cloud services.
+Open **Navigation menu → Admin** to manage live site settings, run spreadsheet data imports, inspect data protection and backup commands, and jump to external cloud dashboards.
 
-Admin organizes operator tools into **Site Settings**, **Import Data**, and **Backups & Archives**, alongside **Navigation → Analytics** for usage and AI observability.
+**Admin** is available to application **Administrators** and the **Owner**, organized into three tabs — **Site Settings**, **Import Data**, and **Backups & Archives** — alongside **Navigation menu → Analytics** (shown in Navigation only when Site Activity or AI Observability is enabled). See [Data & Backups](/manual/data) and [Personalization](/manual/personalization#site-changes).
 
-## What Site Settings covers and when changes apply
+## All 8 Site Settings sections and when changes apply
 
-- **Live settings vs. setup deployments**: Choices under **AI Models**, **Public Pages**, **Administrators**, **Maintenance**, and **Service Provider Links** apply directly to or inspect the running app. Changes under **Deployment Settings** and **Site Image** save preferences first and require `./setup.sh update` plus a deploy to apply to served infrastructure (saving a form never redeploys the whole instance automatically).
-- **Owner-only boundaries**: Only the configured primary **Owner** can manage the Administrator roster, access **Installation Access**, or open secret-bearing **Configuration**. General administrator help articles are readable by signed-in users through Search without exposing secrets or granting Admin access.
-- **After upgrading**: Visit **Site Settings → Maintenance**—if **Site updates are ready**, run **Apply Updates** first (`Refresh Cache` stays disabled until updates complete). Before making machine changes or migrations, download recovery configuration from [Configuration and Recovery Settings](/help/site_configuration) and check [Backups and Archives](/help/backups_archives).
+Site Settings organizes controls into collapsible accordion sections (one open at a time, defaulting to **Maintenance**):
+
+- **Apply immediately to the running app**:
+  - **Maintenance**: **Apply Updates**, **Refresh Cache**, and (Owner only) **Configuration** ([Maintenance](/help/site_maintenance)).
+  - **Administrators**: View the roster read-only as any Administrator, or add/remove additional Administrators as the **Owner** ([Administrators](/help/site_administrators)).
+  - **Public Pages**: Public homepage (`/public/`), optional Atom feed (`/public/feed.xml`), intro, links, and search-engine indexing ([Public Pages and Search Discovery](/help/site_public_pages)).
+  - **Installation Access** *(visible only to the **Owner** on delegated installations)*: Handoff status, identity summary, and mailbox warnings ([Installation Access and Handoff](/help/site_installation_access)).
+  - **AI Models** *(shown only when `AI_ENABLED` is on)*: Primary, Utility, and Image models, read-only `global` endpoint, and the site-wide **Allow automatic plan execution** toggle ([AI Models](/help/site_ai_models)).
+  - **Service Providers**: External cloud and service console shortcuts ([Service Providers](/help/site_service_providers)).
+- **Save preferences first, then apply via CLI update + deploy**:
+  - **Deployment**: App Engine instance class (`F2`/`F4`) and automatic scaling Min/Max ([Deployment](/help/site_deployment)).
+  - **Site Image**: Favicon, PWA icons, and iOS splash screens ([Site Image](/help/site_image)).
+  - Run `./setup.sh update` (Windows: `.\setup.cmd update`) and accept deployment to apply Deployment and Site Image changes — `./setup.sh update` also syncs live Datastore-saved **AI Models** and **Public Pages** settings back into `lagniappe_settings.yaml`.
+
+## Settings managed outside Site Settings
+
+- **Public Users Allowed**: Managed in **Navigation menu → Users → User Groups → Public** ([Public Permissions](/help/public_permissions)), not in Site Settings.
+- **Deployment / CLI-only flags**: `AI_ENABLED`, `EXTERNAL_AI_ENABLED`, `AI_OBSERVABILITY`, `ANALYTICS`, `PUBLIC_MANUAL`, `CAPTURE_ERRORS` (Sentry), `APP_NAME`, custom domain, auth email, AI email, OAuth, MCP, Redis TLS, and Secret Manager migration are configured via `./setup.sh` (`.\setup.cmd`) subcommands or `lagniappe_settings.yaml` + deploy. Every setup command also supports `--agent`, so a desktop AI assistant can guide updates, custom domains, and email configuration using the one-time local browser vault without pasting credentials into chat.
+
+## Owner-only boundaries and post-upgrade routine
+
+- Only the configured primary **Owner** can add/remove Administrators, open **Installation Access**, or open/download secret-bearing **Configuration** (any Administrator can still view the Administrators roster read-only and `/reference/environment-variables` redacted settings). General administrator Help articles are readable by any signed-in user through Search without exposing secrets or granting Admin access.
+- **After every upgrade**: Visit **Site Settings → Maintenance** — if **Site updates are ready**, run **Apply Updates** first (**Refresh Cache** stays disabled until updates complete). Before machine moves or major changes, download recovery settings from [Configuration and Recovery Settings](/help/site_configuration) and create a manual backup via [Backups and Archives](/help/backups_archives).

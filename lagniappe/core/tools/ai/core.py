@@ -821,6 +821,7 @@ class GenAI:
                             debug=debug_enabled(),
                             trace=iteration_trace["calls"],
                             max_file_parts=prompt.max_tool_file_parts_per_turn,
+                            max_image_previews=prompt.max_tool_image_previews_per_turn,
                             execution_control=execution_control,
                             staged_url_images=getattr(prompt, "staged_url_images", None),
                         )
@@ -872,6 +873,10 @@ class GenAI:
                                         text=f"Fetched image preview for {ref}:"
                                     )
                                 )
+                            elif label := media.get("file_label"):
+                                media_parts.append(
+                                    types.Part.from_text(text=f"{label}:")
+                                )
                             media_parts.append(
                                 types.Part.from_bytes(
                                     data=raw_bytes,
@@ -881,6 +886,10 @@ class GenAI:
                         else:
                             uri = media.get("uri")
                             if isinstance(uri, str):
+                                if label := media.get("file_label"):
+                                    media_parts.append(
+                                        types.Part.from_text(text=f"{label}:")
+                                    )
                                 media_parts.append(
                                     types.Part.from_uri(
                                         file_uri=uri,

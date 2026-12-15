@@ -12,6 +12,7 @@ from .index import CollectionOptions, TaskIndex
 if TYPE_CHECKING:
     from google.cloud.datastore import Key
 
+    from ..mixins.field_host import FieldUser
     from . import property_types
     from .model_task import ModelTask
 
@@ -47,6 +48,14 @@ class Project(Entity, AssetMixin):
     @property
     def url(self) -> str:
         return url_for("projects.view", key=self.urlsafe_key)
+
+    def to_ai(self, user: FieldUser = None) -> dict[str, object]:
+        values = super().to_ai(user)
+        from ..tools.ai.page_document import document_image_summaries
+
+        if images := document_image_summaries(self):
+            values["document_images"] = images
+        return values
 
     def _get_properties(self) -> EntityProperties:
         properties = super()._get_properties()

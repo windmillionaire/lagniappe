@@ -184,8 +184,14 @@ button:
     css: [src/style/buttons.css]
   actionRow:
     classes: flex flex-row gap-2 sm:gap-3
-    intent: single-row submit action bar pairing a primary button with a compact mobile autofill trigger
-    surfaces: [server]
+    intent: single-row submit action bar pairing a primary button with a compact secondary action
+    surfaces: [server, frontend]
+  compactCancel:
+    classes: inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-md bg-surface px-0 py-1.5 text-base font-semibold text-kind-default shadow-xs sm:min-h-0 sm:w-10 action-button-secondary
+    intent: compact icon-only secondary cancel button paired beside a full-width primary submit button
+    surfaces: [frontend]
+    hooks: [action-button-secondary]
+    css: [src/style/buttons.css]
   close:
     classes: ml-2 shrink-0 min-h-9 text-center text-sm sm:text-base rounded-md px-3 py-1 font-semibold border border-base-light bg-surface text-base-dark shadow-xs transition-colors hover:bg-base-bg hover:border-base-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-medium
     intent: neutral cancel or close button inside modal headers
@@ -371,6 +377,10 @@ editor:
     section:
       classes: flex flex-row flex-wrap items-center gap-1.5 sm:gap-2
       intent: section presentation within editor toolbar
+      surfaces: [frontend]
+    utilities:
+      classes: flex items-center gap-1.5 sm:gap-2 @[49rem]/toolbar-row:ml-auto
+      intent: trailing utility actions within editor toolbar that right-align only when the toolbar row fits one line
       surfaces: [frontend]
     saveStatus:
       classes: pointer-events-none absolute top-[calc(100%+0.375rem)] right-3 z-10 inline-flex items-center rounded-md border border-base-light/60 bg-surface/90 px-2 py-0.5 text-xs font-medium text-base-medium shadow-2xs backdrop-blur-xs whitespace-nowrap
@@ -659,7 +669,7 @@ form:
       hooks: [submission-outline]
       css: [src/style/forms.css]
     chip:
-      classes: inline-flex items-center rounded-md bg-kind-bg px-2.5 py-0.5 sm:text-sm font-medium text-kind-dark
+      classes: inline-flex max-w-full items-center gap-1.5 rounded-md bg-kind-bg px-2.5 py-0.5 sm:text-sm font-medium text-kind-dark
       intent: borderless tinted selected option chip inside a full-width multi-value read container
       surfaces: [frontend]
 
@@ -1198,12 +1208,16 @@ login:
     surfaces: [server]
 
 manual:
+  exampleChoice:
+    classes: flex h-full min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1 text-center font-semibold leading-tight text-base-default hover:bg-surface/70 peer-checked:bg-surface peer-checked:text-page-dark peer-checked:shadow-sm peer-checked:ring-1 peer-checked:ring-page-default peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-page-default
+    intent: visible choice and keyboard focus for the manual example view selector
+    surfaces: [server]
   button:
     classes: flex grow flex-row items-center justify-center gap-2 rounded-md bg-kind-solid px-3 py-1.5 text-base font-semibold text-white shadow-sm
     intent: button presentation within manual
     surfaces: [server]
   codeShell:
-    classes: bg-code border border-base-light/25 rounded-lg my-3.5 w-full min-w-0 max-w-full overflow-hidden
+    classes: bg-code border border-base-light/25 rounded-lg my-2.5 w-full min-w-0 max-w-full overflow-hidden
     intent: command block shell with a copy control
     surfaces: [server]
   codeSingle:
@@ -1233,12 +1247,12 @@ manual:
     hooks: [lp-popover-panel]
     css: [src/style/content.css]
   content:
-    classes: sm:rounded-lg sm:shadow-sm w-full sm:border bg-surface sm:border-base-light/50 sm:p-6
+    classes: rounded-lg shadow-sm w-full border bg-surface border-base-light/50 p-4 sm:p-6 lg:p-8
     intent: content presentation within manual
     surfaces: [server]
     css: [src/style/content.css]
   heading:
-    classes: flex items-center gap-3 text-2xl font-semibold text-base-dark mb-4
+    classes: flex items-center gap-3 text-xl sm:text-2xl font-semibold text-base-dark mb-4
     intent: section heading with vertically centered leading icon
     surfaces: [server]
   conceptTitle:
@@ -1313,7 +1327,7 @@ modal:
     intent: header presentation within modal
     surfaces: [server, frontend]
   dialog:
-    classes: "bg-surface border border-base-light/40 rounded-lg shadow-xl w-[min(56rem,calc(100vw-2rem))] max-h-[90dvh] flex flex-col overflow-hidden relative"
+    classes: "bg-surface border border-base-light/40 rounded-lg shadow-xl w-[min(56rem,calc(100dvw-2rem))] max-w-full max-h-[90dvh] flex flex-col overflow-hidden relative"
     intent: flex-column modal dialog container with edge-to-edge header and dedicated scrolling body
     surfaces: [server]
   dialogHeader:
@@ -1321,7 +1335,7 @@ modal:
     intent: non-scrolling edge-to-edge header for flex-column modal dialogs
     surfaces: [server]
   dialogBody:
-    classes: "min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6"
+    classes: "min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6"
     intent: dedicated scrollable body region below a full-width modal header
     surfaces: [server]
   actions:

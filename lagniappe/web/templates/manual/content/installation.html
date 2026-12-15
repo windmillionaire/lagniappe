@@ -1,935 +1,708 @@
-{% from "manual/macros.html" import chapter_header, heading, subheading, card, callout, code, step, link, nav_buttons %}
-<div class="space-y-6">
-  {{ chapter_header("Installation", icon="installation", kind="task") }}
-  {% call card() %}
-    <div data-role="ai-assisted-install"
-         data-kind="page"
-         class="rounded-lg border-2 border-page-light bg-page-bg/40 p-5 shadow-sm space-y-3">
-      <div class="space-y-1">
-        <h2 class="text-lg font-bold text-base-dark">Easiest way: install with an AI assistant</h2>
-        <p class="text-sm leading-relaxed text-base-dark">
-          By far the easiest way to install Lagniappe into your own Google Cloud
-          project is to download {{ link("https://claude.com/download", "Claude") }},
-          {{ link("https://chatgpt.com/download", "ChatGPT") }} (with Codex), or
-          {{ link("https://antigravity.google", "Antigravity") }} and paste this
-          prompt into a fresh conversation:
-        </p>
-      </div>
-      {% set repo_url = CONFIG.SOURCE_URL.rstrip("/") if CONFIG.SOURCE_URL else "https://github.com/windmillionaire/lagniappe" %}
-      {{ code("Help me install and deploy Lagniappe to my own Google Cloud project.\nClone " ~ repo_url ~ " into a local folder,\nread documentation/INSTALL_WITH_AI.md, and follow the Assistant Playbook\nto walk me through the install.\nNever ask me to paste passwords or API keys in chat.") }}
-      <p class="text-sm leading-relaxed text-base-medium">
-        The assistant walks you through each choice in plain English using
-        <code>./setup.sh --agent</code> and opens a one-shot
-        <code>127.0.0.1</code> browser vault whenever credentials are needed,
-        writing them straight into Google Cloud Secret Manager
-        (<code>lagniappe-runtime-secrets</code>) so passwords and API keys never
-        enter chat history or local files. You can also ask it to hook up a
-        custom domain, switch email providers, or run updates afterward. See
-        {% if CONFIG.SOURCE_URL %}
-          {{ link(CONFIG.SOURCE_URL.rstrip("/") ~ "/blob/main/documentation/INSTALL_WITH_AI.md", "the AI installation guide") }}
-        {% else %}
-          <code>documentation/INSTALL_WITH_AI.md</code>
-        {% endif %}
-        for the full reference.
-      </p>
-    </div>
-    {% call callout("tip", False) %}
-      Prefer to run the setup script yourself in a terminal? The rest of this
-      page walks through the services Lagniappe uses, what to have ready, and
-      the manual install steps.
-    {% endcall %}
-  {% endcall %}
-  {{ heading("Services Used") }}
-  {% call card() %}
-    <ul class="list-disc pl-5 text-base-medium space-y-2">
-      <li>
-        <strong>App Engine</strong> for hosting the app.
-      </li>
-      <li>
-        <strong>Datastore</strong> for app data.
-      </li>
-      <li>
-        <strong>Cloud Storage</strong> for uploaded files and documents.
-      </li>
-      <li>
-        <strong>Cloud Tasks</strong> for background work.
-      </li>
-      <li>
-        <strong>Secret Manager</strong> optionally (and by default with AI-guided
-        setup) to store runtime secrets outside local config files.
-      </li>
-      <li>
-        <strong>Document AI</strong> for OCR when enabled.
-      </li>
-      <li>
-        <strong>Vertex AI</strong> for optional AI features.
-      </li>
-      <li>
-        <strong>Google Identity Platform</strong> for sign-in.
-      </li>
-      <li>
-        <strong>Google Places</strong> for address autocomplete and verified
-        location details in location fields.
-      </li>
-      <li>
-        <strong>Email</strong> through Gmail, Google Workspace, or an email
-        provider for your custom domain.
-      </li>
-      <li>
-        <strong>Redis</strong> for search, filters, and live collaboration.
-      </li>
-      <li>
-        <strong>Cloudflare</strong> optionally, to help connect a custom
-        domain automatically.
-      </li>
-    </ul>
-  {% endcall %}
-  {{ heading("Prerequisites") }}
-  {% call card() %}
-    {{ subheading("Accounts") }}
-    <ul class="list-disc pl-5 text-base-medium space-y-3 mb-6">
-      <li>
-        <strong>Google Cloud:</strong> a regular Gmail address is enough; you
-        do not need to create a separate Google Cloud identity, project,
-        service account, or App Engine application beforehand. Sign in to
-        {{ link("https://console.cloud.google.com/billing", "Manage billing accounts") }}
-        with that Gmail address. If Google presents its first-time Cloud setup,
-        accept the terms and follow it; otherwise choose
-        <strong>Create account</strong>. Enter the requested country and
-        payments-profile details, add a payment method, then choose
-        <strong>Submit and enable billing</strong>.
-        <div class="text-sm mt-2">
-          You are ready when the Billing page lists an active Cloud Billing
-          account. A free-trial or paid billing account can be linked to a
-          project; even Google services with free usage allowances require an
-          active billing account. Stop there—the Lagniappe installer creates
-          the project, links this billing account, enables its APIs, and
-          creates the cloud resources in the right order. Google's
-          {{ link("https://docs.cloud.google.com/billing/docs/how-to/create-billing-account", "billing-account guide") }}
-          has screenshots and country-specific details if your screen differs.
-        </div>
-      </li>
-      <li>
-        <strong>Email, if you are not using a custom domain:</strong> a Gmail
-        or Google Workspace mailbox that Lagniappe can use to send account
-        verification and password-reset messages. Before running setup, open
-        {{ link("https://support.google.com/accounts/answer/185839?hl=en", "Google's 2-Step Verification instructions") }},
-        go to <strong>Security &amp; sign-in</strong>, then
-        <strong>How you sign in to Google</strong>, choose
-        <strong>Turn on 2-Step Verification</strong>, and follow Google's
-        prompts.
-        <div class="text-sm mt-2">
-          <strong>Why:</strong> a second sign-in step protects the mailbox if
-          its password is stolen, and Google only allows you to create the
-          separate 16-character
-          {{ link("https://support.google.com/accounts/answer/185833?hl=en", "App Password") }}
-          that Lagniappe needs after 2-Step Verification is enabled. During
-          setup, you create an App Password named <strong>Lagniappe</strong>;
-          the installer tests and saves that dedicated password, never your
-          normal Google password. Work or school administrators can disable
-          App Passwords, in which case use a custom-domain email provider or
-          ask the administrator to enable them.
-        </div>
-      </li>
-      <li>
-        <strong>Redis Cloud:</strong> you do not need to create this account
-        before starting. When setup reaches Redis, it opens the
-        {{ link("https://cloud.redis.io/", "Redis Cloud console") }} and walks
-        you through creating or signing in to an account, creating or choosing
-        a database, and locating its public endpoint and default-user password.
-        You copy those two values back into the terminal, and setup tests the
-        connection before saving anything. The
-        {{ link("https://redis.io/docs/latest/operate/rc/rc-quickstart/", "Redis Cloud quick start") }}
-        shows the same account and database screens if you want to preview
-        them.
-      </li>
-      <li>
-        <strong>Cloudflare, optional:</strong> an account and temporary API
-        token if you want automatic custom-domain setup.
-      </li>
-    </ul>
-    {{ subheading("Install Git and Google Cloud CLI") }}
-    <p class="text-base-medium mb-4">
-      Git downloads the Lagniappe source code. Google Cloud CLI lets the setup
-      script work in your Google Cloud account. Install both before continuing;
-      you do not need to know Git beyond the commands in this guide.
+{% from "manual/macros.html" import chapter_header, heading, subheading, card, callout, code, setup_commands, step, link, nav_buttons, disclosure %}
+{% from "manual/examples.html" import choice_group %}
+{% set repo_url = CONFIG.SOURCE_URL.rstrip("/") if CONFIG.SOURCE_URL else "https://github.com/windmillionaire/lagniappe" %}
+<div class="space-y-8 leading-relaxed">
+  <header class="space-y-3">
+    {{ chapter_header("Installation", icon="installation", kind="task") }}
+    <p class="text-lg leading-relaxed text-base-dark">
+      If someone has already invited you to a site, just open their link and
+      sign in. You only need to run setup if you’re hosting your own Lagniappe
+      installation.
     </p>
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <div class="min-w-0">
-        <h4 class="font-semibold text-base-dark mb-2">Windows</h4>
-        <ol class="text-base-medium text-sm space-y-3 list-decimal ml-5">
-          <li>
-            Download and run
-            {{ link("https://git-scm.com/install/windows.html", "Git for Windows") }}.
-            The installer has several screens; its default choices are fine
-            for Lagniappe. Finish the installer, then close and reopen
-            PowerShell.
-          </li>
-          <li>
-            Download and run the
-            {{ link("https://dl.google.com/dl/cloudsdk/channels/rapid/GoogleCloudSDKInstaller.exe", "Google Cloud CLI installer") }}.
-            Keep the bundled Python option selected. The other default choices
-            are fine. Finish the installer, then close and reopen PowerShell.
-          </li>
-          <li>Verify both tools in the new PowerShell window:</li>
-        </ol>
-        {{ code("git --version\ngcloud.cmd --version") }}
-      </div>
-      <div class="min-w-0">
-        <h4 class="font-semibold text-base-dark mb-2">macOS</h4>
-        <ol class="text-base-medium text-sm space-y-3 list-decimal ml-5">
-          <li>Open Terminal and check whether Git is installed:</li>
-        </ol>
-        {{ code("git --version") }}
-        <p class="text-base-medium text-sm mt-2">
-          On a new Mac, this opens Apple's
-          <strong>Install Command Line Developer Tools</strong> app, which
-          includes Git. If its window does not appear, click its icon in the
-          Dock. Choose <strong>Install</strong>, accept the license, and wait
-          for the installation to finish. Then run the same command again. If
-          it displays a Git version immediately, Git is already installed.
-        </p>
-        <ol start="2"
-            class="text-base-medium text-sm space-y-3 list-decimal ml-5 mt-3">
-          <li>Check whether the installed Python version is ready for Lagniappe:</li>
-        </ol>
-        {{ code("python3.15 --version") }}
-        <p class="text-base-medium text-sm mt-2">
-          If the command displays Python 3.15.x, continue. If it is unavailable,
-          download and run
-          {{ link("https://www.python.org/downloads/macos/", "the latest Python 3.15.x macOS installer") }},
-          then close and reopen Terminal and run the check again.
-        </p>
-        <ol start="3"
-            class="text-base-medium text-sm space-y-3 list-decimal ml-5 mt-3">
-          <li>
-            Run Google's interactive Cloud CLI installer. Accept the default
-            install folder and answer <strong>Y</strong> when it asks to add
-            <code>gcloud</code> to your PATH. When installation finishes, close
-            and reopen Terminal, then verify the command. This works from
-            macOS's standard zsh Terminal;
-            <code>/bin/bash</code> runs only Google's installer and does not
-            change your shell:
-          </li>
-        </ol>
-        {{ code("curl https://sdk.cloud.google.com | /bin/bash") }}
-        {{ code("gcloud --version") }}
-      </div>
-    </div>
-    <p class="text-base-medium text-sm mt-5">
-      On Linux, use your distribution's package manager for
-      {{ link("https://git-scm.com/install/linux", "Git") }} and follow the
-      {{ link("https://docs.cloud.google.com/sdk/docs/install-sdk", "Google Cloud CLI package instructions") }}
-      for your distribution.
+  </header>
+
+  <section class="space-y-4">
+    {{ heading("Where should I start?", anchor="start") }}
+    <nav aria-label="Installation guide" class="divide-y divide-base-light/40 rounded-xl border border-base-light/50 overflow-hidden">
+      {% for anchor, icon, kind, title, description in [
+        ("prepare", "installation", "project", "Check what I’ll need", "Review accounts, services, and costs before you start."),
+        ("assistant", "generate", "form", "Use an AI assistant", "Copy a prompt for an assistant that can run commands on your computer."),
+        ("terminal", "code", "page", "Run setup myself", "Choose Windows, macOS, or Linux and copy the commands."),
+        ("delegated", "users", "user", "Work with an installer", "Separate checklists for the permanent Owner and the installer."),
+        ("recovery", "download", "file", "Move to another computer", "Recover the working folder for an existing installation."),
+        ("maintenance", "siteSettings", "task", "Check or update a site", "Diagnose a problem, repair setup, or move to a new version.")
+      ] %}
+        <a href="#{{ anchor }}" class="flex items-center gap-3 px-4 py-3.5 hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-page-default">
+          <span class="shrink-0">{{ render_icon((icon), "text-kind-default", kind) }}</span>
+          <span class="grow space-y-0.5">
+            <span class="block font-semibold text-page-dark underline">{{ title }}</span>
+            <span class="block text-sm text-base-medium">{{ description }}</span>
+          </span>
+          <span class="-rotate-90 text-base-medium">{{ render_icon("down", "icon-sm") }}</span>
+        </a>
+      {% endfor %}
+    </nav>
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Before you install", anchor="prepare") }}
+    <p>
+      Lagniappe runs in your own Google Cloud project and connects to a Redis
+      Cloud database. The person or organization hosting the site handles
+      billing, account access, updates, and backups.
     </p>
-    {% call callout("warning", False) %}
-      <strong>Lagniappe keeps its Python software isolated.</strong> The setup
-      launcher creates a <code>venv</code> folder inside the Lagniappe checkout
-      and installs all Lagniappe Python packages there. It does not install
-      those packages globally or alter another virtual environment. Git and
-      Google Cloud CLI remain normal system tools.
+    <ol class="list-decimal space-y-3 ps-5 marker:font-semibold marker:text-page-dark">
+      <li>
+        <strong>Choose the Google account that will manage the site.</strong>
+        Open {{ link("https://console.cloud.google.com/billing", "Manage billing accounts") }}
+        and check for an active billing account (if you need one, follow
+        {{ link("https://docs.cloud.google.com/billing/docs/how-to/create-billing-account", "Google’s billing setup") }}).
+        For your own installation, setup can create a project and link billing
+        or use an existing project.
+      </li>
+      <li>
+        <strong>Choose a mailbox for sign-in and password resets.</strong>
+        For Gmail or Google Workspace, turn on
+        {{ link("https://support.google.com/accounts/answer/185839?hl=en", "2-Step Verification") }}
+        and confirm you can create an
+        {{ link("https://support.google.com/accounts/answer/185833?hl=en", "App Password") }}.
+        Setup tests that dedicated password so your regular Google password
+        stays private. If your organization blocks App Passwords, check with
+        your administrator or use a custom-domain email provider.
+      </li>
+      <li>
+        <strong>Plan for Redis.</strong> Setup opens the
+        {{ link("https://cloud.redis.io/", "Redis Cloud console") }} and guides
+        you through choosing or creating a database. Have the endpoint and
+        database password ready, and check
+        <a href="{{ url_for('manual.index', section='security', _anchor='redis') }}" class="font-semibold text-page-dark underline">which plans support encrypted TLS connections</a>
+        before choosing a plan.
+      </li>
+    </ol>
+    {% call disclosure("What services will I pay for?", "Hosting, storage, Redis, and any optional features you enable.", "installation", "task") %}
+      <p><strong>Google Cloud</strong> runs the app on App Engine, stores records in Firestore in Datastore mode, keeps uploads in Cloud Storage, runs background jobs via Cloud Tasks, handles sign-in with Identity Platform, and uses Places for address lookup. Base setup also enables Document AI (OCR) and Vertex AI APIs.</p>
+      <p><strong>Redis Cloud</strong> powers search, filters, caching, and live editing. Pick a plan that fits your data size and TLS requirements — see the {{ link("https://redis.io/docs/latest/operate/rc/rc-quickstart/", "Redis Cloud quick start") }}.</p>
+      <p><strong>Optional services</strong> can include Cloud Run (for Remote MCP), Secret Manager, email delivery, and DNS hosting. Automated custom-domain setup with Cloudflare uses a temporary API token.</p>
+      <p>Costs depend on usage, running instances, storage, and provider plans. Set {{ link("https://docs.cloud.google.com/billing/docs/how-to/budgets", "Google Cloud budget alerts") }} to watch spending — remember that alerts warn you without capping usage.</p>
     {% endcall %}
-    {% call callout("note", False) %}
-      Lagniappe requires Python 3.15. The macOS steps above check Python
-      before installing Google Cloud CLI. On Windows, setup can offer to
-      install a supported standalone Python with WinGet if one is not already
-      available.
-    {% endcall %}
-  {% endcall %}
-  <section data-role="delegated-installation" class="space-y-3">
-    {{ heading("Delegated Installation") }}
+    <p>
+      Next, jump to the
+      <a href="#assistant" class="font-semibold text-page-dark underline">AI assistant</a>
+      or
+      <a href="#terminal" class="font-semibold text-page-dark underline">terminal</a>
+      instructions — or start with
+      <a href="#delegated" class="font-semibold text-page-dark underline">Delegated installation</a>
+      if someone else is deploying the site for you.
+    </p>
+  </section>
+
+  <section data-role="ai-assisted-install" class="space-y-4">
+    {{ heading("Install with an AI assistant", anchor="assistant") }}
+    <p>
+      If you use a trusted desktop assistant that can run terminal commands —
+      such as {{ link("https://claude.com/download", "Claude") }},
+      {{ link("https://chatgpt.com/download", "ChatGPT with Codex") }}, or
+      {{ link("https://antigravity.google", "Antigravity") }} — start a fresh
+      conversation with this prompt:
+    </p>
+    {{ code("Help me install and deploy Lagniappe to my own Google Cloud project.\nClone " ~ repo_url ~ " into a local folder,\nread documentation/INSTALL_WITH_AI.md, and follow the Assistant Playbook\nto walk me through the install.\nShow me the account, project, region, and plan before making cloud changes.\nNever ask me to paste passwords or API keys in chat.") }}
+    <p>
+      The assistant runs <code>./setup.sh --agent</code> or
+      <code>.\setup.cmd --agent</code> and opens a one-time local browser window
+      on <code>127.0.0.1</code> so you enter provider credentials directly
+      instead of pasting them into chat. This mode stores runtime secrets in
+      Google Cloud Secret Manager.
+    </p>
+    <p>
+      Because the assistant runs commands with your Google Cloud access, verify
+      the proposed account, project, and region before approving changes. See
+      {% if CONFIG.SOURCE_URL %}
+        {{ link(repo_url ~ "/blob/main/documentation/INSTALL_WITH_AI.md", "the AI installation guide") }}.
+      {% else %}
+        <code>documentation/INSTALL_WITH_AI.md</code> in the source folder.
+      {% endif %}
+      Once deployed, <a href="#settings" class="font-semibold text-page-dark underline">save your recovery settings</a>.
+    </p>
+  </section>
+
+  <section data-role="delegated-installation" class="space-y-4">
+    {{ heading("Delegated installation", anchor="delegated") }}
     {% call card() %}
-      <p class="text-base-medium mb-4">
-        When a consultant, developer, or other outside installer deploys
-        Lagniappe, the business keeps permanent ownership and the installer
-        receives broad access only to a new, empty project. Use the two
-        checklists below separately: each person should open only the list for
-        their role.
+      <p>
+        If a consultant or teammate is setting up Lagniappe for your
+        organization, the business creates and funds a fresh, empty Google Cloud
+        project and grants the installer temporary access to that project alone.
+        Each person can open their own checklist below and keep it open as they
+        go.
       </p>
-      {% call callout("note", False) %}
-        Google Workspace and Google Cloud are separate services. Workspace owns
-        the business email accounts; Google Cloud owns the project, billing, and
-        access controls used to run Lagniappe. No prior Google Cloud experience
-        is required—the checklist names each page and button.
-      {% endcall %}
+      <p>
+        Remember that Google Workspace manages business email accounts while
+        Google Cloud manages the project and billing — finish the handoff in
+        both places.
+      </p>
     {% endcall %}
     <details data-role="delegated-owner-checklist"
              data-kind="page"
              class="group rounded-lg border border-base-light/50 bg-surface shadow-sm">
       <summary class="{{ styles.disclosure.summary }} px-5 py-4 text-base-dark">
-        <span class="min-w-0">
-          <span class="text-lg font-semibold">Business / permanent Owner</span>
-          <span class="mt-0.5 block text-sm font-normal leading-relaxed text-base-medium">
+        <span class="min-w-0 space-y-0.5">
+          <span class="block text-base sm:text-lg font-semibold leading-snug">Business / permanent Owner</span>
+          <span class="block text-sm font-normal leading-relaxed text-base-medium">
             Create and fund the project, create the installer account, grant temporary access, and close the handoff.
           </span>
         </span>
         {{ render_icon("down", styles.disclosure.chevron) }}
       </summary>
-      <div class="border-t border-base-light/40 px-5 py-5">
-        <p class="mb-5 text-base-medium">
-          Complete steps 1–8 before the installer begins. Return to steps 9–13
-          after the app is deployed to take over and close temporary access.
-          You will need help from your Workspace administrator for steps 2–3
-          if you do not manage the business's Google accounts yourself.
+      <div class="border-t border-base-light/40 px-5 py-5 space-y-6 leading-relaxed">
+        <p class="text-base-medium">
+          Complete steps 1–8 before the installer begins, then return to steps
+          9–13 after deployment to take over and close temporary access. You’ll
+          need help from your Workspace administrator for steps 2–3 if you don’t
+          manage the business’s Google accounts yourself.
         </p>
-        <section class="space-y-4">
+        <div class="space-y-4">
           {{ subheading("Before the installer starts") }}
-          <ol class="text-base-medium space-y-6 list-decimal ml-5 marker:font-semibold">
-            <li>
-              <h4 class="font-semibold text-base-dark mb-2">Choose the permanent Owner account</h4>
+          <ol class="text-base-medium space-y-5 list-decimal ps-5 marker:font-semibold">
+            <li class="space-y-2">
+              <h4 class="font-semibold text-base-dark">Choose the permanent Owner account</h4>
               <p>
-                Choose one permanent, business-controlled Google account to be
+                Pick one permanent, business-controlled Google account to be
                 both the <strong>Lagniappe primary Owner</strong> and a
                 <strong>Google Cloud Project Owner</strong>. These are separate
-                roles, but the same durable business identity should hold both.
+                roles, and the same durable business identity should hold both.
               </p>
             </li>
-            <li>
-              <h4 class="font-semibold text-base-dark mb-2">Create a temporary account for the installer</h4>
-              <p class="mb-2">
-                In <strong>Google Admin Console / Directory / Users / Add new
+            <li class="space-y-2">
+              <h4 class="font-semibold text-base-dark">Create a temporary account for the installer</h4>
+              <p>
+                In <strong>Google Admin Console → Directory → Users → Add new
                 user</strong>, create a dedicated temporary installer account.
               </p>
-              <ul class="list-disc ml-5 space-y-2">
+              <ul class="list-disc ps-5 space-y-1.5">
                 <li>Enter a secondary delivery email and assign no Workspace administrator role.</li>
-                <li>Give the initial sign-in information only to the installer.</li>
+                <li>Give the initial sign-in details only to the installer.</li>
                 <li>Ask them to change the temporary password and enroll in 2-Step Verification.</li>
               </ul>
-              <p class="mt-2 text-sm">
-                See Google's {{ link("https://support.google.com/a/answer/33310", "user-creation instructions") }}.
+              <p class="text-sm">
+                See Google’s {{ link("https://support.google.com/a/answer/33310", "user-creation instructions") }}.
               </p>
             </li>
-            <li>
-              <h4 class="font-semibold text-base-dark mb-2">Allow the installer account to use Google Cloud</h4>
-              <p class="mb-2">
-                As a Workspace administrator, open <strong>Apps / Additional
-                Google services / Google Cloud Platform / Service status</strong>.
+            <li class="space-y-2">
+              <h4 class="font-semibold text-base-dark">Allow the installer account to use Google Cloud</h4>
+              <p>
+                As a Workspace administrator, open <strong>Apps → Additional
+                Google services → Google Cloud Platform → Service status</strong>.
                 Select <strong>All users in this account</strong>, then check:
               </p>
-              <ul class="list-disc ml-5 space-y-2">
+              <ul class="list-disc ps-5 space-y-1.5">
                 <li>
                   <strong>ON for everyone:</strong> the installer already
-                  inherits access. Leave the setting unchanged and close or
-                  cancel the page.
+                  inherits access; leave the setting unchanged and close the page.
                 </li>
                 <li>
                   <strong>Otherwise:</strong> select the organizational unit
                   containing the installer. <strong>Inherited: On</strong> or
-                  <strong>On</strong> needs no change. If it is off, select
+                  <strong>On</strong> needs no change. If it’s off, choose
                   <strong>On</strong>, then <strong>Override</strong> or <strong>Save</strong>.
                 </li>
               </ul>
-              <p class="mt-2 text-sm">
-                Changes usually apply quickly but can take up to 24 hours.
-                Google's {{ link("https://support.google.com/a/users/answer/2655363?hl=en", "service-settings instructions") }}
-                explain inherited and overridden settings. This does not grant
-                Workspace administrator or Cloud project access. The installer
-                does not need permission to create projects; the business
-                creates the empty project in step 5.
+              <p class="text-sm">
+                Changes usually apply quickly but can take up to 24 hours. See
+                Google’s {{ link("https://support.google.com/a/users/answer/2655363?hl=en", "service-settings instructions") }}.
+                This does not grant Workspace admin or Cloud project access, and
+                the installer doesn’t need permission to create projects (the
+                business creates the empty project in step 5).
               </p>
             </li>
-            <li>
-              <h4 class="font-semibold text-base-dark mb-2">Accept the Google Cloud and Maps terms</h4>
-              <p class="mb-2">Use the permanent Owner's browser profile for both pages:</p>
-              <ul class="list-disc ml-5 space-y-2">
+            <li class="space-y-2">
+              <h4 class="font-semibold text-base-dark">Accept the Google Cloud and Maps terms</h4>
+              <p>Use the permanent Owner’s browser profile for both pages:</p>
+              <ul class="list-disc ps-5 space-y-1.5">
                 <li>
                   Open the {{ link("https://console.developers.google.com/terms/cloud", "Google Cloud service-terms page") }}
-                  and complete any agreement it presents for that account.
+                  and complete any agreement presented for that account.
                 </li>
                 <li>
                   Open the {{ link("https://console.developers.google.com/terms/maps", "Google Maps Platform terms page") }}
-                  and accept those separate terms. Explicitly authorize the
+                  and accept those separate terms, then explicitly authorize the
                   installer to acknowledge the same agreement later with the
-                  temporary, business-controlled Workspace account.
+                  temporary Workspace account.
                 </li>
               </ul>
-              <p class="mt-2 text-sm">
-                Lagniappe uses Places for address autocomplete and location
-                verification. Google records acceptance against the account
-                that activates the API, so the installer's second acknowledgement
-                is required; setup will enable Places API itself.
+              <p class="text-sm">
+                Lagniappe uses Places for address lookup. Google records terms
+                acceptance against the account activating the API, so the
+                installer’s acknowledgement is also needed; setup enables the
+                Places API automatically.
               </p>
             </li>
-            <li>
-              <h4 class="font-semibold text-base-dark mb-2">Create an empty project and record its ID</h4>
-              <p class="mb-2">
-                In the Owner's browser profile, open the
+            <li class="space-y-2">
+              <h4 class="font-semibold text-base-dark">Create an empty project and record its ID</h4>
+              <p>
+                In the Owner’s browser profile, open the
                 {{ link("https://console.cloud.google.com/", "Google Cloud console") }}.
               </p>
-              <ul class="list-disc ml-5 space-y-2">
+              <ul class="list-disc ps-5 space-y-1.5">
                 <li>
-                  Open <strong>Manage Resources / Create Project</strong>, select
+                  Open <strong>Manage Resources → Create Project</strong>, choose
                   the business organization, name the project, and select <strong>Create</strong>.
                 </li>
                 <li>
-                  Select the new project in the project picker. On its
-                  <strong>Dashboard</strong>, use <strong>Project info</strong>
-                  to confirm the name, project number, and project ID. Then
-                  record the exact <strong>Project ID</strong> for the installer.
+                  Select the new project in the project picker, confirm the
+                  name, project number, and project ID under <strong>Project info</strong>
+                  on its <strong>Dashboard</strong>, and record the exact
+                  <strong>Project ID</strong> for the installer.
                 </li>
               </ul>
-              <p class="mt-2 text-sm">
-                If creation is blocked, ask the business's Workspace
-                administrator to create the project inside the business
-                organization. Google's
-                {{ link("https://docs.cloud.google.com/resource-manager/docs/creating-managing-projects", "create-project instructions") }}
-                show these screens.
+              <p class="text-sm">
+                If project creation is blocked, ask your Workspace administrator
+                to create it inside the business organization. See Google’s
+                {{ link("https://docs.cloud.google.com/resource-manager/docs/creating-managing-projects", "create-project instructions") }}.
               </p>
             </li>
-            <li>
-              <h4 class="font-semibold text-base-dark mb-2">Enable billing on the new project</h4>
-              <p class="mb-2">
-                With that project selected, open <strong>Navigation menu / Billing</strong>.
-                A Workspace subscription does not automatically create a Cloud Billing account.
+            <li class="space-y-2">
+              <h4 class="font-semibold text-base-dark">Enable billing on the new project</h4>
+              <p>
+                With that project selected, open <strong>Navigation menu → Billing</strong>.
+                (A Workspace subscription does not automatically create a Cloud
+                Billing account.)
               </p>
-              <ul class="list-disc ml-5 space-y-2">
+              <ul class="list-disc ps-5 space-y-1.5">
                 <li>
                   If no Cloud Billing account exists, choose
-                  <strong>Manage billing accounts / Create account</strong> and
-                  add the business's payment details.
+                  <strong>Manage billing accounts → Create account</strong> and
+                  add the business’s payment details.
                 </li>
                 <li>
-                  Link the billing account to the project and confirm on the
-                  Billing page that billing is enabled <strong>before</strong>
-                  the installer runs setup.
+                  Link the billing account to the project and confirm billing is
+                  enabled <strong>before</strong> the installer runs setup.
                 </li>
               </ul>
-              <p class="mt-2 text-sm">
-                See Google's {{ link("https://docs.cloud.google.com/billing/docs/how-to/verify-billing-enabled", "billing-status instructions") }}.
+              <p class="text-sm">
+                See Google’s {{ link("https://docs.cloud.google.com/billing/docs/how-to/verify-billing-enabled", "billing-status instructions") }}.
               </p>
             </li>
-            <li>
-              <h4 class="font-semibold text-base-dark mb-2">Give both accounts direct Project Owner access</h4>
-              <p class="mb-2">
-                With the new project still selected, use the search box at the
-                top of Google Cloud console to search for <strong>IAM</strong>.
-                Open <strong>IAM</strong> under <strong>IAM &amp; Admin</strong>.
-                If search does not find it, use <strong>Navigation menu /
-                IAM &amp; Admin / IAM</strong>.
+            <li class="space-y-2">
+              <h4 class="font-semibold text-base-dark">Give both accounts direct Project Owner access</h4>
+              <p>
+                With the new project selected, open <strong>Navigation menu →
+                IAM &amp; Admin → IAM</strong> (or search for <strong>IAM</strong>
+                at the top of the console).
               </p>
-              <ul class="list-disc ml-5 space-y-2">
+              <ul class="list-disc ps-5 space-y-1.5">
                 <li>
                   <strong>Permanent Owner:</strong> in <strong>View by principals</strong>,
-                  find the Owner's email. Confirm it has <strong>Basic / Owner</strong>
-                  on this project directly, with no inherited source or condition.
-                  An inherited organization role on another line is fine, but
-                  the <strong>Owner</strong> line itself must have no entry in
-                  <strong>Inheritance</strong>. If needed, select <strong>Grant
-                  access</strong>, add the permanent Owner, assign <strong>Basic /
-                  Owner</strong>, and <strong>Save</strong>.
+                  confirm the Owner’s email has direct <strong>Basic → Owner</strong>
+                  on this project with no inherited source or condition (the
+                  <strong>Owner</strong> line itself must have no entry in
+                  <strong>Inheritance</strong>). If needed, select <strong>Grant
+                  access</strong>, add the permanent Owner with
+                  <strong>Basic → Owner</strong>, and <strong>Save</strong>.
                 </li>
                 <li>
                   <strong>Temporary installer:</strong> select <strong>Grant
-                  access</strong>. Enter the temporary Workspace email under
-                  <strong>New principals</strong>, choose <strong>Basic / Owner</strong>
-                  under <strong>Assign roles</strong>, and <strong>Save</strong>.
+                  access</strong>, enter the temporary Workspace email under
+                  <strong>New principals</strong>, assign <strong>Basic → Owner</strong>,
+                  and <strong>Save</strong>.
                 </li>
               </ul>
-              <p class="mt-2 text-sm">
-                This gives the installer broad access, confined to the new,
-                empty project and removed at handoff. Google's
-                {{ link("https://docs.cloud.google.com/iam/docs/granting-changing-revoking-access", "grant and revoke instructions") }}
-                cover adding and removing these roles.
+              <p class="text-sm">
+                This confines the installer’s broad access to the new, empty
+                project until handoff removes it. See Google’s
+                {{ link("https://docs.cloud.google.com/iam/docs/granting-changing-revoking-access", "grant and revoke instructions") }}.
               </p>
             </li>
-            <li>
-              <h4 class="font-semibold text-base-dark mb-2">Send the installer the project and Owner details</h4>
-              <p class="mb-2">
-                Give them the exact Cloud <strong>Project ID</strong> and the
-                permanent Lagniappe Owner's exact <strong>Google account email</strong>.
-                <strong>Never give the installer the Owner's Google password.</strong>
+            <li class="space-y-2">
+              <h4 class="font-semibold text-base-dark">Send the installer the project and Owner details</h4>
+              <p>
+                Share only the exact Cloud <strong>Project ID</strong> and the
+                permanent Lagniappe Owner’s exact <strong>Google account email</strong>.
+                <strong>Never give the installer the Owner’s Google password.</strong>
               </p>
               <p>
                 Keep billing, the authentication-email mailbox, Redis,
-                Cloudflare or domain control, and recovery ownership in
-                permanent business accounts. Invite the installer only where
-                a setup step requires it.
+                Cloudflare or DNS control, and recovery ownership in permanent
+                business accounts, inviting the installer only where setup
+                requires it.
               </p>
             </li>
           </ol>
-        </section>
-        <section class="mt-6 border-t border-base-light/40 pt-5 space-y-4">
+        </div>
+
+        <div class="border-t border-base-light/40 pt-5 space-y-4">
           {{ subheading("After the app is deployed") }}
-          <ol start="9" class="text-base-medium space-y-6 list-decimal ml-5 marker:font-semibold">
-            <li>
-              <h4 class="font-semibold text-base-dark mb-2">Save your configuration and remove in-app installer access</h4>
-              <p class="mb-2">Sign in to Lagniappe as the permanent Owner:</p>
-              <ul class="list-disc ml-5 space-y-2">
+          <ol start="9" class="text-base-medium space-y-5 list-decimal ps-5 marker:font-semibold">
+            <li class="space-y-2">
+              <h4 class="font-semibold text-base-dark">Save your configuration and remove in-app installer access</h4>
+              <p>Sign in to Lagniappe as the permanent Owner:</p>
+              <ul class="list-disc ps-5 space-y-1.5">
                 <li>
-                  Download a secure configuration backup from <strong>Admin /
-                  Site Settings / Maintenance / Configuration</strong>.
+                  Download a secure configuration backup from
+                  <strong>Admin → Site Settings → Maintenance → Configuration</strong>.
                 </li>
                 <li>
-                  Remove the installer's Lagniappe Administrator role and
+                  Remove the installer’s Lagniappe Administrator role and
                   confirm the <strong>Remove Administrator</strong> dialog, or
                   permanently delete their application account from <strong>Users</strong>.
                 </li>
               </ul>
             </li>
-            <li>
-              <h4 class="font-semibold text-base-dark mb-2">Have the installer complete the handoff</h4>
-              <p class="mb-3">
-                Ask the installer to run the handoff command from the existing
-                installation working copy:
+            <li class="space-y-2.5">
+              <h4 class="font-semibold text-base-dark">Have the installer complete the handoff</h4>
+              <p>
+                Ask the installer to run the handoff command from the
+                installation working folder:
               </p>
-              <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div class="min-w-0">
-                  <p class="text-sm font-semibold mb-1">macOS / Linux</p>
-                  {{ code("./setup.sh handoff") }}
-                </div>
-                <div class="min-w-0">
-                  <p class="text-sm font-semibold mb-1">Windows PowerShell</p>
-                  {{ code(".\\setup.cmd handoff") }}
-                </div>
-              </div>
-              <p class="mt-3">
-                <strong>If the installer is unavailable:</strong> the permanent
-                Owner can run handoff instead. On a separate computer, first
-                follow <strong>Recover an Existing Installation</strong> below
-                with the downloaded <code>lagniappe_settings.yaml</code>.
-                Complete recovery setup while authenticated as the permanent
-                Owner, then run the same handoff command.
+              {{ setup_commands("handoff") }}
+              <p>
+                <strong>If the installer is unavailable,</strong> the permanent
+                Owner can run handoff instead: first follow
+                <a class="font-semibold text-page-dark underline" href="#recovery">Recover an existing installation</a>
+                with the downloaded <code class="inline-block max-w-full align-middle">lagniappe_settings.yaml</code>
+                while authenticated as the permanent Owner, then run the same
+                handoff command.
               </p>
-              <p class="mt-2 text-sm">
+              <p class="text-sm">
                 Handoff accepts either the saved Installer or permanent Owner
-                identity; it never requires the installer's password.
+                identity and never requires the installer’s password.
               </p>
             </li>
           </ol>
-        </section>
-        <section class="mt-6 border-t border-base-light/40 pt-5 space-y-4">
+        </div>
+
+        <div class="border-t border-base-light/40 pt-5 space-y-4">
           {{ subheading("After handoff succeeds") }}
-          <ol start="11" class="text-base-medium space-y-6 list-decimal ml-5 marker:font-semibold">
-            <li>
-              <h4 class="font-semibold text-base-dark mb-2">Verify the handoff and project access</h4>
-              <p class="mb-2">Open <strong>Admin / Site Settings / Installation Access</strong>:</p>
-              <ul class="list-disc ml-5 space-y-2">
+          <ol start="11" class="text-base-medium space-y-5 list-decimal ps-5 marker:font-semibold">
+            <li class="space-y-2">
+              <h4 class="font-semibold text-base-dark">Verify the handoff and project access</h4>
+              <p>Open <strong>Admin → Site Settings → Installation Access</strong>:</p>
+              <ul class="list-disc ps-5 space-y-1.5">
                 <li>Confirm it reports <strong>Application handoff configured</strong>.</li>
                 <li>
-                  Use <strong>Review project IAM</strong> to verify that the
-                  installer is absent from project IAM. The application's
-                  saved state cannot prove that external cleanup finished.
+                  Use <strong>Review project IAM</strong> to verify the
+                  installer is no longer listed in project IAM (the app’s saved
+                  state alone can’t prove external cleanup finished).
                 </li>
               </ul>
             </li>
-            <li>
-              <h4 class="font-semibold text-base-dark mb-2">Check whether email still uses the installer mailbox</h4>
-              <p class="mb-2">
-                Review the authentication-email dependency under
+            <li class="space-y-2.5">
+              <h4 class="font-semibold text-base-dark">Check whether email still uses the installer mailbox</h4>
+              <p>
+                Check the authentication-email note under
                 <strong>Installation Access</strong>. If email already uses a
                 permanent business account, continue to step 13.
               </p>
-              <p class="mb-3">
+              <p>
                 <strong>If it says to keep the installer mailbox active:</strong>
                 replace that sender before suspending or deleting the Workspace
-                account. Run the email command from the installation working
-                copy, choose a durable business-controlled sender, and deploy
-                the change:
+                account by running the email command from the installation
+                working folder, choosing a durable business sender, and
+                deploying:
               </p>
-              <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div class="min-w-0">
-                  <p class="text-sm font-semibold mb-1">macOS / Linux</p>
-                  {{ code("./setup.sh email") }}
-                </div>
-                <div class="min-w-0">
-                  <p class="text-sm font-semibold mb-1">Windows PowerShell</p>
-                  {{ code(".\\setup.cmd email") }}
-                </div>
-              </div>
-              <p class="mt-3 text-sm">
-                Without a custom application domain, this opens Google App
-                Passwords and defaults to the permanent Owner's Gmail or
-                Workspace address. It tests the replacement before saving and
-                offers to deploy. With a custom domain, it guides the configured
-                SMTP-provider path instead.
+              {{ setup_commands("email") }}
+              <p class="text-sm">
+                Without a custom domain, this opens Google App Passwords and
+                defaults to the permanent Owner’s Gmail or Workspace address;
+                with a custom domain, it guides your configured SMTP provider.
+                It tests the replacement before saving and offers to deploy.
               </p>
             </li>
-            <li>
-              <h4 class="font-semibold text-base-dark mb-2">Remove remaining access and retire the temporary account</h4>
-              <ul class="list-disc ml-5 space-y-2">
-                <li>
-                  Remove the installer's account access and invitations from
-                  billing, Redis Cloud, Cloudflare or DNS, Resend, and any
-                  other provider where they were invited. Revoke temporary access tokens.
-                </li>
-                <li>Confirm the installer removed local credentials and settings from their machine.</li>
-                <li>
-                  Securely transfer or delete installer-held configuration
-                  backups and exported archives stored outside Lagniappe's
-                  managed Google Cloud buckets.
-                </li>
-                <li>Rotate any provider secret that could not stay under direct business control during installation.</li>
-                <li>
-                  <strong>Only after email and access cleanup:</strong> suspend
-                  and ultimately delete the temporary Workspace user.
-                </li>
+            <li class="space-y-2">
+              <h4 class="font-semibold text-base-dark">Remove remaining access and retire the temporary account</h4>
+              <ul class="list-disc ps-5 space-y-1.5">
+                <li>Remove the installer’s access and invitations from billing, Redis Cloud, Cloudflare or DNS, Resend, and any other provider, and revoke temporary tokens.</li>
+                <li>Confirm the installer deleted local credentials and settings from their machine.</li>
+                <li>Securely transfer or delete any installer-held configuration backups or exported archives stored outside Lagniappe’s managed Google Cloud buckets.</li>
+                <li>Rotate any provider secret that couldn’t stay under direct business control during setup.</li>
+                <li><strong>Only after email and access cleanup:</strong> suspend and delete the temporary Workspace user.</li>
               </ul>
             </li>
           </ol>
-        </section>
-        {% call callout("warning", False) %}
+        </div>
+
+        {% call callout("warning") %}
           The business remains responsible for Workspace users, billing IAM,
-          organization-level access, and provider accounts. The handoff command
-          deliberately does not change or delete them, and the deployed
-          application is not authorized to remove human Google Cloud IAM.
+          organization-level access, and external provider accounts. The handoff
+          command deliberately does not modify or delete them, and the deployed
+          app is never authorized to edit human Google Cloud IAM.
         {% endcall %}
-        {% call callout("note", False) %}
-          <strong>Installation Access</strong> is shown only for delegated
+        {% call callout("info") %}
+          <strong>Installation Access</strong> appears only for delegated
           installations where the saved Installer and permanent Owner are
-          different accounts. Owner-installed sites do not display that
-          section or return its identity payload.
+          different accounts. Owner-installed sites don’t display that section.
         {% endcall %}
       </div>
     </details>
+
     <details data-role="delegated-installer-checklist"
              data-kind="page"
              class="group rounded-lg border border-base-light/50 bg-surface shadow-sm">
       <summary class="{{ styles.disclosure.summary }} px-5 py-4 text-base-dark">
-        <span class="min-w-0">
-          <span class="text-lg font-semibold">Installer</span>
-          <span class="mt-0.5 block text-sm font-normal leading-relaxed text-base-medium">
+        <span class="min-w-0 space-y-0.5">
+          <span class="block text-base sm:text-lg font-semibold leading-snug">Installer</span>
+          <span class="block text-sm font-normal leading-relaxed text-base-medium">
             Activate the temporary account, run setup, verify the deployment, and return access.
           </span>
         </span>
         {{ render_icon("down", styles.disclosure.chevron) }}
       </summary>
-      <div class="border-t border-base-light/40 px-5 py-5">
-        <ol class="text-base-medium space-y-4 list-decimal ml-5">
+      <div class="border-t border-base-light/40 px-5 py-5 space-y-4 leading-relaxed">
+        <ol class="text-base-medium space-y-4 list-decimal ps-5 marker:font-semibold">
           <li>
             Sign in with the dedicated temporary Workspace account, change its
-            temporary password, and enroll it in 2-Step Verification. Use a
-            separate browser profile containing only this account; never ask
-            for or use the permanent Owner's password.
+            temporary password, and enroll in 2-Step Verification. Use a
+            separate browser profile for this account only — never ask for or
+            use the permanent Owner’s password.
           </li>
           <li>
             In that installer-only browser profile, open the
             {{ link("https://console.cloud.google.com/", "Google Cloud console") }}.
-            If Google displays a welcome agreement, confirm the account shown
-            is the temporary installer, select the business's country, select
-            the agreement checkbox, and choose <strong>Agree and
-            continue</strong>. You do not need to
-            select <strong>Start free</strong>; the business has already linked
-            billing to its project. Do not create a project or manually enable
-            any APIs. If setup later finds another account-specific agreement,
-            it opens the exact terms page, tells you which account must be
-            active, waits for you to complete it, and then retries API
-            activation itself. Complete the Maps acknowledgement only after
-            the permanent Owner has reviewed the agreement and explicitly
-            authorized you to do so.
+            If Google shows a welcome agreement, confirm the temporary installer
+            account is active, pick the business’s country, accept the
+            agreement, and select <strong>Agree and continue</strong>. Don’t
+            click <strong>Start free</strong>, create a project, or manually
+            enable APIs (the business already linked billing). If setup finds
+            another account-specific agreement later, it opens the exact terms
+            page, names the account that needs to accept it, waits, and retries.
+            Acknowledge the Maps terms only after the permanent Owner has
+            explicitly authorized you to do so.
           </li>
           <li>
-            Clone Lagniappe and follow <strong>Authenticate with Google
-            Cloud</strong> below using the temporary account. Before setup asks
-            about installation type, it displays the active gcloud CLI email.
-            Confirm it only if it is the temporary installer address. If it is
-            wrong, answer <strong>N</strong>, rerun
-            <code>gcloud auth login</code>, choose the temporary account, and
-            restart setup. Setup verifies that account's CLI token before
-            showing any project choices.
+            Follow the <a class="font-semibold text-page-dark underline" href="#terminal">terminal steps</a>
+            using the temporary account. Confirm the active gcloud CLI email
+            only if it matches the temporary installer address; otherwise answer
+            <strong>N</strong>, rerun <code>gcloud auth login</code> for the
+            temporary account, and restart setup.
           </li>
           <li>
             When setup asks <strong>Are you installing Lagniappe for a
             different permanent Owner?</strong>, answer <strong>Y</strong>.
             Setup lists only active projects where the authenticated installer
-            has a direct, unconditional Project Owner role. Select the
-            business's project by number. Setup uses the project's name as the
-            installation name and never offers project creation in delegated
-            mode. If the project is missing, ask the business to verify your
-            direct <strong>Basic / Owner</strong> role in project IAM, then
+            has a direct, unconditional Project Owner role, uses the project’s
+            name as the installation name, and never offers project creation in
+            delegated mode. If the project is missing, ask the business to
+            verify your direct <strong>Basic → Owner</strong> role in IAM and
             rerun setup.
           </li>
           <li>
-            Enter the permanent Owner's exact Google account email. Setup
-            verifies the existing direct Owner binding, automatically enables
-            Google Sign-In, and gives the confirmed installer temporary
-            Lagniappe Administrator access. These are required parts of the
-            delegated flow, so setup does not ask additional yes-or-no
-            questions for them.
+            Enter the permanent Owner’s exact Google account email. Setup
+            verifies the Owner’s direct IAM binding, enables Google Sign-In, and
+            grants the installer temporary Lagniappe Administrator access
+            automatically without extra yes/no prompts.
           </li>
           <li>
-            Complete the remaining guided provider and deployment steps. Use
-            business-controlled accounts or temporary invitations supplied by
-            the business. After deployment, sign in to Lagniappe with the
-            temporary installer account. The initial setup screen says that
-            either the configured application Owner or delegated installer may
-            continue with Google. The temporary installer bootstrap is
-            Google-only, while the permanent Owner may instead choose the
-            separate-password path. Verify the app, then ask the permanent
-            Owner to sign in and take their configuration backup.
+            Complete the remaining provider and deployment prompts using
+            business-controlled accounts or temporary invitations. After
+            deployment, sign in with the temporary installer account (its
+            bootstrap sign-in is Google-only, while the permanent Owner can
+            also choose a separate password), verify the app, and ask the
+            permanent Owner to sign in and download their recovery settings.
           </li>
           <li>
-            After the Owner confirms application control and removes your
-            Lagniappe Administrator access, authenticate the installation
-            working copy as the saved installer and run
-            <code>./setup.sh handoff</code>, or
-            <code>.\setup.cmd handoff</code> in Windows PowerShell. The command
-            previews the Owner, installer, project, service account, buckets,
-            and IAM changes, then asks for default-no confirmation. It grants
-            managed-resource access to the permanent Owner, deploys the closed
-            bootstrap configuration, and removes your direct project IAM only
-            as its final cloud change. When it succeeds, securely remove the
-            checkout's local credentials and settings as directed by the
-            business.
+            Once the Owner confirms control and removes your Lagniappe
+            Administrator access, run <code>.\setup.cmd handoff</code> (Windows
+            PowerShell) or <code>./setup.sh handoff</code> (macOS / Linux) from
+            the working folder while authenticated as the saved installer. It
+            displays the Installer, Permanent Owner, Project, and transfer
+            summary before asking for confirmation, grants managed-resource
+            access to the permanent Owner, redeploys the closed configuration,
+            and removes your direct project IAM as its final cloud step. Once it
+            succeeds, remove local credentials and settings from your machine as
+            directed by the business.
           </li>
         </ol>
       </div>
     </details>
   </section>
-  {{ heading("Running the Commands") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Use <strong>Copy</strong> in any dark command box, paste the command into
-      your terminal, and press Enter. You can still select and copy the text
-      manually if you prefer.
+
+  <section data-manual-setup class="@container space-y-4">
+    {{ heading("Run setup in a terminal", anchor="terminal") }}
+    <p>
+      Pick your operating system below to show only the commands you need. Use
+      <strong>Copy</strong>, paste into PowerShell on Windows or Terminal on
+      macOS/Linux, and review each command before running it.
     </p>
-    <p class="text-base-medium mb-3">On Windows, use PowerShell. On macOS or Linux, use your usual terminal.</p>
-    {% call callout("note", False) %}
-      Windows installation and recovery use <code>setup.cmd</code>. macOS and
-      Linux use <code>setup.sh</code>.
-    {% endcall %}
-    {% call callout("tip", False) %}
-      If a command says "not found" or "not recognized", check that the named
-      tool is installed, then open a fresh terminal and try again.
-    {% endcall %}
-  {% endcall %}
-  {{ heading("What the Setup Script Does") }}
-  {% call card() %}
-    <p class="text-base-medium mb-4">
-      Here is the order to expect. Setup is safe to rerun after an interruption:
-      it discovers existing resources before creating or updating them.
-    </p>
-    <ol class="text-base-medium space-y-3 list-decimal ml-5">
-      <li>
-        <strong>Prepare the local environment.</strong> The launcher creates
-        or reuses the checkout's private <code>venv</code>, verifies Python and
-        Google Cloud CLI, and installs the Python packages setup needs.
-      </li>
-      <li>
-        <strong>Choose and verify the Google Cloud target.</strong> Setup first
-        displays the active gcloud CLI account, requires you to confirm its
-        exact email, and verifies its login. It then asks whether this is a
-        delegated installation. A delegated installer chooses from active
-        projects they own directly; setup never offers to create one for them.
-        For your own installation, setup asks whether the project already
-        exists. Answering yes opens a picker of active projects visible to your
-        account; answering no asks for an installation name and allows setup to
-        create a project. It then checks billing, opens the Application Default
-        Credentials browser sign-in, and verifies that the CLI and local Google
-        clients use the same account and project.
-      </li>
-      <li>
-        <strong>Show the plan before cloud changes.</strong> Setup writes a
-        local draft, displays the selected identities and project, and asks you
-        to continue. New cloud resources are not created until you approve
-        this summary.
-      </li>
-      <li>
-        <strong>Build the cloud foundation.</strong> Setup creates or verifies
-        the project and billing link, enables the required APIs, creates the
-        keyless runtime service account, and provisions App Engine. It then
-        creates Storage buckets, the background task queue, and the OCR
-        processor. App Engine comes first because its permanent location and
-        hostname are needed by later authentication settings.
-      </li>
-      <li>
-        <strong>Connect application services.</strong> Setup walks through
-        authentication email, Identity Platform, the administrator and Google
-        OAuth client, Redis, and optional monitoring and AI settings. Provider
-        pages open only when a browser step is required.
-      </li>
-      <li>
-        <strong>Save and optionally deploy.</strong> Setup writes the private
-        settings files, then can deploy the database indexes and application
-        and configure background-job recovery.
-      </li>
-    </ol>
-    {% call callout("tip", False) %}
-      Keep the terminal visible while setup runs. Longer operations announce
-      an estimated maximum time. When setup needs you, it stops progress output
-      and displays a question beginning with <code>?</code>, followed by any
-      answer choices or instructions. In yes/no choices, the capital letter
-      shows what pressing Enter will select.
-    {% endcall %}
-  {% endcall %}
-  {{ heading("Installation") }}
-  {% call card() %}
-    {% call step(1, "Clone the repository") %}
-      <p class="text-base-medium text-sm mb-2">In Windows PowerShell, use:</p>
-      {{ code('$lagniappePath = Join-Path $env:USERPROFILE "Lagniappe"\ngit clone https://github.com/windmillionaire/lagniappe.git $lagniappePath\nSet-Location $lagniappePath') }}
-      <p class="text-base-medium text-sm my-2">On macOS or Linux, use:</p>
-      {{ code("git clone https://github.com/windmillionaire/lagniappe.git lagniappe\ncd lagniappe") }}
-    {% endcall %}
-    {% call step(2, "Authenticate with Google Cloud") %}
-      <p class="text-base-medium text-sm mb-2">On macOS or Linux, this connects the terminal to your Google account:</p>
-      {{ code("gcloud auth login") }}
-      <p class="text-base-medium text-sm my-2">In Windows PowerShell, use:</p>
-      {{ code("gcloud.cmd auth login") }}
-      <p class="text-base-medium text-sm mt-2">
-        The command opens a browser. Later, setup opens a second Google sign-in
-        for Application Default Credentials; the first authorizes the
-        <code>gcloud</code> command, while the second authorizes the local
-        Google client libraries used by setup.
-      </p>
-      <p class="text-base-medium text-sm mt-2">
-        Provider service terms are separate from both sign-ins. In the same
-        browser profile as the installation account, open the
-        {{ link("https://console.cloud.google.com/", "Google Cloud console") }}
-        and complete any welcome agreement it presents. A new Cloud user can
-        otherwise reach part of setup before API activation reports
-        <code>UREQ_TOS_NOT_ACCEPTED</code>. Some services have an additional
-        agreement; Lagniappe uses Google Places, which is governed by the Maps
-        Platform terms. When setup encounters one, it opens the exact terms
-        page, names the required account, waits for acceptance, and retries API
-        activation itself. In a delegated installation, the permanent Owner
-        first reviews and authorizes the Maps agreement as described above;
-        the installer then completes Google's account-specific acknowledgement
-        with the temporary business account. Neither person manually enables
-        Places API.
-      </p>
-      <p class="text-base-medium text-sm mt-2">
-        The second sign-in requests your basic Google account identity and
-        access to manage Google Cloud resources. Lagniappe does not use Cloud
-        SQL, and its setup command explicitly excludes Google Cloud CLI's
-        otherwise-default Cloud SQL login permission.
-      </p>
-      <p class="text-base-medium text-sm mt-2">
-        At the start of a fresh installation, setup displays the exact account
-        marked active by this gcloud login and asks whether it is correct. Read
-        the email rather than assuming the browser changed it. If it is wrong,
-        answer <strong>N</strong>, rerun the command above, choose the intended
-        installation account, and restart setup. Setup verifies the confirmed
-        account before asking about installation type or listing projects.
-      </p>
-      {% call callout("warning", False) %}
-        <p class="mb-3">
-          If Google shows permission checkboxes or a <strong>Select all</strong>
-          option during either sign-in, choose <strong>Select all</strong> before
-          clicking <strong>Continue</strong> or <strong>Allow</strong>. Do not
-          deselect individual permissions: Google supports partial approval, but
-          every permission requested here is needed to configure, verify, or
-          deploy your installation. The list should not include permission to
-          connect to Cloud SQL instances.
-        </p>
+    {{ choice_group("Show commands for", "platform", [("all", "All systems", None), ("windows", "Windows", None), ("mac", "macOS", None), ("linux", "Linux", None)]) }}
+    <div class="space-y-6 pt-1">
+      {% call step(1, "Check your tools") %}
+        <p>You’ll need Git, the Google Cloud CLI, and Python 3.15. Setup creates its own <code>venv</code> folder for Lagniappe’s Python packages.</p>
+        <div data-platform="windows" class="space-y-1.5 pt-1">
+          <h4 class="font-semibold text-base-dark">Windows PowerShell</h4>
+          <p>Install {{ link("https://git-scm.com/install/windows.html", "Git for Windows") }} and the {{ link("https://dl.google.com/dl/cloudsdk/channels/rapid/GoogleCloudSDKInstaller.exe", "Google Cloud CLI") }} (keep the CLI’s bundled Python). Lagniappe also needs standalone Python 3.15, which setup can offer to install via WinGet. Reopen PowerShell and check both tools:</p>
+          {{ code("git --version\ngcloud.cmd --version") }}
+        </div>
+        <div data-platform="mac" class="space-y-1.5 pt-1">
+          <h4 class="font-semibold text-base-dark">macOS</h4>
+          <p>Run the Git check and install Apple’s Command Line Developer Tools if prompted. If Python 3.15 isn’t installed yet, download {{ link("https://www.python.org/downloads/macos/", "Python 3.15 for macOS") }}:</p>
+          {{ code("git --version\npython3.15 --version") }}
+          <p>If needed, follow {{ link("https://docs.cloud.google.com/sdk/docs/install-sdk", "Google’s CLI installation guide") }}, reopen Terminal, and confirm:</p>
+          {{ code("gcloud --version") }}
+        </div>
+        <div data-platform="linux" class="space-y-1.5 pt-1">
+          <h4 class="font-semibold text-base-dark">Linux</h4>
+          <p>Install {{ link("https://git-scm.com/install/linux", "Git") }}, Python 3.15 with <code>venv</code> support, and the {{ link("https://docs.cloud.google.com/sdk/docs/install-sdk", "Google Cloud CLI packages") }} for your distribution:</p>
+          {{ code("git --version\npython3.15 --version\ngcloud --version") }}
+        </div>
+        <p class="text-sm text-base-medium">If a command isn’t found, check the installation and reopen your terminal before trying again.</p>
+      {% endcall %}
+
+      {% call step(2, "Clone the repository") %}
+        <p>Use a separate folder for each installation — the local settings inside that folder determine which cloud project setup manages.</p>
+        <div data-platform="windows">
+          <p class="text-sm font-semibold text-base-dark">Windows PowerShell</p>
+          {{ code('$lagniappePath = Join-Path $env:USERPROFILE "Lagniappe"\ngit clone ' ~ repo_url ~ '.git $lagniappePath\nSet-Location $lagniappePath') }}
+        </div>
+        <div data-platform="mac linux">
+          <p class="text-sm font-semibold text-base-dark">macOS / Linux</p>
+          {{ code("git clone " ~ repo_url ~ ".git lagniappe\ncd lagniappe") }}
+        </div>
+      {% endcall %}
+
+      {% call step(3, "Authenticate with Google Cloud") %}
+        <p>Sign in with the Google account deploying the site (for a delegated install, use the temporary installer account):</p>
+        <div data-platform="windows">
+          <p class="text-sm font-semibold text-base-dark">Windows PowerShell</p>
+          {{ code("gcloud.cmd auth login") }}
+        </div>
+        <div data-platform="mac linux">
+          <p class="text-sm font-semibold text-base-dark">macOS / Linux</p>
+          {{ code("gcloud auth login") }}
+        </div>
+        <p>Open the {{ link("https://console.cloud.google.com/", "Google Cloud console") }} in the same browser profile to accept any initial welcome agreement, double-checking the active account on every consent screen.</p>
+        <p><strong>Moving an existing site?</strong> Pause after signing in and jump to <a href="#recovery" class="font-semibold text-page-dark underline">Recover an existing installation</a> so your saved settings are in place before running setup.</p>
+        {% call disclosure("Why does Google ask me to sign in twice?", "The command line and setup’s local libraries use separate credentials.", "login", "user") %}
+          <p>The first sign-in authorizes the Google Cloud CLI. Setup later requests {{ link("https://docs.cloud.google.com/docs/authentication/set-up-adc-local-dev-environment", "Application Default Credentials") }} so its local Python libraries can use the same account and project.</p>
+          <p>Review the requested permissions carefully before approving (setup intentionally omits the Cloud SQL login scope). These credentials allow local tools to act on your behalf.</p>
+          <p>If you hit <code>UREQ_TOS_NOT_ACCEPTED</code>, setup opens the exact service-terms page, names the account that needs to accept it, waits, and retries automatically. For delegated installs, follow the Owner’s Maps authorization steps first.</p>
+        {% endcall %}
+      {% endcall %}
+
+      {% call step(4, "Run setup and review the plan") %}
+        <div data-platform="windows">
+          <p class="text-sm font-semibold text-base-dark">Windows PowerShell</p>
+          {{ code(".\\setup.cmd") }}
+        </div>
+        <div data-platform="mac linux">
+          <p class="text-sm font-semibold text-base-dark">macOS / Linux</p>
+          {{ code("./setup.sh") }}
+        </div>
+        <p>Confirm the active account email (answer <strong>N</strong> if it’s wrong, re-authenticate, and restart), choose whether you’re installing for a different Owner, pick your project, and review the summary before approving cloud changes.</p>
+        {% call callout("warning") %}
+          <strong>Double-check the region.</strong> Once App Engine is created in a Google Cloud project, {{ link("https://cloud.google.com/appengine/docs/standard/locations", "its region is permanent") }}.
+        {% endcall %}
+        <p>Keep the terminal open while setup runs. Prompts start with <code>?</code>: pressing Enter accepts a suggested value shown in parentheses <code>(default)</code>, and in <code>[Y/n]</code> or <code>[y/N]</code> the capital letter is the default.</p>
+        {% call disclosure("What happens after I approve?", "Project setup, provider prompts, and deployment.", "installation", "task") %}
+          <ol class="list-decimal space-y-2 ps-5">
+            <li>Setup creates or verifies the project and billing link, enables required APIs, and configures App Engine, its service account, storage, background tasks, and document processing.</li>
+            <li>Follow guided prompts for domain, email, sign-in, Redis, and optional features like AI and monitoring (setup opens provider consoles when needed).</li>
+            <li>Setup writes local configuration and offers to deploy the app and indexes. If anything is interrupted, rerun setup from the same folder to resume.</li>
+          </ol>
+        {% endcall %}
+      {% endcall %}
+
+      {% call step(5, "Open the site") %}
+        <p>Open the URL shown when deployment finishes. If the app says database setup is still completing, wait a few minutes for indexes and refresh. Sign in as the Owner and save your recovery settings — or complete the <a class="font-semibold text-page-dark underline" href="#delegated">delegated handoff checklist</a>.</p>
+      {% endcall %}
+
+      {% call step(6, "Move runtime secrets to Secret Manager (recommended)") %}
         <p>
-          In practical terms, you are granting these permissions to
-          <strong>yourself</strong>: they let Google Cloud CLI and the setup code
-          on your own computer act for you in your project. They do not give the
-          Lagniappe maintainer access to your account, project, or credentials.
+          Interactive terminal setup starts with file-based settings in
+          <code class="inline-block max-w-full align-middle">config/files/lagniappe_settings.yaml</code>.
+          Once your site is running, migrating moves passwords and API keys into
+          Google Cloud Secret Manager (<code>lagniappe-runtime-secrets</code> by
+          default), removes them from local disk, and redeploys App Engine to
+          read them directly from Secret Manager:
         </p>
+        <div data-platform="windows">
+          <p class="text-sm font-semibold text-base-dark">Windows PowerShell</p>
+          {{ code(".\\setup.cmd secrets migrate") }}
+        </div>
+        <div data-platform="mac linux">
+          <p class="text-sm font-semibold text-base-dark">macOS / Linux</p>
+          {{ code("./setup.sh secrets migrate") }}
+        </div>
+      {% endcall %}
+    </div>
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Save your recovery settings", anchor="settings") }}
+    <p>
+      As the Owner, open
+      <strong>Admin → Site Settings → Maintenance → Configuration</strong> and
+      choose <strong>Download Settings File</strong>. Keep an encrypted copy of
+      <code class="inline-block max-w-full align-middle">lagniappe_settings.yaml</code>
+      off the installation computer (the on-screen preview hides sensitive
+      values).
+    </p>
+    <p>
+      With file-based settings, the download contains provider credentials. With
+      <strong>Secret Manager</strong>, runtime secrets stay in Google Cloud
+      (<code>lagniappe-runtime-secrets</code>, version alias <code>current</code>)
+      rather than inside the YAML file — so the download is still enough to
+      recover a working folder on the <em>same</em> Google Cloud project, while
+      keeping credentials off disk. Either way, keep the settings file out of
+      chat, support tickets, and version control.
+    </p>
+    <p>
+      If you ever need to view, back up, or export the raw secrets stored in
+      Secret Manager (for example, to move to a different Google Cloud project),
+      open <strong>Google Cloud Console → Security → Secret Manager</strong> and
+      inspect the <code>current</code> version of
+      <code>lagniappe-runtime-secrets</code>, or export it from your terminal:
+    </p>
+    {{ code("gcloud secrets versions access current --secret=lagniappe-runtime-secrets --project=YOUR_PROJECT_ID") }}
+    <p class="text-sm text-base-medium">
+      Substitute your own project ID (and your custom
+      <code>SECRETS_SECRET_NAME</code> if you changed it).
+    </p>
+    {% call callout("tip") %}
+      <strong>Back up your data separately.</strong> The settings file holds
+      configuration only — no records or uploaded files. See
+      <a href="{{ url_for('manual.index', section='data', _anchor='backups') }}" class="font-semibold text-page-dark underline">Data &amp; Backups</a>
+      for manual restore backups and offline portable archives.
+    {% endcall %}
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Recover an existing installation", anchor="recovery") }}
+    <p>
+      Use recovery when your cloud installation is still running and you need a
+      fresh local working folder on another computer. You’ll need the Owner’s
+      settings download and access to the original cloud project.
+    </p>
+    {% call card() %}
+      <ol class="list-decimal space-y-3 ps-5 marker:font-semibold marker:text-page-dark">
+        <li>Complete steps 1–3 under <a href="#terminal" class="font-semibold text-page-dark underline">Run setup in a terminal</a> with a fresh clone, stopping before running setup.</li>
+        <li>Inside the new folder, create <code>config/files</code> if needed and save the downloaded file as <code class="inline-block max-w-full align-middle">config/files/lagniappe_settings.yaml</code> (leave <code class="inline-block max-w-full align-middle">lagniappe_dev.yaml</code> absent).</li>
+        <li>Run setup below and confirm it announces recovery for the expected project. If it begins a fresh installation instead, stop and double-check the folder and filename.</li>
+      </ol>
+      {{ setup_commands("") }}
+      <p>
+        Recovery reconnects your local folder to existing cloud resources. To
+        roll back records or files, follow
+        <a href="{{ url_for('manual.index', section='data', _anchor='backups') }}" class="font-semibold text-page-dark underline">Backups and restores</a>
+        instead.
+      </p>
+    {% endcall %}
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Check or update a site", anchor="maintenance") }}
+    {% call card() %}
+      <p>
+        From the site’s working folder, start with <strong>doctor</strong> — it
+        checks your settings, account, and cloud resources without modifying
+        anything:
+      </p>
+      {{ setup_commands("doctor") }}
+      <p>
+        Review the report and make sure your settings download and backups are
+        current before running any changing command:
+      </p>
+      <ul class="list-disc space-y-2 ps-5">
+        <li><strong>repair</strong> reconciles your saved installation to fix configuration issues (review the identity and API summary before confirming).</li>
+        <li><strong>update</strong> refreshes configuration and offers deployment using the source code already in this folder.</li>
+        <li><strong>upgrade</strong> pulls the latest tracked source from the selected branch, updates configuration, and offers deployment. Save any local edits first.</li>
+      </ul>
+      {% call disclosure("Run a repair", "Run after reviewing the doctor report.", "siteSettings", "task") %}
+        {{ setup_commands("repair") }}
       {% endcall %}
     {% endcall %}
-    {% call step(3, "Run setup") %}
-      <p class="text-base-medium text-sm mb-2">
-        This starts the guided installer. It asks a few questions, opens any
-        provider pages you need, and explains what to copy or approve. You can
-        review each step before setup deploys the app.
-      </p>
-      {{ code("./setup.sh") }}
-      <p class="text-base-medium text-sm my-2">In Windows PowerShell, use:</p>
-      {{ code(".\\setup.cmd") }}
-      <p class="text-base-medium text-sm">
-        Setup guides you through the cloud project, sign-in, email, Redis,
-        optional features, and deployment. If a provider requires a manual
-        step, setup opens the right page and tells you exactly what to do.
-      </p>
-      {% call callout("note", False) %}
-        Throughout setup, a value in brackets is the suggested default:
-        pressing Enter accepts that exact value. In choice prompts such as
-        <code>[Y/n]</code>, the capitalized choice is the Enter default. App
-        Engine creation can take up to five minutes, and the final deployment
-        can take up to ten minutes; setup prints those estimates before it
-        begins waiting.
-      {% endcall %}
-      {% call callout("tip", False) %}
-        A new deployment can become available before Google finishes building
-        its Datastore indexes. If Lagniappe says database setup is still
-        finishing, wait a few minutes and refresh; no repair or redeployment is
-        normally required.
-      {% endcall %}
-    {% endcall %}
-  {% endcall %}
-  {{ heading("Settings File") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Setup writes your installation settings to
-      <code>config/files/lagniappe_settings.yaml</code> inside your Lagniappe
-      checkout. By default this file contains secrets and provider
-      configuration, so keep it private and do not commit it to a public
-      repository. Git ignores it, but you should still keep a secure backup.
-      You can also move runtime secrets into Google Cloud Secret Manager with
-      <code>./setup.sh secrets migrate</code> so local YAML holds only
-      non-secret configuration.
-    </p>
-    <p class="text-base-medium">
-      Alongside a fresh copy of the Lagniappe source code, this is the one
-      local file you need to recreate the same installation. It does not
-      contain your records or uploaded files. Once the app is running, the
-      primary Owner can also view or download the current settings from
-      <strong>Admin</strong>, <strong>Settings</strong>,
-      <strong>Maintenance</strong>, then <strong>Configuration</strong>.
-    </p>
-  {% endcall %}
-  {{ heading("Recover an Existing Installation") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      The owner download is always named
-      <code>lagniappe_settings.yaml</code>, even when the installation has a
-      custom name. On macOS or Linux, use a clean checkout and save it at the
-      exact path below:
-    </p>
-    {{ code("git clone <lagniappe-source>\ncd <lagniappe-source>\nmkdir -p config/files\n# Save the owner download as:\n# config/files/lagniappe_settings.yaml\n./setup.sh") }}
-    <p class="text-base-medium my-3">
-      In Windows PowerShell, use a fresh <code>Lagniappe</code> checkout
-      directly under your Windows user profile, matching the location used by
-      a fresh installation:
-    </p>
-    {{ code('$lagniappePath = Join-Path $env:USERPROFILE "Lagniappe"\ngit clone <lagniappe-source> $lagniappePath\nSet-Location $lagniappePath\nNew-Item -ItemType Directory -Force config/files\n# Save the owner download as:\n# config/files/lagniappe_settings.yaml\n.\\setup.cmd') }}
-    <p class="text-base-medium mt-3">
-      Setup recognizes the downloaded settings file and uses it to rebuild the
-      app without deleting or replacing its cloud data. For full workspace
-      backups and portable archives, check
-      <strong>Navigation &rarr; Admin &rarr; Backups &amp; Archives</strong> or
-      run <code>./setup.sh backup create</code> and <code>./setup.sh archive</code>
-      from your checkout (restores run from the CLI via <code>./setup.sh restore</code>).
-    </p>
-  {% endcall %}
-  {{ heading("Check or Repair Setup") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      The doctor command checks the installation without changing anything. It
-      reports any files, account settings, or cloud services that need
-      attention.
-    </p>
-    {{ code("./setup.sh doctor") }}
-    <p class="text-base-medium my-3">In Windows PowerShell, use:</p>
-    {{ code(".\\setup.cmd doctor") }}
-    <p class="text-base-medium mt-3">
-      The <code>repair</code> command reruns setup and fixes what it can:
-    </p>
-    {{ code("./setup.sh repair") }}
-    {{ code(".\\setup.cmd repair") }}
-  {% endcall %}
-  {{ heading("Cost and Maintenance") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Light personal or small-team usage is usually inexpensive, though there
-      is no fixed price. Cost depends on traffic, App Engine instance settings,
-      your Redis plan, file storage, OCR, AI usage, and any changes in provider
-      pricing.
-    </p>
-    <p class="text-base-medium mb-3">
-      A couple of habits keep things predictable: set Google Cloud budget
-      alerts when you install, and check in on your Redis plan occasionally as
-      your data grows.
-    </p>
-    <p class="text-base-medium">
-      Day to day, the app aims to stay out of your way. Every so often, cloud
-      APIs, auth rules, or dependencies do shift in ways that ask for a small
-      bit of attention, so it is worth keeping an eye on update notes.
-    </p>
-  {% endcall %}
+  </section>
+
   {{ nav_buttons(
-  prev={"key": "collaboration", "name": "Collaboration", "kind": "user"},
-  next={"key": "security", "name": "Security", "kind": "user"}
+    prev={"key": "collaboration", "name": "Collaboration", "kind": "user"},
+    next={"key": "security", "name": "Security", "kind": "user"}
   ) }}
 </div>

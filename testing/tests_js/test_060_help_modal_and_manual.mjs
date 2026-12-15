@@ -582,3 +582,236 @@ test("test_modal_restores_focus_after_async_disable_and_resolves_menu_trigger", 
 	await deleteModal.remove();
 	assert.equal(document.activeElement, menuTrigger);
 });
+
+test("test_manual_assignment_only_grants_practice_and_payment_requires_unrestricted_page_access", async () => {
+	const { exampleAccess } = await import(
+		"../../src/script/views/manualExamples.ts"
+	);
+	for (const [choices, page, practice, payment] of [
+		[[], "Hidden", "Hidden", "Hidden"],
+		[["restrict"], "Hidden", "Hidden", "Hidden"],
+		[["assign"], "Hidden", "Edit", "Hidden"],
+		[["assign", "restrict"], "Hidden", "Edit", "Hidden"],
+		[["view"], "View", "View", "View"],
+		[["view", "restrict"], "View", "View", "Hidden"],
+		[["view", "assign"], "View", "Edit", "View"],
+		[["view", "assign", "restrict"], "View", "Edit", "Hidden"],
+	]) {
+		const access = exampleAccess("assignment", new Set(choices));
+		assert.deepEqual(
+			access.results,
+			{ page, practice, payment },
+			choices.join(", "),
+		);
+	}
+});
+
+test("test_manual_access_examples_distinguish_restrictions_and_public_listing", async () => {
+	const { exampleAccess } = await import(
+		"../../src/script/views/manualExamples.ts"
+	);
+	for (const membership of [
+		[],
+		["family"],
+		["drivers"],
+		["family", "drivers"],
+	]) {
+		assert.deepEqual(
+			exampleAccess("restrictions", new Set(membership)).results,
+			{ car: "Hidden", bike: "Hidden" },
+			`without category view: ${membership.join(", ")}`,
+		);
+	}
+	for (const membership of [
+		["vehicles"],
+		["vehicles", "family"],
+		["vehicles", "drivers"],
+	]) {
+		assert.deepEqual(
+			exampleAccess("restrictions", new Set(membership)).results,
+			{ car: "Hidden", bike: "View" },
+			membership.join(", "),
+		);
+	}
+	assert.deepEqual(
+		exampleAccess("restrictions", new Set(["vehicles", "family", "drivers"]))
+			.results,
+		{ car: "View", bike: "View" },
+	);
+
+	for (const [settings, link, directory] of [
+		[[], "Hidden", "Hidden"],
+		[["list"], "Hidden", "Hidden"],
+		[["publish"], "View", "Hidden"],
+		[["publish", "list"], "View", "Listed"],
+	]) {
+		assert.deepEqual(exampleAccess("publishing", new Set(settings)).results, {
+			link,
+			directory,
+			private: "Hidden",
+		});
+	}
+});
+
+test("test_manual_examples_handle_facets_delivery_privacy_and_plan_states", async (t) => {
+	const { initManualExample } = await import(
+		"../../src/script/views/manualExamples.ts"
+	);
+
+	// Multi-select facets (OR) vs. Filter (AND)
+	createBrowser(t, {
+		url: "https://lagniappe.test/manual/search",
+		html: `
+			<div data-manual-example="find">
+				<input type="radio" name="find" value="matches" checked>
+				<div data-manual-panel="matches" data-match-mode="any">
+					<button type="button" data-role="example-facet-reset">All</button>
+					<input type="checkbox" value="page">
+					<input type="checkbox" value="file">
+					<span data-count></span>
+					<div data-match="page">Bed 4</div>
+					<div data-match="task">Pick</div>
+					<div data-match="file">Photo</div>
+				</div>
+			</div>
+		`,
+	});
+	const findRoot = document.body;
+	initManualExample(findRoot);
+	assert.equal(findRoot.querySelector("[data-count]").textContent, "3 matches");
+	const fileBox = findRoot.querySelector('input[value="file"]');
+	const pageBox = findRoot.querySelector('input[value="page"]');
+	fileBox.checked = true;
+	fileBox.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.equal(findRoot.querySelector("[data-count]").textContent, "1 match");
+	pageBox.checked = true;
+	pageBox.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.equal(findRoot.querySelector("[data-count]").textContent, "2 matches");
+	findRoot.querySelector("[data-role='example-facet-reset']").click();
+	assert.equal(findRoot.querySelector("[data-count]").textContent, "3 matches");
+
+	// Plan 4-state check: deletion with auto-run OFF vs. ON
+	document.body.innerHTML = `
+		<div data-manual-example="plan">
+			<input type="radio" name="plan" value="proposal" checked>
+			<div data-manual-panel="proposal">
+				<span data-plan-badge></span>
+				<p data-plan-delete hidden>Delete</p>
+				<input type="checkbox" value="automatic">
+				<input type="checkbox" value="delete">
+				<p data-reason></p>
+			</div>
+		</div>
+	`;
+	initManualExample(document.body);
+	const autoBox = document.querySelector('input[value="automatic"]');
+	const delBox = document.querySelector('input[value="delete"]');
+	const planReason = document.querySelector("[data-reason]");
+	const planBadge = document.querySelector("[data-plan-badge]");
+	assert.equal(planBadge.textContent, "Needs review");
+	delBox.checked = true;
+	delBox.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.match(planReason.textContent, /Automatic execution is off/);
+	assert.equal(document.querySelector("[data-plan-delete]").hidden, false);
+	autoBox.checked = true;
+	autoBox.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.match(planReason.textContent, /pauses automatic execution/);
+	delBox.checked = false;
+	delBox.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.equal(planBadge.textContent, "Auto-run eligible");
+	assert.match(planReason.textContent, /run automatically/);
+
+	// Personalization email delivery + active suppression
+	document.body.innerHTML = `
+		<div data-manual-example="delivery">
+			<input type="radio" name="delivery" value="soon" checked>
+			<input type="radio" name="delivery" value="digest">
+			<input type="checkbox" id="example-active" value="active">
+			<span data-delivery-time></span>
+			<p data-reason></p>
+		</div>
+	`;
+	initManualExample(document.body);
+	assert.equal(
+		document.querySelector("[data-delivery-time]").textContent,
+		"Friday, 4:05 pm",
+	);
+	const activeBox = document.querySelector("#example-active");
+	activeBox.checked = true;
+	activeBox.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.equal(
+		document.querySelector("[data-delivery-time]").textContent,
+		"Skipped",
+	);
+	const digestRadio = document.querySelector('input[value="digest"]');
+	digestRadio.checked = true;
+	digestRadio.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.equal(
+		document.querySelector("[data-delivery-time]").textContent,
+		"Saturday, 8:00 am",
+	);
+	assert.match(
+		document.querySelector("[data-reason]").textContent,
+		/Still included/,
+	);
+
+	// Security data boundary toggles
+	document.body.innerHTML = `
+		<div data-manual-example="privacy">
+			<input type="checkbox" value="ocr">
+			<div data-boundary="core"><span data-boundary-state></span></div>
+			<div data-boundary="ocr"><span data-boundary-state></span></div>
+			<p data-reason></p>
+		</div>
+	`;
+	initManualExample(document.body);
+	assert.equal(
+		document.querySelector('[data-boundary="core"] [data-boundary-state]')
+			.textContent,
+		"Receives data",
+	);
+	assert.equal(
+		document.querySelector('[data-boundary="ocr"] [data-boundary-state]')
+			.textContent,
+		"Not used",
+	);
+	const ocrBox = document.querySelector('input[value="ocr"]');
+	ocrBox.checked = true;
+	ocrBox.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.equal(
+		document.querySelector('[data-boundary="ocr"] [data-boundary-state]')
+			.textContent,
+		"Receives data",
+	);
+
+	// Overview 3-view repair toggle syncs Page, Category open count, and Project
+	document.body.innerHTML = `
+		<div data-manual-example="repair">
+			<input type="radio" name="repair" value="property" checked>
+			<input type="radio" name="repair" value="category">
+			<input type="radio" name="repair" value="maintenance">
+			<div data-manual-panel="property">
+				<input type="checkbox" id="p" data-repair-toggle>
+			</div>
+			<div data-manual-panel="category">
+				<span data-cedar-open-count>1 open</span>
+			</div>
+			<div data-manual-panel="maintenance">
+				<input type="checkbox" id="m" data-repair-toggle>
+			</div>
+		</div>
+	`;
+	initManualExample(document.body);
+	const pageBoxRepair = document.querySelector("#p");
+	const projectBoxRepair = document.querySelector("#m");
+	const openCount = document.querySelector("[data-cedar-open-count]");
+	assert.equal(openCount.textContent, "1 open");
+	pageBoxRepair.checked = true;
+	pageBoxRepair.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.equal(projectBoxRepair.checked, true);
+	assert.equal(openCount.textContent, "0 open");
+	projectBoxRepair.checked = false;
+	projectBoxRepair.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.equal(pageBoxRepair.checked, false);
+	assert.equal(openCount.textContent, "1 open");
+});

@@ -1,104 +1,142 @@
-{% from "manual/macros.html" import chapter_header, heading, subheading, card, callout, concept, nav_buttons %}
-<div class="space-y-6">
-  {{ chapter_header("Tasks", icon="tasks", kind="task") }}
-  {% call card() %}
-    <p class="text-base-medium text-lg leading-relaxed mb-3">
-      Tasks in Lagniappe live on the page they are about. A task can be a simple
-      reminder, but the system is strongest when tasks repeat, collect structured
-      information, and leave behind history.
+{% from "manual/macros.html" import chapter_header, heading, callout, nav_buttons %}
+{% from "manual/examples.html" import example, fact %}
+<div class="space-y-8 leading-relaxed">
+  <header class="space-y-3">
+    {{ chapter_header("Tasks", icon="tasks", kind="task") }}
+    <p class="text-lg leading-relaxed text-base-dark">
+      A task can be a one-time reminder or a job you repeat on a schedule.
+      Keeping the due date, instructions, files, and results right on the task
+      means the next person can see exactly what happened last time.
     </p>
-    <p class="text-base-medium">
-      It is less a kanban-first project manager and more an operational log:
-      what needs doing, what it belongs to, who did it, and what happened each
-      time.
-    </p>
-  {% endcall %}
+  </header>
 
-  {{ heading("Tasks Live on Pages", icon="page", kind="page") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      A task is attached to a page: a property, person, vehicle, client,
-      appliance, website, or whatever else you track. Add one quickly with
-      <strong>add a task...</strong>, expand <strong>+</strong> (<strong>Add task details</strong>)
-      for descriptions, schedules, forms, projects, assignees, or files, and check tasks
-      complete right from the page list or task table.
-    </p>
-    {% call callout("tip", False) %}
-      The page is the thing. The task is work related to that thing. Projects can
-      aggregate tasks later, but tasks do not lose their page context.
+  <section class="space-y-4">
+    {{ heading("When is the next check due?", anchor="repeat") }}
+    {% call example(
+      "Weekly garden check",
+      "Bed 4 is due for a check on Monday, June 1. Switch between finishing late and finishing on time to compare the two weekly repeat rules.",
+      "timing",
+      [("late", "Two days late", "time"), ("on-time", "On time", "completed")]
+    ) %}
+      <div aria-live="polite" aria-atomic="true">
+        {% for key, finished, next_week in [("late", "Wednesday, June 3", "Wednesday, June 10"), ("on-time", "Monday, June 1", "Monday, June 8")] %}
+          <div data-manual-panel="{{ key }}" class="space-y-3">
+            <p>You finished on <strong>{{ finished }}</strong>.</p>
+            <dl class="divide-y divide-base-light/40 rounded-lg bg-base-bg/60 px-4">
+              <div class="grid gap-1 py-3 @md:grid-cols-[1fr_auto] @md:items-center">
+                <dt>
+                  <strong class="flex items-center gap-2 text-base-dark">{{ render_icon("date", "icon-sm text-page-default") }} Schedule</strong>
+                  <span class="text-sm text-base-medium">Every Monday</span>
+                </dt>
+                <dd class="text-lg font-semibold text-page-dark"><span class="sr-only">Next due </span>Monday, June 8</dd>
+              </div>
+              <div class="grid gap-1 py-3 @md:grid-cols-[1fr_auto] @md:items-center">
+                <dt>
+                  <strong class="flex items-center gap-2 text-base-dark">{{ render_icon("recurring", "icon-sm text-project-default") }} Completion</strong>
+                  <span class="text-sm text-base-medium">One week after you finish</span>
+                </dt>
+                <dd class="text-lg font-semibold text-project-dark"><span class="sr-only">Next due </span>{{ next_week }}</dd>
+              </div>
+            </dl>
+            {% if key == "late" %}
+              <p>With <strong>Schedule</strong>, the next check stays anchored to Monday (five days away). With <strong>Completion</strong>, you get a full week before the next check.</p>
+            {% else %}
+              <p>Both rules give you seven days this time. Try finishing late to see which rule keeps the Monday slot.</p>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
     {% endcall %}
-  {% endcall %}
+  </section>
 
-  {{ heading("Completion and History", icon="tasks", kind="task") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Completing a task records who completed it and when. If the task has a form,
-      the entered values are part of the completion record.
+  <section class="space-y-4">
+    {{ heading("Tasks live on pages", anchor="add-task") }}
+    <p>
+      Open the page the work belongs to, such as <em>Bed 4</em>. Under
+      <strong>Tasks</strong>, type a name in <strong>add a task…</strong> and
+      choose <strong>Add</strong>. For a personal reminder, use the quick entry
+      under <strong>Tasks</strong> on <strong>Home</strong> to add it directly
+      to <strong>My Page</strong>.
     </p>
-    <p class="text-base-medium mb-3">
-      When a completed task is reset for the next cycle, the previous completion
-      becomes a read-only history entry. Answer fields and checklist items
-      start fresh; the form, assignee, schedule, and page remain in place.
-      Use <strong>Fill from latest history</strong> on an available field when
-      an earlier answer is useful for the new submission.
+    <p>
+      Once a task is created, open its <strong>+</strong>
+      (<strong>Add task details</strong>) tray to set a schedule, assign it, or
+      attach a form, project, or file. For the garden check, attach the
+      <a class="font-semibold text-page-dark underline" href="{{ url_for('manual.index', section='forms', _anchor='page-or-task') }}">harvest form</a>
+      and keep that visit’s photos right on the task. Need to tidy up later?
+      Use the task’s actions menu to <strong>Move to Page</strong> or
+      <strong>Combine with Task</strong>.
     </p>
-    <p class="text-base-medium">
-      This works well for maintenance logs, inspections, recurring reports,
-      medical or pet visits, document renewals, and other work where the record
-      matters as much as the reminder.
-    </p>
-  {% endcall %}
+  </section>
 
-  {{ heading("Scheduling") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">Tasks can have one-time due dates or repeating schedules:</p>
-    <ul class="list-disc pl-5 text-base-medium space-y-2 mb-3">
-      <li><strong>After completion:</strong> every N days, weeks, months, or years after completing the task.</li>
-      <li><strong>On a schedule:</strong> calendar rules including Daily, Weekly, Monthly, or Yearly intervals.</li>
-      <li><strong>Periodically:</strong> set a start date and describe how often it repeats in plain language; AI converts your description into a schedule when you save.</li>
-    </ul>
-    <p class="text-base-medium">
-      Scheduled tasks can automatically set the next due date and reset after
-      completion. A task can stay marked complete until its automatic reopening
-      happens. You can also postpone a due date without replacing the repeating rule.
+  <section class="space-y-4">
+    {{ heading("Set a due date or repeat rule", anchor="scheduling") }}
+    <p>Open <strong>Schedule</strong> on the task, set the <strong>Due Date</strong>, and choose a <strong>Repeat</strong> option.</p>
+    <dl class="grid gap-5 lg:grid-cols-2">
+      {{ fact("date", "page", "None", "Use a single due date for a one-off job like ordering seeds. The task stays complete until someone reopens it.") }}
+      {{ fact("recurring", "project", "Completion", "Count days, weeks, months, or years from the day you finish. Choose this when you want a full interval between visits.") }}
+      {{ fact("dueDate", "task", "Schedule", "Pick Daily or Weekly to keep fixed calendar dates. For a Monday check, choose Weekly and select Monday. Monthly and Yearly use AI to interpret a description.") }}
+      {{ fact("time", "form", "Periodic", "Set a start date and describe the interval, such as “every ten days.” AI turns that description into a repeating rule when you save.") }}
+    </dl>
+    <p>
+      <strong>Monthly</strong>, <strong>Yearly</strong>, and
+      <strong>Periodic</strong> appear when site AI is enabled and your account
+      has <strong>Create</strong> AI access. For a calendar rule on the 31st,
+      months without a 31st are skipped.
     </p>
-  {% endcall %}
+    {% call callout("tip") %}
+      <strong>Just need to push one visit?</strong> Use
+      <strong>Change due date</strong> on Home to postpone the current due date
+      without changing the underlying repeat rule.
+    {% endcall %}
+  </section>
 
-  {{ heading("Assignment") }}
-  {% call card() %}
-    <p class="text-base-medium">
-      Tasks can be assigned to users. An assignee can view and edit the assigned
-      task even without access to its origin page, so work can be delegated
-      without exposing the rest of that page. Assignment does not reveal the
-      origin page or unrelated tasks, and applicable page and form restrictions
-      still apply. An unassigned task remains visible to users who can see its page.
+  <section class="space-y-4">
+    {{ heading("Completion and history", anchor="history") }}
+    <ol class="list-decimal space-y-3 ps-5 marker:font-semibold marker:text-page-dark">
+      <li>
+        <strong>Complete the check.</strong> Tick the task’s checkbox to save
+        its open form answers along with who finished it and when. A missing
+        required answer or a form update in progress can prevent completion.
+      </li>
+      <li>
+        <strong>Wait for reopening.</strong> If the next due date is within 7
+        days, a repeating task reopens right away. Otherwise, it stays checked
+        for the rest of the day and reopens automatically at your next local
+        midnight, moving the finished visit into read-only
+        <strong>History</strong>.
+      </li>
+      <li>
+        <strong>Start the next visit.</strong> The form, page, project,
+        assignee, and schedule carry over, while answers, checklist items, and
+        attached files are archived into History so the next cycle starts clean.
+        Use <strong>Fill from latest history</strong> on an available field to
+        copy a prior answer, then review and save.
+      </li>
+    </ol>
+    <p>
+      If a form change later converts a completed task’s answers, editors can
+      open <strong>View Original Submission</strong> whenever the values differ.
+      Automatic reopening archives the original; reopening manually lets you
+      choose which version to archive when both exist.
     </p>
-  {% endcall %}
+  </section>
 
-  {{ heading("Projects and Templates", icon="project", kind="project") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Projects track a type of work across many pages. A project can define task
-      templates, and each template can have its own form. Tasks created from a
-      template still live on their pages, but the project gives you a cross-page
-      view.
+  <section class="space-y-4">
+    {{ heading("Share work across pages", anchor="projects") }}
+    <p>
+      <strong>Assign a task</strong> to let a teammate view and edit that work.
+      Assignment alone doesn’t open up the rest of <em>Bed 4</em>, and page or
+      form restrictions still apply.
     </p>
-    <p class="text-base-medium">
-      Example: an "Annual Maintenance" project can show HVAC, roof, and pest
-      tasks across every property while each task stays attached to the property
-      page where it belongs.
+    <p>
+      <strong>Create a project</strong> such as <em>Garden Rounds</em> to track
+      checks across every bed in one view. Add a <strong>Model Task</strong> for
+      the weekly check, attach the harvest form to it, and link each bed’s task
+      to that model so everyone answers the same questions while each task stays
+      on its own page.
     </p>
-  {% endcall %}
-
-  {{ heading("Good to Know") }}
-  {% call card() %}
-    <ul class="list-disc pl-5 text-base-medium space-y-2">
-      <li>If you only need disposable checklist items, this model may feel a touch heavier than you need.</li>
-      <li>For boards, sprints, dependencies, burndown charts, or time tracking, a dedicated project-management tool is a better home.</li>
-      <li>Task history pays off most when forms and completion habits are designed with a little intention up front.</li>
-      <li>Assignment grants access to work that task, not to browse its origin page; applicable page and form restrictions still apply.</li>
-    </ul>
-  {% endcall %}
+  </section>
 
   {{ nav_buttons(
     prev={"key": "forms", "name": "Forms", "kind": "form"},

@@ -606,6 +606,10 @@ def _assert_catalog_matches_live_rest(tools: list[dict], catalog: dict) -> None:
             "Reuse attached Form schemas and other returned evidence;",
             "fetch again only for missing information or relevant changes.",
         ),
+        "get_document_images": (
+            "MCP delivers bounded visual previews inline as image content blocks",
+            "delivery.content_index matching its image block.",
+        ),
     }
     for name, rest_tool in rest_by_name.items():
         published = by_name[name]
@@ -624,7 +628,24 @@ def _assert_catalog_matches_live_rest(tools: list[dict], catalog: dict) -> None:
                     assert guidance in published["description"]
             else:
                 assert published["description"] == rest_tool["description"]
-            assert published["outputSchema"] == rest_tool["output_schema"]
+            if name != "get_document_images":
+                assert published["outputSchema"] == rest_tool["output_schema"]
+
+    get_doc_images = by_name["get_document_images"]["outputSchema"]
+    assert get_doc_images["additionalProperties"] is False
+    assert set(get_doc_images["properties"]) == {
+        "entity",
+        "total_count",
+        "returned_count",
+        "truncated",
+        "omitted_images",
+        "images",
+    }
+    doc_image_item = get_doc_images["properties"]["images"]["items"]
+    assert doc_image_item["additionalProperties"] is False
+    assert "preview_url" not in doc_image_item["properties"]
+    assert not PRIVATE_TRANSPORT_FIELDS.intersection(doc_image_item["properties"])
+    assert doc_image_item["properties"]["delivery"]["additionalProperties"] is False
 
     get_file = by_name["get_file"]["outputSchema"]
     assert not PRIVATE_TRANSPORT_FIELDS.intersection(get_file["properties"])
@@ -718,6 +739,7 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
         assert openapi["openapi"] == "3.1.0"
         expected_methods = {
             "/api/v1/answer-context": {"get"},
+            "/api/v1/document-images/{entity_id}/{image_name}": {"get"},
             "/api/v1/tools/{tool_name}": {"post"},
             "/api/v1": {"get"},
             "/api/v1/client-skill.md": {"get"},

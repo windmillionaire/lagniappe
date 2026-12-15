@@ -15,6 +15,8 @@ from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 from . import JsonObject, JsonValue
 from .catalog import (
     ACTOR_SCHEMA,
+    GET_DOCUMENT_IMAGES_SAFE_ITEM_PROPERTIES,
+    GET_DOCUMENT_IMAGES_SAFE_TOP_FIELDS,
     GET_FILE_PRIVATE_FIELDS,
     GET_FILE_SAFE_PROPERTIES,
     PLAN_FILE_SCHEMA,
@@ -35,13 +37,15 @@ from .configuration import ConnectionConfig
 from .errors import AdapterError, TransportError
 from .limits import (
     CONTRACT_VERSION_MAX,
+    MAX_DOCUMENT_IMAGES_PER_CALL,
     MAX_MEDIA_RAW_BYTES,
+    MAX_PREVIEW_IMAGE_BYTES,
     MAX_STRUCTURED_RESULT_BYTES,
     MAX_TEXT_FALLBACK_BYTES,
     MCP_SUBMISSION_INSTRUCTIONS,
     PLAN_MUTATION_TIMEOUT_SECONDS,
 )
-from .rest import RESTClient
+from .rest import RESTClient, validate_document_image_preview_url
 from .schema import json_size, validate_schema_document, validate_value
 from .url_security import (
     quote_path_segment, validate_api_url, validate_human_url, validate_storage_url,
@@ -684,9 +688,11 @@ class LagniappeAdapter:
         result = envelope["result"]
         rest_schema = definition.rest_output_schema or definition.output_schema
         validate_value(rest_schema, result, phase="upstream_output")
-        if definition.name != "get_file":
-            return AdapterResult(result)
-        return await self._project_file_result(result, rest_arguments)
+        if definition.name == "get_file":
+            return await self._project_file_result(result, rest_arguments)
+        if definition.name == "get_document_images":
+            return await self._project_document_images_result(result)
+        return AdapterResult(result)
 
     async def _project_file_result(
         self,
@@ -788,6 +794,136 @@ class LagniappeAdapter:
                         media = (MediaContent(kind, mime_type, data),)
         validate_file_result(value, arguments=arguments, bearer=self.config.api_key)
         return AdapterResult(value, media)
+
+    async def _project_document_images_result(
+        self, raw_value: object
+    ) -> AdapterResult:
+        if not isinstance(raw_value, dict):
+            raise TransportError(
+                "invalid_response", "get_document_images result must be an object."
+            )
+        if any(
+            not isinstance(field, str) or field not in GET_DOCUMENT_IMAGES_SAFE_TOP_FIELDS
+            for field in raw_value
+        ):
+            raise TransportError(
+                "unsafe_transport_extension",
+                "get_document_images returned an unrecognized field.",
+            )
+        raw_entity = raw_value.get("entity")
+        raw_images = raw_value.get("images")
+        if (
+            not isinstance(raw_entity, dict)
+            or set(raw_entity) != {"hash", "kind", "name"}
+            or not isinstance(raw_images, list)
+            or len(raw_images) > MAX_DOCUMENT_IMAGES_PER_CALL
+        ):
+            raise TransportError(
+                "invalid_response",
+                "get_document_images returned an invalid envelope.",
+            )
+
+        known_item_fields = set(GET_DOCUMENT_IMAGES_SAFE_ITEM_PROPERTIES) | {
+            "preview_url",
+            "preview_mimetype",
+            "width",
+            "height",
+        }
+        download_targets: list[tuple[int, str]] = []
+        projected_items: list[dict[str, object]] = []
+        for index, raw_item in enumerate(raw_images):
+            if not isinstance(raw_item, dict):
+                raise TransportError(
+                    "invalid_response",
+                    "get_document_images entry must be an object.",
+                )
+            if any(
+                not isinstance(field, str) or field not in known_item_fields
+                for field in raw_item
+            ):
+                raise TransportError(
+                    "unsafe_transport_extension",
+                    "get_document_images entry returned an unrecognized field.",
+                )
+            item = {
+                field: deepcopy(val)
+                for field, val in raw_item.items()
+                if field in GET_DOCUMENT_IMAGES_SAFE_ITEM_PROPERTIES
+            }
+            item["attached"] = False
+            item["delivery"] = {"kind": "none"}
+            preview_url = raw_item.get("preview_url")
+            if preview_url is not None:
+                if not isinstance(preview_url, str) or not preview_url:
+                    raise TransportError(
+                        "invalid_response",
+                        "get_document_images preview_url must be a non-empty string.",
+                    )
+                safe_preview_url = validate_document_image_preview_url(
+                    self.config.authority, preview_url
+                )
+                download_targets.append((index, safe_preview_url))
+            projected_items.append(item)
+
+        downloaded: dict[int, tuple[bytes, str] | Exception] = {}
+        if download_targets:
+            outcomes = await asyncio.gather(
+                *(
+                    self.rest.download_api_image(url, cap=MAX_PREVIEW_IMAGE_BYTES)
+                    for _index, url in download_targets
+                ),
+                return_exceptions=True,
+            )
+            for (index, _url), outcome in zip(download_targets, outcomes, strict=True):
+                if isinstance(outcome, asyncio.CancelledError):
+                    raise outcome
+                if isinstance(outcome, AdapterError) and outcome.status == 401:
+                    raise outcome
+                if isinstance(outcome, TransportError) and outcome.code in {
+                    "incompatible_url",
+                    "redirect_rejected",
+                }:
+                    raise outcome
+                if isinstance(outcome, BaseException):
+                    if not isinstance(outcome, Exception):
+                        raise outcome
+                    downloaded[index] = outcome
+                else:
+                    downloaded[index] = outcome
+
+        media_items: list[MediaContent] = []
+        total_media_bytes = 0
+        for index, _url in download_targets:
+            item = projected_items[index]
+            outcome = downloaded.get(index)
+            if isinstance(outcome, tuple):
+                data, mime_type = outcome
+                if total_media_bytes + len(data) <= MAX_MEDIA_RAW_BYTES:
+                    total_media_bytes += len(data)
+                    media_items.append(MediaContent("image", mime_type, data))
+                    item["attached"] = True
+                    item["delivery"] = {
+                        "kind": "image",
+                        "mime_type": mime_type,
+                        "size_bytes": len(data),
+                        "content_index": len(media_items),
+                    }
+                    continue
+                item["error"] = "Image preview exceeded the batch media limit."
+            elif "error" not in item:
+                item["error"] = "Image preview is unavailable."
+
+        value: dict[str, object] = {
+            "entity": deepcopy(raw_entity),
+            "total_count": raw_value["total_count"],
+            "returned_count": len(media_items),
+            "truncated": raw_value["truncated"],
+            "images": projected_items,
+        }
+        if "omitted_images" in raw_value:
+            value["omitted_images"] = deepcopy(raw_value["omitted_images"])
+        _reject_private_model_data(value, bearer=self.config.api_key)
+        return AdapterResult(value, tuple(media_items))
 
     def _safe_plan(
         self,

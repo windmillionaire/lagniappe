@@ -1,81 +1,138 @@
-{% from "manual/macros.html" import chapter_header, heading, subheading, card, callout, concept, nav_buttons %}
-<div class="space-y-6">
-  {{ chapter_header("Forms", icon="form", kind="form") }}
-  {% call card() %}
-    <p class="text-base-medium text-lg leading-relaxed mb-3">
-      Forms are the schema layer in Lagniappe. They define what fields a page or
-      task has, how values are entered, and how those values appear in tables,
-      filters, search, imports, and AI prompts.
+{% from "manual/macros.html" import chapter_header, heading, callout, nav_buttons %}
+{% from "manual/examples.html" import example, option, fact %}
+<div class="space-y-8 leading-relaxed">
+  <header class="space-y-3">
+    {{ chapter_header("Forms", icon="form", kind="form") }}
+    <p class="text-lg leading-relaxed text-base-dark">
+      A form lets you ask the same questions across many pages or tasks. Use a
+      <strong>page form</strong> for standing facts about a thing, and a
+      <strong>task form</strong> to record what happened each time someone does
+      the work.
     </p>
-    <p class="text-base-medium">
-      They also classify records. A page with an "Invoice" form is a different
-      kind of thing from a page with a "Contact" form, even if both live in the
-      same category.
-    </p>
-  {% endcall %}
+  </header>
 
-  {{ heading("What Forms Are For", icon="form", kind="form") }}
-  {% call card() %}
-    <ul class="list-disc pl-5 text-base-medium space-y-2">
-      <li><strong>Data entry:</strong> fields for text, numbers, dates, selects, checkboxes, tables, locations, links, signatures, HTML blocks, and more.</li>
-      <li><strong>Tables:</strong> form fields can become sortable or filterable columns.</li>
-      <li><strong>Content types:</strong> different forms let one category hold several related record types.</li>
-      <li><strong>Permissions:</strong> a form can be restricted so pages or tasks using it are hidden from users outside allowed groups.</li>
-      <li><strong>AI context:</strong> form schemas tell AI what information should be extracted or generated.</li>
-    </ul>
-  {% endcall %}
+  <section class="space-y-4">
+    {{ heading("What forms are for", anchor="page-or-task") }}
+    {% call example(
+      "Bed 4 at the community garden",
+      "The tomatoes grow in full sun, and today you picked three baskets. Compare the two forms to see what updates in place and what builds a history.",
+      "garden",
+      [("bed", "Page form", "page"), ("visit", "Task form", "task")]
+    ) %}
+      <div data-manual-panel="bed" class="space-y-3">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <h4 class="text-lg font-semibold text-base-dark">Garden bed · Page form</h4>
+          <span class="text-xs font-semibold uppercase tracking-wide text-page-dark">Updates in place</span>
+        </div>
+        <dl class="grid gap-4 rounded-lg bg-base-bg/60 p-4 @md:grid-cols-3">
+          {% for label, answer in [("Sunlight", "Full sun"), ("Crop", "Cherry tomatoes"), ("Available", "No")] %}
+            <div>
+              <dt class="text-sm font-semibold text-base-medium">{{ label }}</dt>
+              <dd class="mt-0.5 font-semibold text-base-dark">{{ answer }}</dd>
+            </div>
+          {% endfor %}
+        </dl>
+        <p>
+          Each bed keeps its own current answers in <strong>Info</strong>. Setting
+          this form as the Garden Beds category’s default gives every bed matching
+          columns so you can
+          <a class="font-semibold text-page-dark underline" href="{{ url_for('manual.index', section='search', _anchor='find-records') }}">filter beds by sunlight and availability</a>.
+        </p>
+      </div>
 
-  {{ heading("Example") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      A "Properties" category might contain pages with different forms:
-    </p>
-    <ul class="list-disc pl-5 text-base-medium space-y-1 mb-3">
-      <li><strong>Property</strong> — address, owner, insurance renewal, tax parcel</li>
-      <li><strong>Vendor</strong> — trade, phone, rate, documents</li>
-      <li><strong>Lease</strong> — tenant, start date, deposit, renewal terms</li>
-    </ul>
-    <p class="text-base-medium">
-      You can browse the whole category, or filter to just one form and work with
-      fields specific to that type.
-    </p>
-  {% endcall %}
-
-  {{ heading("Building Forms") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Forms can be built by hand in the desktop form builder or generated from a
-      description via <strong>Form settings → Generate</strong> when AI is available.
-      You can rename a form inline, step through changes with <strong>Undo</strong>
-      and <strong>Redo</strong>, test rules safely with <strong>Preview</strong>, and
-      follow the <strong>Saved</strong> / <strong>Save</strong> indicator in the builder header.
-      AI is great for getting a first draft on the page; it is worth a quick pass over
-      field types, labels, required fields, and permissions before using the form for important data.
-    </p>
-    {% call callout("tip", False) %}
-      A reused form affects every page or task attached to it. Renaming a
-      label keeps its answers, but replacing or deleting a field can convert
-      or clear existing answers when you save. Review those changes before
-      publishing them. Original completed submissions and task history keep
-      their recorded values; affected forms pause editing while the update runs.
+      <div data-manual-panel="visit" class="space-y-3">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <h4 class="text-lg font-semibold text-base-dark">Weekly garden check · Task form</h4>
+          <span class="text-xs font-semibold uppercase tracking-wide text-project-dark">Saved per visit in History</span>
+        </div>
+        <p data-manual-controls hidden>Check <strong>Picked produce</strong> and adjust the count to see how a conditional question and task history work together.</p>
+        <div data-manual-controls hidden class="rounded-lg bg-base-bg/60 p-3.5 space-y-2">
+          {{ option("picked", "Picked produce") }}
+          <div id="example-harvest" class="px-2.5 pb-1 pt-1" hidden>
+            <label class="flex flex-wrap items-center gap-x-4 gap-y-1.5" for="example-baskets">
+              <span class="font-semibold text-base-dark">Baskets picked</span>
+              <span class="w-24">
+                <input type="number" id="example-baskets" autocomplete="off" min="1" value="3" class="{{ styles.input }}">
+              </span>
+            </label>
+          </div>
+        </div>
+        <div data-manual-controls hidden class="rounded-lg border border-base-light/50 p-3.5 text-sm space-y-1.5">
+          <p class="font-semibold text-base-dark">Task history preview</p>
+          <p class="text-base-dark"><strong>Today (when completed):</strong> <span data-garden-preview>Picked produce: No</span></p>
+          <p class="text-base-medium"><strong>May 25 (saved):</strong> Picked produce: Yes · 2 baskets</p>
+        </div>
+        <p>The <strong>Visibility</strong> rule shows the basket count only when someone picked produce. Each completed check saves that visit’s answers into History and resets for next week.</p>
+      </div>
     {% endcall %}
-  {% endcall %}
-
-  {{ heading("Good to Know") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      A few situations where forms are not always the perfect fit:
+    <p>
+      Forms also classify records without locking you into rigid folders: one
+      category can hold pages with different forms (for example, <em>Property</em>,
+      <em>Lease</em>, and <em>Vendor</em> forms all inside a <em>Properties</em>
+      category), and you can reuse the same form across multiple categories.
     </p>
-    <ul class="list-disc pl-5 text-base-medium space-y-2">
-      <li>Deeply relational data is often happier in a dedicated database.</li>
-      <li>Very spreadsheet-heavy workflows can feel a bit constrained.</li>
-      <li>A long list of nearly identical forms can make search and filtering harder to reason about.</li>
-      <li>Restricted forms are powerful, and they reward a quick test with a real non-owner account.</li>
-    </ul>
-  {% endcall %}
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Build your first form", anchor="building-forms") }}
+    <ol class="list-decimal space-y-3 ps-5 marker:font-semibold marker:text-page-dark">
+      <li>On a desktop, open <strong>Forms</strong> and select <strong>+</strong> (<strong>New Form</strong>). Enter a name, choose <strong>Page</strong> or <strong>Task</strong>, and select <strong>Create Form</strong>.</li>
+      <li>Drag fields from <strong>Components</strong> onto the form (or use a component’s <strong>+</strong> button), then select any field to set its title, options, and rules. When AI is available, <strong>Form settings</strong> also offers <strong>Generate</strong> for a first draft.</li>
+      <li>Toggle <strong>Preview</strong> to try different answers without saving. Use <strong>Undo</strong> and <strong>Redo</strong> as you work, then choose <strong>Save</strong> when you’re ready.</li>
+      <li>Attach a page form in <strong>Info</strong> (or set it as a category’s default). Attach a task form to an individual task or to a project’s model task for reuse.</li>
+    </ol>
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Choose a field", anchor="fields") }}
+    <dl class="grid gap-5 lg:grid-cols-2">
+      {{ fact("form", "form", "Compare answers", "Use Input (number, date, time, text, phone, or email) for counts and dates you want to sort or filter in a table.") }}
+      {{ fact("checkbox", "task", "Keep choices consistent", "Use Checkbox for yes/no values, Radio Group for one choice, or Select for a dropdown list (single or multiple answers).") }}
+      {{ fact("document", "page", "Write notes or instructions", "Use Text for freeform observations. On task forms, use Document for read-only instructions shown while filling out the form, or Todo List for checklist items.") }}
+      {{ fact("table", "category", "Record lists, links, and more", "Use Table for repeatable rows (such as several crops in one visit), Link to point to other records or URLs, Location for Google Places addresses, or Signature, Status, and Bookmark where needed.") }}
+    </dl>
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Show a follow-up question", anchor="visibility") }}
+    <p>
+      To build the harvest example, add a <strong>Checkbox</strong> called
+      <em>Picked produce</em> and a numeric <strong>Input</strong> called
+      <em>Baskets picked</em>. Select the number field, add a
+      <strong>Visibility</strong> condition for <em>Picked produce</em> being
+      checked, and test both states in <strong>Preview</strong>.
+    </p>
+    <p>
+      Allowing several answers on one question acts as alternatives (any one
+      matches); conditions on different questions must all match. Mark a field
+      <strong>Required</strong> when a missing answer should prevent task
+      completion.
+    </p>
+    <p>
+      Visibility only controls which fields appear on screen. To limit who can
+      open pages or tasks using a form, an Administrator or the Owner can
+      configure <strong>Access Restrictions</strong> in
+      <strong>Form settings</strong> — test the result with a regular account.
+    </p>
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Change a form already in use", anchor="changing-forms") }}
+    <p>
+      Renaming a field keeps all of its existing answers. If you only want a
+      clearer label, edit the field’s title.
+    </p>
+    {% call callout("warning") %}
+      <strong>Review changes before saving.</strong> Replacing or deleting a
+      field — or removing a saved choice or table column — can convert or clear
+      answers across every attached page or task. Editing pauses briefly while
+      the update runs, while original completed submissions and task history
+      keep their recorded values.
+    {% endcall %}
+  </section>
 
   {{ nav_buttons(
-    prev={"key": "quickstart", "name": "Quickstart", "kind": "page"},
+    prev={"key": "documents", "name": "Notes & Documents", "kind": "page"},
     next={"key": "tasks", "name": "Tasks", "kind": "task"}
   ) }}
 </div>

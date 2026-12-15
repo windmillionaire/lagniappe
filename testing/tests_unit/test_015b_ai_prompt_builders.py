@@ -340,6 +340,7 @@ def test_ai_prompt_builders_capture_product_context_and_tool_choices():
         "get_page_file_list",
         "get_page_tasks",
         "get_file",
+        "get_document_images",
     ]
     assert text_prompt.output_format["type"] == "MARKDOWN"
     assert "never return HTML" in text_prompt.output_format["requirements"]
@@ -361,7 +362,11 @@ def test_ai_prompt_builders_capture_product_context_and_tool_choices():
             "project_info": {"project_name": "Internship Search"},
         },
     )
-    assert project_text_prompt.tools == ["search_entities", "get_help"]
+    assert project_text_prompt.tools == [
+        "search_entities",
+        "get_help",
+        "get_document_images",
+    ]
     assert _context_json(project_text_prompt, "Project Info") == {
         "project_name": "Internship Search"
     }
@@ -596,7 +601,11 @@ def test_autofill_prompt_data_keeps_attachment_context_entity_specific():
     }
     assert "Task History" not in _context_labels(task_prompt)
     assert "Completed Tasks" not in _context_labels(task_prompt)
-    assert task_prompt.tools == page_prompt.tools == ["get_file", "get_entities"]
+    assert task_prompt.tools == page_prompt.tools == [
+        "get_file",
+        "get_entities",
+        "get_document_images",
+    ]
     assert page_file.to_ai(user) not in _context_json(task_prompt, "Attached Files")
 
 

@@ -8,27 +8,52 @@ keywords:
   - preview
   - text content
   - extracted text
+  - ocr
+  - summarize
+  - pdf
+  - audio
+  - video
+  - docx
+  - xlsx
+  - artifact
+  - 2 gb
+  - expand preview
   - download
   - move file
   - file actions
   - reload to view text
 related:
+  - html_artifacts
+  - document_settings
   - ai_tools
   - import_data
   - tasks
   - page_info
+  - search
 ---
-Attach documents, images, spreadsheets, and PDFs to any page or task while preserving the original download alongside optional text extraction and AI summaries.
+Attach documents, images, audio, video, spreadsheets, PDFs, and interactive HTML artifacts to any Page or Task while preserving untouched original downloads alongside optional text extraction and AI summaries.
 
-Open a page's **Files** tab (or use the desktop **Upload** button) and choose or drag-and-drop files from your device, or attach a file inside a task's detail chips.
+Open a page's **Files** tab and click **Upload** (available on both desktop and mobile; requires **Edit** permission on the page), or attach files inside a task's **File** chip. Signed-in public accounts cannot upload, edit, move, or delete files (and the **Files** tab is hidden on a public user's own page). See [Notes & Documents](/manual/documents#files) and [PDF search indexing](/manual/documents#file-search).
 
-## Processing, Preview, and Text Content
+## Upload limits and processing options
 
-- **Extraction and search**: Choose to extract readable text, index that content for workspace [Search](/help/search), or generate an AI summary so teammates can skim long uploads faster.
-- **Checking status**: On a file's **File info** tab, **Text Extraction** and **Content Summarization** show live progress and clear error messages if processing fails. When extraction finishes with **Text extraction complete.**, click **Reload to view text**, then switch to **Text Content**.
-- **File views**: Use **Preview** for supported native previews, **Text Content** for extracted text, the header **Download** link for the untouched original file, and **File actions** (**Star**, **Delete**) in the title menu. Badges link directly back to owning pages or tasks.
+- **Limits and input methods**: Upload single or multiple individual files via file picker, drag-and-drop, or clipboard paste up to **2 GB per file** via direct resumable Cloud Storage upload (folders/directories are not supported). Plain-text preview and Office `.docx`/`.xlsx` extraction cap at **30 MB**; interactive HTML artifacts cap at **512 KiB**.
+- **Further Processing on upload**:
+  - **Edit File Name**: Shown for single-file uploads (hidden on multi-file batches).
+  - **Extract text (OCR)** (non-text files): Runs OCR and unlocks **Add file text to search index** (plain-text files show **Add file text to search index** directly without OCR).
+  - **Summarize file content** (requires **Create** AI access): Generates an AI summary and retrieval terms (multi-file batches summarize together) and unlocks **Add file summary to search index**.
+- **Processing later on File Info**: On an uploaded file's **File Info** tab, you can rename **Display Name**, edit **Description**, change **Owner**, or trigger **Extract Text** / **Summarize File Content** later (**Update File**). Live progress and any errors display directly on **File Info** (`Text extracted successfully.` when finished); a top banner shows **Text extraction complete.** with a **Reload to view text** button so you can switch to **Text Content** (`Extracted text` tab).
 
-## Ownership and visibility
+## Supported formats by feature
 
-- Every uploaded file belongs to one page or one task; changing its owner in **File info** transfers the file rather than cloning it. Task-owned files follow that task's access and restrictions.
-- Files uploaded onto an AI plan as evidence stay readable inside that plan without cluttering workspace search unless an approved execution moves them onto a page or task. Publishing a page's document does not automatically publish all files uploaded on that page.
+- **Plain text (read directly up to 30 MB, no OCR)**: `.txt`, `.md`, `.py`, `.js`, `.html`/`.htm`, `.css`, `.json`, `.xml`, `.yaml`/`.yml`, `.csv`, `.tsv`, `.rtf`, `.vcf`.
+- **OCR Text Extraction**: **PDF and raster images only** (`GIF`, `TIFF`, `JPEG`, `PNG`, `BMP`, `WebP`). Office documents, audio, and video are not OCR-extractable.
+- **AI Summarization (`Create` AI tier)**: PDF, plain-text/code/data files, images (`PNG`, `JPEG`, `WebP`, `HEIC`, `HEIF`), audio (`WAV`, `MP3`, `MP4`, `AAC`, `OGG`, `WebM`, `FLAC`), video (`MP4`, `MPEG`, `MOV`, `AVI`, `FLV`, `MPG`, `WebM`, `WMV`, `3GPP`), and **Office `.docx` and `.xlsx`** (up to 30 MB).
+- **Native `Preview` tab**: Images (`JPEG`/`JPG`, `PNG`, `GIF`, `WebP`, `BMP`), **PDF** (built-in PDF.js viewer), **Video** (`MP4`, `WebM`, `OGG`), **Audio** (`MP3`/`MPEG`, `MP4`, `WAV`, `WebM`, `OGG`), and [Interactive HTML Artifacts](/help/html_artifacts) (sandboxed iframe). Includes fullscreen **Expand** and **Publishing** (when you hold **Publish** permission).
+- **Header controls**: Click the file title (when previewable) for raw preview, click the header **Download** icon for the untouched original file, or open **File actions** (`⋯` next to the title) to **Star** / **Unstar** or **Delete** (deleting permanently removes the file and unlinks it from its page or task). Linked badges jump directly back to the owning page or task.
+
+## Ownership, moving, and visibility
+
+- **Single owner**: Every uploaded file belongs to one Page or one Task. Changing **Owner** in **File Info** moves the file rather than copying it and requires **Edit** access on both the file and the destination record. **Public files cannot be moved to a restricted page or task** until switched back to private first.
+- **AI plan evidence**: Files uploaded onto an AI plan (up to 12 per on-site plan) stay readable inside that plan without entering workspace [Searching Lagniappe](/help/search) unless an executed action moves them onto a page or task.
+- **Public sharing separation**: Publishing a page's document never publishes files uploaded to that page; publish individual previewable files or artifacts separately via [Publishing Pages and Files](/help/document_settings).

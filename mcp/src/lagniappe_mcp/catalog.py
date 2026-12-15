@@ -17,6 +17,7 @@ from mcp_types.version import LATEST_MODERN_VERSION, MODERN_PROTOCOL_VERSIONS
 from .errors import SchemaError, TransportError
 from .limits import (
     MAX_CATALOG_BYTES,
+    MAX_DOCUMENT_IMAGES_PER_CALL,
     MAX_SCHEMA_BYTES,
     MAX_TOOL_COUNT,
     MAX_TOOL_NAME_CHARS,
@@ -67,6 +68,27 @@ GET_FILE_SAFE_PROPERTIES: dict[str, dict[str, object]] = {
     },
     "url": {"type": "string"},
     "content": {"type": "string"},
+    "error": {"type": "string"},
+}
+GET_DOCUMENT_IMAGES_SAFE_TOP_FIELDS = frozenset(
+    {
+        "entity",
+        "total_count",
+        "returned_count",
+        "truncated",
+        "omitted_images",
+        "images",
+    }
+)
+GET_DOCUMENT_IMAGES_SAFE_ITEM_PROPERTIES: dict[str, dict[str, object]] = {
+    "ref": {"type": "string"},
+    "role": {"type": "string", "enum": ["page_image", "document_image"]},
+    "alt": {"type": "string"},
+    "caption": {"type": "string"},
+    "mimetype": {"type": "string"},
+    "size": {"type": "integer"},
+    "attached": {"type": "boolean"},
+    "reason": {"type": "string"},
     "error": {"type": "string"},
 }
 
@@ -545,6 +567,73 @@ def get_file_output_schema(rest_schema: dict[str, object]) -> dict[str, object]:
     return validate_schema_document(result)
 
 
+def get_document_images_output_schema(rest_schema: dict[str, object]) -> dict[str, object]:
+    """Project get_document_images to strict inline media blocks without preview URLs."""
+    validate_schema_document(rest_schema)
+    delivery_schema: dict[str, object] = {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+            "kind": {"enum": ["none", "image"]},
+            "mime_type": {"type": "string"},
+            "size_bytes": {"type": "integer", "minimum": 0},
+            "content_index": {"type": "integer", "minimum": 1},
+        },
+        "allOf": [
+            {
+                "if": {"properties": {"kind": {"const": "none"}}, "required": ["kind"]},
+                "then": {
+                    "not": {
+                        "anyOf": [
+                            {"required": ["mime_type"]},
+                            {"required": ["size_bytes"]},
+                            {"required": ["content_index"]},
+                        ]
+                    }
+                },
+                "else": {"required": ["mime_type", "size_bytes", "content_index"]},
+            }
+        ],
+        "additionalProperties": False,
+    }
+    item_schema: dict[str, object] = {
+        "type": "object",
+        "required": ["ref", "attached", "delivery"],
+        "properties": {
+            **deepcopy(GET_DOCUMENT_IMAGES_SAFE_ITEM_PROPERTIES),
+            "delivery": delivery_schema,
+        },
+        "additionalProperties": False,
+    }
+    projected: dict[str, object] = {
+        "type": "object",
+        "required": ["entity", "total_count", "returned_count", "truncated", "images"],
+        "properties": {
+            "entity": {
+                "type": "object",
+                "required": ["hash", "kind", "name"],
+                "properties": {
+                    "hash": {"type": "string"},
+                    "kind": {"type": "string"},
+                    "name": {"type": "string"},
+                },
+                "additionalProperties": False,
+            },
+            "total_count": {"type": "integer", "minimum": 0},
+            "returned_count": {"type": "integer", "minimum": 0},
+            "truncated": {"type": "boolean"},
+            "omitted_images": {"type": "array", "items": {"type": "string"}},
+            "images": {
+                "type": "array",
+                "maxItems": MAX_DOCUMENT_IMAGES_PER_CALL,
+                "items": item_schema,
+            },
+        },
+        "additionalProperties": False,
+    }
+    return validate_schema_document(projected)
+
+
 @dataclass(frozen=True, slots=True)
 class ToolDefinition:
     name: str
@@ -890,9 +979,12 @@ def catalog_tools(catalog: Mapping[str, object]) -> tuple[ToolDefinition, ...]:
             )
         input_schema = inject_plan_id(entry.get("input_schema"))
         rest_output = validate_schema_document(entry.get("output_schema"))
-        output_schema = (
-            get_file_output_schema(rest_output) if name == "get_file" else rest_output
-        )
+        if name == "get_file":
+            output_schema = get_file_output_schema(rest_output)
+        elif name == "get_document_images":
+            output_schema = get_document_images_output_schema(rest_output)
+        else:
+            output_schema = rest_output
         if name == "get_file":
             description = (
                 description
@@ -906,6 +998,15 @@ def catalog_tools(catalog: Mapping[str, object]) -> tuple[ToolDefinition, ...]:
                 "reports, and logs; use the ordinary file URL for citations. "
                 "Inspect complete file evidence once; a summary or clipped excerpt "
                 "is not complete inspection. Independent file reads can run in parallel. "
+                + MCP_RESULT_INSTRUCTIONS
+            )
+        elif name == "get_document_images":
+            description = (
+                description
+                + " MCP delivers bounded visual previews inline as image content "
+                "blocks (up to 6 per call), with each entry's delivery.content_index "
+                "matching its image block. If truncated is true, call again with "
+                "images set to omitted_images tokens for remaining images. "
                 + MCP_RESULT_INSTRUCTIONS
             )
         elif name == "query_workspace_filter":

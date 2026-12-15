@@ -731,10 +731,23 @@
         "lagniappe/web/routes/help.py"
       ],
       "templates": [
+        "manual/book_swap.html",
+        "manual/calendar.html",
+        "manual/cedar_street.html",
+        "manual/examples.html",
+        "manual/family_car.html",
+        "manual/find.html",
+        "manual/garden_bed.html",
         "manual/index.html",
         "manual/macros.html",
+        "manual/mailbox.html",
+        "manual/pepper.html",
+        "manual/private_file.html",
+        "manual/scan.html",
         "manual/content/ai.html",
         "manual/content/collaboration.html",
+        "manual/content/data.html",
+        "manual/content/documents.html",
         "manual/content/forms.html",
         "manual/content/installation.html",
         "manual/content/mcp.html",
@@ -757,7 +770,8 @@
         "home/reporting_privacy.html"
       ],
       "scripts": [
-        "src/script/views/manual.ts"
+        "src/script/views/manual.ts",
+        "src/script/views/manualExamples.ts"
       ],
       "fixtures": [
         "manual_index"

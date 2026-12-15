@@ -341,7 +341,7 @@ def test_public_manual_sections_render_cleanly_including_all_mcp_clients(
                 "external-ai-pi-setup",
             ):
                 assert f'data-role="{role}"' in html
-            assert "My Page / User Settings / Manage AI connections" in html
+            assert "Account Settings → External agent API → Manage AI connections" in html
             assert "developers.openai.com/plugins" not in html
         elif section["key"] == "under-the-hood":
             assert "cloud APIs, OAuth rules, cloud APIs" not in html

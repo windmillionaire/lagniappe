@@ -55,11 +55,14 @@ remote argument selects a server filesystem path.
 - `get_page_details(compact_tasks=true)` uses the same compact projection for
   active tasks (`task_limit`, `task_cursor`, or `exclude_tasks=true`).
 - `get_entities(ids=[...])` fetches 1–20 heterogeneous IDs in one positional
-  batch. Use `view="edit"` (or `get_page_tasks(view="edit")`) for complete
-  descriptions, exact answer IDs, revisions, relationships, and shared schemas.
-  Editable Pages also expose `has_image` (boolean) and `page_document_markdown`
-  (up to 64 KiB) with `page_document_markdown_complete` /
-  `page_document_markdown_truncated` flags.
+  batch. Viewable Pages and Projects include compact `document_images` metadata
+  (`ref`, `mimetype`, optional `alt`/`caption`/`size`) for live embedded
+  document images, and Pages with a Page Photo include `has_image: true`. Use
+  `view="edit"` (or `get_page_tasks(view="edit")`) for complete descriptions,
+  exact answer IDs, revisions, relationships, and shared schemas. Editable Pages
+  also expose `has_image` (boolean) and `page_document_markdown` (up to 64 KiB)
+  with `page_document_markdown_complete` / `page_document_markdown_truncated`
+  flags.
 - **Deduplicated form schemas:** Multi-entity read tools (`get_entities`,
   `query_workspace_filter`, `get_category_pages`, `get_page_details`,
   `get_page_tasks`) hoist shared attached `Form.schema` definitions into a
@@ -99,7 +102,7 @@ remote argument selects a server filesystem path.
 - Upload MIME types normalize to lowercase base media types; recognized text
   formats (including `.vcf`) decode inline for `get_file`.
 
-### Inspecting original files (`get_file`)
+### Inspecting original files (`get_file`) and document/page images (`get_document_images`)
 - Extracted text is returned by default. Call `get_file(id=..., include_original=true)`
   when original bytes are needed.
 - MCP returns inline media blocks for image/audio files up to 4 MiB. PDFs, other
@@ -110,6 +113,16 @@ remote argument selects a server filesystem path.
   redirects). Never persist signed URLs in answers, reports, or logs; cite the
   normal File page URL instead. Repeat `get_file(..., include_original=true)` if
   the signed URL expires.
+- For Page Photos (`"page_image"`) and live embedded Page/Project document
+  images (`"doc-image:image_..."` or `"image_..."`), call `get_document_images`
+  with `all=true` (or omitted `images`) or specific `images=[...]` (up to 6 per
+  call; `omitted_images` lists any remaining tokens when `truncated` is true).
+  REST returns authenticated `preview_url` paths under
+  `GET /api/v1/document-images/{entity_id}/{image_name}` serving bounded
+  JPEG/PNG/WebP previews (≤1024 px, ≤512 KiB); MCP downloads those previews
+  concurrently, strips `preview_url`, and returns inline `ImageContent` blocks
+  indexed by `delivery.content_index`. Deploy App Engine and Cloud Run MCP
+  together so the adapter recognizes `get_document_images`.
 
 ## Specialized proposal actions
 

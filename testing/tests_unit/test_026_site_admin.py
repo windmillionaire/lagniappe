@@ -554,8 +554,9 @@ def test_public_manual_metadata_and_urls_are_canonical(monkeypatch):
         indexing=True,
         app_name="Demo",
     )
+    forms_section = next(s for s in MANUAL_SECTIONS if s["key"] == "forms")
     forms = public_pages.manual_metadata(
-        MANUAL_SECTIONS[2],
+        forms_section,
         indexing=False,
         app_name="Demo",
     )
@@ -571,7 +572,7 @@ def test_public_manual_metadata_and_urls_are_canonical(monkeypatch):
         "path": "/manual/forms",
         "canonical_url": "https://site.test/manual/forms",
         "title": "Forms — Demo Manual",
-        "description": "Design reusable structured forms with sections, field validation, conditional rules, and attached AI summaries.",
+        "description": "Compare page and task forms, try a conditional question, and learn how to change a form that already has answers.",
         "robots": "noindex, follow",
     }
 

@@ -3,6 +3,7 @@ import { ENDPOINTS } from "../shared/endpoints.ts";
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
 import ShellView from "./base/shell.ts";
+import { initManualExample } from "./manualExamples.ts";
 
 interface ManualSection {
 	key: string;
@@ -34,6 +35,8 @@ export default class Manual extends ShellView {
 		this.endpoints = ENDPOINTS.manual;
 
 		if (!this.elt) return;
+		initManualExample(this.elt);
+		this._scrollToHeading();
 		const sectionData =
 			this.elt.querySelector<HTMLButtonElement>("#manual-nav-button")?.dataset
 				?.sections;
@@ -96,6 +99,16 @@ export default class Manual extends ShellView {
 		if (!trimmed.startsWith("/manual/")) return null;
 		const candidate = trimmed.slice("/manual/".length);
 		return this.sections.has(candidate) ? candidate : null;
+	}
+
+	_scrollToHeading() {
+		const hash = window.location?.hash;
+		if (!hash) return false;
+		const heading = document.getElementById(hash.slice(1));
+		if (!heading?.matches("[data-role='manual-content'] h2")) return false;
+		heading.scrollIntoView();
+		heading.querySelector("a")?.focus({ preventScroll: true });
+		return true;
 	}
 
 	_updateMetadata(key: string) {
@@ -171,6 +184,7 @@ export default class Manual extends ShellView {
 			if (response?.html) {
 				const target = this.elt.querySelector("[data-role='manual-content']");
 				const newTarget = response.html.querySelector("body");
+				if (newTarget) initManualExample(newTarget);
 				await withTransition(
 					() => {
 						if (newTarget) target?.replaceChildren(...newTarget.childNodes);
@@ -198,7 +212,14 @@ export default class Manual extends ShellView {
 					},
 					{ label: "manual:change-section" },
 				);
-				window.scrollTo({ top: 0, behavior: "auto" });
+				if (!this._scrollToHeading()) {
+					window.scrollTo({ top: 0, behavior: "auto" });
+					const heading = target?.querySelector("h1");
+					if (heading) {
+						heading.tabIndex = -1;
+						heading.focus({ preventScroll: true });
+					}
+				}
 			}
 		} finally {
 			this.loading = false;

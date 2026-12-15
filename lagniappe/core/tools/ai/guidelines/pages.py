@@ -41,7 +41,10 @@ REPORT_DOCUMENT_GUIDELINES = """
     AI prompts, alongside standard language fences (e.g. ```` ```python ````).
   - Existing inline images: page-owned document images appear in
     `page_document_markdown` as opaque tokens — `![alt text](doc-image:<name>)`
-    (uncaptioned) or `![alt text](doc-image:<name> "Caption text")` (captioned).
+    (uncaptioned) or `![alt text](doc-image:<name> "Caption text")` (captioned) —
+    and in `document_images` metadata on Page/Project reads. Call
+    `get_document_images` (with `all=true` or specific tokens, including
+    `"page_image"` for a Page's Page Photo) when visual inspection is needed.
     Keep those exact `doc-image:<name>` tokens when replacing a document to
     preserve the images and their editor layout (`width`, `float`, alignment).
     You may move them, edit their alt text or caption title (up to 500 chars),

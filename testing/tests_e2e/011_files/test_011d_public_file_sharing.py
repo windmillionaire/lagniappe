@@ -524,6 +524,28 @@ def test_html_artifact_preview_runs_in_isolated_sandbox_iframe(
 
         iframe = owner.locate("#preview iframe[data-widget='FilePreview']")
         expect(iframe).to_be_visible()
+        # Emulated media preferences alone can mask a forced light scheme on an iframe.
+        expect(iframe).to_have_css("color-scheme", "light dark")
+        light_bgs = owner.page.evaluate(
+            """() => ({
+                iframe: getComputedStyle(document.querySelector("#preview iframe[data-widget='FilePreview']")).backgroundColor,
+                surface: getComputedStyle(document.querySelector("#tabs")).backgroundColor,
+            })"""
+        )
+        assert light_bgs["iframe"] == light_bgs["surface"]
+        try:
+            owner.page.emulate_media(color_scheme="dark")
+            dark_bgs = owner.page.evaluate(
+                """() => ({
+                    iframe: getComputedStyle(document.querySelector("#preview iframe[data-widget='FilePreview']")).backgroundColor,
+                    surface: getComputedStyle(document.querySelector("#tabs")).backgroundColor,
+                })"""
+            )
+            assert dark_bgs["iframe"] == dark_bgs["surface"]
+            assert dark_bgs["iframe"] != light_bgs["iframe"]
+            assert dark_bgs["iframe"] != "rgb(255, 255, 255)"
+        finally:
+            owner.page.emulate_media(color_scheme="light")
         expect(iframe).to_have_attribute(
             "sandbox", "allow-scripts allow-forms allow-downloads"
         )

@@ -1,97 +1,92 @@
-{% from "manual/macros.html" import chapter_header, heading, subheading, card, callout, link, nav_buttons %}
-<div class="space-y-6">
-  {{ chapter_header("Under the Hood", icon="sitemap", kind="page") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Lagniappe is a Flask/Jinja application with server-rendered HTML and
-      strict TypeScript modules on the frontend (bundled without a
-      single-page-app framework). It uses Google Cloud for
-      hosting, storage, auth, tasks, OCR, and optional AI, plus Redis for search,
-      filters, cache, and sync state.
+{% from "manual/macros.html" import chapter_header, heading, step, disclosure, nav_buttons %}
+{% from "manual/examples.html" import fact %}
+<div class="space-y-8 leading-relaxed">
+  <header class="space-y-3">
+    {{ chapter_header("Under the Hood", icon="sitemap", kind="page") }}
+    <p class="text-lg leading-relaxed text-base-dark">
+      Curious how Lagniappe is built and what actually happens behind the
+      scenes? The architecture is intentionally plain: server-rendered HTML with
+      focused TypeScript modules on Google Cloud, paired with Redis Cloud for
+      search, filters, and live editing.
     </p>
-    <p class="text-base-medium">
-      The architecture is intentionally conservative. The tradeoff is fewer
-      frontend framework assumptions in exchange for some cloud-service and
-      operational ones.
-    </p>
-  {% endcall %}
+  </header>
 
-  {{ heading("Stack", icon="sitemap", kind="page") }}
-  {% call card() %}
-    <ul class="list-disc pl-5 text-base-medium space-y-2">
-      <li><strong>Backend:</strong> Python, Flask, Jinja, Datastore, Cloud Storage, Cloud Tasks.</li>
-      <li><strong>Frontend:</strong> server-rendered templates, strict TypeScript modules, Rollup, Tailwind CSS.</li>
-      <li><strong>Editor:</strong> TipTap/ProseMirror with Yjs for collaborative document state.</li>
-      <li><strong>Search/cache:</strong> Redis with search and JSON features.</li>
-      <li><strong>Auth/updates:</strong> Google Identity Platform, Secret Manager (optional), and adaptive polling.</li>
-      <li><strong>AI/OCR:</strong> Vertex AI, Document AI, and remote MCP/API endpoints when configured.</li>
-    </ul>
-  {% endcall %}
+  <section class="space-y-4">
+    {{ heading("What it’s built with", anchor="stack") }}
+    <p>
+      Rather than shipping a single-page-app framework that loads private data
+      into a thick client, the server checks your permissions first and renders
+      only the HTML you’re allowed to see. That keeps URLs real, limits
+      frontend framework churn, and keeps access boundaries enforced in one
+      place.
+    </p>
+    <dl class="grid gap-5 lg:grid-cols-2">
+      {{ fact("code", "page", "Backend & templates", "Python, Flask, and Jinja render HTML on the server after verifying your account and permissions on every request.") }}
+      {{ fact("page", "category", "Frontend & styling", "Strict TypeScript modules (bundled with Rollup) add forms, navigation, offline queues, and live updates. Tailwind CSS supplies the styling with no SPA framework.") }}
+      {{ fact("document", "project", "Collaborative editing", "Documents use Tiptap and ProseMirror, with Yjs (and pycrdt on the server) merging simultaneous edits cleanly across sessions.") }}
+      {{ fact("integration", "form", "External AI & MCP", "A stateless Cloud Run service translates Remote MCP tool calls into authenticated requests against your site’s REST API, where the main app enforces permissions.") }}
+    </dl>
+  </section>
 
-  {{ heading("Why Server Rendering") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Pages have real URLs, links work normally, and the browser is not
-      responsible for deciding what private data exists. The server loads the
-      entity, checks permission, and renders only what the user can see.
+  <section class="space-y-4">
+    {{ heading("Where the work happens", anchor="services") }}
+    <p>
+      Each installation combines managed Google Cloud services with a Redis
+      Cloud database so you don’t have to patch or administer virtual machines:
     </p>
-    <p class="text-base-medium">
-      JavaScript adds interactivity: widgets, forms, sync, editor behavior,
-      offline queues, uploads, and dynamic table updates. It is not the source of
-      permission truth.
-    </p>
-  {% endcall %}
+    <div class="space-y-5">
+      {% call step(1, "Sign-in and request handling") %}
+        <p>Google Identity Platform verifies your account, and App Engine runs the Flask application, checks permissions, and serves pages and API calls (scaling to zero when idle unless you configure minimum instances).</p>
+      {% endcall %}
+      {% call step(2, "Primary storage") %}
+        <p>Firestore in Datastore mode stores structured records, relationships, and metadata, while Cloud Storage holds uploaded files, collaborative documents, and backup snapshots.</p>
+      {% endcall %}
+      {% call step(3, "Background jobs, OCR, and optional AI") %}
+        <p>Cloud Tasks runs longer work asynchronously so uploads and saves stay quick. Document AI handles optical character recognition for supported scans, Google Places handles address lookup, and Vertex AI runs optional built-in AI features.</p>
+      {% endcall %}
+      {% call step(4, "Search, filters, and live sync") %}
+        <p>Redis Cloud holds the full-text search index, filter cache, and live document sync state. Even though Redis powers fast queries, the server still enforces your permissions before returning any result.</p>
+      {% endcall %}
+    </div>
+  </section>
 
-  {{ heading("Durability") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      The app is built to keep working with minimal routine change: ordinary
-      HTML, CSS, JavaScript, Python, and managed cloud services rather than a
-      large single-page-app framework.
+  <section aria-labelledby="browser" class="space-y-4">
+    {{ heading("What stays in my browser?", anchor="browser") }}
+    <p>
+      A service worker and account-scoped browser storage let recently visited
+      pages open from cache and keep in-progress document edits or queued form
+      submissions safe across brief connection drops. Adaptive polling checks
+      frequently while you’re actively editing and pauses when a tab is hidden,
+      unfocused, or offline.
     </p>
-    <p class="text-base-medium mb-3">
-      Every so often, things outside the app shift — cloud APIs, OAuth rules,
-      Python runtimes, AI models, security patches, or billing policies. The
-      architecture is meant to make those shifts small chores rather than rewrites.
-    </p>
-    {% call callout("tip", False) %}
-      The most reliable long-term safety net is the simple stuff: exports,
-      backups, source code in git, tests, and a few notes on how to recover
-      the project. With those in place, infrastructure changes stay
-      manageable.
+    {% call disclosure("Working through a connection drop", "What can wait locally, what needs the server, and what to check afterward.", "offline", "user") %}
+      <ul class="list-disc space-y-2 ps-5">
+        <li>Previously visited pages may still open from cache, while new searches, file uploads, and AI requests require a live connection.</li>
+        <li>Supported forms can queue a submission locally and document edits sync separately; teammates see your changes once they reach the server.</li>
+        <li>After reconnecting on the same browser and device, watch for pending sync indicators or conflict review prompts — see the <a href="{{ url_for('manual.index', section='collaboration', _anchor='working-together') }}" class="font-semibold text-page-dark underline">shared editing example</a>.</li>
+      </ul>
     {% endcall %}
-  {% endcall %}
+  </section>
 
-  {{ heading("Data Ownership") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Your records live in your Datastore, your files in your Cloud Storage
-      buckets, and AI requests go through your Vertex AI configuration. Lagniappe
-      itself does not have a hosted control plane or licensing server.
+  <section class="space-y-4">
+    {{ heading("Who looks after the site?", anchor="ownership") }}
+    <p>
+      Each installation lives in its own Google Cloud project and Redis Cloud
+      database. If you joined someone else’s site, ask the Owner about access,
+      backups, and retention. If you run the site yourself, make sure someone
+      trusted can recover it if your usual computer isn’t available:
     </p>
-    <p class="text-base-medium">
-      That is a real advantage. The other side of it is that you also own the
-      small ongoing housekeeping: backups, account recovery, billing alerts,
-      domain renewal, and making sure someone can pick up administrator duties
-      if needed.
-    </p>
-  {% endcall %}
-
-  {{ heading("When Something Else May Fit Better") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      A few situations where a different tool is probably a smoother match:
-    </p>
-    <ul class="list-disc pl-5 text-base-medium space-y-2">
-      <li>You need contractual uptime or vendor support guarantees.</li>
-      <li>Occasional cloud-provider setup or billing work is not something you want on your plate.</li>
-      <li>You need an app that runs entirely without Google Cloud.</li>
-      <li>You want to customize the code without ever maintaining a fork.</li>
-      <li>You need formal compliance features beyond what your own cloud controls and procedures cover.</li>
+    <ul class="list-disc space-y-2.5 ps-5">
+      <li>Keep a protected copy of your <a href="{{ url_for('manual.index', section='installation', _anchor='settings') }}" class="font-semibold text-page-dark underline">recovery settings</a>, and back up your records and uploaded files separately from the settings file (see <a href="{{ url_for('manual.index', section='data', _anchor='backups') }}" class="font-semibold text-page-dark underline">Data &amp; Backups</a>).</li>
+      <li>Review cloud billing, domain renewals, account recovery, and who holds <a href="{{ url_for('manual.index', section='security', _anchor='protection') }}" class="font-semibold text-page-dark underline">administrative access</a>.</li>
+      <li>Plan time for <a href="{{ url_for('manual.index', section='installation', _anchor='maintenance') }}" class="font-semibold text-page-dark underline">updates</a> as runtimes and cloud providers evolve, and keep any code customizations in version control.</li>
     </ul>
-  {% endcall %}
+    <p>
+      If you need fully offline operation, a cloud provider outside Google
+      Cloud, or a contractual support SLA, check those requirements before
+      committing to this setup.
+    </p>
+  </section>
 
-  {{ nav_buttons(
-    prev={"key": "mcp", "name": "Connect Your AI (MCP)", "kind": "form"}
-  ) }}
+  {{ nav_buttons(prev={"key": "mcp", "name": "External AI & MCP", "kind": "form"}) }}
 </div>

@@ -4,6 +4,7 @@ category: permissions_and_users
 keywords:
   - create user group
   - new group
+  - new user group
   - role permissions
   - group grants
   - team access
@@ -13,19 +14,21 @@ related:
   - user_settings
   - restrictions
 ---
-A user group packages a reusable set of permissions under one role name—ideal for groups like Editors, Staff, Clients, or Reviewers.
+A user group packages a reusable set of workspace permissions under one role name — ideal for teams like Editors, Staff, Clients, or Reviewers.
 
-Because group membership automatically reflects later edits, designing clean roles makes onboarding and offboarding teammates much simpler than managing every permission per person.
+Only **Administrators and the Owner** can create and configure User Groups. Because every member automatically inherits edits to a group, designing clean roles makes onboarding and offboarding teammates much simpler than trying to track access ad hoc. See [Permissions](/manual/permissions) for visual examples.
 
-## Steps to create and assign a group
+## Steps to create and configure a new group
 
-1. Open **Navigation → Users → User Groups** and choose **New Group** (`+`).
-2. Enter a clear, recognizable name and create the group.
-3. In the permissions panel that opens, choose the resource types or specific categories and projects members should view, edit, create, delete, assign, or publish.
-4. Assign people to the group when creating their account or anytime under their [User Settings](/help/user_settings).
+1. Open **Navigation menu → Users → User Groups** and click **New Group** (`+`) to open **New User Group**.
+2. Enter a clear **Group Name** and click **Create User Group**. The exact lowercase name `public` is reserved and cannot be used.
+3. In the group's **Permissions** screen that opens immediately, configure the **3 global sections** (**Models**, **Forms**, **Users**) and/or the **4 specific sections** (**User Groups**, **Categories**, **Projects**, **Pages**), then click **Update User Group**.
+   - New groups start with **Forms: View** selected and **Models** and **Users** set to **None**.
+   - Selecting any broad **Models** level above **None** hides the specific **Categories**, **Projects**, and **Pages** sections within that group (if someone needs broad View plus Edit on one Category, combine two separate groups — see [Permissions](/help/permissions)).
+4. Assign teammates to the group when [Creating Users](/help/create_user) or anytime under their [User Settings](/help/user_settings).
 
-## Things to keep in mind
+## Design tips
 
-- A group's name never escalates privileges on its own—an ordinary group named `"Administrators"` has no special powers; the Owner manages true Administrator status separately.
-- Memberships combine using the strongest applicable grant across all a user's groups (for example, View in one group plus Edit in another equals Edit), while page and form [Restrictions](/help/restrictions) act as extra checks that broad grants do not bypass for ordinary users.
-- Favor targeted category or project grants for focused roles so future membership changes stay predictable.
+- **Names never confer privilege**: Naming a group `"Administrators"` or `"Owners"` grants no special status — the Owner manages true Administrator status under [Administrators](/help/site_administrators).
+- **Start targeted**: Prefer specific Category, Project, or Page grants over broad **Models** grants for focused roles, and remember that **Publish** implies **Delete** and **Edit** on the same resource.
+- For renaming, auditing members, and deleting existing groups (including the restriction-orphan caveat), see [User Groups](/help/user_groups).

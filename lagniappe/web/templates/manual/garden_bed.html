@@ -1,0 +1,31 @@
+<svg class="col-start-2 row-start-1 w-20 self-center @xs:w-28 @md:row-span-2 @md:w-36 @xl:w-44" aria-hidden="true" viewBox="0 0 250 136" fill="none" stroke="var(--color-base-dark)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="178" cy="44" r="33" fill="var(--color-task-light)" stroke="none"/>
+  <path d="M21 48q2-9 12-8c2-17 26-17 28 0q9 0 10 8Z" fill="var(--color-surface)"/>
+  {% for x, y, scale in [(87, 85, 1), (153, 85, 0.85)] %}
+    <g transform="translate({{ x }} {{ y }}) scale({{ scale }})">
+      <path d="M-5 0v-68h5V0" fill="var(--color-task-bg)"/>
+      <path d="M1 0Q9-16 2-36T7-65M2-33l-21-11M5-20l18-16M4-9l-20-10"/>
+      <g fill="var(--color-project-light)">
+        <path d="M4-57Q-17-49-20-67Q-2-70 4-57ZM5-46Q4-66 29-62Q24-45 5-46Z"/>
+        <path d="M-14-40Q-35-33-37-54Q-20-56-14-40ZM18-31Q19-49 37-43Q34-28 18-31Z"/>
+        <path d="M4-15q-6-18-23-13Q-18-12 4-15ZM7-5Q14-25 34-18Q27-1 7-5Z"/>
+      </g>
+      <path d="M4-52l13-5M1-58l-12-5M7-9l16-6M-16-42l-13-7"/>
+      <g fill="var(--color-task-default)">
+        <circle cx="-17" cy="-32" r="9"/>
+        <circle cx="14" cy="-36" r="8"/>
+        <circle cx="-18" cy="-11" r="10"/>
+      </g>
+      <path d="M-22-40l5 3 4-4M10-43l4 3 5-4M-24-19l6 3 6-5"/>
+    </g>
+  {% endfor %}
+  <path d="M33 85h174v33H33z" fill="var(--color-project-light)"/>
+  <path d="M28 81h184v9H28zM44 90h9v29h-9zM188 90h9v29h-9z" fill="var(--color-surface)"/>
+  <path d="M33 104h174M61 97h27m8 0h10m37 14h31m-113 1h8"/>
+  <g transform="translate(217 120) rotate(10)">
+    <path d="M-3-39h6V0h-6z" fill="var(--color-surface)"/>
+    <rect x="-17" y="-58" width="34" height="24" rx="3" fill="var(--color-task-light)"/>
+    <path d="M-1-54l-6 10H6M2-52v12" stroke-width="2.7"/>
+  </g>
+  <path d="M12 120h226m-208 4h28m4 0h5m107 2h32m7 0h7m-141 1h55m9 0h14" opacity=".72"/>
+</svg>

@@ -257,6 +257,22 @@ test("test_compiled_css_and_offline_fallback_preserve_dark_mode", () => {
 		"Offline 503 response must adapt colors with light-dark()",
 	);
 
+	assert.match(
+		EDITOR_CSS,
+		/#preview\s*>\s*iframe\s*\{[^}]*background-color:\s*var\(--color-surface\);/,
+		"Signed-in artifact preview iframe must use semantic --color-surface backdrop",
+	);
+	assert.doesNotMatch(
+		EDITOR_CSS,
+		/#preview\s*>\s*iframe\s*\{[^}]*background-color:\s*white;/,
+		"Signed-in artifact preview iframe must not hardcode a white backdrop",
+	);
+	assert.match(
+		EDITOR_CSS,
+		/&#preview\s*>\s*iframe\s*\{[^}]*background-color:\s*var\(--color-canvas\);/,
+		"Fullscreen artifact preview iframe must use semantic --color-canvas backdrop",
+	);
+
 	if (existsSync("./lagniappe/web/static/style.css")) {
 		const compiled = readFileSync("./lagniappe/web/static/style.css", "utf8");
 		assert.match(compiled, /color-scheme:\s*light dark/);

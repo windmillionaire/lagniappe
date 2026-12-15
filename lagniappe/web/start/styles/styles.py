@@ -55,6 +55,7 @@ STYLES = {
 		"secondary": "grid w-full grow place-items-center rounded-md bg-surface px-3 py-1.5 text-base font-semibold text-kind-default shadow-xs action-button-secondary",
 		"autofill": "inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-md bg-surface px-0 py-1.5 text-base font-semibold text-kind-default shadow-xs sm:min-h-0 sm:w-full sm:grow sm:basis-1/2 sm:px-3 action-button-secondary",
 		"actionRow": "flex flex-row gap-2 sm:gap-3",
+		"compactCancel": "inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-md bg-surface px-0 py-1.5 text-base font-semibold text-kind-default shadow-xs sm:min-h-0 sm:w-10 action-button-secondary",
 		"close": "ml-2 shrink-0 min-h-9 text-center text-sm sm:text-base rounded-md px-3 py-1 font-semibold border border-base-light bg-surface text-base-dark shadow-xs transition-colors hover:bg-base-bg hover:border-base-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-medium",
 		"group": "flex flex-col sm:flex-row gap-3",
 		"cancel": "ml-auto grid size-6 translate-x-1 place-items-center rounded-md text-delete-default hover:outline-2 hover:outline-delete-default focus-visible:outline-2 focus-visible:outline-delete-default hover:bg-delete-bg focus-visible:bg-delete-bg transition-colors duration-100"
@@ -109,6 +110,7 @@ STYLES = {
 			},
 			"divider": "mx-1 hidden h-6 w-px bg-base-light/50 md:block md:first:hidden md:last:hidden",
 			"section": "flex flex-row flex-wrap items-center gap-1.5 sm:gap-2",
+			"utilities": "flex items-center gap-1.5 sm:gap-2 @[49rem]/toolbar-row:ml-auto",
 			"saveStatus": "pointer-events-none absolute top-[calc(100%+0.375rem)] right-3 z-10 inline-flex items-center rounded-md border border-base-light/60 bg-surface/90 px-2 py-0.5 text-xs font-medium text-base-medium shadow-2xs backdrop-blur-xs whitespace-nowrap",
 			"tool": "grid size-8 place-items-center rounded-md bg-surface outline outline-base-light/50 shadow-sm",
 			"menu": "flex min-h-8 w-fit flex-row items-center gap-0.5 sm:gap-1 rounded-md bg-surface outline outline-base-light/50 px-1.5 sm:px-2 py-1 text-center text-base font-semibold shadow-sm",
@@ -189,7 +191,7 @@ STYLES = {
 		"submission": {
 			"default": "submission-outline flex min-h-10 min-w-0 w-full flex-row items-center justify-start rounded-md bg-surface/80 px-3 py-1.25 font-medium shadow-xs sm:text-sm [overflow-wrap:anywhere]",
 			"grows": "submission-outline min-w-0 w-full rounded-md bg-surface/80 px-3 py-2.5 font-medium shadow-xs sm:text-sm [overflow-wrap:anywhere]",
-			"chip": "inline-flex items-center rounded-md bg-kind-bg px-2.5 py-0.5 sm:text-sm font-medium text-kind-dark"
+			"chip": "inline-flex max-w-full items-center gap-1.5 rounded-md bg-kind-bg px-2.5 py-0.5 sm:text-sm font-medium text-kind-dark"
 		}
 	},
 	"help": {
@@ -363,16 +365,17 @@ STYLES = {
 		"success": "border px-4 py-3 rounded-md mb-4 hidden bg-kind-bg border-kind-default text-kind-default"
 	},
 	"manual": {
+		"exampleChoice": "flex h-full min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1 text-center font-semibold leading-tight text-base-default hover:bg-surface/70 peer-checked:bg-surface peer-checked:text-page-dark peer-checked:shadow-sm peer-checked:ring-1 peer-checked:ring-page-default peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-page-default",
 		"button": "flex grow flex-row items-center justify-center gap-2 rounded-md bg-kind-solid px-3 py-1.5 text-base font-semibold text-white shadow-sm",
-		"codeShell": "bg-code border border-base-light/25 rounded-lg my-3.5 w-full min-w-0 max-w-full overflow-hidden",
+		"codeShell": "bg-code border border-base-light/25 rounded-lg my-2.5 w-full min-w-0 max-w-full overflow-hidden",
 		"codeSingle": "flex items-center justify-between gap-2 px-3 py-2",
 		"codeInline": "text-code-ink font-mono text-sm min-w-0 flex-1 overflow-x-auto whitespace-pre py-1",
 		"codeToolbar": "flex justify-end px-2 pt-2",
 		"copyButton": "min-h-9 min-w-9 rounded-md border border-code-ink/30 px-2 py-1 text-xs font-semibold text-code-ink hover:bg-code-ink/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-code-ink sm:min-h-0 sm:min-w-0",
 		"code": "text-code-ink px-4 pb-4 pt-2 font-mono text-sm block w-full min-w-0 max-w-full overflow-x-auto whitespace-pre",
 		"mobilePanel": "lp-popover-panel p-1 scroll-py-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent max-h-[min(30rem,68vh)] min-w-64 overflow-y-auto rounded-md bg-surface shadow-lg outline outline-base-light/50",
-		"content": "sm:rounded-lg sm:shadow-sm w-full sm:border bg-surface sm:border-base-light/50 sm:p-6",
-		"heading": "flex items-center gap-3 text-2xl font-semibold text-base-dark mb-4",
+		"content": "rounded-lg shadow-sm w-full border bg-surface border-base-light/50 p-4 sm:p-6 lg:p-8",
+		"heading": "flex items-center gap-3 text-xl sm:text-2xl font-semibold text-base-dark mb-4",
 		"conceptTitle": "flex items-center gap-2.5 text-lg font-semibold mb-2",
 		"navButton": "flex items-center gap-3 rounded-md px-3 py-1.5 font-semibold shadow-sm outline w-full focus-visible:outline-2 hover:outline-2 bg-surface hover:bg-page-bg outline-base-light text-base-dark focus-visible:outline-page-default hover:outline-page-default data-[active=true]:bg-page-bg data-[active=true]:outline-2 data-[active=true]:outline-page-default data-[active=true]:text-page-dark"
 	},
@@ -398,9 +401,9 @@ STYLES = {
 		"wrapper": "lp-modal",
 		"content": "bg-surface border border-base-light/40 rounded-lg shadow-xl max-w-4xl max-h-[90dvh] overflow-y-auto overscroll-contain relative",
 		"header": "sticky top-0 z-10 bg-surface border-b border-base-light/50 px-6 py-4 flex justify-between items-center",
-		"dialog": "bg-surface border border-base-light/40 rounded-lg shadow-xl w-[min(56rem,calc(100vw-2rem))] max-h-[90dvh] flex flex-col overflow-hidden relative",
+		"dialog": "bg-surface border border-base-light/40 rounded-lg shadow-xl w-[min(56rem,calc(100dvw-2rem))] max-w-full max-h-[90dvh] flex flex-col overflow-hidden relative",
 		"dialogHeader": "shrink-0 bg-surface border-b border-base-light/50 px-4 py-3.5 sm:px-6 sm:py-4 flex justify-between items-center gap-3",
-		"dialogBody": "min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6",
+		"dialogBody": "min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6",
 		"actions": "flex flex-row gap-3"
 	},
 	"nav": {

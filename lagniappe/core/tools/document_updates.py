@@ -1,8 +1,11 @@
 """Guarded durable document checkpoints shared by reviewed appends and sync."""
 
+from __future__ import annotations
+
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from ..entities.entity import Entity
     from ..entities.user import User
     from ..definitions import MutationOutcome
@@ -63,8 +66,13 @@ def save_checkpoint(
     ydoc: str,
     advance_parent: bool = True,
     publish: bool = True,
+    expected_state: Mapping[str, object] | None = None,
 ) -> MutationOutcome:
-    expected = {"assets": entity.db.get("assets")}
+    expected = (
+        {"assets": entity.db.get("assets")}
+        if expected_state is None
+        else expected_state
+    )
     _document(entity).save(html=html, ydoc=ydoc)
     outcome = Entities.save_document_checkpoint(
         entity, advance_parent=advance_parent, expected_state=expected

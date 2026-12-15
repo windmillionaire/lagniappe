@@ -44,6 +44,7 @@
       </span>
     </div>
     <div class="{{ styles.layout.nav.group }}" data-role="actions">
+      {% if file.is_artifact %}{{ controls.help("html_artifacts") }}{% endif %}
       <a href="{{ url_for('files.download', key=file.urlsafe_key) }}"
          data-kind="file"
          aria-label="Download {{ file.name }}"

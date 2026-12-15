@@ -839,7 +839,9 @@ def test_saved_conversion_runs_after_save_and_preserves_originals(get_admin, get
     expect(
         help_modal.get_by_role("heading", name="Converting and deleting form elements")
     ).to_be_visible()
-    expect(help_modal).to_contain_text("values that cannot convert cleanly are cleared")
+    expect(help_modal).to_contain_text(
+        'for example, "42" converts to a Number while "unknown" clears'
+    )
     help_modal.get_by_role("button", name="Close", exact=True).click()
     expect(help_modal).to_be_hidden()
     type_select = Select(builder.condition.locator("[data-combobox-id]"))

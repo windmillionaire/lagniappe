@@ -178,6 +178,101 @@ test("test_facet_control_converts_button_to_direct_combobox_with_heading_actions
 	}
 });
 
+test("test_facet_control_readonly_renders_multi_value_links_in_single_row", async (t) => {
+	createBrowser(t, {
+		url: "https://lagniappe.test/pages/page-1",
+		html: `
+			<div data-role="categories"
+			     data-readonly="true"
+			     lp-select
+			     data-preload='[{"id":"cat-1","kind":"category","name":"Lagniappe"},{"id":"cat-2","kind":"category","name":"Why"}]'>
+				<h3>Categories</h3>
+				<input data-index="category" data-multiple="true" name="category">
+			</div>
+			<div data-role="form-select" data-kind="form">
+				<h3>Attached Form</h3>
+				<button type="button"
+				        lp-select
+				        data-readonly="true"
+				        data-action="select-form"
+				        data-index="form"
+				        data-kind="form"
+				        data-preload='{"id":"form-1","kind":"form","name":"Overview Form"}'></button>
+			</div>
+			<div data-role="empty-categories"
+			     data-readonly="true"
+			     lp-select
+			     data-preload='[]'>
+				<h3>Categories</h3>
+				<input data-index="category" data-multiple="true" name="category">
+			</div>
+		`,
+	});
+
+	const { SectionToggle } = await import(
+		"../../src/script/elements/sectionToggle.ts"
+	);
+	const { STYLES } = await import("../../src/script/generated/styles.mjs");
+
+	const categoriesRoot = document.querySelector("[data-role='categories']");
+	const categoriesControl = SectionToggle.facet(
+		{ readonly: true },
+		categoriesRoot,
+	);
+	categoriesControl.init();
+
+	const categoryRows = categoriesRoot.querySelectorAll(".submission-outline");
+	assert.equal(
+		categoryRows.length,
+		1,
+		"Multi-value readonly categories should share one wrapped row instead of stacking touching rows",
+	);
+	const categoryRow = categoryRows[0];
+	assert.equal(categoryRow.dataset.kind, "category");
+	assert.ok(categoryRow.classList.contains("flex-wrap"));
+	assert.ok(categoryRow.classList.contains("gap-1.5"));
+
+	const chips = Array.from(categoryRow.children);
+	assert.equal(chips.length, 2);
+	assert.deepEqual(
+		chips.map((chip) => chip.className),
+		[STYLES.form.submission.chip, STYLES.form.submission.chip],
+	);
+	assert.deepEqual(
+		chips.map((chip) => chip.querySelector("[data-icon]")?.dataset.icon),
+		["category", "category"],
+	);
+	assert.deepEqual(
+		chips.map((chip) => ({
+			text: chip.querySelector("a")?.textContent,
+			href: chip.querySelector("a")?.getAttribute("href"),
+		})),
+		[
+			{ text: "Lagniappe", href: "https://lagniappe.test/categories/cat-1" },
+			{ text: "Why", href: "https://lagniappe.test/categories/cat-2" },
+		],
+	);
+
+	const formButton = document.querySelector(
+		"button[data-action='select-form']",
+	);
+	const formControl = SectionToggle.facet({ readonly: true }, formButton);
+	formControl.init();
+	const formContainer = document.querySelector("[data-role='form-select']");
+	const formRows = formContainer.querySelectorAll(".submission-outline");
+	assert.equal(formRows.length, 1);
+	assert.equal(formRows[0].classList.contains("flex-wrap"), false);
+	assert.equal(
+		formRows[0].querySelector("a")?.getAttribute("href"),
+		"https://lagniappe.test/forms/form-1",
+	);
+
+	const emptyRoot = document.querySelector("[data-role='empty-categories']");
+	const emptyControl = SectionToggle.facet({ readonly: true }, emptyRoot);
+	emptyControl.init();
+	assert.equal(emptyRoot.querySelector("p")?.textContent, "None");
+});
+
 test("test_search_results_facets_sync_aria_pressed_on_toggle_and_reset", async (t) => {
 	createBrowser(t, {
 		url: "https://lagniappe.test/l/search?q=hive&kind=page",

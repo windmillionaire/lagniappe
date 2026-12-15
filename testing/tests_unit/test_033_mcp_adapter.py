@@ -28,6 +28,7 @@ from lagniappe_mcp.catalog import (
     ToolDefinition,
     build_tool_registry,
     catalog_tools,
+    get_document_images_output_schema,
     get_file_output_schema,
     lifecycle_tools,
 )
@@ -3746,3 +3747,242 @@ def test_plan_mutations_use_extended_timeout_on_rest_requests():
     by_suffix = {target.rsplit("/", 1)[-1]: timeout for target, timeout in recorded_timeouts}
     assert by_suffix["submit"] == PLAN_MUTATION_TIMEOUT_SECONDS
     assert by_suffix["finalize"] == PLAN_MUTATION_TIMEOUT_SECONDS
+
+
+def test_get_document_images_schema_and_adapter_inline_multi_image_delivery() -> None:
+    projected = get_document_images_output_schema(
+        {
+            "type": "object",
+            "required": ["entity", "total_count", "returned_count", "truncated", "images"],
+            "properties": {
+                "entity": {"type": "object"},
+                "total_count": {"type": "integer"},
+                "returned_count": {"type": "integer"},
+                "truncated": {"type": "boolean"},
+                "images": {"type": "array", "items": {"type": "object"}},
+            },
+        }
+    )
+    assert projected["additionalProperties"] is False
+    item_schema = projected["properties"]["images"]["items"]
+    assert item_schema["additionalProperties"] is False
+    assert "preview_url" not in item_schema["properties"]
+    assert "delivery" in item_schema["required"]
+
+    img_one = b"\xff\xd8\xff\xe0jpeg-preview-one"
+    img_two = b"\x89PNG\r\n\x1a\npng-preview-two"
+
+    def make_catalog() -> dict[str, Any]:
+        return {
+            "view": "full",
+            "selected_count": 1,
+            "reference_format": "hash:<12-character-hash>",
+            "execution_envelope": {
+                "success": {"result": "<value matching the selected output_schema>"},
+                "failure": {
+                    "error": {"code": "tool_error", "message": "<message>"},
+                    "request_id": "<request id>",
+                },
+            },
+            "tools": [
+                {
+                    "name": "get_document_images",
+                    "description": "Retrieve visual previews of Page/Project images.",
+                    "input_schema": {
+                        "type": "object",
+                        "required": ["id"],
+                        "properties": {
+                            "id": {"type": "string"},
+                            "all": {"type": "boolean"},
+                            "images": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "additionalProperties": False,
+                    },
+                    "output_schema": {
+                        "type": "object",
+                        "required": [
+                            "entity",
+                            "total_count",
+                            "returned_count",
+                            "truncated",
+                            "images",
+                        ],
+                        "properties": {
+                            "entity": {"type": "object"},
+                            "total_count": {"type": "integer"},
+                            "returned_count": {"type": "integer"},
+                            "truncated": {"type": "boolean"},
+                            "images": {"type": "array", "items": {"type": "object"}},
+                        },
+                        "additionalProperties": True,
+                    },
+                    "result_paths": {"primary_collection": "$.images", "pagination": None},
+                }
+            ],
+        }
+
+    scenario_mode = {"mode": "ok"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/v1":
+            return httpx.Response(
+                200,
+                json={
+                    "name": "Lagniappe External Agent API",
+                    "version": "v1",
+                    "base_url": "https://example.com/api/v1",
+                    "openapi_url": "https://example.com/api/v1/openapi.json",
+                    "actor_url": "https://example.com/api/v1/me",
+                    "tools_url": "https://example.com/api/v1/tools",
+                    "plans_url": "https://example.com/api/v1/plans",
+                    "client_skill_url": "https://example.com/api/v1/client-skill.md",
+                },
+            )
+        if path == "/api/v1/me":
+            return httpx.Response(200, json=_actor())
+        if path == "/api/v1/tools":
+            return httpx.Response(200, json=make_catalog())
+        if path == "/api/v1/tools/get_document_images":
+            if scenario_mode["mode"] == "tampered_url":
+                return httpx.Response(
+                    200,
+                    json={
+                        "result": {
+                            "entity": {"hash": "hash:cedar0000001", "kind": "page", "name": "Cedar"},
+                            "total_count": 1,
+                            "returned_count": 1,
+                            "truncated": False,
+                            "images": [
+                                {
+                                    "ref": "page_image",
+                                    "role": "page_image",
+                                    "mimetype": "image/jpeg",
+                                    "attached": False,
+                                    "preview_url": "https://example.com/api/v1/me",
+                                }
+                            ],
+                        }
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "result": {
+                        "entity": {"hash": "hash:cedar0000001", "kind": "page", "name": "Cedar"},
+                        "total_count": 2,
+                        "returned_count": 2,
+                        "truncated": False,
+                        "images": [
+                            {
+                                "ref": "page_image",
+                                "role": "page_image",
+                                "mimetype": "image/jpeg",
+                                "size": 400000,
+                                "attached": False,
+                                "preview_url": "https://example.com/api/v1/document-images/cedar0000001/page_image",
+                            },
+                            {
+                                "ref": "doc-image:image_abc123",
+                                "role": "document_image",
+                                "alt": "Wiring",
+                                "caption": "Main panel",
+                                "mimetype": "image/png",
+                                "size": 120000,
+                                "attached": False,
+                                "preview_url": "https://example.com/api/v1/document-images/cedar0000001/image_abc123",
+                            },
+                        ],
+                    }
+                },
+            )
+        if path == "/api/v1/document-images/cedar0000001/page_image":
+            assert request.headers["authorization"] == "Bearer api-secret"
+            return httpx.Response(
+                200,
+                content=img_one,
+                headers={"Content-Type": "image/jpeg", "Content-Length": str(len(img_one))},
+            )
+        if path == "/api/v1/document-images/cedar0000001/image_abc123":
+            if scenario_mode["mode"] == "partial_404":
+                return httpx.Response(404, json={"error": {"code": "not_found", "message": "Missing"}})
+            if scenario_mode["mode"] == "auth_401":
+                return httpx.Response(401, json={"error": {"code": "unauthorized", "message": "Expired"}})
+            return httpx.Response(
+                200,
+                content=img_two,
+                headers={"Content-Type": "image/png", "Content-Length": str(len(img_two))},
+            )
+        return httpx.Response(404)
+
+    async def exercise() -> None:
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        rest = RESTClient(
+            ConnectionConfig(normalize_site_url("https://example.com"), "api-secret"),
+            client=client,
+        )
+        adapter = LagniappeAdapter(
+            ConnectionConfig(normalize_site_url("https://example.com"), "api-secret"),
+            rest=rest,
+        )
+        try:
+            await adapter.initialize()
+            assert "image content blocks" in adapter.tools["get_document_images"].description
+
+            # 1. Both images delivered inline with sequential content_index and no preview_url.
+            result = await adapter.execute(
+                "get_document_images", {"id": "hash:cedar0000001", "all": True}
+            )
+            assert len(result.media) == 2
+            assert result.media[0].data == img_one and result.media[0].mime_type == "image/jpeg"
+            assert result.media[1].data == img_two and result.media[1].mime_type == "image/png"
+            assert result.value["returned_count"] == 2
+            assert "preview_url" not in json.dumps(result.value)
+            assert result.value["images"][0]["delivery"] == {
+                "kind": "image",
+                "mime_type": "image/jpeg",
+                "size_bytes": len(img_one),
+                "content_index": 1,
+            }
+            assert result.value["images"][1]["delivery"] == {
+                "kind": "image",
+                "mime_type": "image/png",
+                "size_bytes": len(img_two),
+                "content_index": 2,
+            }
+            call_result = _success_result(result)
+            assert len(call_result.content) == 3
+            assert call_result.content[1].type == "image"
+            assert call_result.content[2].type == "image"
+
+            # 2. Partial 404 degrades only the missing item while delivering the valid one.
+            scenario_mode["mode"] = "partial_404"
+            partial = await adapter.execute(
+                "get_document_images", {"id": "hash:cedar0000001", "all": True}
+            )
+            assert len(partial.media) == 1
+            assert partial.value["returned_count"] == 1
+            assert partial.value["images"][0]["attached"] is True
+            assert partial.value["images"][1]["attached"] is False
+            assert partial.value["images"][1]["delivery"] == {"kind": "none"}
+            assert "unavailable" in partial.value["images"][1]["error"].casefold()
+
+            # 3. 401 propagates as unauthorized AdapterError.
+            scenario_mode["mode"] = "auth_401"
+            with pytest.raises(AdapterError) as auth_err:
+                await adapter.execute(
+                    "get_document_images", {"id": "hash:cedar0000001", "all": True}
+                )
+            assert auth_err.value.status == 401
+
+            # 4. Tampered preview_url pointing at another API path is rejected loudly.
+            scenario_mode["mode"] = "tampered_url"
+            with pytest.raises(TransportError) as url_err:
+                await adapter.execute(
+                    "get_document_images", {"id": "hash:cedar0000001", "all": True}
+                )
+            assert url_err.value.code == "incompatible_url"
+        finally:
+            await client.aclose()
+
+    asyncio.run(exercise())

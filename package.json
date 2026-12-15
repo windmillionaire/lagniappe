@@ -61,5 +61,5 @@
     "typecheck": "tsc --noEmit"
   },
   "type": "module",
-  "version": "2.13.1"
+  "version": "2.14.0"
 }

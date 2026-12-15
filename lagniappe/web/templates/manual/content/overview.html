@@ -1,130 +1,187 @@
-{% from "manual/macros.html" import chapter_header, heading, card, concept, link, nav_buttons %}
+{% from "manual/macros.html" import chapter_header, heading, card, link, nav_buttons %}
+{% from "manual/examples.html" import example, fact %}
 
 {% macro open_source() %}
-  {{ heading("Open Source") }}
-  {% call card() %}
-    <p class="text-base-medium">
-      Lagniappe is licensed under the
-      {{ link("https://www.gnu.org/licenses/agpl-3.0.en.html", "AGPL 3.0 or later") }}
-      license. You can run it yourself, modify it, and inspect how your data is
-      handled. If you offer a modified version as a hosted service, the license
-      requires sharing that source code under the same terms.
-    </p>
-    {% if CONFIG.SOURCE_URL %}
-      <p class="text-base-medium mt-3">
-        {{ link(
-        CONFIG.SOURCE_URL,
-        "Source for this installation (version " ~ CONFIG.VERSION ~ ")"
-        ) }}
+  <section class="space-y-4">
+    {{ heading("Open source", anchor="open-source") }}
+    {% call card() %}
+      <p class="text-base-medium">
+        Lagniappe is licensed under the
+        {{ link("https://www.gnu.org/licenses/agpl-3.0.en.html", "AGPL 3.0 or later") }}
+        license. You can run it yourself, modify it, and inspect how your data is
+        handled. If you offer a modified version as a hosted service, the license
+        requires sharing that source code under the same terms.
       </p>
-    {% endif %}
-  {% endcall %}
+      {% if CONFIG.SOURCE_URL %}
+        <p class="text-base-medium">
+          {{ link(
+          CONFIG.SOURCE_URL,
+          "Source for this installation (version " ~ CONFIG.VERSION ~ ")"
+          ) }}
+        </p>
+      {% endif %}
+    {% endcall %}
+  </section>
 {% endmacro %}
-<div class="space-y-6">
-  {{ chapter_header("Overview", icon="overview", kind="category") }}
-  {% call card() %}
-    <p class="text-base-medium text-lg leading-relaxed mb-3">
-      Lagniappe is a private web app for individuals and small organizations
-      that supports collaborative documents, files, structured records,
-      contextual tasks, permissions, and search. It runs in a Google Cloud
-      project and connects to a Redis Cloud database, both controlled by the
-      owner. Optional, user-invoked AI is limited to the invoking user's
-      existing permissions.
+<div class="space-y-8 leading-relaxed">
+  <header class="space-y-3">
+    {{ chapter_header("Overview", icon="overview", kind="category") }}
+    <p class="text-lg leading-relaxed text-base-dark">
+      Lagniappe keeps the details, documents, files, and work for one thing
+      together on a <strong>page</strong>. A page could be a rental house, a
+      car, a client, or a pet. Start with whatever you have, even if it’s just
+      one receipt.
     </p>
-    <p class="text-base-medium mb-3">
-      The main unit of organization in Lagniappe is a page: a car, a job you're
-      trying to get, an apartment you manage — anything, really. A page can
-      have as much structure as you choose to give it, and its related tasks,
-      files, images, and notes are attached directly to that page. Structure
-      is defined by reusable forms that you build yourself or generate with
-      AI and attach to pages or tasks. Because those forms provide structure
-      without determining where something belongs, a page can cohesively
-      organize many different kinds of information.
+  </header>
+
+  <section class="space-y-4">
+    {{ heading("See how the pieces fit together", anchor="page-and-project") }}
+    {% call example(
+      "14 Cedar Street",
+      "Look at the same rental house three ways: up close on its Page, side by side with other houses in a Category, and alongside other repairs in a Project. Checking off the faucet repair updates all three views.",
+      "repair",
+      [("property", "Page", "page"), ("category", "Category", "category"), ("maintenance", "Project", "project")]
+    ) %}
+      <div aria-live="polite" class="space-y-4">
+        <div data-manual-panel="property" class="space-y-3">
+          <p>
+            A <strong>page</strong> keeps everything for <strong>14 Cedar Street</strong> together: structured fields from a form, its move-in document, files, and upcoming tasks.
+          </p>
+          <div class="rounded-lg border border-base-light/40 overflow-hidden divide-y divide-base-light/40">
+            <dl class="grid gap-3 bg-base-bg/60 p-3.5 text-sm @sm:grid-cols-3">
+              <div><dt class="font-semibold text-base-medium">Rent (Form)</dt><dd class="mt-0.5 font-semibold text-base-dark">$2,200 / mo</dd></div>
+              <div><dt class="font-semibold text-base-medium">Lease renewal</dt><dd class="mt-0.5 font-semibold text-base-dark">Sept 1</dd></div>
+              <div>
+                <dt class="font-semibold text-base-medium">Document &amp; file</dt>
+                <dd class="mt-0.5 text-base-dark">Move-in guide · Signed lease.pdf</dd>
+              </div>
+            </dl>
+            <label for="cedar-repair-page" class="flex cursor-pointer items-start gap-3 bg-task-bg px-3.5 py-3">
+              <input type="checkbox" id="cedar-repair-page" data-repair-toggle class="peer mt-0.5 size-5 shrink-0 accent-project-default" autocomplete="off">
+              <span class="flex-1 min-w-0">
+                <strong class="block text-base-dark">Fix the kitchen faucet</strong>
+                <span class="block text-sm text-base-dark/80">Maintenance project</span>
+                <span class="mt-1 flex items-center gap-1.5 text-sm text-base-medium">
+                  {{ render_icon("files", "icon-sm") }} Leak photo and plumber’s invoice
+                </span>
+              </span>
+              <span class="mt-0.5 text-sm font-semibold text-task-dark peer-checked:hidden">Open</span>
+              <span class="mt-0.5 hidden text-sm font-semibold text-project-dark peer-checked:block">Complete</span>
+            </label>
+            <div class="flex items-start gap-3 px-3.5 py-3">
+              <span class="mt-0.5 shrink-0">{{ render_icon("unselected", "icon-sm text-base-medium") }}</span>
+              <div>
+                <strong class="block text-base-dark">Renew the lease</strong>
+                <span class="block text-sm text-base-medium">No project</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div data-manual-panel="category" class="space-y-3">
+          <p>
+            The <strong>Properties</strong> category lists every house page in one sortable, filterable table using their shared form fields.
+          </p>
+          <div class="overflow-x-auto rounded-lg border border-base-light/40">
+            <table class="w-full text-start text-sm @sm:text-base">
+              <caption class="sr-only">Properties category pages</caption>
+              <thead class="bg-base-bg/60 text-base-medium">
+                <tr>
+                  <th scope="col" class="px-3 py-2.5 text-start">Property</th>
+                  <th scope="col" class="px-3 py-2.5 text-start">Rent</th>
+                  <th scope="col" class="px-3 py-2.5 text-start">Renewal</th>
+                  <th scope="col" class="px-3 py-2.5 text-start">Repairs</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-base-light/40">
+                <tr>
+                  <th scope="row" class="px-3 py-2.5 text-start font-semibold text-base-dark">14 Cedar Street</th>
+                  <td class="px-3 py-2.5">$2,200</td>
+                  <td class="px-3 py-2.5">Sept 1</td>
+                  <td class="px-3 py-2.5 font-semibold text-task-dark data-[complete=true]:text-project-dark" data-cedar-open-count data-complete="false">1 open</td>
+                </tr>
+                <tr>
+                  <th scope="row" class="px-3 py-2.5 text-start font-semibold text-base-dark">28 Oak Avenue</th>
+                  <td class="px-3 py-2.5">$1,950</td>
+                  <td class="px-3 py-2.5">Nov 15</td>
+                  <td class="px-3 py-2.5 text-base-medium">1 open</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div data-manual-panel="maintenance" class="space-y-3">
+          <p>
+            The <strong>Maintenance</strong> project gathers repair tasks from across multiple properties into one work list — while each task stays attached to its own house page.
+          </p>
+          <div class="divide-y divide-base-light/40 rounded-lg border border-base-light/40 overflow-hidden">
+            <label for="cedar-repair-project" class="flex cursor-pointer items-start gap-3 bg-task-bg px-3.5 py-3">
+              <input type="checkbox" id="cedar-repair-project" data-repair-toggle class="peer mt-0.5 size-5 shrink-0 accent-project-default" autocomplete="off">
+              <span class="flex-1 min-w-0">
+                <strong class="block text-base-dark">Fix the kitchen faucet</strong>
+                <span class="block text-sm text-base-dark/80">14 Cedar Street</span>
+                <span class="mt-1 flex items-center gap-1.5 text-sm text-base-medium">
+                  {{ render_icon("files", "icon-sm") }} Leak photo and plumber’s invoice
+                </span>
+              </span>
+              <span class="mt-0.5 text-sm font-semibold text-task-dark peer-checked:hidden">Open</span>
+              <span class="mt-0.5 hidden text-sm font-semibold text-project-dark peer-checked:block">Complete</span>
+            </label>
+            <div class="flex items-start gap-3 px-3.5 py-3">
+              <span class="mt-0.5 shrink-0">{{ render_icon("unselected", "icon-sm text-base-medium") }}</span>
+              <div>
+                <strong class="block text-base-dark">Replace the air filter</strong>
+                <span class="block text-sm text-base-medium">28 Oak Avenue</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="text-base-medium">
+        Nothing is duplicated: categories organize your pages, projects gather related tasks across pages, and every record stays in one place.
+      </p>
+    {% endcall %}
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Core concepts", anchor="core-concepts") }}
+    <dl class="grid gap-5 lg:grid-cols-2">
+      {{ fact("category", "category", "Categories group pages", "Open Properties to find 14 Cedar Street and 28 Oak Avenue. A page can belong to several categories.") }}
+      {{ fact("page", "page", "Pages hold the record", "Keep the address, lease, repair notes, and upcoming work on the page for each house.") }}
+      {{ fact("form", "form", "Forms ask reusable questions", "Give each property the same fields for rent and renewal date. Each page keeps its own answers.") }}
+      {{ fact("document", "page", "Documents hold living write-ups", "Write a move-in guide on a page or shared procedures on a project. Teammates with edit access can write with you.") }}
+      {{ fact("files", "file", "Files keep the originals", "Attach the signed lease to the page. Keep the photo of the leak and the plumber’s invoice on the repair task.") }}
+      {{ fact("tasks", "task", "Tasks track the work", "Assign a repair, set a due date, or schedule a recurring inspection. A project gathers related tasks across pages.") }}
+    </dl>
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Is Lagniappe a good fit?", anchor="fit") }}
+    <p>
+      Lagniappe shines when you keep coming back to the same records over time —
+      a homeowner tracking repairs and warranties, or a small team logging who
+      inspected each property and what they found.
     </p>
-    <p class="text-base-medium">
-      Rather than a folder containing a collection of files, a page represents
-      a thing or a concept itself. Pieces of it can appear elsewhere — in
-      search, filters, or project-tracked task lists — but they remain attached
-      to that page. This is also convenient for AI features, because the
-      relevant context is already bundled together.
+    <p>
+      For quick personal notes, a lighter note app may take less setup. If you
+      need spreadsheet formulas, sprint boards, offline-first storage, or
+      end-to-end encryption, plan to pair Lagniappe with a tool built for those
+      jobs.
     </p>
-  {% endcall %}
-  {{ heading("Good Fit") }}
-  {% call card() %}
-    <ul class="list-disc pl-5 text-base-medium space-y-2">
-      <li>
-        Personal operations: properties, equipment, household records, projects, contractors, documents, and recurring work.
-      </li>
-      <li>
-        Small organizations that need private records, roles, files, tasks, and forms without buying into a large platform.
-      </li>
-      <li>Workflows where a page needs both narrative documents and structured data.</li>
-      <li>Teams that care about permission boundaries before sending context to AI.</li>
-    </ul>
-  {% endcall %}
-  {{ heading("Less of a Fit") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">A few situations where something else is probably the better tool:</p>
-    <ul class="list-disc pl-5 text-base-medium space-y-2">
-      <li>You want a polished notes app with zero setup and no cloud account to manage.</li>
-      <li>You need offline-first local files, end-to-end encryption, or peer-to-peer sync.</li>
-      <li>
-        You want a general spreadsheet replacement or a full project-management suite with boards, sprints, and reporting dashboards.
-      </li>
-      <li>You would rather rely on a vendor's support contract than on source code and your own infrastructure.</li>
-    </ul>
-  {% endcall %}
-  {{ heading("Core Concepts", icon="overview", kind="category") }}
-  <div class="grid md:grid-cols-2 gap-4 mb-6">
-    {% call concept("Forms", icon="form", kind="form") %}
-      Forms define structured fields: text, dates, selects, checkboxes, tables,
-      links, locations, signatures, and more. They also act as content types.
-    {% endcall %}
-    {% call concept("Categories", icon="category", kind="category") %}
-      Categories group pages. A category can have a default form, and individual
-      pages can use different forms when a category contains several related types.
-    {% endcall %}
-    {% call concept("Pages", icon="page", kind="page") %}
-      Pages are the main records. A page can have a document, form data, tasks,
-      files, notes, and permissions.
-    {% endcall %}
-    {% call concept("Tasks", icon="tasks", kind="task") %}
-      Tasks live on pages. They can recur, collect form data, keep history, and
-      be assigned without losing the context of the page they belong to.
-    {% endcall %}
-    {% call concept("Projects", icon="project", kind="project") %}
-      Projects collect related work across many pages. They can define task
-      templates and provide an aggregated view of tasks that still live on pages.
-    {% endcall %}
-    {% call concept("Files", icon="file", kind="file") %}
-      Files are stored in your cloud storage bucket. They can be attached to
-      pages or tasks, extracted for search, summarized, or imported from CSV.
-    {% endcall %}
-  </div>
-  {{ heading("Design Choices") }}
-  {% call card() %}
-    <ul class="list-disc pl-5 text-base-medium space-y-2 mb-3">
-      <li>
-        <strong>Server-rendered pages.</strong> Permissions are enforced before HTML is sent to the browser.
-      </li>
-      <li>
-        <strong>Owned infrastructure.</strong> The app runs in your Google Cloud project, using your storage, database, auth, and AI account.
-      </li>
-      <li>
-        <strong>Structured data plus documents.</strong> Freeform writing and database-like fields are designed to live together.
-      </li>
-      <li>
-        <strong>Plain web foundations.</strong> Flask, Jinja, HTML, CSS, and strict TypeScript (with no single-page-app framework) keep the app less tied to frontend framework churn.
-      </li>
-    </ul>
-    <p class="text-base-medium">
-      These choices keep the app durable and inspectable. The tradeoff is a
-      bit more setup up front and a handful fewer conveniences than fully
-      hosted software.
+    <p>
+      Each installation has an owner who manages a Google Cloud project, Redis
+      Cloud, billing, updates, and backups; everyone else just uses a browser.
+      Built-in and external AI are optional and always follow each person’s
+      permissions.
     </p>
-  {% endcall %}
+    <div class="flex flex-wrap gap-x-6 gap-y-2 pt-1 font-semibold text-page-dark [&_a]:underline">
+      <a href="{{ url_for('manual.index', section='quickstart') }}" data-section="quickstart">Try a sample page</a>
+      <a href="{{ url_for('manual.index', section='permissions') }}" data-section="permissions">Explore sharing</a>
+      <a href="{{ url_for('manual.index', section='installation') }}" data-section="installation">Install your own site</a>
+    </div>
+  </section>
+
   {{ open_source() }}
-  {{ nav_buttons(
-  next={"key": "quickstart", "name": "Quickstart", "kind": "page"}
-  ) }}
+  {{ nav_buttons(next={"key": "quickstart", "name": "Quickstart", "kind": "page"}) }}
 </div>

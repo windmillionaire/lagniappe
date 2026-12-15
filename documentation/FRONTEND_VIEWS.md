@@ -136,7 +136,10 @@ index view and the lazy visibility panel, which shares the view's state instance
   forms or discarding unsaved edits.
 - **Help and Manual:** Help articles use `ShellView` directly with no entity
   polling or Report state; Markdown rendering is shared with the reference
-  modal. Manual imports its section dropdown only on mobile.
+  modal. Manual imports its section dropdown only on mobile. Its fictional
+  examples bind to the chapter on first load and on section replacement.
+  Keep them local to that DOM, without workspace reads, writes or storage.
+  The permission scenarios illustrate specific cases, never authorize access.
 - **Form Builder:** Owns an unsaved local schema and does not extend Core, but
   implements the shared connectivity `sync()` lifecycle. See
   [FRONTEND_BUILDER.md](FRONTEND_BUILDER.md).

@@ -140,7 +140,7 @@ def test_project_revision_notice_only_resets_changed_form(
             path="/analytics/track",
             count=0,
             max_count=1,
-        ), browser_failures.expect_offline(owner):
+        ), browser_failures.expect_offline(owner, max_ping_count=3):
             owner.offline = True
             expect(owner.locate("[data-role='offline']")).to_be_visible()
 

@@ -1,0 +1,78 @@
+{# Local examples use one set of controls per chapter. All panels are readable before enhancement. #}
+{% macro choice_group(title, name, choices) %}
+  <fieldset data-manual-controls hidden>
+    <legend class="sr-only">{{ title }}</legend>
+    <div class="grid gap-1 rounded-lg bg-base-bg p-1 {{ 'grid-cols-2 @lg:grid-cols-4' if choices|length == 4 else 'grid-cols-1 @md:grid-cols-3' if choices|length == 3 else 'grid-cols-2' }}">
+      {% for value, label, icon in choices %}
+        <label for="example-{{ value }}">
+          <input class="peer sr-only" type="radio" name="{{ name }}" value="{{ value }}"
+                 id="example-{{ value }}" autocomplete="off" {% if loop.first %}checked{% endif %}>
+          <span class="{{ styles.manual.exampleChoice }}">
+            {% if icon %}<span class="hidden @xs:block">{{ render_icon((icon), "icon-sm") }}</span>{% endif %}
+            {{ label }}
+          </span>
+        </label>
+      {% endfor %}
+    </div>
+  </fieldset>
+{% endmacro %}
+
+{% macro example(title, prompt, name, choices=None) %}
+  <div data-manual-example="{{ name }}" class="@container rounded-xl border border-base-light/50 overflow-hidden">
+    <div class="grid grid-cols-[1fr_auto] gap-x-3 gap-y-2 bg-project-bg px-4 py-4 lg:px-6">
+      <div class="min-w-0 self-end">
+        <p class="text-xs font-bold uppercase tracking-wide text-project-dark">Interactive example</p>
+        <h3 class="mt-1 text-xl font-semibold text-base-dark">{{ title }}</h3>
+      </div>
+      {% if name in ("tour", "plan") %}
+        {% include "manual/pepper.html" %}
+      {% elif name == "delivery" %}
+        {% include "manual/mailbox.html" %}
+      {% elif name == "processing" %}
+        {% include "manual/scan.html" %}
+      {% elif name == "access" %}
+        {% include "manual/family_car.html" %}
+      {% elif name == "garden" %}
+        {% include "manual/garden_bed.html" %}
+      {% elif name == "timing" %}
+        {% include "manual/calendar.html" %}
+      {% elif name == "find" %}
+        {% include "manual/find.html" %}
+      {% elif name == "collaboration" %}
+        {% include "manual/book_swap.html" %}
+      {% elif name == "privacy" %}
+        {% include "manual/private_file.html" %}
+      {% elif name == "repair" %}
+        {% include "manual/cedar_street.html" %}
+      {% endif %}
+      <p class="col-span-full leading-relaxed text-base-dark/90 @md:col-span-1">{{ prompt }}</p>
+    </div>
+    <div class="p-4 sm:p-5 lg:p-6 space-y-4">
+      {% if choices %}
+        {{ choice_group(title, name, choices) }}
+      {% endif %}
+      {{ caller() }}
+    </div>
+    <p class="border-t border-base-light/30 bg-base-bg/50 px-4 py-2.5 text-sm text-base-medium lg:px-6">
+      This example uses fictional records. Nothing changes in your workspace.
+    </p>
+  </div>
+{% endmacro %}
+
+{% macro option(key, label, checked=False) %}
+  <label for="example-{{ key }}" class="flex min-h-11 items-center gap-3 cursor-pointer rounded-md px-2.5 py-1.5 leading-snug hover:bg-base-bg has-disabled:cursor-default has-disabled:text-base-medium">
+    <input type="checkbox" id="example-{{ key }}" value="{{ key }}" autocomplete="off"
+           class="size-5 shrink-0 accent-page-default" {% if checked %}checked{% endif %}>
+    <span>{{ label }}</span>
+  </label>
+{% endmacro %}
+
+{% macro fact(icon, kind, title, detail) %}
+  <div class="relative ps-8">
+    <dt class="font-semibold text-base-dark">
+      <span class="absolute start-0 top-0.5">{{ render_icon((icon), "text-kind-default", kind) }}</span>
+      {{ title }}
+    </dt>
+    <dd class="mt-1 leading-relaxed text-base-medium">{{ detail }}</dd>
+  </div>
+{% endmacro %}

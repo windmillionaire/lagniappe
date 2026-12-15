@@ -11,6 +11,12 @@ keywords:
   - bulk import
   - verify page import
   - verify task import
+  - fuzzy match
+  - delete all
+  - rollback
+  - desktop only
+  - 30 mb
+  - admin
   - migrate
   - notion
   - obsidian
@@ -23,26 +29,28 @@ related:
   - tasks
   - upload_file
   - backups_archives
+  - external_ai
 ---
-Import structured data into Lagniappe either from a `.csv` / `.tsv` spreadsheet through **Admin → Import Data** or from another tool (Notion, Obsidian, Apple Notes, Trello, or JSON exports) using an AI assistant connected over MCP or the External API.
+Import structured data into Lagniappe either from a `.csv` / `.tsv` spreadsheet through **Admin → Import Data** (Administrators and Owner) or from another tool (Notion, Obsidian, Apple Notes, Trello, or JSON exports) using an AI assistant connected over Remote MCP or the External API.
 
-Use **Import Data** when every row represents a workspace record rather than a file you simply want to store on a page. If you are looking to create a downloadable snapshot of your workspace, use **Backups & Archives** portable archives instead—see [Backups and Archives](/help/backups_archives).
+Use **Import Data** when every row represents a workspace record rather than a file you simply want to store on a page. For downloadable snapshots and disaster recovery, use [Backups and Archives](/help/backups_archives); for a side-by-side overview of imports, exports, and backups, see [Data & Backups](/manual/data#importing).
 
 ## Importing spreadsheets (CSV and TSV)
 
-1. Format your `.csv` or `.tsv` file with a clear header row, remove blank rows or stray summary notes, and keep one type of record per file.
-   - To align column headers automatically with an existing Form or Category, open that Form's or Category's **⋯** action menu and choose **Download CSV template** for a ready-to-fill 1-row UTF-8 header file.
-2. Upload the `.csv` or `.tsv` file through **Navigation → Admin → Import Data** so Lagniappe can inspect headers, row counts, and inferred field types.
-3. Open the import wizard to choose **Page** or **Task**, select or create a matching form, map spreadsheet columns to form fields, and pick the target category/page context.
-   - On **Page** imports, you can map a long-form notes or Markdown column to **Document** to seed each new Page's collaborative document automatically.
-4. Review **Verify Page Import** or **Verify Task Import** carefully, then start **Import**.
+1. Format your `.csv` or `.tsv` file (up to **30 MB**) with a clear header row and one type of record per file (blank rows are skipped automatically; delimiters `,`, tab, `;`, and `|` and UTF-8 / UTF-8-BOM / CP1252 / UTF-16 / ISO-8859-1 encodings are auto-detected).
+    - To align column headers automatically with an existing Form or Category, an Administrator can open that Form's **Form actions** or Category's **Category actions** (`⋯`) menu and choose **Download CSV template** for a ready-to-fill 1-row UTF-8 header file.
+2. Upload the `.csv` or `.tsv` file under **Navigation menu → Admin → Import Data** (`+ Import`, or **Import CSV / TSV** when empty) so Lagniappe can inspect headers, row counts, and inferred field types (sampled from the first 50 non-empty values; multi-value columns split on `;` or `|`).
+3. Open the desktop-only import wizard (`1024px+`) to verify columns, choose **Page** or **Task**, select or create a Category/Project (plus optional **Model Name** for Tasks), create or pick a matching form (optionally setting it as the default form), and map spreadsheet columns to form fields (or **Ignore** them; `Signature`, `Document` HTML blocks, and `Status` fields are not importable).
+    - On **Page** imports, you can map a long-form notes or Markdown column to **Document** to seed each new Page's collaborative document automatically (mapping multiple columns to the same field joins values with a space, or blank lines for **Document**; **Task** imports also accept **Task Name**, **Due Date** [multiple columns use the latest date], and **Completed On** [multiple columns generate completion history entries]).
+4. Review **Verify Page Import** or **Verify Task Import** carefully — configure per-field **Fuzzy Match** toggles (for Select, Radio Group, entity-link, and Task **Page Index Field** matching) — then start **Import**.
 
-While running, status displays **Importing** and finishes with **Import Complete**, listing created records alongside row-level warnings or errors (you can close the page and revisit the import file later). Choose accurate field types for dates, numbers, links, and multi-value columns, and keep in mind ordinary permissions govern every destination and record created.
+- **Permissions and progress**: Every CSV/TSV Import Data route and **Download CSV template** requires **Administrator or Owner** access. Imports execute in durable batches of **25 rows** with **Importing**, **Stop Import**, **Restart Import** (safely resumes from the last batch without duplicating already-created rows), and **Import Complete** showing created records alongside row-level warnings or errors (you can close the page and revisit later).
+- **Duplicates and rollback (`Delete All`)**: Re-importing the same file a second time creates **duplicate** pages or tasks (there is no automatic cross-import deduplication). To roll back a CSV/TSV import during or after completion, click **Delete All** (**Delete Imported Records**) to delete every page or task created by that import while keeping the uploaded file and error report intact.
 
 ## Migrating from another tool with AI
 
-When moving rich Markdown notes, attachments, boards, or multi-collection exports (such as Obsidian vaults, Notion folders, Apple Notes, Trello boards, or JSON exports), an AI client connected to your Lagniappe workspace via **Remote MCP** or the **External API** (see [Connect Your AI (MCP)](/manual/mcp)) can migrate content directly—or reshape large tabular exports into a clean CSV/TSV for **Import Data**:
+When moving rich Markdown notes, attachments, boards, or multi-collection exports (such as Obsidian vaults, Notion folders, Apple Notes, Trello boards, or JSON exports), an AI client connected to your Lagniappe workspace via **Remote MCP** or the **External API** (see [External AI & MCP](/manual/mcp)) can migrate content directly within your ordinary workspace permissions — or reshape large tabular exports into a clean CSV/TSV for **Import Data**:
 
-1. Open **Navigation → Admin → Import Data** and copy the prompt from the **Import from another tool with AI** card.
-2. Paste it into your connected AI assistant (Claude, ChatGPT, Codex, Antigravity, etc.) and point it at your local export folder or file.
+1. Open **Navigation menu → Admin → Import Data** and copy the prompt from the **Import from another tool with AI** card.
+2. Paste it into your connected AI assistant (Claude, ChatGPT, Codex, Antigravity, Pi, etc.) and point it at your local export folder or file.
 3. The prompt directs the assistant to load Lagniappe's `import_migration` guidelines (`get_guidelines(task="import_migration")`), inspect your existing Categories, Forms, Projects, and Model Tasks first to avoid duplicates, propose reusable structure before batching records within plan limits, and leave uncertain or destructive mappings for your review.

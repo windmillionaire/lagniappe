@@ -170,6 +170,29 @@ const detailsLinkRow = (
 	return row;
 };
 
+const detailsLinkChip = (
+	details: ComboboxOption & { index?: string; type?: string },
+) => {
+	if (!details?.name) return null;
+	const kind = details.kind || details.index || details.type || "default";
+
+	const chip = document.createElement("span");
+	chip.dataset.kind = kind;
+	chip.className = STYLES.form.submission.chip;
+
+	const icon = document.createElement("span");
+	icon.dataset.kind = kind;
+	setIcon(
+		icon,
+		iconDefinition(kind) ? kind : "in",
+		"icon-xs text-kind-default",
+	);
+	chip.appendChild(icon);
+	chip.appendChild(formatting.name({ ...details, link: Boolean(details.id) }));
+
+	return chip;
+};
+
 export class SectionToggle {
 	declare parent: SectionToggleControl;
 	declare widget?: SectionToggleWidget;
@@ -417,24 +440,41 @@ export class FacetControl {
 	_initReadonly() {
 		if (!this.root || !this.source) return;
 		this.root.dataset.readonly = "true";
-		const rows = this._preload()
-			.map((details) =>
-				detailsLinkRow({
-					kind: this.kind,
-					index: this.index,
-					...details,
-				}),
-			)
-			.filter((row) => row !== null);
+		const items = this._preload()
+			.map((details) => ({
+				kind: this.kind,
+				index: this.index,
+				...details,
+			}))
+			.filter((details) => Boolean(details.name));
 
-		if (rows.length === 0) {
+		if (items.length === 0) {
 			const empty = document.createElement("p");
 			empty.className = "text-sm italic text-base-medium";
 			empty.textContent = "None";
 			this.source.replaceWith(empty);
 			return;
 		}
-		this.source.replaceWith(...rows);
+
+		const isMultiple =
+			this.source.dataset.multiple === "true" ||
+			this.root.dataset.multiple === "true" ||
+			items.length > 1;
+		if (isMultiple) {
+			const row = document.createElement("div");
+			row.dataset.kind =
+				this.kind || items[0].kind || items[0].index || "default";
+			row.className = `${STYLES.form.submission.default} flex-wrap gap-1.5`;
+			const chips = items
+				.map((details) => detailsLinkChip(details))
+				.filter((chip) => chip !== null);
+			row.append(...chips);
+			this.source.replaceWith(row);
+			return;
+		}
+
+		const row = detailsLinkRow(items[0]);
+		if (row) this.source.replaceWith(row);
 	}
 
 	_initButtonFacet() {

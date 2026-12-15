@@ -578,7 +578,7 @@ export class ToolReportList extends BaseList {
 			const modal = new Modal(this.view, trigger);
 			this._deleteModal = modal;
 			const noun = keys.length === 1 ? "proposal" : "proposals";
-			description.textContent = `Delete ${keys.length} executed ${noun}? Their reports, undo history, and report-only uploads will be deleted. Pages, tasks, and other workspace changes will remain.`;
+			description.textContent = `Delete ${keys.length} executed ${noun}? Their reports and report-only uploads will be deleted. Pages, tasks, and other workspace changes will remain.`;
 			confirmLabel.textContent = `Delete ${keys.length} ${noun}`;
 			confirm.addEventListener("click", () => {
 				void this._deleteExecuted(keys, route, modal);

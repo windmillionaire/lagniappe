@@ -151,9 +151,17 @@ def text_generation_prompt(
 
     if context_data.get("page_info"):
         prompt.add_context("page_info", context_data.get("page_info"))
-        tools.extend(["get_page_file_list", "get_page_tasks", "get_file"])
+        tools.extend(
+            [
+                "get_page_file_list",
+                "get_page_tasks",
+                "get_file",
+                "get_document_images",
+            ]
+        )
     elif context_data.get("project_info"):
         prompt.add_context("project_info", context_data.get("project_info"))
+        tools.append("get_document_images")
     elif context_data.get("form_info"):
         prompt.add_context("form_info", context_data.get("form_info"))
 
@@ -162,6 +170,8 @@ def text_generation_prompt(
 
     if user:
         prompt.enable_tools(*tools)
+        if "get_document_images" in tools:
+            prompt.set_max_tool_image_previews_per_turn(6)
 
     if context_data.get("selected_text"):
         prompt.add_context("selected_text", context_data.get("selected_text"))

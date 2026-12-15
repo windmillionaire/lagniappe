@@ -446,16 +446,7 @@ const generateDocumentImage = () => {
 
 	const submitGroup = container.appendChild(document.createElement("div"));
 	submitGroup.dataset.role = "submit-group";
-	submitGroup.className = "flex flex-wrap gap-2 w-full";
-
-	submitGroup.appendChild(
-		buttons.submit({
-			role: "cancel",
-			text: "Cancel",
-			kind: "editor",
-			type: "button",
-		}),
-	);
+	submitGroup.className = STYLES.button.actionRow;
 
 	const submitButton = submitGroup.appendChild(
 		buttons.submit({
@@ -464,6 +455,17 @@ const generateDocumentImage = () => {
 			type: "submit",
 		}),
 	);
+
+	const cancelButton = buttons.default({
+		role: "cancel",
+		icon: "close",
+		kind: "default",
+		type: "button",
+		style: STYLES.button.compactCancel,
+	});
+	cancelButton.setAttribute("aria-label", "Cancel");
+	cancelButton.title = "Cancel";
+	submitGroup.appendChild(cancelButton);
 
 	return {
 		element: container,

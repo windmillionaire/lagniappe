@@ -26,7 +26,7 @@ def test_public_directory_lists_manual_in_collapsed_group(get_user):
     expect(
         anonymous.page.get_by_role("heading", name=CONFIG.APP_NAME, exact=True)
     ).to_be_visible()
-    expect(anonymous.page.locator("nav")).to_have_class(re.compile(r"\bbg-nav\b"))
+    expect(anonymous.page.locator("nav.main-nav")).to_have_class(re.compile(r"\bbg-nav\b"))
     expect(anonymous.page.get_by_role("link", name="Sign in").first).to_have_attribute(
         "href", "/users/login"
     )
@@ -84,7 +84,7 @@ def test_public_manual_search_metadata_and_navigation(get_user):
     expect(anonymous.page).to_have_title(f"Forms — {CONFIG.APP_NAME} Manual")
     expect(anonymous.locate("meta[name='description']")).to_have_attribute(
         "content",
-        "Design reusable structured forms with sections, field validation, conditional rules, and attached AI summaries.",
+        "Compare page and task forms, try a conditional question, and learn how to change a form that already has answers.",
     )
     expect(anonymous.locate("link[rel='canonical']")).to_have_attribute(
         "href", re.compile(r"/manual/forms$")
@@ -101,7 +101,7 @@ def test_public_manual_search_metadata_and_navigation(get_user):
     expect(anonymous.page).to_have_title(f"Forms — {CONFIG.APP_NAME} Manual")
     expect(anonymous.locate("meta[name='description']")).to_have_attribute(
         "content",
-        "Design reusable structured forms with sections, field validation, conditional rules, and attached AI summaries.",
+        "Compare page and task forms, try a conditional question, and learn how to change a form that already has answers.",
     )
     expect(anonymous.locate("link[rel='canonical']")).to_have_attribute(
         "href", re.compile(r"/manual/forms$")

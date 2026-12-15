@@ -4,28 +4,35 @@ category: site_administration
 keywords:
   - maintenance
   - apply updates
+  - updates applied
   - refresh cache
   - rebuild search index
   - site updates are current
   - cache refreshed
+  - configuration
 related:
+  - site_settings
   - site_configuration
   - site_deployment
   - search
   - backups_archives
 ---
-Apply required application data migrations and rebuild derived search cache from stored records under **Admin → Site Settings → Maintenance**.
+Apply required application data migrations, rebuild derived Redis search and filter indexes from stored records, and (for the Owner) open recovery Configuration under **Admin → Site Settings → Maintenance**.
 
-Every action displays live status and detailed results directly in the Maintenance panel.
+Maintenance displays an action row with **Refresh Cache**, **Apply Updates**, and — for the **Owner** only — **Configuration** ([Configuration and Recovery Settings](/help/site_configuration)). Live status and detailed results appear directly below the buttons. See [Data & Backups](/manual/data#maintenance).
 
-## Applying site updates
+## Applying site updates (`Apply Updates`)
 
-- **Apply Updates** runs data migrations needed for the installed code version (the button reads **Applying Site Updates** while active, then reports **Site updates are current**).
-- **Refresh Cache** stays disabled until pending site updates finish.
-- If **Site updates need attention** appears, inspect the listed failure details and direct links to affected records, fix the underlying issue if needed, and run **Apply Updates** again to retry.
+- **Purpose**: Runs sequential data migrations required for the deployed Lagniappe version. The button transitions **Apply Updates** → **Applying Site Updates** → **Updates Applied** (or returns to **Apply Updates** on error).
+- **All 5 status states**:
+  - **Site updates are ready** (`pending`): **Apply Updates** is enabled; **Refresh Cache** stays disabled until pending updates finish.
+  - **Site updates are current** (`current`): **Apply Updates** is disabled; **Refresh Cache** is enabled.
+  - **Site updates are running** (`running`): Another update holds the 10-minute migration lease; both buttons stay disabled until it finishes.
+  - **Site updates need attention** (`failed`): Later migrations stop (`Blocked by an earlier update`). Inspect collapsible per-release attempt histories (`changed`, `repaired`, `failed`), repair notes, and direct links to affected records, fix the underlying issue, and click **Apply Updates** to retry.
+  - **Site update history needs repair** (`audit-error`): Stored migration history does not match this build; **Apply Updates** and **Refresh Cache** stay disabled until repaired.
 
-## Refreshing cache
+## Refreshing cache (`Refresh Cache`)
 
-- **Refresh Cache** reconstructs derived server cache and packaged Help search entries from stored records—use it after an upgrade or Redis state loss rather than as routine maintenance.
-- While running, the button shows **Refreshing Cache** and finishes with **Cache Refreshed** (searches and filtered tables may temporarily return partial results while rebuilding). If **Cache refreshed with errors** appears, review the skipped records and errors listed beneath the count.
-- Packaged help articles update automatically whenever a new version changes them or the cache rebuilds. The Owner can also inspect redacted settings or download recovery configuration from [Configuration and Recovery Settings](/help/site_configuration).
+- **When to run**: Use **Refresh Cache** after an upgrade, after Redis state loss, or **after running `./setup.sh restore BACKUP_ID`** (which clears Redis during restore) — not as routine daily upkeep. Attempting to refresh while updates are pending is blocked (`409`).
+- **What it rebuilds**: Flushes Redis cache, recreates **both** the workspace search index and the structured filter index, republishes packaged Help entries, clears browser recent-search caches, and re-indexes all stored categories, projects, pages, tasks, files, forms, and users in **100-record batches** (automatically bisecting any failing batch so healthy records still index).
+- **Status and errors**: Searches and filtered tables may temporarily return partial results while running. The button transitions **Refresh Cache** → **Refreshing Cache** → **Cache Refreshed** (or **Cache Refreshed — Review Errors** if any records failed, showing up to 100 skipped-record errors with links underneath **Cache refreshed with errors**). Packaged Help articles also refresh automatically whenever a new build changes them.

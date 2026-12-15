@@ -1,0 +1,192 @@
+{% from "manual/macros.html" import chapter_header, heading, callout, disclosure, nav_buttons %}
+{% from "manual/examples.html" import example, fact %}
+<div class="space-y-8 leading-relaxed">
+  <header class="space-y-3">
+    {{ chapter_header("Notes & Documents", icon="document", kind="page") }}
+    <p class="text-lg leading-relaxed text-base-dark">
+      Not everything belongs in a structured field. Lagniappe gives you three
+      ways to keep unstructured information alongside your records: quick
+      <strong>notes</strong>, collaborative <strong>documents</strong>, and
+      attached <strong>files</strong>.
+    </p>
+  </header>
+
+  <section class="space-y-4">
+    {{ heading("Note, document, or file?", anchor="choose") }}
+    <p>
+      Pick whichever fits how long you’ll keep the information and whether you
+      need to search, edit, or share it later.
+    </p>
+    <div class="grid gap-4 lg:grid-cols-3">
+      <div class="rounded-lg border border-base-light/50 bg-base-bg/40 p-4 space-y-3">
+        <h3 class="flex items-center gap-2 text-lg font-semibold text-base-dark">
+          {{ render_icon("notes", "text-kind-default", "note") }} Quick note
+        </h3>
+        <dl class="space-y-2 text-sm">
+          <div><dt class="font-semibold text-base-dark">Best for</dt><dd class="text-base-medium">Quick reminders, short updates, or a quick photo on Home or a page.</dd></div>
+          <div><dt class="font-semibold text-base-dark">Searchable</dt><dd class="text-base-medium">No — notes aren’t indexed in workspace Search.</dd></div>
+          <div><dt class="font-semibold text-base-dark">Collaboration</dt><dd class="text-base-medium">Private to you or shared with page viewers.</dd></div>
+          <div><dt class="font-semibold text-base-dark">Public link</dt><dd class="text-base-medium">Always private.</dd></div>
+        </dl>
+      </div>
+      <div class="rounded-lg border border-base-light/50 bg-base-bg/40 p-4 space-y-3">
+        <h3 class="flex items-center gap-2 text-lg font-semibold text-base-dark">
+          {{ render_icon("document", "text-kind-default", "page") }} Document
+        </h3>
+        <dl class="space-y-2 text-sm">
+          <div><dt class="font-semibold text-base-dark">Best for</dt><dd class="text-base-medium">Instructions, reference guides, meeting notes, and living write-ups.</dd></div>
+          <div><dt class="font-semibold text-base-dark">Searchable</dt><dd class="text-base-medium">Yes — full text is indexed in workspace Search.</dd></div>
+          <div><dt class="font-semibold text-base-dark">Collaboration</dt><dd class="text-base-medium">Live co-editing, autosave, <code>@</code> mentions, and named versions.</dd></div>
+          <div><dt class="font-semibold text-base-dark">Public link</dt><dd class="text-base-medium">Optional on unrestricted pages.</dd></div>
+        </dl>
+      </div>
+      <div class="rounded-lg border border-base-light/50 bg-base-bg/40 p-4 space-y-3">
+        <h3 class="flex items-center gap-2 text-lg font-semibold text-base-dark">
+          {{ render_icon("files", "text-kind-default", "file") }} File
+        </h3>
+        <dl class="space-y-2 text-sm">
+          <div><dt class="font-semibold text-base-dark">Best for</dt><dd class="text-base-medium">Original PDFs, receipts, photos, media, or interactive HTML artifacts.</dd></div>
+          <div><dt class="font-semibold text-base-dark">Searchable</dt><dd class="text-base-medium">Filename always; contents when extracted text is indexed.</dd></div>
+          <div><dt class="font-semibold text-base-dark">Collaboration</dt><dd class="text-base-medium">Follows the permissions of its owning page or task.</dd></div>
+          <div><dt class="font-semibold text-base-dark">Public link</dt><dd class="text-base-medium">Optional for previewable files and HTML artifacts on unrestricted records.</dd></div>
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Quick notes", anchor="notes") }}
+    <p>
+      Use a note when you want to jot something down without opening an editor
+      or picking a title. On <strong>Home</strong>, choose <strong>+</strong>
+      next to <strong>Notes</strong>; on a page, open
+      <strong>Page actions → Add note</strong> so it stays pinned right beneath
+      the page title. You can include text, a photo, or both — and on
+      <strong>Home</strong>, notes even queue while offline (waiting as
+      <strong>Pending sync</strong> until you reconnect).
+    </p>
+    <p>
+      Every note asks <strong>Who can see this?</strong>:
+      <strong>Only I can see this</strong> keeps it visible only to you and
+      Administrators, while <strong>Show for everyone</strong> makes it visible
+      to anyone who can view that page (or everyone on Home when you have site
+      edit permission).
+    </p>
+    {% call callout("tip") %}
+      <strong>Need to search for it later?</strong> Notes aren’t indexed in
+      workspace Search. If you’ll want to find a phrase months from now, put it
+      in a page’s <strong>Document</strong> or form fields instead.
+    {% endcall %}
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Collaborative documents and named versions", anchor="documents") }}
+    <p>
+      Every page and project has a <strong>Document</strong> tab with a
+      rich-text editor that saves continuously in the background. Multiple
+      people can edit at the same time — teammate changes appear with a brief
+      color highlight and their name, and typing <code>@</code> lets you
+      mention someone who already has access. Use the toolbar’s
+      <strong>Toggle Focus</strong> button whenever you want a full-screen
+      writing view.
+    </p>
+    <dl class="grid gap-5 lg:grid-cols-2">
+      {{ fact("history", "page", "Save named versions", "Open History → Pin Version whenever you reach a milestone, such as a finalized lease or seasonal checklist. You can preview or restore a pinned snapshot later.") }}
+      {{ fact("download", "file", "Download as Markdown or HTML", "From Page actions or Project actions, download the document as Markdown (.md) or HTML (.html) whenever you want an offline copy.") }}
+    </dl>
+    <p>
+      For more on how live document merging compares to explicit form saving and
+      offline drafts, see
+      <a href="{{ url_for('manual.index', section='collaboration', _anchor='working-together') }}" class="font-semibold text-page-dark underline">Collaboration</a>.
+    </p>
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Files and interactive HTML artifacts", anchor="files") }}
+    <p>
+      Attach long-term records like signed leases or warranties to a
+      <strong>page</strong>, and attach job-specific receipts or photos directly
+      to a <strong>task</strong>. Lagniappe previews PDFs, images, audio, video,
+      and interactive HTML artifacts right in the browser, and you can move a
+      file to a different page or task anytime by changing its
+      <strong>Owner</strong> in <strong>File Info</strong>.
+    </p>
+    <p>
+      Interactive HTML artifacts — such as charts, calculators, or visual
+      summaries drafted by AI — run in a locked-down preview iframe with no
+      access to your session cookies or external network requests.
+    </p>
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Why can’t I find a word in a PDF?", anchor="file-search") }}
+    {% call example(
+      "Clinic intake form.pdf",
+      "Pepper’s scanned intake form mentions a microchip. Compare three ways to upload it to her checkup task to see when searching for “microchip” finds the file.",
+      "processing",
+      [("original", "Save only", "file"), ("extract", "Extract text", "fileText"), ("index", "Extract & index", "search")]
+    ) %}
+      <div class="space-y-4" aria-live="polite" aria-atomic="true">
+        {% for key, title, detail, availability in [
+          ("original", "Keep the original scan", "You can preview or download the PDF right away. Its filename is searchable, but “microchip” exists only inside the scanned image.", "Original PDF"),
+          ("extract", "Choose Extract text (OCR)", "Optical character recognition reads the scan so you can view “microchip” under Text Content once processing finishes. Because indexing wasn’t selected, workspace Search still doesn’t match the body text.", "PDF and extracted text"),
+          ("index", "Also choose Add file text to search index", "Once extraction finishes, searching for “microchip” returns the PDF — only for people who already have permission to view that file.", "PDF and extracted text")
+        ] %}
+          <div data-manual-panel="{{ key }}" class="space-y-3">
+            <h4 class="text-lg font-semibold text-base-dark">{{ title }}</h4>
+            <dl class="grid gap-3 rounded-lg bg-base-bg/60 p-4 @md:grid-cols-2">
+              <div>
+                <dt class="text-sm font-semibold text-base-medium">On the task</dt>
+                <dd class="mt-0.5 font-semibold text-base-dark">{{ availability }}</dd>
+              </div>
+              <div>
+                <dt class="text-sm font-semibold text-base-medium">Search for “microchip”</dt>
+                <dd class="mt-0.5 font-semibold text-page-dark">{{ "Clinic intake form.pdf" if key == "index" else "No matching file" }}</dd>
+              </div>
+            </dl>
+            <p>{{ detail }}</p>
+          </div>
+        {% endfor %}
+      </div>
+    {% endcall %}
+    <p>
+      On a real upload, open <strong>Further Processing</strong> to pick the
+      options supported for that file type. Check progress under
+      <strong>File Info → Text Extraction</strong>; when
+      <strong>Reload to view text</strong> appears, select it and open
+      <strong>Text Content</strong> to compare extracted words against the
+      original scan.
+    </p>
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Publishing a document or file", anchor="publishing") }}
+    <p>
+      You can share a single page’s document — or a single previewable file or
+      HTML artifact — at a public web address without asking visitors to sign
+      in. Open the page’s <strong>Document</strong> tab (or the file’s
+      <strong>Preview</strong> tab) and choose <strong>Publishing</strong>.
+    </p>
+    <dl class="space-y-4">
+      {{ fact("public", "page", "What visitors see", "Public pages show the document, its embedded images, and your public title and description. Documents with three or more top-level headings (H1–H3) automatically get a Table of Contents.") }}
+      {{ fact("private", "user", "What stays private", "Form answers, tasks, notes, and other attachments on the page stay private automatically. Project documents are always private.") }}
+      {{ fact("link", "project", "Custom links and discovery", "Set an optional readable URL under /public/your-slug (it stays reserved if you switch back to private until you clear it or delete the item). Homepage listing and search-engine indexing are controlled separately.") }}
+    </dl>
+    {% call callout("warning") %}
+      <strong>Restricted records can’t be published.</strong> Pages or files
+      with group or Administrator access restrictions must have those
+      restrictions removed before you can make them public. Switching a
+      published item back to private closes its link immediately, though anyone
+      who already saved a copy keeps what they downloaded.
+    {% endcall %}
+    <p>
+      To set up the site-wide <code>/public/</code> directory and Atom feed, see
+      <a href="{{ url_for('manual.index', section='personalization', _anchor='public-home') }}" class="font-semibold text-page-dark underline">Customize the public homepage</a>.
+    </p>
+  </section>
+
+  {{ nav_buttons(
+    prev={"key": "quickstart", "name": "Quickstart", "kind": "page"},
+    next={"key": "forms", "name": "Forms", "kind": "form"}
+  ) }}
+</div>

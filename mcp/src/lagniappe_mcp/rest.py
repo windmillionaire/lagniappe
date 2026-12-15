@@ -8,6 +8,7 @@ import json
 import logging
 import math
 import re
+from urllib.parse import urlsplit
 import uuid
 
 import httpx
@@ -22,7 +23,7 @@ from .limits import (
     MEDIA_TIMEOUT_SECONDS,
     RESPONSE_TIMEOUT_SECONDS,
 )
-from .url_security import validate_api_url, validate_storage_url
+from .url_security import SiteAuthority, validate_api_url, validate_storage_url
 
 
 # httpx/httpcore include complete request URLs in diagnostic records. Storage
@@ -38,6 +39,21 @@ _SIGNED_PARAMETER_PATTERN = re.compile(
     r"(?i)\b(?:X-Goog-Signature|upload_id)=[^&\s\"'<>]+"
 )
 _CONTROL_CHARACTER_PATTERN = re.compile(r"[\x00-\x1f\x7f]")
+_DOCUMENT_IMAGE_PREVIEW_PATH_RE = re.compile(
+    r"^/api/v1/document-images/[0-9a-z]{12}/(?:page_image|image_[A-Za-z0-9_-]{1,100})$"
+)
+_PREVIEW_IMAGE_MIMES = frozenset({"image/jpeg", "image/png", "image/webp"})
+
+
+def validate_document_image_preview_url(authority: SiteAuthority, url: str) -> str:
+    """Require an exact configured API origin and document-image preview path."""
+    safe_url = validate_api_url(authority, url)
+    if not _DOCUMENT_IMAGE_PREVIEW_PATH_RE.fullmatch(urlsplit(safe_url).path):
+        raise TransportError(
+            "incompatible_url",
+            "Document image preview URL has an unexpected path.",
+        )
+    return safe_url
 _SAFE_DETAIL_KEYS = frozenset(
     {
         "allowed_fields",
@@ -554,6 +570,106 @@ class RESTClient:
             raise TransportError(
                 "download_failed",
                 "Original media could not be downloaded.",
+                retryable=True,
+            ) from error
+        finally:
+            if response is not None:
+                await response.aclose()
+
+    async def download_api_image(self, url: str, *, cap: int) -> tuple[bytes, str]:
+        """Download a bounded image preview from the authenticated API origin."""
+        safe_url = validate_document_image_preview_url(self.config.authority, url)
+        headers = {
+            "Accept": "image/jpeg, image/png, image/webp",
+            "Authorization": f"Bearer {self.config.api_key}",
+            "X-Request-ID": f"mcp-{uuid.uuid4().hex}",
+        }
+        request = httpx.Request("GET", safe_url, headers=headers)
+        response: httpx.Response | None = None
+        deadline = asyncio.get_running_loop().time() + MEDIA_TIMEOUT_SECONDS
+        try:
+            response = await asyncio.wait_for(
+                self.client.send(
+                    request,
+                    stream=True,
+                    auth=None,
+                    follow_redirects=False,
+                ),
+                timeout=MEDIA_TIMEOUT_SECONDS,
+            )
+            if 300 <= response.status_code < 400:
+                raise TransportError(
+                    "redirect_rejected",
+                    "Authenticated API redirects are not allowed.",
+                    status=response.status_code,
+                )
+            _reject_content_encoding(response, storage=False)
+            if response.status_code == 401:
+                raise AdapterError(
+                    "unauthorized",
+                    "The Lagniappe API credential is invalid or expired.",
+                    status=401,
+                )
+            if not 200 <= response.status_code < 300:
+                raise TransportError(
+                    "download_failed",
+                    "Document image preview download failed.",
+                    status=response.status_code,
+                )
+            mime = _content_type(response)
+            if mime not in _PREVIEW_IMAGE_MIMES:
+                raise TransportError(
+                    "invalid_download",
+                    "Document image preview returned an unsupported media type.",
+                )
+            declared = response.headers.get("content-length")
+            expected: int | None = None
+            if declared is not None:
+                try:
+                    expected = int(declared)
+                except ValueError as error:
+                    raise TransportError(
+                        "invalid_download",
+                        "Document image preview content length is invalid.",
+                    ) from error
+                if expected <= 0:
+                    raise TransportError(
+                        "invalid_download",
+                        "Document image preview content length is invalid.",
+                    )
+                if expected > cap:
+                    raise TransportError(
+                        "media_too_large",
+                        "Document image preview exceeds the MCP limit.",
+                    )
+            data = bytearray()
+            async for chunk in _raw_chunks_before(response, deadline=deadline):
+                if len(chunk) > cap - len(data):
+                    raise TransportError(
+                        "media_too_large",
+                        "Document image preview exceeds the MCP limit.",
+                    )
+                data.extend(chunk)
+            if not data:
+                raise TransportError(
+                    "invalid_download", "Document image preview was empty."
+                )
+            if expected is not None and len(data) != expected:
+                raise TransportError(
+                    "invalid_download",
+                    "Document image preview byte count did not match its declaration.",
+                )
+            return bytes(data), mime
+        except (TimeoutError, httpx.TimeoutException) as error:
+            raise TransportError(
+                "download_timeout",
+                "Document image preview download timed out.",
+                retryable=True,
+            ) from error
+        except httpx.RequestError as error:
+            raise TransportError(
+                "download_failed",
+                "Document image preview could not be downloaded.",
                 retryable=True,
             ) from error
         finally:

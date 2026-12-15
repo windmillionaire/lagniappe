@@ -141,6 +141,42 @@ OUTPUT_SCHEMAS = {
             ),
         },
     ),
+    "get_document_images": _object(
+        "entity",
+        "total_count",
+        "returned_count",
+        "truncated",
+        "images",
+        properties={
+            "entity": REFERENCE,
+            "total_count": {"type": "integer"},
+            "returned_count": {"type": "integer"},
+            "truncated": {"type": "boolean"},
+            "omitted_images": {"type": "array", "items": {"type": "string"}},
+            "images": {
+                "type": "array",
+                "items": _object(
+                    "ref",
+                    "attached",
+                    properties={
+                        "ref": {"type": "string"},
+                        "role": {"type": "string", "enum": ["page_image", "document_image"]},
+                        "alt": {"type": "string"},
+                        "caption": {"type": "string"},
+                        "mimetype": {"type": "string"},
+                        "preview_mimetype": {"type": "string"},
+                        "width": {"type": "integer"},
+                        "height": {"type": "integer"},
+                        "size": {"type": "integer"},
+                        "attached": {"type": "boolean"},
+                        "preview_url": {"type": "string"},
+                        "reason": {"type": "string"},
+                        "error": {"type": "string"},
+                    },
+                ),
+            },
+        },
+    ),
     "get_category_pages": _object(
         "category",
         "requested_limit",
@@ -346,6 +382,7 @@ RESULT_PATHS = {
     "get_entity": {"primary_entity": "$", "pagination": None},
     "get_entities": {"primary_collection": "$.results", "pagination": None},
     "get_file": {"primary_entity": "$", "pagination": None},
+    "get_document_images": {"primary_collection": "$.images", "pagination": None},
     "get_category_pages": {
         "primary_collection": "$.pages",
         "pagination": {

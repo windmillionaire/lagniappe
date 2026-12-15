@@ -490,3 +490,29 @@ test("test_autofill_panel_does_not_clip_focus_outlines", () => {
 		"Autofill scroll container must keep 0.25rem focus-outline bleed while clamping height",
 	);
 });
+
+test("test_help_content_and_manual_code_constrain_mobile_width", () => {
+	const contentCss = readFileSync("./src/style/content.css", "utf8");
+
+	assert.match(
+		contentCss,
+		/\.html-content\.help-content\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\);[\s\S]*?min-inline-size:\s*0;/,
+		"Help grid must clamp its column track to minmax(0, 1fr) so long code tokens cannot clip cards",
+	);
+	assert.match(
+		contentCss,
+		/\.help-content \.help-summary\s*\{[\s\S]*?min-inline-size:\s*0;/,
+	);
+	assert.match(
+		contentCss,
+		/\.help-content \.help-section\s*\{[\s\S]*?min-inline-size:\s*0;/,
+	);
+	assert.match(
+		contentCss,
+		/\.help-content :not\(pre\) > code\s*\{[\s\S]*?overflow-wrap:\s*anywhere;/,
+	);
+	assert.match(
+		contentCss,
+		/\[data-role="manual-content"\] :not\(pre\) > code\s*\{[\s\S]*?overflow-wrap:\s*anywhere;/,
+	);
+});
