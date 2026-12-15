@@ -542,7 +542,11 @@ def test_manual_installation_commands_are_copyable_and_scroll_on_mobile(
     )
     assert dimensions["scrollWidth"] > dimensions["clientWidth"]
 
-    anonymous.locate("[data-role='delegated-owner-checklist'] summary").click()
+    closed_disclosures = anonymous.locate(
+        "details:not([open]):has([data-role='manual-command-shell']) > summary"
+    )
+    while closed_disclosures.count() > 0:
+        closed_disclosures.first.click()
     command_shells = anonymous.locate("[data-role='manual-command-shell']")
     shell_bounds = command_shells.evaluate_all(
         """elements => elements.map((element) => {
@@ -550,7 +554,8 @@ def test_manual_installation_commands_are_copyable_and_scroll_on_mobile(
                 const container =
                     element.closest("details")?.querySelector(":scope > div")
                     || element.closest("[data-role='ai-assisted-install']")
-                    || element.closest("[data-role='manual-card']");
+                    || element.closest("[data-role='manual-card']")
+                    || element.closest("section");
                 const containerBounds = container.getBoundingClientRect();
                 const containerStyle = getComputedStyle(container);
                 return {
