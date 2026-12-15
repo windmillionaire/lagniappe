@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from lagniappe.core.entities.deferred_job_lock import DeferredJobLock
     from lagniappe.core.entities.entity import Entity
     from lagniappe.core.entities.user import User
+    from lagniappe.core.properties.common_assets import Document
     from lagniappe.core.tools.deferred_jobs.context import DeferredJobContext
 
 from lagniappe.core import exceptions
@@ -280,34 +281,56 @@ class DocumentAIAdapter(DeferredJobAdapter):
 
     def _apply_collaborative_document(
         self,
+        context: DeferredJobContext,
         target: models.Page | models.Project,
         operation_id: str,
         *,
         receipt_result: Mapping[str, object],
         build_update: Callable[
-            [models.Page | models.Project, object, str | None],
-            tuple[str, str | None, Mapping[str, object]],
+            [models.Page | models.Project, Document, str | None],
+            tuple[str, str | None, Mapping[str, object], Callable[[], None] | None],
         ],
     ) -> Mapping[str, object]:
         with document_write_lock(target.properties.document.sync_id):
-            fresh = Entities.fetch_one(target.key, request=Fetch.direct())
-            if not isinstance(fresh, (Entities.PAGE, Entities.PROJECT)):
-                raise exceptions.ValidationError("Document is unavailable.")
-            document = fresh.properties.document
-            existing_ydoc = _merged_collaborative_ydoc(fresh)
-            receipt = report_receipts(load_document(existing_ydoc)).get(operation_id)
-            if receipt:
-                return receipt_result
-            html, snapshot, result = build_update(fresh, document, existing_ydoc)
-            assert snapshot is not None
-            save_checkpoint(
-                fresh,
-                html=html,
-                ydoc=snapshot,
-                advance_parent=True,
-                publish=True,
-            )
-            return result
+            for attempt in range(3):
+                fresh = Entities.fetch_one(target.key, request=Fetch.direct())
+                if not isinstance(fresh, (Entities.PAGE, Entities.PROJECT)):
+                    raise exceptions.ValidationError("Document is unavailable.")
+                expected_assets = fresh.db.get("assets")
+                document = fresh.properties.document
+                existing_ydoc = _merged_collaborative_ydoc(fresh)
+                receipt = report_receipts(load_document(existing_ydoc)).get(operation_id)
+                if receipt:
+                    return receipt_result
+                html, snapshot, result, rollback_uncommitted = build_update(
+                    fresh, document, existing_ydoc
+                )
+                assert snapshot is not None
+                try:
+                    save_checkpoint(
+                        fresh,
+                        html=html,
+                        ydoc=snapshot,
+                        advance_parent=True,
+                        publish=True,
+                        expected_state={"assets": expected_assets},
+                    )
+                    return result
+                except exceptions.MutationConflict:
+                    if rollback_uncommitted is not None:
+                        with suppress(Exception):
+                            rollback_uncommitted()
+                    ensure_active = getattr(context, "ensure_active", None)
+                    if callable(ensure_active):
+                        ensure_active()
+                    if attempt == 2:
+                        raise
+                except BaseException:
+                    if rollback_uncommitted is not None:
+                        with suppress(Exception):
+                            rollback_uncommitted()
+                    raise
+            raise AssertionError("Document AI apply retries ended without a result.")
 
     def _apply_text(
         self,
@@ -371,9 +394,10 @@ class DocumentAIAdapter(DeferredJobAdapter):
                     operation_id,
                     html_after=html,
                 )
-            return html, snapshot, result
+            return html, snapshot, result, None
 
         return self._apply_collaborative_document(
+            context,
             target,
             operation_id,
             receipt_result=result,
@@ -394,11 +418,11 @@ class DocumentAIAdapter(DeferredJobAdapter):
         if not raw_bytes:
             raise exceptions.ValidationError("Generated image payload could not be loaded.")
         content_type = str(context.checkpoint.get("content_type") or "image/png")
-        image_file = GeneratedImage(raw_bytes)
-        image_file.content_type = content_type
         visibility = str(context.parameters.get("visibility") or "private")
 
         if field_id and isinstance(target, (Entities.FORM, Entities.PAGE, Entities.TASK)):
+            image_file = GeneratedImage(raw_bytes)
+            image_file.content_type = content_type
             fresh = Entities.fetch_one(target.key, request=Fetch.direct())
             if isinstance(target, Entities.FORM):
                 if not isinstance(fresh, Entities.FORM):
@@ -425,8 +449,13 @@ class DocumentAIAdapter(DeferredJobAdapter):
             raise exceptions.ValidationError("field is required")
 
         def build_update(_fresh, document, existing_ydoc):
-            url = document.add_image(image_file, visibility)
+            attempt_image = GeneratedImage(raw_bytes)
+            attempt_image.content_type = content_type
+            image_asset = document.add_image_asset(attempt_image, visibility)
+            url = image_asset.url
             if not url:
+                with suppress(Exception):
+                    image_asset.delete()
                 raise exceptions.ValidationError("Unable to store generated image.")
             fragment = _image_html(url)
             html = (document.html or "") + fragment
@@ -436,9 +465,15 @@ class DocumentAIAdapter(DeferredJobAdapter):
                 operation_id,
                 html_after=html,
             )
-            return html, snapshot, {"kind": "image", "src": url, "applied": True}
+            return (
+                html,
+                snapshot,
+                {"kind": "image", "src": url, "applied": True},
+                image_asset.delete,
+            )
 
         return self._apply_collaborative_document(
+            context,
             target,
             operation_id,
             receipt_result={"kind": "image", "applied": True},

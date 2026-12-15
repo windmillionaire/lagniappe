@@ -22,6 +22,8 @@ const STYLES = {
   "button": {
     "submit": "grid w-full grow place-items-center rounded-md bg-kind-solid px-3 py-1.5 text-base font-semibold text-white shadow-sm action-button",
     "secondary": "grid w-full grow place-items-center rounded-md bg-surface px-3 py-1.5 text-base font-semibold text-kind-default shadow-xs action-button-secondary",
+    "actionRow": "flex flex-row gap-2 sm:gap-3",
+    "compactCancel": "inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-md bg-surface px-0 py-1.5 text-base font-semibold text-kind-default shadow-xs sm:min-h-0 sm:w-10 action-button-secondary",
     "close": "ml-2 shrink-0 min-h-9 text-center text-sm sm:text-base rounded-md px-3 py-1 font-semibold border border-base-light bg-surface text-base-dark shadow-xs transition-colors hover:bg-base-bg hover:border-base-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-medium",
     "group": "flex flex-col sm:flex-row gap-3",
     "cancel": "ml-auto grid size-6 translate-x-1 place-items-center rounded-md text-delete-default hover:outline-2 hover:outline-delete-default focus-visible:outline-2 focus-visible:outline-delete-default hover:bg-delete-bg focus-visible:bg-delete-bg transition-colors duration-100"
@@ -69,6 +71,7 @@ const STYLES = {
       },
       "divider": "mx-1 hidden h-6 w-px bg-base-light/50 md:block md:first:hidden md:last:hidden",
       "section": "flex flex-row flex-wrap items-center gap-1.5 sm:gap-2",
+      "utilities": "flex items-center gap-1.5 sm:gap-2 @[49rem]/toolbar-row:ml-auto",
       "saveStatus": "pointer-events-none absolute top-[calc(100%+0.375rem)] right-3 z-10 inline-flex items-center rounded-md border border-base-light/60 bg-surface/90 px-2 py-0.5 text-xs font-medium text-base-medium shadow-2xs backdrop-blur-xs whitespace-nowrap",
       "tool": "grid size-8 place-items-center rounded-md bg-surface outline outline-base-light/50 shadow-sm",
       "menu": "flex min-h-8 w-fit flex-row items-center gap-0.5 sm:gap-1 rounded-md bg-surface outline outline-base-light/50 px-1.5 sm:px-2 py-1 text-center text-base font-semibold shadow-sm",

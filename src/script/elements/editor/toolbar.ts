@@ -483,7 +483,7 @@ export class Toolbar {
 
 	_createTools() {
 		const toolRow = document.createElement("div");
-		toolRow.className = STYLES.editor.toolbar.section;
+		toolRow.className = `@container/toolbar-row ${STYLES.editor.toolbar.section}`;
 		toolRow.setAttribute("role", "toolbar");
 		toolRow.setAttribute("aria-label", "Document formatting");
 
@@ -497,7 +497,7 @@ export class Toolbar {
 		toolRow.appendChild(menuTools);
 
 		const utilityTools = document.createElement("div");
-		utilityTools.className = "flex items-center gap-1.5 sm:gap-2 lg:ml-auto";
+		utilityTools.className = STYLES.editor.toolbar.utilities;
 		utilityTools.dataset.role = "toolbar-utilities";
 		toolRow.appendChild(utilityTools);
 

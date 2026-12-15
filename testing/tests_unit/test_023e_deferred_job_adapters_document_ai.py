@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -12,7 +14,7 @@ from lagniappe.core.definitions import (
     DeferredJobInspection,
     DeferredJobType,
 )
-from lagniappe.core.tools import document_crdt
+from lagniappe.core.tools import document_crdt, document_updates
 from lagniappe.core.tools.ai import text as ai_text
 from lagniappe.core.tools.ai.core import GeneratedImage
 from lagniappe.core.tools.deferred_jobs.adapters import document_ai as doc_ai_adapter
@@ -319,3 +321,132 @@ def test_document_ai_adapter_replace_preserves_owned_image_layout_and_updates_ca
     assert dict(images[0].attributes)["caption"] == "Updated caption"
     assert dict(images[1].attributes)["width"] == "45%"
     assert dict(images[1].attributes)["alignment"] == "right"
+
+
+def test_document_ai_adapter_apply_image_guards_pre_upload_assets_and_retries_conflict(
+    monkeypatch,
+):
+    initial_ydoc, _ = document_crdt.append_fragment(None, "<p>Here's one picture</p>", "op-seed")
+    persisted_assets: dict[str, object] = {
+        "document": {"type": "html", "path": "doc-initial.html"},
+        "snapshot": {"type": "ydoc", "path": "snap-initial.ydoc"},
+    }
+    store = {"assets": json.dumps(persisted_assets)}
+    uploaded_blobs: list[str] = []
+    deleted_blobs: list[str] = []
+    published: list[tuple[str, dict[str, object]]] = []
+    saved_docs: list[tuple[str | None, str | None]] = []
+    conflict_once = {"remaining": 1}
+
+    def make_fresh_page():
+        page = TestEntities.get("PAGE", {"name": "Image test", "hash": "page-apply-img"})
+        page.db["assets"] = store["assets"]
+        page.test_spec["assets"] = json.loads(store["assets"]) if store["assets"] else {}
+        page.properties.document._html = "<p>Here's one picture</p>"
+        page.properties.document._ydoc = initial_ydoc
+
+        def fake_add_image_asset(image_file, visibility="private", *, isolated=False):
+            payload = image_file.read()
+            assert payload == b"\x89PNG\r\n\x1a\nimg-bytes"
+            idx = len(uploaded_blobs) + 1
+            name = f"image_gen_{idx}"
+            path = f"page-apply-img_{name}.png"
+            uploaded_blobs.append(path)
+            page.assets[name] = {
+                "type": "image",
+                "path": path,
+                "visibility": visibility,
+            }
+            page.db["assets"] = json.dumps(page.assets)
+            return SimpleNamespace(
+                url=f"/assets/page-apply-img/{name}.png",
+                delete=lambda p=path: deleted_blobs.append(p),
+            )
+
+        def fake_doc_save(*, html=None, ydoc=None, **kwargs):
+            saved_docs.append((html, ydoc))
+            page.assets["document"] = {"type": "html", "path": f"doc-{len(saved_docs)}.html"}
+            page.assets["snapshot"] = {"type": "ydoc", "path": f"snap-{len(saved_docs)}.ydoc"}
+            page.db["assets"] = json.dumps(page.assets)
+
+        monkeypatch.setattr(page.properties.document, "add_image_asset", fake_add_image_asset)
+        monkeypatch.setattr(page.properties.document, "save", fake_doc_save)
+        return page
+
+    def fake_save_document_checkpoint(entity, *, advance_parent=False, expected_state=None):
+        assert advance_parent is True
+        assert expected_state is not None
+        if conflict_once["remaining"] > 0:
+            conflict_once["remaining"] -= 1
+            concurrent = json.loads(store["assets"])
+            concurrent["photo"] = {"type": "image", "path": "concurrent-photo.png"}
+            store["assets"] = json.dumps(concurrent)
+        if expected_state.get("assets") != store["assets"]:
+            raise exceptions.MutationConflict(
+                "Saved state changed while saving; reload and retry."
+            )
+        store["assets"] = entity.db.get("assets")
+        return SimpleNamespace(complete=True)
+
+    target = make_fresh_page()
+    monkeypatch.setattr(
+        doc_ai_adapter.storage_assets,
+        "download_file",
+        lambda path, visibility: b"\x89PNG\r\n\x1a\nimg-bytes",
+    )
+    monkeypatch.setattr(
+        doc_ai_adapter,
+        "document_write_lock",
+        lambda sync_id: nullcontext(),
+    )
+    monkeypatch.setattr(
+        doc_ai_adapter.Entities,
+        "fetch_one",
+        lambda key, request=None: make_fresh_page(),
+    )
+    monkeypatch.setattr(
+        doc_ai_adapter,
+        "current_document_state",
+        lambda sync_id, seed=None, reconcile=False: {"ydoc": seed.get("ydoc"), "updates": []},
+    )
+    monkeypatch.setattr(
+        document_updates.Entities,
+        "save_document_checkpoint",
+        fake_save_document_checkpoint,
+    )
+    monkeypatch.setattr(
+        document_updates.documents,
+        "publish_document_checkpoint",
+        lambda sync_id, seed=None: published.append((sync_id, dict(seed or {}))),
+    )
+
+    context = SimpleNamespace(
+        input=lambda name: target if name == "target" else None,
+        checkpoint={
+            "kind": "image",
+            "image_path": "tmp/document_ai/job-img-apply",
+            "content_type": "image/png",
+        },
+        parameters={"kind": "image", "visibility": "private"},
+        job=SimpleNamespace(idempotency_key="op-img-apply"),
+    )
+
+    result = doc_ai_adapter.DocumentAIAdapter().apply(context)
+
+    # First attempt hit a real concurrent asset mutation and cleaned up its uncommitted image blob;
+    # second attempt guarded the updated pre-upload assets and committed both photo + generated image.
+    assert deleted_blobs == ["page-apply-img_image_gen_1.png"]
+    assert result == {
+        "kind": "image",
+        "src": "/assets/page-apply-img/image_gen_2.png",
+        "applied": True,
+    }
+    committed = json.loads(store["assets"])
+    assert "photo" in committed
+    assert "image_gen_2" in committed
+    assert "image_gen_1" not in committed
+    assert len(published) == 1
+    assert '<img src="/assets/page-apply-img/image_gen_2.png"' in (saved_docs[-1][0] or "")
+    assert "/assets/page-apply-img/image_gen_2.png" in document_crdt.document_structure(
+        saved_docs[-1][1]
+    )

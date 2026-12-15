@@ -231,6 +231,7 @@ test("test_find_replace_matches_across_marks_steps_replaces_and_undoes_atomicall
 	}
 });
 
+/* @style editor.toolbar.utilities */
 test("test_document_outline_visibility_navigation_and_focus_mode_docking", async (t) => {
 	createBrowser(t, { url: "https://app.test/projects/p1" });
 	installDomStubs(t);
@@ -264,7 +265,19 @@ test("test_document_outline_visibility_navigation_and_focus_mode_docking", async
 	await new Promise((resolve) => setTimeout(resolve, 0));
 
 	try {
-		// 0. Trailing utility group orders Outline, Find, and Toggle Focus together at the end.
+		// 0. Formatting row uses container-width alignment so utility buttons wrap left-aligned on narrower cards (e.g., pages with an image).
+		const { STYLES } = await import("../../src/script/generated/styles.mjs");
+		const toolRow = toolbar.element.querySelector("[role='toolbar']");
+		const utilityGroup = toolbar.element.querySelector(
+			"[data-role='toolbar-utilities']",
+		);
+		assert.ok(toolRow);
+		assert.ok(utilityGroup);
+		assert.equal(toolRow.classList.contains("@container/toolbar-row"), true);
+		assert.equal(utilityGroup.className, STYLES.editor.toolbar.utilities);
+		assert.equal(utilityGroup.classList.contains("lg:ml-auto"), false);
+
+		// Trailing utility group orders Outline, Find, and Toggle Focus together at the end.
 		const utilityTitles = Array.from(
 			toolbar.element.querySelectorAll(
 				"[data-role='toolbar-utilities'] > button",

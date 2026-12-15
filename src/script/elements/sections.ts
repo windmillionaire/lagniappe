@@ -1,3 +1,4 @@
+import { STYLES } from "../generated/styles.mjs";
 import type { Disposables } from "../shared/disposables.ts";
 import { withTransition } from "../shared/transitions.ts";
 import { type AutofillParent, AutofillUpload } from "./autofill.ts";
@@ -131,26 +132,27 @@ const generateImageForm = () => {
 
 	const submitGroup = document.createElement("div");
 	submitGroup.dataset.role = "submit-group";
-	submitGroup.className = "flex flex-wrap gap-2 w-full";
+	submitGroup.className = STYLES.button.actionRow;
 
 	submitGroup.appendChild(
-		buttons.default({
-			role: "cancel",
-			text: "Cancel",
-			kind: "default",
-			type: "button",
-		}),
-	);
-
-	submitGroup.appendChild(
-		buttons.default({
+		buttons.submit({
 			role: "generate",
 			text: "Generate",
 			kind: "page",
-			type: "submit",
 			icon: "generate",
 		}),
 	);
+
+	const cancelButton = buttons.default({
+		role: "cancel",
+		icon: "close",
+		kind: "default",
+		type: "button",
+		style: STYLES.button.compactCancel,
+	});
+	cancelButton.setAttribute("aria-label", "Cancel");
+	cancelButton.title = "Cancel";
+	submitGroup.appendChild(cancelButton);
 
 	container.append(usePageInfo, prompt, submitGroup);
 

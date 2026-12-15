@@ -114,6 +114,51 @@ test("test_page_photo_keeps_generate_cancel_inside_generate_form_and_adds_genera
 	assert.equal(existingForm.querySelectorAll("[data-upload-action]").length, 0);
 });
 
+/* @style button.actionRow button.compactCancel */
+test("test_image_generate_forms_use_single_row_submit_and_compact_cancel", async (t) => {
+	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
+
+	const { STYLES } = await import("../../src/script/generated/styles.mjs");
+	const { sections } = await import("../../src/script/elements/sections.ts");
+	const { uploadElement } = await import("../../src/script/elements/upload.ts");
+
+	const pageForm = sections.generateImageForm();
+	const docForm = uploadElement.generateDocumentImage();
+
+	for (const [label, form] of [
+		["page image generate", pageForm],
+		["document image generate", docForm],
+	]) {
+		const submitGroup = form.submitGroup;
+		assert.equal(
+			submitGroup.className,
+			STYLES.button.actionRow,
+			`${label} must use single-row button.actionRow instead of wrapping`,
+		);
+		assert.equal(
+			submitGroup.classList.contains("flex-wrap"),
+			false,
+			`${label} submit group must not stack full-width buttons via flex-wrap`,
+		);
+
+		const buttons = Array.from(submitGroup.querySelectorAll("button"));
+		assert.equal(buttons.length, 2, `${label} should render Generate + Cancel`);
+		const [generateBtn, cancelBtn] = buttons;
+		assert.equal(generateBtn.dataset.role, "generate");
+		assert.equal(generateBtn.type, "submit");
+		assert.equal(cancelBtn.dataset.role, "cancel");
+		assert.equal(cancelBtn.type, "button");
+		assert.equal(cancelBtn.dataset.kind, "default");
+		assert.equal(cancelBtn.className, STYLES.button.compactCancel);
+		assert.equal(cancelBtn.getAttribute("aria-label"), "Cancel");
+		assert.equal(cancelBtn.title, "Cancel");
+		assert.ok(
+			cancelBtn.querySelector("[data-icon='close']"),
+			`${label} cancel button should render the compact close icon`,
+		);
+	}
+});
+
 test("test_page_photo_show_error_uses_semantic_delete_default_class", async (t) => {
 	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
 
