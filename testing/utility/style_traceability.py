@@ -357,8 +357,19 @@ def inventory_css_selectors(
     segment_start = 0
     quote = ""
     escaped = False
+    in_comment = False
+    index = 0
+    length = len(text)
 
-    for index, char in enumerate(text):
+    while index < length:
+        char = text[index]
+        if in_comment:
+            if char == "*" and index + 1 < length and text[index + 1] == "/":
+                in_comment = False
+                index += 2
+                continue
+            index += 1
+            continue
         if quote:
             if escaped:
                 escaped = False
@@ -366,9 +377,15 @@ def inventory_css_selectors(
                 escaped = True
             elif char == quote:
                 quote = ""
+            index += 1
+            continue
+        if char == "/" and index + 1 < length and text[index + 1] == "*":
+            in_comment = True
+            index += 2
             continue
         if char in {'"', "'"}:
             quote = char
+            index += 1
             continue
         if char == "{":
             raw_prelude = text[segment_start:index]
@@ -426,6 +443,7 @@ def inventory_css_selectors(
                         for selector in _split_selectors(str(entry["prelude"]))
                     )
             segment_start = index + 1
+        index += 1
     return selectors
 
 

@@ -727,6 +727,31 @@ dueDate:
     )
 
 
+def test_inventory_css_selectors_ignores_quotes_and_braces_inside_comments(tmp_path):
+    css_path = tmp_path / "src/style/editor.css"
+    write_file(
+        css_path,
+        """
+        /* Browser's color-scheme rule with apostrophe, {brace}, and ; semicolon */
+        .before-owner {
+            content: "/* not a comment */";
+        }
+
+        /* @style builder.model */
+        .after-comment {
+            color: inherit;
+        }
+        """,
+    )
+
+    selectors = style_traceability.inventory_css_selectors(css_path, tmp_path)
+    by_selector = {item.selector: item for item in selectors}
+    assert ".before-owner" in by_selector
+    assert ".after-comment" in by_selector
+    assert by_selector[".after-comment"].owners == ["builder.model"]
+    assert by_selector[".after-comment"].ownership == "semantic"
+
+
 def write_file(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text.lstrip())
