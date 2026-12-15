@@ -1,190 +1,110 @@
-{% from "manual/macros.html" import chapter_header, heading, subheading, card, callout, code, step, link, nav_buttons %}
+{% from "manual/macros.html" import chapter_header, heading, disclosure, setup_commands, link, nav_buttons %}
+{% from "manual/examples.html" import example, fact %}
 <div class="space-y-6">
   {{ chapter_header("Personalization", icon="personalization", kind="project") }}
-  {% call card() %}
-    <p class="text-base-medium">
-      After installation, most personalization happens under
-      <strong>Navigation &rarr; Admin &rarr; Site Settings</strong>: site images,
-      public-page discovery, deployment preferences, AI models, and
-      links out to the service-provider dashboards. Custom domains, email
-      providers, and upgrades use the setup script (or your AI setup assistant
-      via <code>./setup.sh --agent</code>) because they coordinate App Engine,
-      DNS, Secret Manager, and auth settings.
-    </p>
-  {% endcall %}
-  {{ heading("Your Preferences", icon="user", kind="user") }}
-  {% call card() %}
-    <p class="text-base-medium">
-      Open <strong>Navigation &rarr; Account Settings</strong> (your personal
-      <strong>My Page &rarr; Settings</strong> tab) for your account preferences.
-      Managed users can turn notification email off, receive it after five
-      minutes, or choose a daily digest at 8:00 AM in their timezone. In-app
-      notifications remain available whichever email option you choose.
-    </p>
-  {% endcall %}
-  {{ heading("Site Image", icon="personalization", kind="project") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Uploading a site image generates favicons, Apple Touch icons, and PWA
-      manifest icons. Upload the image from the <strong>Admin</strong> page under
-      <strong>Settings</strong>, then <strong>Site Image</strong>. The app
-      stores a preview of the generated images right away, but the generated
-      static files still need to be restored into the deployed app.
-    </p>
-    {{ code("./setup.sh update") }}
-  {% endcall %}
-  {{ heading("Deployment Settings") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      The <strong>Admin</strong> page also has a <strong>Settings</strong>,
-      <strong>Deployment</strong> section for the App Engine settings Lagniappe
-      writes into its deployment files. Lagniappe uses automatic scaling with
-      <strong>Min</strong> set to zero by default so a quiet app can idle down.
-      If you would rather keep the app warm and reduce cold starts, choose a
-      positive <strong>Min</strong> running-instance target, usually at a
-      higher cost.
-    </p>
-    <p class="text-base-medium mb-3">
-      Choose an instance class and instance counts here. Lagniappe sets the
-      worker count for that class. To apply your saved choices and deploy
-      from your checkout, run
-    </p>
-    {{ code("./setup.sh update") }}
-    {% call callout("warning", False) %}
-      Deployment settings affect cost and performance. Change one thing at a
-      time, deploy, then check App Engine logs, response times, and billing
-      before making another change.
+  <p class="text-lg leading-relaxed">
+    Open <strong>Account Settings</strong> in the navigation menu to change your own preferences.
+    To change the site for everyone, an administrator can open <strong>Admin → Site Settings</strong>.
+  </p>
+
+  <section class="space-y-3">
+    {{ heading("Your Preferences", anchor="preferences") }}
+    <p>Account Settings opens the <strong>Settings</strong> tab on <strong>My Page</strong>. If you have a managed account, look for <strong>Email Notifications</strong>. You’ll still see notifications in the app whichever option you choose.</p>
+    {% call example(
+      "When will I get an email?",
+      "It’s Friday at 4 pm. You’ve just been assigned Pepper’s vet checkup. Try each email setting to see when you’d hear about it.",
+      "delivery",
+      [("soon", "Five minutes", "time"), ("digest", "Daily digest", "date"), ("off", "No email", "email")]
+    ) %}
+      <div class="space-y-3" aria-live="polite" aria-atomic="true">
+        {% for key, label, delivery, reason in [
+          ("soon", "Email after five minutes", "Friday, 4:05 pm", "That’s when the email is due. If you’ve been active on the site recently, Lagniappe can skip this email."),
+          ("digest", "Daily digest", "Saturday, 8 am", "The assignment goes into your next morning digest in your local time, even if you’ve already seen it in the app."),
+          ("off", "No email", "No notification email", "The assignment still appears in the app. You can open it from your notifications.")
+        ] %}
+          <div data-manual-panel="{{ key }}" class="space-y-3">
+            <h4 class="sr-only">{{ label }}</h4>
+            <dl class="grid gap-3 rounded-lg bg-base-bg/60 p-4 @sm:grid-cols-2">
+              <div>
+                <dt class="text-sm font-semibold text-base-medium">In the app</dt>
+                <dd class="text-lg font-semibold">Friday, 4 pm</dd>
+              </div>
+              <div>
+                <dt class="text-sm font-semibold text-base-medium">By email</dt>
+                <dd class="text-lg font-semibold text-page-dark">{{ delivery }}</dd>
+              </div>
+            </dl>
+            <p>{{ reason }}</p>
+          </div>
+        {% endfor %}
+      </div>
     {% endcall %}
-  {% endcall %}
-  {{ heading("Sharing a Public Document") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      A page's <strong>Public Page</strong> settings can give its document a
-      shareable link for readers who are not signed in. Its private form
-      answers, tasks, notes, and uploads stay private. Choose the public title,
-      description, and any document preview image with that audience in mind.
-    </p>
-    <p class="text-base-medium">
-      Search discovery is a separate site setting under
-      <strong>Admin / Site Settings / Public Pages</strong>: it lets search
-      engines discover eligible public pages through <code>robots.txt</code>
-      and <code>sitemap.xml</code>. Turning search discovery off keeps
-      published links and the <code>/public/</code> directory working; make a
-      page private to stop access through its link. Individual pages can opt
-      out of search indexing too.
-    </p>
-  {% endcall %}
-  {{ heading("Custom Domain") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      A custom domain is a first-class setup option. The script creates or
-      discovers the App Engine domain mapping first, then uses the exact DNS
-      records returned by Google. You can add those records manually at any
-      DNS provider or let setup reconcile them through Cloudflare.
-    </p>
-    {{ code("./setup.sh url") }}
-    <p class="text-base-medium mb-3">
-      Cloudflare automation requires a temporary token limited to Zone Read
-      and DNS Edit for the selected zone. It is strictly a DNS convenience:
-      records are created with proxying disabled, and setup does not configure
-      Cloudflare WAF, bot, cache, or zone-security features. You can configure
-      those independently later if you want them.
-    </p>
-    <p class="text-base-medium">
-      DNS and SSL changes take a little while to propagate, so it is worth
-      keeping the default App Engine URL handy until the custom domain is
-      confirmed working.
-    </p>
-  {% endcall %}
-  {{ heading("Authentication Email") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Initial setup offers this custom-domain and SMTP path directly. If you
-      install without a domain, it uses a Gmail or Google Workspace mailbox so
-      the app can still send verification and password-reset links. Once the
-      custom domain above is configured, you can replace that mailbox with any
-      service that provides authenticated SMTP, including Resend, Postmark,
-      Mailgun, Mailjet, SMTP2GO, Amazon SES, or another provider.
-    </p>
-    <p class="text-base-medium mb-3">
-      Resend has a guided shortcut. Setup opens its Domains page, where
-      Cloudflare users can choose <strong>Sign in to Cloudflare</strong> and
-      let Resend publish its email DNS records. Setup then opens the API Keys
-      page and supplies Resend's fixed SMTP host, port, encryption, and
-      username automatically. Create a Sending access key restricted to the
-      verified domain, paste that one-time key, and copy the exact sending
-      domain shown by Resend. For example, a key restricted to
-      <code>mail.example.com</code> must send from an address such as
-      <code>noreply@mail.example.com</code>, not
-      <code>noreply@example.com</code>.
-    </p>
-    <p class="text-base-medium mb-3">
-      For another provider, first verify a sending domain and publish the SPF
-      and DKIM records it supplies. Then enter the SMTP host, port, encryption
-      mode, username, password or API key, sender address, and sender name.
-      The sender address must be on a domain the provider has approved.
-    </p>
-    <p class="text-base-medium text-sm mb-2">
-      On macOS or Linux, run:
-    </p>
-    {{ code("./setup.sh email") }}
-    <p class="text-base-medium text-sm my-2">
-      In Windows PowerShell, run:
-    </p>
-    {{ code(".\\setup.cmd email") }}
-    <p class="text-base-medium mt-3">
-      The command supports STARTTLS and implicit SSL/TLS, sends a real test
-      message before changing the saved configuration, and offers to deploy
-      the new settings. If validation fails, the current email service remains
-      active. The SMTP credential is stored in Google Cloud Secret Manager when
-      Secret Manager is enabled (or in the private settings file on file-based
-      installs).
-    </p>
-    {% call callout("note", False) %}
-      Delivery remains standard SMTP. The Resend shortcut only fills its
-      documented fixed SMTP values; other providers use the values shown in
-      their SMTP dashboards.
+    <p>Public accounts have a single checkbox for site email. If you’re trying the demo as a guest, you can explore the example here without signing in or sending mail.</p>
+    {% call disclosure("Other account settings", "Account email, AI connections and who can contact the Owner", "user", "user") %}
+      <ul class="list-disc space-y-2 ps-5">
+        <li>Your sign-in email is read-only here. An administrator can change it for a regular user.</li>
+        <li>When enabled, <strong>Automatic plan execution</strong> sets the default for Home requests and affects connected assistants. Under <strong>External agent API</strong> you can manage <a href="{{ url_for('manual.index', section='mcp', _anchor='disconnect') }}" class="font-semibold text-page-dark underline">connections and keys</a>.</li>
+        <li>On the Owner’s account, <strong>Allow managed users to</strong> has separate options for messages and mentions, and for task assignments.</li>
+      </ul>
     {% endcall %}
-  {% endcall %}
-  {{ heading("AI Email Submissions", icon="email", kind="form") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      AI email lets registered users send questions, creation requests, and
-      attachments to one Lagniappe address. It requires a custom application
-      URL and authentication email configured through <strong>Resend</strong>;
-      the receiving flow uses a dedicated inbound subdomain and reuses the
-      verified Resend sender for replies.
-    </p>
-    <p class="text-base-medium mb-3">
-      The main installer offers AI email when those prerequisites are ready.
-      To add or reconcile it later, run:
-    </p>
-    {{ code("./setup.sh ai-email") }}
-  {% endcall %}
-  {{ heading("Updates") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Use update when settings saved inside the app need to be applied to the
-      deployment files:
-    </p>
-    {{ code("./setup.sh update") }}
-    <p class="text-base-medium mb-3">
-      For an ordinary unmodified installation, use
-      <code>./setup.sh upgrade</code> instead to fetch the latest source from
-      <code>origin/main</code>, reconcile configuration, and optionally deploy.
-      The upgrade warns before replacing tracked local changes. If you maintain
-      a fork, merge the release yourself and use <code>./setup.sh update</code>
-      so setup does not replace your worktree.
-    </p>
-    {% call callout("tip", False) %}
-      If you start editing the application code itself, you are effectively
-      maintaining a small fork. New releases then feel more like a software
-      deployment than an app-store tap, which is mostly a matter of merging
-      changes back in.
+  </section>
+
+  <section class="space-y-4">
+    {{ heading("Which image should I change?", anchor="images") }}
+    <dl class="space-y-4">
+      {{ fact("image", "page", "A photo on one page", "On a page you can edit, open Info and use Page Image → Upload image. Pepper’s photo belongs on her page. It won’t change the icon on anyone’s home screen.") }}
+      {{ fact("public", "user", "A preview for a shared document", "Open the page’s Document and choose Publishing. Check the public title, description and preview image before sharing the link. Choose an image you’re comfortable showing to anyone.") }}
+      {{ fact("personalization", "project", "The site icon", "In Admin → Site Settings → Site Image, upload a square image with a simple central shape. The preview shows the icons for browser tabs and home screens. The new icons become public when you update and deploy.") }}
+    </dl>
+  </section>
+
+  <section class="space-y-3">
+    {{ heading("Customize the public homepage", anchor="public-home") }}
+    <p>Under <strong>Admin → Site Settings → Public Pages</strong>, enable the public homepage to create a directory at <code>/public/</code>. Add a short introduction and links, then choose <strong>Save Public Page Settings</strong>.</p>
+    <ul class="list-disc space-y-2 ps-5">
+      <li><strong>Choose what appears.</strong> In an individual public page or file’s publishing settings, turn on <strong>Show on the public homepage</strong> and choose its category and order.</li>
+      <li><strong>Offer a feed.</strong> If you enable the Atom feed, readers can follow homepage entries at <code>/public/feed.xml</code>. Feed readers check for updates periodically and can wake an idle site.</li>
+      <li><strong>Decide about search engines.</strong> Site-wide indexing lets crawlers discover eligible public items through the sitemap. Individual items can opt out.</li>
+    </ul>
+    <p>Removing a listing or turning off indexing leaves the public link working. To stop sharing, make the item private in its publishing settings.</p>
+  </section>
+
+  <section aria-labelledby="site-changes" class="space-y-3">
+    {{ heading("Changes that need setup", anchor="site-changes") }}
+    <p>These steps are for the person who deploys the site. Run the command for your computer from this installation’s working folder. Check the account and project before approving changes.</p>
+    {% call disclosure("Apply new icons or deployment settings", "Use the installed version of the code to update the site.", "installation", "project") %}
+      <div class="space-y-3">
+        <p>Under <strong>Site Settings → Deployment</strong>, choose the instance class and minimum and maximum counts. A minimum of zero lets the app idle down. A positive minimum can shorten cold starts and increase hosting costs. Review {{ link("https://cloud.google.com/appengine/docs/standard/how-instances-are-managed", "App Engine scaling") }} before changing it.</p>
+        <p>After saving icons or deployment settings, run <strong>update</strong> and accept deployment when ready.</p>
+        {{ setup_commands("update") }}
+        <p>If the old icon persists, refresh your browser or re-add the shortcut. To install a newer release, see <a href="{{ url_for('manual.index', section='installation', _anchor='maintenance') }}" class="font-semibold text-page-dark underline">Check or update a site</a>. If you maintain a fork, merge the release yourself before running update.</p>
+      </div>
     {% endcall %}
-  {% endcall %}
+    {% call disclosure("Use a custom domain", "Connect a domain you control to the existing site.", "link", "page") %}
+      <div class="space-y-3">
+        <p>Setup checks the {{ link("https://docs.cloud.google.com/appengine/docs/standard/mapping-custom-domains", "App Engine domain mapping") }}. Copy the exact DNS records it returns to your DNS provider.</p>
+        {{ setup_commands("url") }}
+        <p>For Cloudflare, setup can add DNS-only records using a temporary token with Zone Read and DNS Edit for the chosen zone. Keep the default App Engine address handy while DNS and the certificate take effect.</p>
+      </div>
+    {% endcall %}
+    {% call disclosure("Change the sender for sign-in email", "Configure verification and password reset messages.", "email", "user") %}
+      <div class="space-y-3">
+        <p>Sites without a custom domain use a Gmail or Google Workspace mailbox. With a custom domain, you can configure a provider that supports authenticated SMTP.</p>
+        {{ setup_commands("email") }}
+        <p>Verify the sending domain and publish the provider’s DNS records. Enter its SMTP host, port, encryption, credentials and sender. Setup supports STARTTLS and implicit TLS. It sends a real test message before saving and offers to deploy the change.</p>
+        <p>The {{ link("https://resend.com/docs/send-with-smtp", "Resend shortcut") }} supplies the server settings. Use a Sending key restricted to your verified domain. A key for <code>mail.example.com</code> needs a sender on that exact domain.</p>
+      </div>
+    {% endcall %}
+    {% call disclosure("Receive requests by email", "Set up a separate inbox for built-in AI.", "generate", "form") %}
+      <div class="space-y-3">
+        <p>Start with a custom domain, Resend for authentication email, working AI models and background jobs. Setup uses a dedicated receiving subdomain and a separate key for incoming mail. The existing sender handles replies.</p>
+        {{ setup_commands("ai-email") }}
+        <p>After deployment, see <a href="{{ url_for('manual.index', section='ai', _anchor='ai-email') }}" class="font-semibold text-page-dark underline">AI Email</a> for how to submit and review requests.</p>
+      </div>
+    {% endcall %}
+  </section>
   {{ nav_buttons(
-  prev={"key": "security", "name": "Security", "kind": "user"},
-  next={"key": "ai", "name": "AI Integration", "kind": "form"}
+    prev={"key": "security", "name": "Security", "kind": "user"},
+    next={"key": "ai", "name": "AI Integration", "kind": "form"}
   ) }}
 </div>

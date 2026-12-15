@@ -7,12 +7,17 @@
   </h1>
 {% endmacro %}
 
-{% macro heading(title, icon=None, kind=None) %}
-  <h2 class="{{ styles.manual.heading }}">
+{% macro heading(title, icon=None, kind=None, anchor=None) %}
+  <h2 class="{{ styles.manual.heading }}{% if anchor %} scroll-mt-24{% endif %}"
+      {% if anchor %}id="{{ anchor }}"{% endif %}>
     {% if icon %}
       {{ render_icon((icon), "text-kind-default", kind or 'page') }}
     {% endif %}
-    {{ title }}
+    {% if anchor %}
+      <a href="#{{ anchor }}" class="hover:underline focus-visible:underline">{{ title }}</a>
+    {% else %}
+      {{ title }}
+    {% endif %}
   </h2>
 {% endmacro %}
 
@@ -22,6 +27,24 @@
 
 {% macro card() %}
   <div data-role="manual-card" class="space-y-3">{{ caller() }}</div>
+{% endmacro %}
+
+{% macro disclosure(title, summary, icon="overview", kind="page", role=None) %}
+  <details data-kind="{{ kind }}"{% if role %} data-role="{{ role }}"{% endif %}
+           class="group/disclosure rounded-lg border border-base-light/50 bg-surface shadow-sm">
+    <summary class="flex cursor-pointer list-none items-center gap-3 px-5 py-4 text-base-dark [&::-webkit-details-marker]:hidden">
+      <span class="flex min-w-0 flex-1 items-start gap-3">
+        <span class="mt-0.5 shrink-0 text-kind-default">{{ render_icon((icon), "icon-lg") }}</span>
+        <span class="min-w-0">
+          <span class="block text-lg font-semibold">{{ title }}</span>
+          <span class="block text-sm font-normal leading-relaxed text-base-medium">{{ summary }}</span>
+        </span>
+      </span>
+      <span aria-hidden="true"
+            class="shrink-0 text-base-default transition-transform group-open/disclosure:rotate-180">{{ render_icon("down", styles.disclosure.chevron) }}</span>
+    </summary>
+    <div class="border-t border-base-light/40 px-5 py-5">{{ caller() }}</div>
+  </details>
 {% endmacro %}
 
 {% macro callout(kind="info", margin_bottom=True) %}
@@ -75,6 +98,19 @@
               class="{{ styles.manual.copyButton }} shrink-0">Copy</button>
     </div>
   {% endif %}
+{% endmacro %}
+
+{% macro setup_commands(command) %}
+  <div class="grid gap-3 lg:grid-cols-2">
+    <div class="min-w-0">
+      <p class="mb-2 text-sm font-semibold">Windows PowerShell</p>
+      {{ code(".\\setup.cmd " ~ command) }}
+    </div>
+    <div class="min-w-0">
+      <p class="mb-2 text-sm font-semibold">macOS / Linux</p>
+      {{ code("./setup.sh " ~ command) }}
+    </div>
+  </div>
 {% endmacro %}
 
 {% macro concept(title, icon=None, kind=None, level=3) %}

@@ -1,130 +1,108 @@
-{% from "manual/macros.html" import chapter_header, heading, subheading, card, callout, concept, link, nav_buttons %}
+{% from "manual/macros.html" import chapter_header, heading, callout, disclosure, nav_buttons %}
+{% from "manual/examples.html" import example, option, fact %}
 <div class="space-y-6">
   {{ chapter_header("Collaboration", icon="users", kind="user") }}
-  {% call card() %}
-    <p class="text-base-medium text-lg leading-relaxed mb-3">
-      More than one person can work in the same workspace at the same time.
-      Documents update live for everyone looking at them. Saved form changes
-      refresh other open views, while unsaved typing remains local.
-    </p>
-    <p class="text-base-medium">
-      Collaboration follows the same access rules as everything else: people
-      only see and edit the records their permissions allow.
-    </p>
-  {% endcall %}
+  <p class="text-lg leading-relaxed">
+    You can write together in a <strong>document</strong> and see each other’s edits as they sync.
+    In a <strong>form</strong>, other people see your answers once you save them.
+  </p>
 
-  {{ heading("Live Documents", icon="document", kind="page") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      A page or project document can be edited by several people at once.
-      As you work, a brief highlight shows a teammate’s recent edits in color,
-      with their name next to the changed text.
-    </p>
-    <p class="text-base-medium">
-      Concurrent edits merge rather than overwrite each other, so two people
-      typing in the same document do not clobber one another's work or need to
-      take turns.
-    </p>
-  {% endcall %}
+  <section>
+    {{ heading("What does the other person see?", anchor="working-together") }}
+    {% call example(
+      "Sunday book swap",
+      "Ava and Ben can both edit the event page. Try writing the drop-off instructions together, then change the number of tables on the form.",
+      "collaboration",
+      [("note", "Document", "document"), ("tables", "Form", "form")]
+    ) %}
+      <div data-manual-panel="note" class="space-y-3">
+        <h4 class="text-lg font-semibold">Drop-off instructions</h4>
+        <fieldset data-manual-controls hidden class="flex flex-wrap gap-x-5">
+          <legend class="sr-only">Include these edits in the document</legend>
+          {{ option("room", "Ava adds the room number", True) }}
+          {{ option("entrance", "Ben adds directions") }}
+        </fieldset>
+        <div class="space-y-2 rounded-lg bg-base-bg/60 p-4">
+          <p class="text-sm font-semibold text-base-medium">Shared document after sync</p>
+          <p role="status" aria-atomic="true" class="leading-7">
+            Bring books to the library on Sunday at 10 am.
+            <span data-edit="room" class="rounded-xs bg-page-bg text-page-dark">We’re in Room 3.</span>
+            <span data-edit="entrance" class="rounded-xs bg-project-bg text-project-dark">Use the garden entrance.</span>
+          </p>
+        </div>
+        <p>Both edits can appear in the same paragraph. In the editor, a brief highlight and a name show who changed the text.</p>
+      </div>
 
-  {{ heading("Shared Forms", icon="form", kind="form") }}
-  {% call card() %}
-    <p class="text-base-medium">
-      Structured forms use explicit saves rather than character-by-character
-      collaboration. After someone saves, the new values appear for other open
-      viewers without reloading the page. Unsaved typing stays local; if the
-      saved record changes elsewhere, Lagniappe protects the local draft for
-      review instead of silently replacing it.
-    </p>
-  {% endcall %}
-
-  {{ heading("Direct Messages and Mentions", icon="email", kind="user") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Lagniappe includes lightweight direct messages for short conversations
-      between users. The Messages view keeps each conversation together and
-      shows unread activity without replacing a different conversation you are
-      currently reading.
-    </p>
-    <p class="text-base-medium">
-      In a collaborative document, type <strong>@</strong> and choose a user to
-      mention them. The mention links to that user's page and creates a
-      notification, subject to the same document permissions and recipient
-      preferences as the rest of the workspace.
-    </p>
-  {% endcall %}
-
-  {{ heading("Notifications and Email", icon="email", kind="task") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Direct messages, document mentions, and task assignments create in-app
-      notifications. The notification menu keeps an unread count and links back
-      to the relevant conversation, document, or task.
-    </p>
-    <p class="text-base-medium mb-3">
-      Open <strong>Navigation &rarr; Account Settings</strong> (your personal
-      <strong>My Page &rarr; Settings</strong> view) to choose whether
-      notification email is disabled, sent after five minutes, or collected in
-      a daily digest at 8:00 AM local time. This preference changes email
-      delivery, not the in-app notification.
-    </p>
-    {% call callout("note", False) %}
-      The site owner chooses on their own personal page whether managed users
-      may send them messages or mentions and whether managed users may assign
-      tasks to them. These owner opt-ins do not widen anyone's access to other
-      records.
+      <div data-manual-panel="tables" class="space-y-3">
+        <h4 class="text-lg font-semibold">How many tables do we need?</h4>
+        <p>They start with 4 tables. Ava types 6. Try saving her change with and without a draft on Ben’s screen.</p>
+        <div data-manual-controls hidden>
+          <fieldset class="flex flex-wrap gap-x-5">
+            <legend class="sr-only">Simulate changes to the table count</legend>
+            {{ option("saved", "Ava saves 6 tables") }}
+            {{ option("draft", "Ben has an unsaved draft of 5") }}
+          </fieldset>
+          <div role="status" aria-atomic="true" class="mt-3 space-y-3">
+            <dl class="grid gap-3 rounded-lg bg-base-bg/60 p-4 @sm:grid-cols-2">
+              <div>
+                <dt class="text-sm font-semibold text-base-medium">Saved on the page</dt>
+                <dd class="text-lg font-semibold" data-count-saved></dd>
+              </div>
+              <div>
+                <dt class="text-sm font-semibold text-base-medium">Ben’s screen</dt>
+                <dd class="text-lg font-semibold text-page-dark" data-count-local></dd>
+              </div>
+            </dl>
+            <p data-reason></p>
+          </div>
+        </div>
+      </div>
     {% endcall %}
-  {% endcall %}
+  </section>
 
-  {{ heading("Offline and Installable") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Previously viewed pages remain readable while the server is waking or the
-      network is unavailable. If your connection drops mid-edit, document
-      changes and supported form submissions are queued on your device and
-      replayed when you come back online. Other actions wait until the server is
-      reachable.
-    </p>
-    <p class="text-base-medium mb-3">
-      Forms still need their submit button while offline. <strong>Queued Sync</strong>
-      confirms a supported submission is waiting in this browser; typing alone
-      does not save it. If another person's saved changes conflict with yours,
-      Lagniappe asks you to choose which values to keep. Keep browser storage
-      until your queued work has been sent.
-    </p>
-    <p class="text-base-medium">
-      It is also a progressive web app, so you can install it straight from the
-      browser and run it like a native app — pinned to a phone or tablet home
-      screen, or opened from the desktop in its own window. Installed or not, it
-      caches what it needs to stay responsive between requests.
-    </p>
-  {% endcall %}
-
-  {{ heading("How Updates Travel") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Because Lagniappe runs on App Engine, open views check a single adaptive
-      polling endpoint rather than holding a persistent connection. Document
-      editors and active background jobs check quickly; quiet views
-      progressively check less often.
-    </p>
+  <section class="space-y-3">
+    {{ heading("Shared Forms", anchor="shared-forms") }}
+    <p>Use <strong>Save</strong> or <strong>Update</strong> to share your changes. Completing a task also submits its open form. Someone who has the same record open can see the saved values after the next refresh.</p>
+    <p>If two people change the same field, a local draft may need review. Look for <strong>Review values</strong> or <strong>Review versions</strong>. Compare the saved and local answers, choose what to keep and check the result before saving.</p>
     {% call callout("tip", False) %}
-      Polling pauses while a tab is hidden or offline and runs immediately when
-      the tab becomes visible or reconnects. Updates may arrive a few seconds
-      later than a persistent real-time connection.
+      <strong>Waiting for a change?</strong> Bring the tab to the front and check your connection. Active editors check for updates often. Quiet pages check less frequently, and a hidden tab can pause until you return.
     {% endcall %}
-  {% endcall %}
+  </section>
 
-  {{ heading("Good to Know") }}
-  {% call card() %}
-    <ul class="list-disc pl-5 text-base-medium space-y-2">
-      <li>Live document editing works best with a handful of people at a time.</li>
-      <li>Offline edits are held on the device that made them; they replay from that device when it reconnects.</li>
-      <li>Visibility still comes from permissions — collaboration never widens who can see a document or form.</li>
-      <li>Direct messages are intentionally lightweight and polling-based, not a full Slack-style real-time chat product.</li>
-    </ul>
-  {% endcall %}
+  <section class="space-y-4">
+    {{ heading("Bring someone into the work", anchor="teammates") }}
+    <dl class="space-y-4">
+      {{ fact("users", "user", "Give a teammate access", "If you can create users, open Users and choose + New User. Enter their sign-in email. You can link an existing page for that person or create a new personal page. Add them to a group with the access they need.") }}
+      {{ fact("email", "page", "Ask a question privately", "Open Messages and choose an eligible teammate. You can include a link to a record you can both view. Clearing the conversation removes it from your own view.") }}
+      {{ fact("document", "project", "Point to a paragraph", "In a page or project document, type @ and choose a teammate. They need access to that document to receive the mention. The mention itself grants no access.") }}
+      {{ fact("task", "task", "Give someone a job", "Assign a task when someone needs to do the work. An eligible assignee can work on that task even when they cannot open the whole page.") }}
+    </dl>
+    <p>Try the <a class="font-semibold text-page-dark underline" href="{{ url_for('manual.index', section='permissions', _anchor='who-can-see-what') }}">Permissions example</a> to see how assignments and restrictions interact.</p>
+  </section>
 
+  <section class="space-y-3">
+    {{ heading("Notifications and email", anchor="notifications") }}
+    <p>Open the notification menu to go to a conversation, mention or assigned task. Under <strong>Account Settings</strong>, managed users can choose how often to receive email. The in-app notifications still appear with email turned off.</p>
+    {% call disclosure("Why didn’t I get an email?", "Check delivery timing, recent activity and the recipient’s settings.", "email", "user") %}
+      <ul class="list-disc space-y-2 ps-5">
+        <li><strong>Five minutes.</strong> Recent activity can suppress an email. Reading, clearing, hiding or replying to a conversation can also stop its pending message email.</li>
+        <li><strong>Daily digest.</strong> The digest is scheduled for 8 am in your time zone. It can include events you’ve already seen.</li>
+        <li><strong>Public accounts.</strong> These accounts have a separate site email preference.</li>
+        <li><strong>Contacting the Owner.</strong> The Owner can allow messages and mentions separately from task assignments under <strong>Allow managed users to</strong> in their own settings.</li>
+      </ul>
+    {% endcall %}
+  </section>
+
+  <section class="space-y-3">
+    {{ heading("If you lose your connection", anchor="offline") }}
+    <p>This browser may still have a copy of a page you recently opened. Document changes and supported form submissions can wait on this device. Other actions need the server.</p>
+    <ol class="list-decimal space-y-2 ps-5 marker:font-semibold marker:text-page-dark">
+      <li>For a form, press its save button. Look for <strong>Queued Sync</strong> or <strong>Pending sync</strong> before leaving the page. Typing alone leaves a draft.</li>
+      <li>Reconnect in the same browser on the same device. Keep its site data until the changes have gone through.</li>
+      <li>Review any conflicts and confirm the saved result before telling a teammate it’s ready.</li>
+    </ol>
+    <p>If your browser offers installation, you can add the app to your desktop or home screen. The same connection and sync limits apply there.</p>
+  </section>
   {{ nav_buttons(
     prev={"key": "search", "name": "Search & Filters", "kind": "page"},
     next={"key": "installation", "name": "Installation", "kind": "task"}

@@ -582,3 +582,55 @@ test("test_modal_restores_focus_after_async_disable_and_resolves_menu_trigger", 
 	await deleteModal.remove();
 	assert.equal(document.activeElement, menuTrigger);
 });
+
+test("test_manual_assignment_only_grants_practice_and_payment_requires_unrestricted_page_access", async () => {
+	const { exampleAccess } = await import(
+		"../../src/script/views/manualExamples.ts"
+	);
+	for (const [choices, page, practice, payment] of [
+		[[], "Hidden", "Hidden", "Hidden"],
+		[["restrict"], "Hidden", "Hidden", "Hidden"],
+		[["assign"], "Hidden", "Edit", "Hidden"],
+		[["assign", "restrict"], "Hidden", "Edit", "Hidden"],
+		[["view"], "View", "View", "View"],
+		[["view", "restrict"], "View", "View", "Hidden"],
+		[["view", "assign"], "View", "Edit", "View"],
+		[["view", "assign", "restrict"], "View", "Edit", "Hidden"],
+	]) {
+		const access = exampleAccess("assignment", new Set(choices));
+		assert.deepEqual(
+			access.results,
+			{ page, practice, payment },
+			choices.join(", "),
+		);
+	}
+});
+
+test("test_manual_access_examples_distinguish_restrictions_and_public_listing", async () => {
+	const { exampleAccess } = await import(
+		"../../src/script/views/manualExamples.ts"
+	);
+	for (const membership of [[], ["family"], ["drivers"]]) {
+		assert.deepEqual(
+			exampleAccess("restrictions", new Set(membership)).results,
+			{ car: "Hidden", bike: "View" },
+		);
+	}
+	assert.deepEqual(
+		exampleAccess("restrictions", new Set(["family", "drivers"])).results,
+		{ car: "View", bike: "View" },
+	);
+
+	for (const [settings, link, directory] of [
+		[[], "Hidden", "Hidden"],
+		[["list"], "Hidden", "Hidden"],
+		[["publish"], "View", "Hidden"],
+		[["publish", "list"], "View", "Listed"],
+	]) {
+		assert.deepEqual(exampleAccess("publishing", new Set(settings)).results, {
+			link,
+			directory,
+			private: "Hidden",
+		});
+	}
+});

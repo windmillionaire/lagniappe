@@ -997,7 +997,11 @@ def test_ai_manual_keeps_account_addresses_authenticated(
     assert 'data-role="ai-email-description"' in section_html
     assert 'data-role="ai-email-account-details"' not in section_html
     assert 'data-role="external-ai-account-details"' not in section_html
-    assert "@" not in section_html
+    # Container query classes use @. Check the rendered prose and any hidden address markup.
+    section = BeautifulSoup(section_html, "html.parser")
+    assert "@" not in section.get_text()
+    assert not section.select('a[href^="mailto:"]')
+    assert "inbox-ai@example.test" not in section_html
 
     owner = _make_user()
     owner_client = authenticated_http_client(owner)
@@ -1016,6 +1020,40 @@ def test_ai_manual_keeps_account_addresses_authenticated(
     assert disabled_page.status_code == 200
     disabled_soup = BeautifulSoup(disabled_page.get_data(as_text=True), "html.parser")
     assert disabled_soup.select("[data-role='ai-email-account-details']") == []
+
+
+def test_manual_demo_guest_sees_examples_without_live_connection_details(
+    monkeypatch: pytest.MonkeyPatch,
+    authenticated_http_client,
+):
+    _patch_entity_keys(monkeypatch)
+    monkeypatch.setattr(
+        public_pages, "runtime_settings", lambda *_a, **_k: {"PUBLIC_PAGE_INDEXING": False}
+    )
+    monkeypatch.setattr(CONFIG, "PUBLIC_MANUAL", True)
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "MCP_NAME", "private-connector")
+    monkeypatch.setattr(CONFIG, "MCP_RESOURCE", "https://private.example.test/mcp")
+    monkeypatch.setattr(
+        CONFIG, "AI_EMAIL_PUBLIC",
+        {"enabled": True, "addresses": {"ai": "inbox-ai@example.test"}},
+    )
+    monkeypatch.setattr(CONFIG, "DEMO_GUEST_EMAIL", "guest@example.test")
+    guest = _make_user(email="guest@example.test", is_admin=False, is_owner=False)
+    assert guest.is_demo_guest
+    client = authenticated_http_client(guest)
+    for prefix in ("/manual", "/manual/section"):
+        ai = client.get(f"{prefix}/ai")
+        assert ai.status_code == 200
+        assert 'data-role="ai-email-description"' in ai.text
+        assert "inbox-ai@example.test" not in ai.text
+        mcp = client.get(f"{prefix}/mcp")
+        assert mcp.status_code == 200
+        assert 'data-role="external-ai-generic-details"' in mcp.text
+        assert "https://MCP-ENDPOINT/mcp" in mcp.text
+        assert "https://private.example.test/mcp" not in mcp.text
+        assert "private-connector" not in mcp.text
 
 
 # ---------------------------------------------------------------------------
@@ -1959,6 +1997,40 @@ def test_manual_chapters_introduce_the_product_without_reference_embeds(
         assert introduction in headings, f"Missing heading {introduction!r} in {section}"
         assert content.select("[data-role='manual-topic'], [data-role='help-body']") == []
         assert content.select("a[href^='/help/']") == []
+
+
+def test_manual_examples_are_the_same_on_public_and_sign_in_only_sites(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+    authenticated_http_client,
+):
+    _patch_entity_keys(monkeypatch)
+    monkeypatch.setattr(
+        public_pages, "runtime_settings", lambda *_a, **_k: {"PUBLIC_PAGE_INDEXING": False}
+    )
+    sections = (
+        "overview", "quickstart", "forms", "tasks", "permissions", "search",
+        "collaboration", "security", "personalization", "ai", "under-the-hood",
+    )
+    monkeypatch.setattr(CONFIG, "PUBLIC_MANUAL", True)
+    examples = {}
+    for section in sections:
+        response = http_client.get(f"/manual/{section}")
+        assert response.status_code == 200
+        example = BeautifulSoup(response.text, "html.parser").select_one("[data-manual-example]")
+        assert example is not None
+        assert example.select("input[type=radio]")
+        assert not example.select("form, [lp-control], [lp-submit]")
+        examples[section] = example
+
+    monkeypatch.setattr(CONFIG, "PUBLIC_MANUAL", False)
+    client = authenticated_http_client(_make_user())
+    for section in sections:
+        for path in (f"/manual/{section}", f"/manual/section/{section}"):
+            response = client.get(path)
+            assert response.status_code == 200
+            rendered = BeautifulSoup(response.text, "html.parser")
+            assert rendered.select_one("[data-manual-example]") == examples[section]
 
 
 def test_manual_delegated_installation_separates_owner_and_installer_checklists(

@@ -641,6 +641,9 @@ def test_external_ai_manual_shows_connection_details_only_to_eligible_readers(pi
         "--oauth-client-id lagniappe-codex"
     ) in text
     assert "codex mcp login cwright-mcp" in text
+    assert "agy mcp add --type http cwright-mcp https://pilot.run.app/mcp" in text
+    assert "pi mcp add cwright-mcp --url https://pilot.run.app/mcp --oauth-client-registration cimd" in text
+    assert "pi mcp login cwright-mcp" in text
     assert 'data-role="external-ai-chatgpt-setup"' in text
     assert "Restart any existing Codex sessions" in text
     assert "MCP-ENDPOINT" not in text

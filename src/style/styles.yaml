@@ -1198,6 +1198,10 @@ login:
     surfaces: [server]
 
 manual:
+  exampleChoice:
+    classes: flex h-full min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1 text-center font-semibold leading-tight text-base-default hover:bg-surface/70 peer-checked:bg-surface peer-checked:text-page-dark peer-checked:shadow-sm peer-checked:ring-1 peer-checked:ring-page-default peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-page-default
+    intent: visible choice and keyboard focus for the manual example view selector
+    surfaces: [server]
   button:
     classes: flex grow flex-row items-center justify-center gap-2 rounded-md bg-kind-solid px-3 py-1.5 text-base font-semibold text-white shadow-sm
     intent: button presentation within manual

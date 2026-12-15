@@ -363,6 +363,7 @@ STYLES = {
 		"success": "border px-4 py-3 rounded-md mb-4 hidden bg-kind-bg border-kind-default text-kind-default"
 	},
 	"manual": {
+		"exampleChoice": "flex h-full min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1 text-center font-semibold leading-tight text-base-default hover:bg-surface/70 peer-checked:bg-surface peer-checked:text-page-dark peer-checked:shadow-sm peer-checked:ring-1 peer-checked:ring-page-default peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-page-default",
 		"button": "flex grow flex-row items-center justify-center gap-2 rounded-md bg-kind-solid px-3 py-1.5 text-base font-semibold text-white shadow-sm",
 		"codeShell": "bg-code border border-base-light/25 rounded-lg my-3.5 w-full min-w-0 max-w-full overflow-hidden",
 		"codeSingle": "flex items-center justify-between gap-2 px-3 py-2",

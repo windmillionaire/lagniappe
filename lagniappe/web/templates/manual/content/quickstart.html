@@ -1,4 +1,5 @@
-{% from "manual/macros.html" import chapter_header, heading, card, callout, link, nav_buttons %}
+{% from "manual/macros.html" import chapter_header, heading, callout, disclosure, nav_buttons %}
+{% from "manual/examples.html" import example, fact %}
 
 {% macro guide_item(icon, title, description, kind="page") %}
   <div data-kind="{{ kind }}"
@@ -13,69 +14,82 @@
   </div>
 {% endmacro %}
 
-{% macro disclosure(title, summary, icon="overview", kind="page") %}
-  <details data-kind="{{ kind }}"
-           class="group/disclosure rounded-lg border border-base-light/50 bg-surface shadow-sm">
-    <summary class="flex cursor-pointer list-none items-center gap-3 px-5 py-4 text-base-dark [&::-webkit-details-marker]:hidden">
-      <span class="flex min-w-0 flex-1 items-start gap-3">
-        <span class="mt-0.5 shrink-0 text-kind-default">{{ render_icon((icon), "icon-lg") }}</span>
-        <span class="min-w-0">
-          <span class="block text-lg font-semibold">{{ title }}</span>
-          <span class="block text-sm font-normal leading-relaxed text-base-medium">{{ summary }}</span>
-        </span>
-      </span>
-      <span aria-hidden="true"
-            class="shrink-0 text-base-default transition-transform group-open/disclosure:rotate-180">{{ render_icon("down", styles.disclosure.chevron) }}</span>
-    </summary>
-    <div class="border-t border-base-light/40 px-5 py-5">{{ caller() }}</div>
-  </details>
-{% endmacro %}
 <div class="space-y-6">
   {{ chapter_header("Quickstart", icon="launch", kind="page") }}
-  {% call card() %}
-    <p class="mb-3 text-lg leading-relaxed text-base-medium">
-      Lagniappe starts at Home, where you can open your starred or recent lists,
-      create something new, or open the top-left Navigation menu to move anywhere
-      in the workspace. Once you open a record, colored icons switch between the
-      information, documents, tasks, and files that belong to it.
-    </p>
-    {% call callout("tip", False) %}
-      Controls only appear when they apply. If an icon described here is
-      missing, your account may not have permission to use it or the control
-      may not apply to the current content. Many icon-only action controls also
-      show their name when you hover on desktop.
+  <p class="text-lg leading-relaxed">
+    You’re going away for the weekend. Where can the dog sitter find Pepper’s
+    routine? When is her next vet visit? Start with one page for Pepper.
+  </p>
+  <section>
+    {{ heading("Explore a sample page", anchor="sample-page") }}
+    {% call example(
+      "Pepper",
+      "Look up Pepper’s tag number, check what she eats and add a vet appointment. Can you find her family tree?",
+      "tour",
+      [("info", "Info", "info"), ("document", "Document", "document"), ("tasks", "Tasks", "tasks"), ("files", "Files", "files")]
+    ) %}
+      <div aria-live="polite">
+        <div data-manual-panel="info" class="space-y-3">
+          <p><strong>Info</strong> shows the page name and details from its form.</p>
+          <dl class="grid gap-4 rounded-lg bg-base-bg/50 p-4 @sm:grid-cols-2">
+            <div><dt class="text-sm font-semibold text-base-medium">Name</dt><dd>Pepper</dd></div>
+            <div><dt class="text-sm font-semibold text-base-medium">Tag number</dt><dd>P-1842</dd></div>
+            {{ fact("category", "category", "Category", "Pets") }}
+            {{ fact("form", "form", "Attached form", "Pet details") }}
+          </dl>
+        </div>
+        <div data-manual-panel="document" class="space-y-3">
+          <p>Use <strong>Document</strong> for instructions you’ll come back to.</p>
+          <div class="space-y-2 border-s-4 border-page-light bg-page-bg/50 p-4">
+            <h4 class="text-lg font-semibold">Care instructions for Pepper</h4>
+            <p><strong>Meals</strong> · One scoop of kibble at 7 am and another at 6 pm. The scoop is in the bin by the fridge.</p>
+            <p><strong>Walks</strong> · Take the trail behind the school after breakfast and dinner. Her red leash hangs by the back door.</p>
+          </div>
+        </div>
+        <div data-manual-panel="tasks" class="space-y-3">
+          <p>Use <strong>Tasks</strong> for appointments. Attach the clinic’s paperwork directly to the visit.</p>
+          <div class="flex items-center gap-3 rounded-lg border border-base-light/50 p-3">
+            <div class="min-w-0 flex-1">
+              <strong class="block">Annual vet checkup</strong>
+              <p>May 12 at 3 pm · Maple Street Vet</p>
+              <p class="mt-1 flex items-center gap-1 text-sm text-base-medium">
+                {{ render_icon("file", "icon-sm") }} Clinic intake form.pdf
+              </p>
+            </div>
+            <button type="button" data-manual-controls hidden data-role="example-add"
+                    class="min-h-11 rounded-md bg-page-solid px-4 font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default">Add</button>
+          </div>
+          <p class="font-semibold text-project-dark" data-role="example-added" hidden>
+            Added to Pepper’s tasks. The intake form is attached to the appointment.
+          </p>
+        </div>
+        <div data-manual-panel="files" class="space-y-3">
+          <p>Keep long-term records like Pepper’s family tree in the page’s <strong>Files</strong>.</p>
+          <dl class="space-y-4 rounded-lg bg-base-bg/50 p-4">
+            {{ fact("file", "file", "Pepper’s pedigree.pdf", "Her family tree, including her parents and grandparents") }}
+            {{ fact("file", "file", "Registration certificate.pdf", "Proof of registration with the kennel club") }}
+          </dl>
+        </div>
+      </div>
     {% endcall %}
-  {% endcall %}
-  {{ heading("When the Server Is Waking Up", icon="offline", kind="page") }}
-  {% call card() %}
-    <p class="text-base-medium leading-relaxed mb-3">
-      Lagniappe uses automatic scaling with a minimum of zero instances by
-      default, which lets App Engine scale down to zero after the server has
-      been idle instead of charging to keep it running all day. The first
-      request after that is a cold start and can take longer while the server
-      starts.
-    </p>
-    <p class="text-base-medium leading-relaxed mb-3">
-      While the server is waking up (or if you are offline), you can still view
-      pages available in this browser's cache. Forms that need a connection show
-      a disabled <strong>Server Offline</strong> button. Supported forms can
-      still be submitted: <strong>Queued Sync</strong> means the submission is
-      waiting in this browser to send when the connection returns. New tasks
-      and notes show <strong>Pending sync</strong>.
-    </p>
-    <p class="text-base-medium leading-relaxed">
-      If immediate first-page responses matter more than the additional cost,
-      the owner can raise the minimum instance count under
-      <strong>Admin</strong>, <strong>Settings</strong>, then
-      <strong>Deployment</strong>. Follow the
-      {{ link(
-      url_for("manual.index", section="personalization"),
-      "Deployment Settings"
-      ) }}
-      instructions to apply and deploy that choice.
-    </p>
-  {% endcall %}
-  {{ heading("Saving Work: Forms and Documents", icon="builder.saved", kind="page") }}
+  </section>
+
+  <section>
+    {{ heading("Make your first page", anchor="first-page") }}
+    <ol class="list-decimal space-y-3 ps-5 marker:font-semibold marker:text-page-dark">
+      <li>On <strong>Home</strong>, open a category you can edit. To make one, use the <strong>+</strong> next to <strong>Categories</strong> and give it a name such as Pets.</li>
+      <li>Choose <strong>+ New Page</strong> and give it a name, like Pepper. If you have a form with a tag number field, attach it now or add it later.</li>
+      <li>Check the details in <strong>Info</strong> and save any changes. Write care instructions in <strong>Document</strong>.</li>
+      <li>In <strong>Tasks</strong>, type “Annual vet checkup” in <strong>add a task…</strong>. Use <strong>+</strong> (Add task details) to set a date or attach a file, then select <strong>Add</strong>.</li>
+      <li>Open the page’s <strong>Files</strong> to upload a record like Pepper’s pedigree.</li>
+    </ol>
+    {% call callout("tip", False) %}
+      <strong>Missing a control?</strong> The public demo is read-only for guests.
+      On your own site, look for a category you can edit or try adding a personal
+      reminder on <strong>My Page</strong>. Creating a category requires separate permission.
+    {% endcall %}
+  </section>
+  {{ heading("Saving Work: Forms and Documents", icon="builder.saved", kind="page", anchor="saving") }}
   <div class="grid gap-4 md:grid-cols-2">
     {{ guide_item(
     "document",
@@ -101,6 +115,26 @@
     "The checkbox submits completion right away, including the current values of an open task form. Required fields or an unfinished form update can prevent completion.",
     "task"
     ) }}
+  </div>
+  <section class="space-y-3">
+    {{ heading("When the server is waking up", icon="offline", kind="page", anchor="offline") }}
+    <p>
+      After a quiet period, the first request can take longer while the server starts.
+      While you wait, you can still read pages this browser has cached.
+    </p>
+    <ul class="list-disc ps-5 space-y-1">
+      <li><strong>Server Offline</strong> means this action needs a connection.</li>
+      <li><strong>Queued Sync</strong> or <strong>Pending sync</strong> means this browser is waiting to send your change. Reconnect on the same device.</li>
+    </ul>
+    <p class="text-sm text-base-medium">
+      Site owners can adjust the minimum number of instances in
+      <a href="{{ url_for('manual.index', section='personalization', _anchor='site-changes') }}" class="font-semibold text-page-dark underline">Deployment settings</a>.
+      Keeping a server running can increase costs.
+    </p>
+  </section>
+  <div>
+    {{ heading("Control guide", anchor="controls") }}
+    <p>Open a section to look up an icon. On desktop, hover over a control to see its name.</p>
   </div>
   {% call disclosure(
     "Common controls",
@@ -295,12 +329,6 @@
       {{ guide_item("public", "Public/regular users", "On the User Index, switches between public and regular accounts when public users are enabled.", "user") }}
       {{ guide_item("siteSettings", "Admin", "Opens Administrator Site Settings, Import Data, and Backups & Archives; secret-bearing Configuration remains Owner-only.") }}
     </div>
-  {% endcall %}
-  {% call callout("success") %}
-    A practical first pass is: create a category, create one page inside it,
-    enter its Info, write a few lines in its Document, then add a task. That
-    short loop demonstrates the difference between structured forms,
-    autosaving documents, and work that accumulates history.
   {% endcall %}
   {{ nav_buttons(
   prev={"key": "overview", "name": "Overview", "kind": "category"},

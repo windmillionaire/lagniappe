@@ -1,79 +1,87 @@
-{% from "manual/macros.html" import chapter_header, heading, subheading, card, callout, concept, nav_buttons %}
+{% from "manual/macros.html" import chapter_header, heading, callout, nav_buttons %}
+{% from "manual/examples.html" import example, option, fact %}
 <div class="space-y-6">
   {{ chapter_header("Forms", icon="form", kind="form") }}
-  {% call card() %}
-    <p class="text-base-medium text-lg leading-relaxed mb-3">
-      Forms are the schema layer in Lagniappe. They define what fields a page or
-      task has, how values are entered, and how those values appear in tables,
-      filters, search, imports, and AI prompts.
-    </p>
-    <p class="text-base-medium">
-      They also classify records. A page with an "Invoice" form is a different
-      kind of thing from a page with a "Contact" form, even if both live in the
-      same category.
-    </p>
-  {% endcall %}
+  <p class="text-lg leading-relaxed">
+    A form lets you ask the same questions on several pages or tasks.
+    Use a <strong>page form</strong> for details about a thing and a
+    <strong>task form</strong> for what happens each time someone does the work.
+  </p>
 
-  {{ heading("What Forms Are For", icon="form", kind="form") }}
-  {% call card() %}
-    <ul class="list-disc pl-5 text-base-medium space-y-2">
-      <li><strong>Data entry:</strong> fields for text, numbers, dates, selects, checkboxes, tables, locations, links, signatures, HTML blocks, and more.</li>
-      <li><strong>Tables:</strong> form fields can become sortable or filterable columns.</li>
-      <li><strong>Content types:</strong> different forms let one category hold several related record types.</li>
-      <li><strong>Permissions:</strong> a form can be restricted so pages or tasks using it are hidden from users outside allowed groups.</li>
-      <li><strong>AI context:</strong> form schemas tell AI what information should be extracted or generated.</li>
-    </ul>
-  {% endcall %}
+  <section>
+    {{ heading("What Forms Are For", anchor="page-or-task") }}
+    {% call example(
+      "Bed 4 at the community garden",
+      "The tomatoes grow in full sun. Today you picked three baskets. Compare the two forms to see where each answer goes.",
+      "garden",
+      [("bed", "Page form", "page"), ("visit", "Task form", "task")]
+    ) %}
+      <div data-manual-panel="bed" class="space-y-3">
+        <h4 class="text-lg font-semibold">Garden bed · Page form</h4>
+        <dl class="grid gap-4 rounded-lg bg-base-bg/60 p-4 @md:grid-cols-3">
+          {% for label, answer in [("Sunlight", "Full sun"), ("Crop", "Cherry tomatoes"), ("Available", "No")] %}
+            <div>
+              <dt class="text-sm font-semibold text-base-medium">{{ label }}</dt>
+              <dd class="font-semibold text-base-dark">{{ answer }}</dd>
+            </div>
+          {% endfor %}
+        </dl>
+        <p>Each bed has its own answers in <strong>Info</strong>. The Garden Beds category uses this form by default, so you can <a class="font-semibold text-page-dark underline" href="{{ url_for('manual.index', section='search', _anchor='find-records') }}">filter the beds by sunlight and availability</a>.</p>
+      </div>
 
-  {{ heading("Example") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      A "Properties" category might contain pages with different forms:
-    </p>
-    <ul class="list-disc pl-5 text-base-medium space-y-1 mb-3">
-      <li><strong>Property</strong> — address, owner, insurance renewal, tax parcel</li>
-      <li><strong>Vendor</strong> — trade, phone, rate, documents</li>
-      <li><strong>Lease</strong> — tenant, start date, deposit, renewal terms</li>
-    </ul>
-    <p class="text-base-medium">
-      You can browse the whole category, or filter to just one form and work with
-      fields specific to that type.
-    </p>
-  {% endcall %}
-
-  {{ heading("Building Forms") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Forms can be built by hand in the desktop form builder or generated from a
-      description via <strong>Form settings → Generate</strong> when AI is available.
-      You can rename a form inline, step through changes with <strong>Undo</strong>
-      and <strong>Redo</strong>, test rules safely with <strong>Preview</strong>, and
-      follow the <strong>Saved</strong> / <strong>Save</strong> indicator in the builder header.
-      AI is great for getting a first draft on the page; it is worth a quick pass over
-      field types, labels, required fields, and permissions before using the form for important data.
-    </p>
-    {% call callout("tip", False) %}
-      A reused form affects every page or task attached to it. Renaming a
-      label keeps its answers, but replacing or deleting a field can convert
-      or clear existing answers when you save. Review those changes before
-      publishing them. Original completed submissions and task history keep
-      their recorded values; affected forms pause editing while the update runs.
+      <div data-manual-panel="visit" class="space-y-3">
+        <h4 class="text-lg font-semibold">Weekly garden check · Task form</h4>
+        <p data-manual-controls hidden>Try checking <strong>Picked produce</strong> to see a follow-up question.</p>
+        <div data-manual-controls hidden class="rounded-lg bg-base-bg/60 p-3">
+          {{ option("picked", "Picked produce") }}
+          <div id="example-harvest" class="px-2 pb-2 pt-1" hidden>
+            <label class="flex flex-wrap items-center gap-x-4 gap-y-1" for="example-baskets">
+              <span class="font-semibold">Baskets picked</span>
+              <span class="w-24">
+                <input type="number" id="example-baskets" autocomplete="off" min="1" value="3" class="{{ styles.input }}">
+              </span>
+            </label>
+          </div>
+        </div>
+        <p>The <strong>Visibility</strong> rule shows the basket count only when someone picked produce. Each completed check records that visit’s answers.</p>
+      </div>
     {% endcall %}
-  {% endcall %}
+  </section>
 
-  {{ heading("Good to Know") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      A few situations where forms are not always the perfect fit:
-    </p>
-    <ul class="list-disc pl-5 text-base-medium space-y-2">
-      <li>Deeply relational data is often happier in a dedicated database.</li>
-      <li>Very spreadsheet-heavy workflows can feel a bit constrained.</li>
-      <li>A long list of nearly identical forms can make search and filtering harder to reason about.</li>
-      <li>Restricted forms are powerful, and they reward a quick test with a real non-owner account.</li>
-    </ul>
-  {% endcall %}
+  <section class="space-y-3">
+    {{ heading("Build your first form", anchor="building-forms") }}
+    <ol class="list-decimal space-y-3 ps-5 marker:font-semibold marker:text-page-dark">
+      <li>On a desktop, open <strong>Forms</strong> and choose <strong>+ New Form</strong>. Enter a name, choose <strong>Page</strong> or <strong>Task</strong>, then select <strong>Create Form</strong>.</li>
+      <li>Drag fields from <strong>Components</strong> onto the form. Select a field to set its title, choices and rules. If AI is available, <strong>Form settings</strong> also offers <strong>Generate</strong> for a first draft.</li>
+      <li>Use <strong>Preview</strong> to try different answers. You can use <strong>Undo</strong> and <strong>Redo</strong> while you work. Choose <strong>Save</strong> when you’re ready.</li>
+      <li>Attach a page form in <strong>Info</strong> or set it as a category’s default. Attach a task form to an individual task or to a project’s model task for reuse.</li>
+    </ol>
+  </section>
 
+  <section class="space-y-4">
+    {{ heading("Choose a field", anchor="fields") }}
+    <dl class="grid gap-5 lg:grid-cols-2">
+      {{ fact("form", "form", "Compare answers", "Use a numeric Input for a count or a date Input for a planting date. You can sort and filter these values in a table.") }}
+      {{ fact("checkbox", "task", "Keep choices consistent", "Use a Checkbox for availability, a Radio Group for one choice or Select for a list such as sunlight levels. Select can also allow multiple answers.") }}
+      {{ fact("document", "page", "Explain or describe", "Use Text for observations someone writes during a visit. On task forms, use Document for instructions everyone should see while filling out the form.") }}
+      {{ fact("table", "category", "Record several items", "Use a Table if one visit includes several crops. Give each crop a row with its name and the number of baskets picked.") }}
+    </dl>
+  </section>
+
+  <section class="space-y-3">
+    {{ heading("Show a follow-up question", anchor="visibility") }}
+    <p>To build the harvest example, add a <strong>Checkbox</strong> called Picked produce and a numeric <strong>Input</strong> called Baskets picked. Select the number field and add a <strong>Visibility</strong> condition for Picked produce being checked. Try both states in <strong>Preview</strong>.</p>
+    <p>Several allowed answers to one question act as alternatives. Conditions on different questions must all match. Use <strong>Required</strong> when a missing answer should prevent task completion.</p>
+    <p>Visibility controls which questions appear. To limit who can open records using a form, use <strong>Restrict Access</strong> in <strong>Form settings</strong> and check the result with a regular account.</p>
+  </section>
+
+  <section>
+    {{ heading("Change a form already in use", anchor="changing-forms") }}
+    <p>Renaming a field keeps its answers. If you just want a clearer label, edit the title.</p>
+    {% call callout("warning", False) %}
+      <strong>Review changes before saving.</strong> Replacing or deleting a field can convert or clear answers across every attached page or task. Editing may pause during the update. Original completions and task history keep their recorded values.
+    {% endcall %}
+  </section>
   {{ nav_buttons(
     prev={"key": "quickstart", "name": "Quickstart", "kind": "page"},
     next={"key": "tasks", "name": "Tasks", "kind": "task"}

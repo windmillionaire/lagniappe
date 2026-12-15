@@ -1,121 +1,120 @@
-{% from "manual/macros.html" import chapter_header, heading, subheading, card, callout, concept, link, nav_buttons %}
+{% from "manual/macros.html" import chapter_header, heading, callout, nav_buttons %}
+{% from "manual/examples.html" import example, option %}
 <div class="space-y-6">
   {{ chapter_header("Search & Filters", icon="search", kind="page") }}
-  {% call card() %}
-    <p class="text-base-medium text-lg leading-relaxed mb-3">
-      Search and filters are how you find things once a workspace fills up.
-      Search is fast, full-text, and works across the whole workspace. Filters
-      ask more structured questions inside a single category or project.
-    </p>
-    <p class="text-base-medium">
-      Both respect access the same way the rest of the app does: you only ever
-      search and filter the records you are allowed to see.
-    </p>
-  {% endcall %}
-  {{ heading("Search", icon="search", kind="page") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Search looks across the whole workspace at once and matches on more than
-      titles.
-    </p>
-    <ul class="list-disc pl-5 text-base-medium space-y-2">
-      <li>
-        <strong>Full text:</strong> names, descriptions, document text, and form field values are all searchable.
-      </li>
-      <li>
-        <strong>Highlighted results:</strong> matches come back with a short snippet so you can see why something matched.
-      </li>
-      <li>
-        <strong>Everything, together:</strong> one query can surface categories, pages, projects, tasks, files, forms, users, and general application help side by side.
-      </li>
-    </ul>
-  {% endcall %}
-  {{ heading("Facets") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Facets narrow a search to one kind of thing — just pages, just tasks,
-      just files, and so on — when you already know the shape of what you are
-      looking for. The <strong>Help</strong> facet finds explanations of
-      features and controls; help results open their own articles.
-    </p>
-    <p class="text-base-medium">
-      Record pickers use name search for eligible records, so choosing a
-      category, assigning a user, or attaching a form stays focused on that
-      choice. Help articles do not appear in those pickers.
-      When you have permission to create a kind of record, search can also
-      create it on the spot if it is not there yet.
-    </p>
-  {% endcall %}
-  {{ heading("Filters") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Filters answer structured questions about the records under one category
-      (its pages) or one project (its tasks). A filter is a set of conditions,
-      each a field, a comparator, and a value, combined so that every condition
-      must match.
-    </p>
-    <ul class="list-disc pl-5 text-base-medium space-y-2 mb-3">
-      <li>
-        <strong>Text:</strong> contains, matches, or is one of a list.
-      </li>
-      <li>
-        <strong>Numbers:</strong> equals, less than, greater than, or between.
-      </li>
-      <li>
-        <strong>Dates:</strong> before, on or after, or between.
-      </li>
-      <li>
-        <strong>Yes/no and lists:</strong> checkbox state, and list fields that contain a value or any of several.
-      </li>
-    </ul>
-    <p class="text-base-medium">
-      Results update automatically as you add, change, or clear condition chips,
-      and saving a filter keeps it in the <strong>Filters</strong> dropdown for
-      quick reuse. Because form fields can be filtered, a filter can reach into
-      the structured data on each record, not just its name and dates.
-    </p>
-  {% endcall %}
-  {{ heading("Access Is Built In") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Search and filter results are scoped to the current user. Two people can
-      run the same query and see different results, and restricted content never
-      appears in either place — it is left out as results are gathered, not
-      hidden afterward.
-    </p>
-    <p class="text-base-medium">
-      That makes search and filters safe to use freely: there is no query that
-      quietly reaches past someone's permissions.
-    </p>
-  {% endcall %}
-  {{ heading("Filters and AI") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      The AI assistant uses the same filter engine. It can look up which fields
-      a project or category exposes, then run a read-only structured query over
-      that project's tasks or that category's pages on your behalf.
-    </p>
-    {% call callout("tip", False) %}
-      Because the assistant runs through the same permission-scoped filters, it
-      can only return records you could have filtered for yourself. Access is
-      not a separate setting for AI; it is the same boundary.
+  <p class="text-lg leading-relaxed">
+    Use <strong>Search</strong> when you remember a word or a name.
+    Use a <strong>filter</strong> when you know which conditions the results need to meet.
+    Both show only records you can view.
+  </p>
+
+  <section>
+    {{ heading("Which tool fits the question?", anchor="find-records") }}
+    {% call example(
+      "At the community garden",
+      "Find a photo of the tomatoes, then switch to Filter to find a place to plant more.",
+      "find",
+      [("matches", "Search", "search"), ("beds", "Filter", "filter.active")]
+    ) %}
+      <div data-manual-panel="matches" class="space-y-3">
+        <p>You searched for <strong>tomatoes</strong>. Choose <strong>Files</strong> to narrow the results to photos and other files.</p>
+        <div data-manual-controls hidden class="flex flex-wrap items-center justify-between gap-2">
+          <label class="flex items-center gap-2" for="example-facet">
+            <span class="font-semibold">Show</span>
+            <select id="example-facet" class="{{ styles.input }}" autocomplete="off">
+              <option value="">All results</option>
+              <option value="page">Pages</option>
+              <option value="task">Tasks</option>
+              <option value="file">Files</option>
+            </select>
+          </label>
+          <span role="status" data-count class="font-semibold text-page-dark"></span>
+        </div>
+        <ul class="divide-y divide-base-light/40 rounded-lg bg-base-bg/60 px-3">
+          {% set match %}<mark class="rounded-xs bg-task-bg text-task-dark">tomatoes</mark>{% endset %}
+          {% for kind, label, title, detail in [
+            ("page", "Page", "Bed 4", "Crop · Cherry " ~ match),
+            ("task", "Task", "Pick " ~ match, "Garden Rounds · Bed 4"),
+            ("file", "File", "First " ~ match ~ ".jpg", "Photo · Bed 4")
+          ] %}
+            <li data-match="{{ kind }}" class="flex items-start gap-3 py-3">
+              <span class="mt-0.5 shrink-0">{{ render_icon((kind), "text-kind-default", kind) }}</span>
+              <div class="grow">
+                <p class="font-semibold">{{ title }}</p>
+                <p class="text-sm text-base-medium">{{ detail }}</p>
+              </div>
+              <span class="text-sm text-base-medium">{{ label }}</span>
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+
+      <div data-manual-panel="beds" class="space-y-3">
+        <p>Which bed is <strong>available</strong> and gets <strong>full sun</strong>? Try each condition on its own, then select both.</p>
+        <div data-manual-controls hidden class="flex flex-wrap items-center justify-between gap-x-3">
+          <fieldset class="flex flex-wrap items-center gap-x-3">
+            <legend class="sr-only">Garden Beds filter conditions</legend>
+            {{ option("available", "Available") }}
+            {{ option("sun", "Full sun") }}
+          </fieldset>
+          <span role="status" data-count class="font-semibold text-page-dark"></span>
+        </div>
+        <table class="w-full rounded-lg bg-base-bg/60 text-sm @sm:text-base">
+          <caption class="sr-only">Garden Beds category</caption>
+          <thead class="text-base-medium">
+            <tr>
+              {% for column in ["Bed", "Sunlight", "Available"] %}
+                <th scope="col" class="px-2 py-2 text-start">{{ column }}</th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for number, sunny, available in [(1, False, True), (2, True, True), (3, False, False), (4, True, False)] %}
+              <tr data-match="{{ 'sun' if sunny }} {{ 'available' if available }}" class="border-t border-base-light/40">
+                <th scope="row" class="px-2 py-2 text-start font-semibold">Bed {{ number }}</th>
+                <td class="px-2 py-2">{{ 'Full sun' if sunny else 'Part shade' }}</td>
+                <td class="px-2 py-2">{{ 'Yes' if available else 'No' }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <p>Each row must meet every condition you select. Clearing a condition brings back the beds it excluded.</p>
+      </div>
     {% endcall %}
-  {% endcall %}
-  {{ heading("Good to Know") }}
-  {% call card() %}
-    <ul class="list-disc pl-5 text-base-medium space-y-2">
-      <li>Search is for finding records quickly, not a reporting or business-intelligence tool.</li>
-      <li>Filters live on a specific category or project rather than spanning the whole workspace at once.</li>
-      <li>
-        A newly changed record refreshes its search and filter data shortly after it is saved, so a brand-new value can take a moment to appear.
-      </li>
-      <li>
-        A filter with many overlapping conditions is easier to reason about when the underlying forms are named and structured with a little intention.
-      </li>
-    </ul>
-  {% endcall %}
+  </section>
+
+  <section class="space-y-3">
+    {{ heading("Find a word across the workspace", anchor="search") }}
+    <p>Type a few distinctive words in <strong>Search</strong> in the header. Choose a suggestion or press <strong>Enter</strong> for all results. Look for highlighted words in the snippets. A match can come from a name, description, document, form answer or searchable file content.</p>
+    <p>The tabs above the results are called <strong>facets</strong>. Pick a type such as Pages, Tasks or Files, or choose <strong>Help</strong> for articles about the app. Clear the facet to see all matches again.</p>
+    <p>When you’re choosing a form, category or assignee inside a record, the picker searches eligible names. Use the header to look for a phrase inside a document.</p>
+  </section>
+
+  <section class="space-y-3">
+    {{ heading("Build and save a filter", anchor="filters") }}
+    <ol class="list-decimal space-y-3 ps-5 marker:font-semibold marker:text-page-dark">
+      <li>Open a <strong>category</strong> to filter its pages or a <strong>project</strong> to filter its tasks. Select <strong>+ Filter</strong>.</li>
+      <li>Pick a field, choose how to compare it and provide a value. For example, you can look for a checkbox that’s checked, text containing a word or a date between two dates. Select <strong>Apply</strong>.</li>
+      <li>Watch the rows and match count update. Add another condition to narrow the list, remove one to widen it or select <strong>Clear</strong> to start over.</li>
+      <li>Choose <strong>Save filter</strong> to keep the conditions. Reopen them from <strong>Filters</strong> to see which beds match now.</li>
+    </ol>
+    {% call callout("tip", False) %}
+      <strong>Missing a field?</strong> Check the category’s default form or the forms on the project’s model tasks. Your access also affects which fields you can use. Newly saved values can take a moment to appear in search and filters.
+    {% endcall %}
+  </section>
+
+  <section class="space-y-3">
+    {{ heading("Read and edit the table", anchor="tables") }}
+    <p>Use <strong>Choose visible columns</strong> on desktop or <strong>Table controls</strong> on mobile. Hiding a column leaves its filters in effect. Select a sortable heading to change the row order.</p>
+    <p>On desktop, open <strong>Category actions</strong> and choose <strong>Edit table inline</strong> to change supported page fields. In <strong>Active Tasks</strong>, choose <strong>Edit table</strong>. Checking a task’s completion box takes effect immediately.</p>
+  </section>
+
+  <section>
+    {{ heading("Filters and AI", anchor="filters-and-ai") }}
+    <p>If AI is available, ask a question like “Which pages in Garden Beds have full sun and are marked available?” The assistant can check the available fields and run a read-only filter with your permissions. Two people can get different results from the same question.</p>
+  </section>
   {{ nav_buttons(
-  prev={"key": "permissions", "name": "Permissions", "kind": "user"},
-  next={"key": "collaboration", "name": "Collaboration", "kind": "user"}
+    prev={"key": "permissions", "name": "Permissions", "kind": "user"},
+    next={"key": "collaboration", "name": "Collaboration", "kind": "user"}
   ) }}
 </div>

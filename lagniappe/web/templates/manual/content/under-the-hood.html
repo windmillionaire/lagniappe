@@ -1,97 +1,89 @@
-{% from "manual/macros.html" import chapter_header, heading, subheading, card, callout, link, nav_buttons %}
+{% from "manual/macros.html" import chapter_header, heading, step, disclosure, nav_buttons %}
+{% from "manual/examples.html" import example, fact %}
 <div class="space-y-6">
   {{ chapter_header("Under the Hood", icon="sitemap", kind="page") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Lagniappe is a Flask/Jinja application with server-rendered HTML and
-      strict TypeScript modules on the frontend (bundled without a
-      single-page-app framework). It uses Google Cloud for
-      hosting, storage, auth, tasks, OCR, and optional AI, plus Redis for search,
-      filters, cache, and sync state.
-    </p>
-    <p class="text-base-medium">
-      The architecture is intentionally conservative. The tradeoff is fewer
-      frontend framework assumptions in exchange for some cloud-service and
-      operational ones.
-    </p>
-  {% endcall %}
+  <p class="text-lg leading-relaxed">
+    Your browser talks to the site you signed in to. That site checks access, saves records and sends longer jobs to run in the background. A file can be ready to download while its text is still being processed.
+  </p>
 
-  {{ heading("Stack", icon="sitemap", kind="page") }}
-  {% call card() %}
-    <ul class="list-disc pl-5 text-base-medium space-y-2">
-      <li><strong>Backend:</strong> Python, Flask, Jinja, Datastore, Cloud Storage, Cloud Tasks.</li>
-      <li><strong>Frontend:</strong> server-rendered templates, strict TypeScript modules, Rollup, Tailwind CSS.</li>
-      <li><strong>Editor:</strong> TipTap/ProseMirror with Yjs for collaborative document state.</li>
-      <li><strong>Search/cache:</strong> Redis with search and JSON features.</li>
-      <li><strong>Auth/updates:</strong> Google Identity Platform, Secret Manager (optional), and adaptive polling.</li>
-      <li><strong>AI/OCR:</strong> Vertex AI, Document AI, and remote MCP/API endpoints when configured.</li>
-    </ul>
-  {% endcall %}
-
-  {{ heading("Why Server Rendering") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Pages have real URLs, links work normally, and the browser is not
-      responsible for deciding what private data exists. The server loads the
-      entity, checks permission, and renders only what the user can see.
-    </p>
-    <p class="text-base-medium">
-      JavaScript adds interactivity: widgets, forms, sync, editor behavior,
-      offline queues, uploads, and dynamic table updates. It is not the source of
-      permission truth.
-    </p>
-  {% endcall %}
-
-  {{ heading("Durability") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      The app is built to keep working with minimal routine change: ordinary
-      HTML, CSS, JavaScript, Python, and managed cloud services rather than a
-      large single-page-app framework.
-    </p>
-    <p class="text-base-medium mb-3">
-      Every so often, things outside the app shift — cloud APIs, OAuth rules,
-      Python runtimes, AI models, security patches, or billing policies. The
-      architecture is meant to make those shifts small chores rather than rewrites.
-    </p>
-    {% call callout("tip", False) %}
-      The most reliable long-term safety net is the simple stuff: exports,
-      backups, source code in git, tests, and a few notes on how to recover
-      the project. With those in place, infrastructure changes stay
-      manageable.
+  <section class="space-y-3">
+    {{ heading("Why can’t I find a word in a PDF?", anchor="file-search") }}
+    {% call example(
+      "Clinic intake form.pdf",
+      "Pepper’s scanned form mentions a microchip. Compare three ways to upload it to her checkup task, then see whether a search for “microchip” finds the file.",
+      "processing",
+      [("original", "Save only", "file"), ("extract", "Extract text", "fileText"), ("index", "Index text", "search")]
+    ) %}
+      <div class="space-y-4" aria-live="polite" aria-atomic="true">
+        {% for key, title, detail, availability in [
+          ("original", "Keep the original scan", "You can open or download the PDF. Its name is searchable, but the word “microchip” appears only in the scanned image.", "Original PDF"),
+          ("extract", "Choose Extract text (OCR)", "Optical character recognition reads the scan. You can read “microchip” under Text Content once processing finishes. The extracted text still needs to be added to the search index.", "PDF and extracted text"),
+          ("index", "Also choose Add file text to search index", "Once processing finishes, a search for “microchip” can find the PDF. Only people who can view the file can find it in workspace search.", "PDF and extracted text")
+        ] %}
+          <div data-manual-panel="{{ key }}" class="space-y-3">
+            <h4 class="text-lg font-semibold">{{ title }}</h4>
+            <dl class="grid gap-3 rounded-lg bg-base-bg/60 p-4 @md:grid-cols-2">
+              <div>
+                <dt class="text-sm font-semibold text-base-medium">On the task</dt>
+                <dd class="font-semibold">{{ availability }}</dd>
+              </div>
+              <div>
+                <dt class="text-sm font-semibold text-base-medium">Search for “microchip”</dt>
+                <dd class="font-semibold text-page-dark">{{ "Clinic intake form.pdf" if key == "index" else "No matching file" }}</dd>
+              </div>
+            </dl>
+            <p>{{ detail }}</p>
+          </div>
+        {% endfor %}
+      </div>
     {% endcall %}
-  {% endcall %}
+    <p>On a real upload, look under <strong>Further Processing</strong> for the options supported by that file. Open <strong>File info → Text Extraction</strong> to check progress. If you see <strong>Reload to view text</strong>, select it and open <strong>Text Content</strong>. Compare any missed words with the original scan.</p>
+  </section>
 
-  {{ heading("Data Ownership") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      Your records live in your Datastore, your files in your Cloud Storage
-      buckets, and AI requests go through your Vertex AI configuration. Lagniappe
-      itself does not have a hosted control plane or licensing server.
-    </p>
-    <p class="text-base-medium">
-      That is a real advantage. The other side of it is that you also own the
-      small ongoing housekeeping: backups, account recovery, billing alerts,
-      domain renewal, and making sure someone can pick up administrator duties
-      if needed.
-    </p>
-  {% endcall %}
+  <section class="space-y-3">
+    {{ heading("Where the work happens", anchor="services") }}
+    {% call step(1, "Open a record") %}
+      <p>Google Identity Platform handles sign-in. The application on App Engine checks your permissions and builds the page. Opening a direct link goes through the same checks.</p>
+    {% endcall %}
+    {% call step(2, "Save the file and its owner") %}
+      <p>Cloud Storage keeps the PDF. Firestore in Datastore mode stores the file record and its link to the task. Attaching it to the checkup means the task’s access rules apply.</p>
+    {% endcall %}
+    {% call step(3, "Process the scan") %}
+      <p>Cloud Tasks schedules background work. For a supported scan, Document AI reads the text. If you separately request an AI summary, the site uses Vertex AI. You can extract text without asking for a summary.</p>
+    {% endcall %}
+    {% call step(4, "Find the file later") %}
+      <p>Redis Cloud keeps a search index so the server can look up matching files without reading every PDF. The server checks what you can see before returning results. Redis also helps with filters, caching and live editing.</p>
+    {% endcall %}
+  </section>
 
-  {{ heading("When Something Else May Fit Better") }}
-  {% call card() %}
-    <p class="text-base-medium mb-3">
-      A few situations where a different tool is probably a smoother match:
-    </p>
-    <ul class="list-disc pl-5 text-base-medium space-y-2">
-      <li>You need contractual uptime or vendor support guarantees.</li>
-      <li>Occasional cloud-provider setup or billing work is not something you want on your plate.</li>
-      <li>You need an app that runs entirely without Google Cloud.</li>
-      <li>You want to customize the code without ever maintaining a fork.</li>
-      <li>You need formal compliance features beyond what your own cloud controls and procedures cover.</li>
+  <section aria-labelledby="browser" class="space-y-3">
+    {{ heading("What stays in my browser?", anchor="browser") }}
+    <p>Your browser can keep cached pages, document edits and some pending form submissions. If the connection drops, leave the tab available, reconnect and check that your changes have synced before clearing browser data or switching devices.</p>
+    {% call disclosure("Working through a connection drop", "What can wait, what needs the server and what to check afterward", "offline", "user") %}
+      <ul class="list-disc space-y-2 ps-5">
+        <li>A previously visited page may open from the cache. New searches, uploads and requests to AI need a connection.</li>
+        <li>Supported forms can queue a submission locally. Document edits sync separately. Other people see your work after it reaches the server.</li>
+        <li>After reconnecting, check for pending changes or a request to review conflicting values. See the <a href="{{ url_for('manual.index', section='collaboration', _anchor='working-together') }}" class="font-semibold text-page-dark underline">shared editing example</a>.</li>
+      </ul>
+    {% endcall %}
+    {% call disclosure("How the interface is built", "For people reading or modifying the source", "code", "page") %}
+      <dl class="space-y-4">
+        {{ fact("page", "page", "Pages", "Python and Flask handle requests. Jinja renders HTML for the records you can access. TypeScript adds forms, navigation and updates. Rollup builds the scripts and Tailwind CSS supplies the styles.") }}
+        {{ fact("document", "project", "Editing", "The document editor uses Tiptap and ProseMirror. Yjs merges document edits. Forms save field values separately. The browser checks for updates more often while you’re active.") }}
+        {{ fact("integration", "form", "External tools", "A separate service on Cloud Run translates Remote MCP requests into calls to the site’s REST API. The application enforces the connected account’s permissions.") }}
+      </dl>
+    {% endcall %}
+  </section>
+
+  <section class="space-y-3">
+    {{ heading("Who looks after the site?", anchor="ownership") }}
+    <p>Each installation uses its own Google Cloud project and Redis Cloud database. If you joined someone else’s site, ask the Owner about access, backups and how long they keep data. If you run the site, make sure someone can recover it if your usual computer is unavailable.</p>
+    <ul class="list-disc space-y-2 ps-5">
+      <li>Keep a protected copy of the <a href="{{ url_for('manual.index', section='installation', _anchor='settings') }}" class="font-semibold text-page-dark underline">recovery settings</a>. Back up records and uploads separately. A portable archive is useful for reading outside the app.</li>
+      <li>Check provider billing, domain renewal, account recovery and who has <a href="{{ url_for('manual.index', section='security', _anchor='protection') }}" class="font-semibold text-page-dark underline">administrative access</a>.</li>
+      <li>Plan time for <a href="{{ url_for('manual.index', section='installation', _anchor='maintenance') }}" class="font-semibold text-page-dark underline">updates</a> as runtimes and provider requirements change. If you customize the code, keep those changes in version control.</li>
     </ul>
-  {% endcall %}
-
-  {{ nav_buttons(
-    prev={"key": "mcp", "name": "Connect Your AI (MCP)", "kind": "form"}
-  ) }}
+    <p>If you need fully offline operation, a cloud provider other than Google or a guaranteed support response, check those requirements before relying on this setup.</p>
+  </section>
+  {{ nav_buttons(prev={"key": "mcp", "name": "Connect Your AI (MCP)", "kind": "form"}) }}
 </div>
