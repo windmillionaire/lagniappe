@@ -610,6 +610,7 @@ export class EditReconciler {
 			!explicitReview &&
 			!ownedDeferredCompletion &&
 			!schemaChanged &&
+			!widget.hasRemoteMetadataChange?.(response) &&
 			remoteSnapshot === widget.revisionBaseline
 		) {
 			this._hide(marker, widget);

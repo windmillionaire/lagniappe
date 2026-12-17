@@ -283,6 +283,16 @@ def _page_data(
         Action.VIEW, user=current_user
     ):
         selected_form = current_form
+    if (
+        page is not None
+        and selected_form is not None
+        and getattr(selected_form, "key", None) != getattr(current_form, "key", None)
+        and selected_form.properties.restricted_to.stored
+        and (page.is_public or _page_has_public_files(page))
+    ):
+        raise ValidationError(
+            "This page or one of its files is public. Make them private before attaching a restricted form."
+        )
 
     model = loaded.get(category.urlsafe_key) if category else None
     page_data: PageData = {

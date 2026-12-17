@@ -231,14 +231,49 @@ export class ConditionTarget extends Condition<FieldCondition> {
 		delete this.setting.value;
 
 		this.setting.type = "checkbox";
-		this.setting.checked = true;
+		if (typeof this.setting.checked !== "boolean") {
+			this.setting.checked = true;
+		}
 
-		const checkboxMessage = document.createElement("p");
-		checkboxMessage.dataset.kind = "success";
-		checkboxMessage.textContent = "is checked";
-		checkboxMessage.className = "font-semibold text-medium text-kind-default";
+		const selectElt = primitives.select({
+			options: [
+				{
+					label: "is checked",
+					value: "true",
+					details: {
+						icon: "checkbox",
+						kind: "form",
+						name: "is checked",
+					},
+				},
+				{
+					label: "is unchecked",
+					value: "false",
+					details: {
+						icon: "unselected",
+						kind: "form",
+						name: "is unchecked",
+					},
+				},
+			],
+			placeholder: "select state...",
+			id: "checkbox-condition-state",
+		});
 
-		this.options.set("checkbox", checkboxMessage);
+		const selectBox = new SelectBox(selectElt);
+		selectBox.values.add(this.setting.checked ? "true" : "false");
+		selectBox.init();
+		this.destroyables.push(selectBox);
+		this.options.set("checkbox", selectElt);
+		this.focusTarget = selectElt;
+
+		selectElt.addEventListener("updated", (e) => {
+			const options = Object.values(
+				(e as ConditionSelectionEvent).detail.options,
+			);
+			this.setting.checked = options[0]?.id !== "false";
+			this.showProgress();
+		});
 	}
 
 	addChooseValue() {
@@ -292,7 +327,7 @@ export class ConditionTarget extends Condition<FieldCondition> {
 		if (!this.setting.id) {
 			this.form?.showError("Please select a target element.");
 			return false;
-		} else if (this.setting.checked) {
+		} else if (typeof this.setting.checked === "boolean") {
 			return true;
 		} else if (this.setting.value) {
 			return true;

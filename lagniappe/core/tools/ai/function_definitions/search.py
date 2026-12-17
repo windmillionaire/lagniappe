@@ -51,13 +51,13 @@ def entity_url(result: SearchRecord) -> str:
         parent = details.get("parent")
     if result["kind"] == "category":
         return f"/categories/{entity_ref}"
+    elif result["kind"] == "user":
+        return f"/pages/{entity_ref}"
     elif result["kind"] == "task" and "parent" in result:
         return f"/tasks/{entity_ref}"
     elif result["kind"] == "model" and parent:
         parent_ref = parent["id"]
-        return (
-            f"/projects/{parent_ref}/tasks/{entity_ref}?completed=false"
-        )
+        return f"/projects/{parent_ref}?tab=tasks&model={entity_ref}"
     else:
         return f"/{result['kind']}s/{entity_ref}"
 

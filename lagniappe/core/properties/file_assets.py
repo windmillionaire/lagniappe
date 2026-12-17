@@ -21,6 +21,7 @@ from ..definitions import (
 )
 from ..tools.files import constants as file_constants
 from ..tools.files import html as file_html
+from ..tools.files.ooxml import is_supported_ooxml
 from ..tools.files import utility as file_utility
 from .base_asset import AssetProperty
 from .base_property import UNSET
@@ -146,12 +147,21 @@ class TextAsset(CacheMixin, AssetProperty[_FileOwner, bool, "str | None"]):
         )
 
     @property
+    def is_ooxml_file(self) -> bool:
+        return is_supported_ooxml(
+            filename=getattr(self.entity, "filename", None),
+            mimetype=getattr(self.entity, "mimetype", None),
+        )
+
+    @property
     def extractable(self) -> bool:
         mimetype = self.entity.mimetype
         return bool(
-            mimetype
-            and not self.is_text_file
-            and mimetype in file_constants.DOCUMENT_AI_MIMETYPES
+            not self.is_text_file
+            and (
+                (mimetype and mimetype in file_constants.DOCUMENT_AI_MIMETYPES)
+                or self.is_ooxml_file
+            )
         )
 
     @property

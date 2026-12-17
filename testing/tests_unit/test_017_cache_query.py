@@ -280,9 +280,9 @@ def test_search_term_list_normalizes_stopwords_and_special_characters():
         "(@name:2024*)",
     ]
     assert query._build_term_list("alpha/beta and this gamma", expanded=True) == [
-        "((@name:alpha*) | (@desc:alpha*) | (@doc:alpha*) | (@values:alpha*))",
-        "((@name:beta*) | (@desc:beta*) | (@doc:beta*) | (@values:beta*))",
-        "((@name:gamma*) | (@desc:gamma*) | (@doc:gamma*) | (@values:gamma*))",
+        "((@name:alpha*) | (@keywords:alpha*) | (@desc:alpha*) | (@doc:alpha*) | (@values:alpha*))",
+        "((@name:beta*) | (@keywords:beta*) | (@desc:beta*) | (@doc:beta*) | (@values:beta*))",
+        "((@name:gamma*) | (@keywords:gamma*) | (@desc:gamma*) | (@doc:gamma*) | (@values:gamma*))",
         "~((@kind:{ category | project | page }) "
         "(@name:alpha*) (@name:beta*) (@name:gamma*)) "
         "=> { $weight: 4.0; }",

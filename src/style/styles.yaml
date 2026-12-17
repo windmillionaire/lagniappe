@@ -864,7 +864,7 @@ note:
     page:
       classes: group/note flex w-full items-start justify-between gap-4 rounded-sm border border-note-light bg-note-bg p-4 text-base-dark shadow-sm sm:p-5
       intent: full-width post-it presentation on a Page
-      surfaces: [server]
+      surfaces: [server, frontend]
   content:
     classes: flex min-w-0 flex-1 flex-col gap-3
     intent: note text photo and metadata stack
@@ -881,11 +881,17 @@ note:
     page:
       classes: max-h-96 w-auto max-w-full rounded-md object-contain
       intent: larger Page note photo
-      surfaces: [server]
+      surfaces: [server, frontend]
   meta:
     classes: flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-normal text-base-medium
     intent: note author date and visibility metadata
     surfaces: [server, frontend]
+  metaIcon:
+    classes: note-meta-icon
+    intent: compact visibility icon sized proportionally beside xs note metadata text
+    surfaces: [server]
+    hooks: [note-meta-icon]
+    css: [src/style/icons.css]
   discard:
     classes: grid size-7 shrink-0 place-items-center rounded-md text-base-medium hover:bg-surface-raised hover:text-delete-default focus-visible:outline-2 focus-visible:outline-delete-default
     intent: local discard control for an unsynced Home note

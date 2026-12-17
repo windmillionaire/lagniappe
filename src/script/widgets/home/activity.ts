@@ -62,7 +62,11 @@ export class HomeActivityList extends BaseList {
 	}
 
 	_offlineQueued(record: OfflineMutationRecord, queue: OfflineQueue) {
-		if (record.kind === "note" && record.action === "create") {
+		if (
+			record.kind === "note" &&
+			record.action === "create" &&
+			!record.route?.startsWith("/pages/")
+		) {
 			const key = record.client_key;
 			if (key) return queue.response(this._renderNote(record, queue, key));
 		}

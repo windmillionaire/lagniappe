@@ -196,10 +196,8 @@ export class CollaborativeDocument extends Widget<
 		this.container = document.createElement("div");
 		this.container.dataset.role = "editor";
 		this.container.className = `${STYLES.editor.container} opacity-50 pointer-events-none`;
-		if (this.readonly)
-			this.container.classList.add("border-base-light/50", "border-t");
 		this.target.replaceChildren(this.container);
-		if (!this.headless && !this.readonly) {
+		if (!this.headless) {
 			this.wordCount = document.createElement("div");
 			this.wordCount.dataset.role = "editor-word-count";
 			this.wordCount.className =
@@ -220,8 +218,13 @@ export class CollaborativeDocument extends Widget<
 		const words =
 			typeof storage?.words === "function"
 				? storage.words()
-				: (this.editor?.getText() || "").trim().split(/\s+/).filter(Boolean)
-						.length;
+				: (typeof this.editor?.getText === "function"
+						? this.editor.getText()
+						: ""
+					)
+						.trim()
+						.split(/\s+/)
+						.filter(Boolean).length;
 		if (words <= 0) {
 			this.wordCount.hidden = true;
 			this.wordCount.textContent = "";
@@ -349,7 +352,7 @@ export class CollaborativeDocument extends Widget<
 	}
 
 	_initToolbar() {
-		if (this.readonly) return;
+		if (this.headless) return;
 
 		this.toolbar = new Toolbar(this);
 		this.toolbar.init();
@@ -571,8 +574,8 @@ export class CollaborativeDocument extends Widget<
 		this.wordCount?.remove();
 		this.mentionSuggestions?.destroy();
 		this.userManager?.destroy();
-		this.editor?.destroy();
-		this.toolbar?.destroy();
-		this.ydoc?.destroy();
+		this.editor?.destroy?.();
+		this.toolbar?.destroy?.();
+		this.ydoc?.destroy?.();
 	}
 }

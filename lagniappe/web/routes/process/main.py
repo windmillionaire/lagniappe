@@ -276,6 +276,7 @@ def ingress() -> ResponseReturnValue:
             create_process_notification(
                 {"user_key": user_key} if isinstance(user_key, str) else {},
                 f"Data import complete for {file.name}",
+                target=file.category or file.project or file,
             )
         elif outcome.dispatch_next:
             try:

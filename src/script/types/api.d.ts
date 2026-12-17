@@ -37,6 +37,7 @@ interface ResponseMetadata {
 	etag?: string | null;
 	pollChannel?: string | null;
 	pollRevision?: string | null;
+	sortValue?: string | null;
 	reload?: boolean;
 	entities?: EntityRevision[];
 	upstreamUnavailable?: true;

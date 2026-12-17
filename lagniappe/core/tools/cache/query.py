@@ -201,7 +201,7 @@ def _build_term_list(
         ]
     else:
         expanded_terms = [
-            f"((@name:{term}*) | (@desc:{term}*) | (@doc:{term}*) | (@values:{term}*))"
+            f"((@name:{term}*) | (@keywords:{term}*) | (@desc:{term}*) | (@doc:{term}*) | (@values:{term}*))"
             for term in terms
         ]
     if not terms or not include_primary_boost:

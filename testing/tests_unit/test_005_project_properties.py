@@ -212,9 +212,11 @@ def test_project_filters(get_test_entities, get_schema):
         # verify project.filters.conditions structure
         conditions = project.filters.conditions
         assert [(c["field"], c.get("hash")) for c in conditions] == [
-            ("name", None), ("categories", None), ("assigned_to", None),
-            ("due_date", None), ("completed", None), ("has_signature", None),
-            ("has_status", None),
+            ("name", None), ("description", None), ("page", None),
+            ("categories", None), ("assigned_to", None), ("assigned_by", None),
+            ("due_date", None), ("completed", None), ("completed_on", None),
+            ("completed_by", None), ("has_signature", None), ("has_status", None),
+            ("created", None), ("modified", None),
             *[tuple(item) for item in project.test_spec["expected_entity_fields"]],
         ]
 

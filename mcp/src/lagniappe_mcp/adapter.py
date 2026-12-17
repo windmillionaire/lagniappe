@@ -325,9 +325,13 @@ class LagniappeAdapter:
                 result = await self._submit_plan(value)
             elif definition.kind == "create_artifact":
                 plan_id = cast(str, value["plan_id"])
+                body: dict[str, object] = {key: value[key] for key in ("page", "name", "html")}
+                for field in ("require_review", "execute", "operation_id"):
+                    if field in value:
+                        body[field] = value[field]
                 raw, _request_id = await self.rest.request_json(
                     "POST", f"plans/{quote_path_segment(plan_id)}/artifacts",
-                    body={key: value[key] for key in ("page", "name", "html")},
+                    body=body,
                     timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
                 )
                 result = AdapterResult(self._safe_receipt(raw, expected_plan_id=plan_id))

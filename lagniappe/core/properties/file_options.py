@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING, TypedDict, cast
 
-from ..mixins import ColumnMixin
+from ..mixins import CacheMixin, ColumnMixin
 from ..tools.ai.summarize import summarize_file
 from ..tools.files.extract import get_file_text
 from .base_process import ProcessProperty
@@ -41,13 +41,26 @@ class Extract(ProcessProperty[_File]):
     attributes = ("status", "enabled", "search")
 
     def update(self, data: Mapping[str, object]) -> bool:  # ty: ignore[lost-keyword-for-regular-parameter] -- File forms use the existing data keyword.
-        if not _has_any(data, "enable-extract", "extract", "search-text"):
+        if not _has_any(data, "enable-extract", "extract", "search-text", "retry-extract"):
             return False
 
-        self.enabled = (
-            data.get("enable-extract") is not None or data.get("extract") is not None
-        )
-        self.search = data.get("search-text") is not None
+        retry = data.get("retry-extract") is not None
+        if retry:
+            self.error = None
+            self.enabled = True
+            if self.search is None:
+                self.search = True
+        else:
+            self.enabled = (
+                data.get("enable-extract") is not None or data.get("extract") is not None
+            )
+            self.search = (
+                data.get("search-text") is not None
+                or (
+                    data.get("enable-extract") is not None
+                    and data.get("extract") is None
+                )
+            )
 
         if self.enabled and not self.complete and not self.error:
             process = get_file_text(self.entity, dispatch=False)
@@ -59,7 +72,7 @@ class Extract(ProcessProperty[_File]):
         return False
 
 
-class Summarize(ProcessProperty[_File]):
+class Summarize(CacheMixin, ProcessProperty[_File]):
     """AI summarization options.
 
     When complete, stores the generated summary on the entity.
@@ -77,21 +90,42 @@ class Summarize(ProcessProperty[_File]):
     section_id = "summarize"
     attributes = ("status", "enabled", "search", "retrieval_terms")
 
+    @property
+    def cache_key(self) -> str:
+        return "keywords"
+
+    @property
+    def cache_value(self) -> str | None:
+        if not self.search:
+            return None
+        terms = self.retrieval_terms
+        if not isinstance(terms, list):
+            return None
+        cleaned = [term.strip() for term in terms if isinstance(term, str) and term.strip()]
+        return " ".join(cleaned) if cleaned else None
+
     def update(self, data: Mapping[str, object]) -> bool:  # ty: ignore[lost-keyword-for-regular-parameter] -- File forms use the existing data keyword.
-        if not _has_any(data, "enable-summarize", "summarize", "search-summary"):
+        if not _has_any(data, "enable-summarize", "summarize", "search-summary", "retry-summarize"):
             return False
 
-        self.enabled = (
-            data.get("enable-summarize") is not None
-            or data.get("summarize") is not None
-        )
-        self.search = (
-            data.get("search-summary") is not None
-            or (
+        retry = data.get("retry-summarize") is not None
+        if retry:
+            self.error = None
+            self.enabled = True
+            if self.search is None:
+                self.search = True
+        else:
+            self.enabled = (
                 data.get("enable-summarize") is not None
-                and data.get("summarize") is None
+                or data.get("summarize") is not None
             )
-        )
+            self.search = (
+                data.get("search-summary") is not None
+                or (
+                    data.get("enable-summarize") is not None
+                    and data.get("summarize") is None
+                )
+            )
 
         if self.enabled and not self.complete and not self.error:
             process = summarize_file(self.entity, dispatch=False)

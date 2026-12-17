@@ -91,8 +91,8 @@ def test_candidate_search_groups_relaxed_terms_inside_access_scope(monkeypatch):
     )
     assert all(request._query_string.endswith(scope) for request in cache.queries)
     assert cache.queries[1]._query_string.startswith(
-        "(((@name:rain*) | (@desc:rain*) | (@doc:rain*) | (@values:rain*)) | "
-        "((@name:garden*) | (@desc:garden*) | (@doc:garden*) | (@values:garden*))) "
+        "(((@name:rain*) | (@keywords:rain*) | (@desc:rain*) | (@doc:rain*) | (@values:rain*)) | "
+        "((@name:garden*) | (@keywords:garden*) | (@desc:garden*) | (@doc:garden*) | (@values:garden*))) "
     )
     assert all(request._offset == 0 and request._num == 25 for request in cache.queries)
     assert all(request._with_scores for request in cache.queries)
@@ -166,8 +166,8 @@ def test_candidate_search_keeps_default_search_and_stale_repair(monkeypatch):
     assert query.search("rain garden", ["models"], []) == ([], 0)
     assert len(cache.queries) == 1
     assert cache.queries[0]._query_string.startswith(
-        "((@name:rain*) | (@desc:rain*) | (@doc:rain*) | (@values:rain*)) "
-        "((@name:garden*) | (@desc:garden*) | (@doc:garden*) | (@values:garden*)) "
+        "((@name:rain*) | (@keywords:rain*) | (@desc:rain*) | (@doc:rain*) | (@values:rain*)) "
+        "((@name:garden*) | (@keywords:garden*) | (@desc:garden*) | (@doc:garden*) | (@values:garden*)) "
     )
 
 

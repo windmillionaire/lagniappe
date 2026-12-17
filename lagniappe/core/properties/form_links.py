@@ -16,6 +16,7 @@ from .base_schema import SchemaProperty, SchemaSource
 if TYPE_CHECKING:
     from google.cloud.datastore import Key
 
+    from ..entities.condition import Condition
     from ..entities.entity import Entity
     from ..entities.page import Page
     from ..entities.task import Task
@@ -229,7 +230,7 @@ class Link(FilterMixin, ColumnMixin, AIMixin, SchemaProperty[LinkValue]):
             self.errors.append(e)
 
     # Column Attributes
-    _ordering = Ordering.EXISTS
+    _ordering = Ordering.LEXICAL
 
     @property
     def sort_value(self) -> str | None:
@@ -268,6 +269,22 @@ class Link(FilterMixin, ColumnMixin, AIMixin, SchemaProperty[LinkValue]):
     def placeholder(self) -> str | None:
         return "search..." if self["location"] == "in" else None
 
+    def filter_details(self, condition: Condition) -> dict[str, object]:
+        details = super().filter_details(condition)
+        if not self.is_entity_valued:
+            return details
+        hashes = [h for h in condition.value_list if isinstance(h, str)]
+        resolved = [
+            condition.entity_map[h].reference_details
+            for h in hashes
+            if h in condition.entity_map
+        ]
+        if len(resolved) > 1:
+            details["or"] = resolved
+        elif len(resolved) == 1:
+            details["entity"] = resolved[0]
+        return details
+
 
 class Bookmark(Link):
     """External bookmark with metadata extraction.
@@ -304,7 +321,28 @@ class Bookmark(Link):
         self._value = value
 
     def validate_import(self, value: object) -> None:
-        self._value = value
+        if value is None or (isinstance(value, str) and not value.strip()):
+            self._value = None
+            return
+        if isinstance(value, dict):
+            raw_url = str(value.get("url") or "").strip()
+            title = str(value.get("title") or "").strip()
+        elif isinstance(value, str):
+            raw_url = value.strip()
+            title = ""
+        else:
+            self.errors.append(
+                f"Invalid URL value '{value}' in column '({self.label})'"
+            )
+            return
+
+        result = urlparse(raw_url)
+        if result.scheme in {"http", "https"} and result.netloc:
+            self._value = {"url": raw_url, "title": title or raw_url}
+        else:
+            self.errors.append(
+                f"Invalid URL value '{value}' in column '({self.label})'"
+            )
 
     # Submission Attributes
     def validate_submission(self, value: object = None) -> None:
@@ -537,7 +575,7 @@ class Location(FilterMixin, ColumnMixin, AIMixin, SchemaProperty[dict[str, str]]
             )
 
     # Column Attributes
-    _ordering = Ordering.EXISTS
+    _ordering = Ordering.LEXICAL
 
     @property
     def column_value(self) -> dict[str, str | None]:

@@ -792,3 +792,80 @@ def files_references(file_keys: Iterable[Identifier]) -> list[Entity]:
                 if row.key is not None:
                     seen[row.key] = row
     return list(seen.values())
+
+
+def restricted_by_group(group: Identifier, *, group_hash: str | None = None) -> list[Entity]:
+    """Fetch Page and Form rows referencing ``group`` in groups or restricted_to."""
+    group_key = datastore_key(group)
+    if not group_key:
+        return []
+    seen: dict[Key, Entity] = {}
+    for kind in (KINDS.instances, KINDS.models):
+        for row in Query(kind).filter(Filter().eq("groups", group_key)).fetch_all():
+            if row.key is not None and row.get("type") in {"page", "form"}:
+                seen[row.key] = row
+        if group_hash:
+            for row in Query(kind).filter(Filter().eq("restricted_to", group_hash)).fetch_all():
+                if row.key is not None and row.get("type") in {"page", "form"}:
+                    seen[row.key] = row
+    return list(seen.values())
+
+
+def mention_markers(document: Identifier) -> list[Key]:
+    """Return all MentionMarker keys stored beneath a Page or Project document."""
+    parent_key = datastore_key(document)
+    if not parent_key:
+        return []
+    return [
+        row.key
+        for row in Query(KINDS.mention_markers)
+        .ancestor(parent_key)
+        .keys_only()
+        .fetch_all()
+        if row.key is not None
+    ]
+
+
+def tasks_referencing_page(page: Identifier) -> list[Entity]:
+    """Fetch surviving Task rows linked or assigned to ``page`` from other pages."""
+    page_key = datastore_key(page)
+    if not page_key:
+        return []
+    seen: dict[Key, Entity] = {}
+    for field in ("linked_pages", "assigned_to"):
+        for row in Query(KINDS.instances).filter(Filter().eq(field, page_key)).fetch_all():
+            if (
+                row.key is not None
+                and row.get("type") == "task"
+                and row.get("page") != page_key
+            ):
+                seen[row.key] = row
+    return list(seen.values())
+
+
+def tasks_by_project(project: Identifier) -> list[Entity]:
+    """Fetch Task rows referencing ``project``."""
+    project_key = datastore_key(project)
+    if not project_key:
+        return []
+    return [
+        row
+        for row in Query(KINDS.instances)
+        .filter(Filter().eq("project", project_key))
+        .fetch_all()
+        if row.get("type") == "task"
+    ]
+
+
+def tasks_by_model(model: Identifier) -> list[Entity]:
+    """Fetch Task rows referencing ``model``."""
+    model_key = datastore_key(model)
+    if not model_key:
+        return []
+    return [
+        row
+        for row in Query(KINDS.instances)
+        .filter(Filter().eq("model", model_key))
+        .fetch_all()
+        if row.get("type") == "task"
+    ]

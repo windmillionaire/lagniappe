@@ -260,6 +260,7 @@ STYLES = {
 			"page": "max-h-96 w-auto max-w-full rounded-md object-contain"
 		},
 		"meta": "flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-normal text-base-medium",
+		"metaIcon": "note-meta-icon",
 		"discard": "grid size-7 shrink-0 place-items-center rounded-md text-base-medium hover:bg-surface-raised hover:text-delete-default focus-visible:outline-2 focus-visible:outline-delete-default",
 		"empty": "rounded-sm border border-dashed border-note-light/80 bg-note-bg/40 px-4 py-3 text-sm italic text-base-medium"
 	},

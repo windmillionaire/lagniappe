@@ -53,14 +53,22 @@ def document_source_quote(report: models.AIReport, timestamp: str) -> str:
         "web": "Application",
         "email": "Email",
         "api": "External API / skill",
+        "automation": "Automation",
     }.get(origin, "Application")
-    if (
+    if origin == "automation":
+        automation_name = str(
+            (getattr(report, "automation_manifest", None) or {}).get("automation_name")
+            or ""
+        ).strip()
+        if automation_name:
+            source = f"Automation: {automation_name}"
+    elif (
         origin == "api"
         and (getattr(report, "agent_manifest", None) or {}).get("source")
         == "remote_mcp"
     ):
         source = "Remote MCP"
-    return f"<blockquote><p>{escape(timestamp)} · {source}</p></blockquote>"
+    return f"<blockquote><p>{escape(timestamp)} · {escape(source)}</p></blockquote>"
 
 
 def prepare_document_append(

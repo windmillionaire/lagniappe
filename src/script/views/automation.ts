@@ -1,4 +1,5 @@
 import type { SelectBox } from "../elements/combobox/index.ts";
+import { STYLES } from "../generated/styles.mjs";
 import type {
 	AutomationRunPayload,
 	InlineCaptureHandle,
@@ -10,6 +11,8 @@ import {
 	setActionButtonBusy,
 	syncAutomationDynamicFields,
 } from "../shared/automationForm.ts";
+import { createIcon } from "../shared/icons.ts";
+import { createModalDialog } from "../shared/modalShell.ts";
 import { QueryLifecycle } from "../shared/queryLifecycle.ts";
 import { request } from "../shared/request.ts";
 import { moveNode } from "../shared/utilities.ts";
@@ -604,11 +607,65 @@ export default class AutomationView extends Entity {
 		window.location.reload();
 	}
 
+	_confirmClearHistory(): Promise<boolean> {
+		return new Promise((resolve) => {
+			const { modal, titleEl, body, closeButton } = createModalDialog({
+				title: "Clear run history",
+				kind: "delete",
+				role: "confirm-clear-history",
+				widthClass: "w-[min(24rem,calc(100vw-2rem))]",
+				titleClass: "text-xl font-bold text-base-dark",
+				bodyClass: "p-6",
+			});
+			titleEl.prepend(createIcon("error", "text-delete-default mr-2"));
+			closeButton.textContent = "Cancel";
+
+			const stack = body.appendChild(document.createElement("div"));
+			stack.className = "space-y-6";
+
+			const section = stack.appendChild(document.createElement("section"));
+			const callout = section.appendChild(document.createElement("div"));
+			callout.className =
+				"bg-delete-bg border border-delete-light rounded-lg p-4 mb-4";
+			const message = callout.appendChild(document.createElement("p"));
+			message.className = "text-delete-default text-sm";
+			message.textContent =
+				"Are you sure you want to delete all saved run history for this automation? This cannot be undone.";
+
+			const actions = stack.appendChild(document.createElement("div"));
+			actions.className = STYLES.modal.actions;
+			const confirmBtn = actions.appendChild(document.createElement("button"));
+			confirmBtn.type = "button";
+			confirmBtn.dataset.kind = "delete";
+			confirmBtn.dataset.role = "confirm-clear-history-submit";
+			confirmBtn.className = STYLES.button.submit;
+			confirmBtn.textContent = "Clear run history";
+
+			let settled = false;
+			const finish = (confirmed: boolean) => {
+				if (settled) return;
+				settled = true;
+				modal.close();
+				modal.remove();
+				resolve(confirmed);
+			};
+			closeButton.addEventListener("click", () => finish(false));
+			confirmBtn.addEventListener("click", () => finish(true));
+			modal.addEventListener("cancel", () => finish(false));
+			modal.addEventListener("close", () => finish(false));
+			document.body.appendChild(modal);
+			modal.showModal();
+			confirmBtn.focus();
+		});
+	}
+
 	async _clearHistory() {
 		const root = this.elt;
 		if (!root) return;
 		const route = root.dataset.historyRoute;
 		if (!route) return;
+		const confirmed = await this._confirmClearHistory();
+		if (!confirmed) return;
 		const clearBtn = root.querySelector<HTMLButtonElement>(
 			"[data-role='detail-clear-history']",
 		);

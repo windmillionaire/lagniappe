@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+import base64
 import csv
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -10,6 +11,8 @@ import html as html_module
 import io
 import re
 from typing import TYPE_CHECKING, cast
+
+from bs4 import BeautifulSoup
 
 from lagniappe.core.definitions import Action, Fetch, FetchReason
 from lagniappe.core.entities import Entities
@@ -29,7 +32,8 @@ from lagniappe.core.tools.ai.page_document import (
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database.core import KINDS
 from lagniappe.core.tools.database.filter import Filter, Query
-from lagniappe.core.tools.files.html import sanitize_html
+from lagniappe.core.tools.files.html import sanitize_public_document_html
+from lagniappe.core.tools.mentions.content import sanitize_mentions
 from lagniappe.core.tools.tasks.ordering import sort_tasks
 
 if TYPE_CHECKING:
@@ -49,6 +53,14 @@ _PAGE_BATCH_SIZE = 100
 _FORMULA_PREFIX_CHARS = frozenset(("=", "+", "-", "@", "\t", "\r"))
 _FILENAME_SLUG_RE = re.compile(r"[^a-z0-9]+")
 _SKIPPED_FORM_FIELD_TYPES = (Signature, HTML)
+_MAX_INLINE_HTML_IMAGE_BYTES = 10 * 1024 * 1024
+_SAFE_INLINE_IMAGE_MIMES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
 
 _DOCUMENT_HTML_STYLE = """
 :root {
@@ -167,6 +179,45 @@ aside[data-type="callout"][data-callout="warning"] {
   border-left-color: var(--warn-border);
 }
 aside[data-type="callout"] > :last-child { margin-bottom: 0; }
+aside[data-type="callout"]::before {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin-bottom: 0.35rem;
+  content: "Note";
+  color: var(--note-border);
+}
+aside[data-type="callout"][data-callout="tip"]::before {
+  content: "Tip";
+  color: var(--tip-border);
+}
+aside[data-type="callout"][data-callout="warning"]::before {
+  content: "Warning";
+  color: var(--warn-border);
+}
+pre:has(> code.language-prompt) {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+pre > code.language-prompt {
+  font-family: inherit;
+  font-size: 0.95em;
+}
+img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+figure[data-type="image"] {
+  margin: 1.25rem 0;
+}
+figure[data-type="image"] figcaption {
+  margin-top: 0.4rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
 details {
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -750,15 +801,36 @@ def _document_source_html(entity: Page | Project) -> str | None:
     return source
 
 
+def _owned_document_images(entity: Page | Project) -> dict[str, str]:
+    images: dict[str, str] = {}
+    for name, definition in getattr(entity, "assets", {}).items():
+        if not name.startswith("image_") or definition.get("type") != "image":
+            continue
+        asset = entity.get_asset(name)
+        if asset and (url := getattr(asset, "url", None)):
+            images[name] = str(url)
+    return images
+
+
+def _clean_export_html(entity: Page | Project, source: str) -> tuple[str, dict[str, str]]:
+    owned_images = _owned_document_images(entity)
+    mention_safe = sanitize_mentions(source)
+    image_sources = [(url, url) for url in owned_images.values()]
+    cleaned = str(sanitize_public_document_html(mention_safe, image_sources))
+    return cleaned, owned_images
+
+
 def export_document_markdown(entity: Page | Project) -> str | None:
     """Export a Page or Project document as clean UTF-8 Markdown, or None if absent."""
     source = _document_source_html(entity)
     if source is None:
         return None
 
-    clean = str(sanitize_html(source))
+    clean, owned_images = _clean_export_html(entity, source)
     body = (
         _DocumentMarkdownConverter(
+            owned_images=owned_images,
+            use_asset_urls=True,
             heading_style="ATX",
             bullets="-",
             code_language_callback=_code_language,
@@ -772,13 +844,71 @@ def export_document_markdown(entity: Page | Project) -> str | None:
     return f"{body}\n" if body else ""
 
 
+def _inline_image_mimetype(asset: object, url: str) -> str:
+    candidate = str(getattr(asset, "path", None) or url or "").split("?", 1)[0].lower()
+    for ext, mime in _SAFE_INLINE_IMAGE_MIMES.items():
+        if candidate.endswith(ext):
+            return mime
+    return "image/png"
+
+
+def _inline_html_export_images(
+    clean_html: str,
+    entity: Page | Project,
+    owned_images: Mapping[str, str],
+) -> str:
+    """Embed owned raster document images as data URIs for standalone HTML exports."""
+    if not owned_images or "<img" not in clean_html:
+        return clean_html
+
+    soup = BeautifulSoup(clean_html, "html.parser")
+    images = soup.find_all("img")
+    if not images:
+        return clean_html
+
+    url_to_name = {url: name for name, url in owned_images.items()}
+    data_uris: dict[str, str] = {}
+    total_bytes = 0
+    changed = False
+
+    for img in images:
+        src = img.get("src")
+        if not isinstance(src, str) or src not in url_to_name:
+            continue
+        if src in data_uris:
+            img["src"] = data_uris[src]
+            changed = True
+            continue
+        asset = entity.get_asset(url_to_name[src])
+        if not asset or not callable(getattr(asset, "get", None)):
+            continue
+        try:
+            raw = asset.get()
+        except Exception:
+            continue
+        if not isinstance(raw, (bytes, bytearray)) or not raw:
+            continue
+        if total_bytes + len(raw) > _MAX_INLINE_HTML_IMAGE_BYTES:
+            continue
+        total_bytes += len(raw)
+        mime = _inline_image_mimetype(asset, src)
+        encoded = base64.b64encode(bytes(raw)).decode("ascii")
+        uri = f"data:{mime};base64,{encoded}"
+        data_uris[src] = uri
+        img["src"] = uri
+        changed = True
+
+    return str(soup) if changed else clean_html
+
+
 def export_document_html(entity: Page | Project) -> str | None:
     """Export a Page or Project document as a self-contained HTML5 file, or None if absent."""
     source = _document_source_html(entity)
     if source is None:
         return None
 
-    clean_body = str(sanitize_html(source)).strip()
+    clean_body, owned_images = _clean_export_html(entity, source)
+    clean_body = _inline_html_export_images(clean_body, entity, owned_images).strip()
     title = (getattr(entity, "name", None) or "Document").strip()
     escaped_title = html_module.escape(title)
     description = (getattr(entity, "description", None) or "").strip()

@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Never, Self, cast
 from flask_login import current_user
 from ..definitions import Comparator, Fetch, FieldType, FilterDefinition
 from ..entities import Entities
+from ..properties.form_checkbox import Checkbox
+from ..properties.form_links import Link, Location
 from ..properties.form_select import CategoricalElement
 from ..tools import cache
 
@@ -142,19 +144,35 @@ class Condition:
     @value.setter
     def value(self, value_list: Iterable[object]) -> None:
         normalized: list[object] = []
-        for v in [v for v in value_list if v]:
+        for v in [v for v in value_list if v not in (None, "")]:
             field = self._selected_field
             if field.is_entity_valued or getattr(
                 field, "_is_categorical", False
             ):
                 normalized.append(v)
+            elif isinstance(field, Checkbox) and self.field_type == FieldType.LIST:
+                if isinstance(v, bool):
+                    normalized.append(v)
+                else:
+                    lowered = str(v).strip().lower()
+                    if lowered in {"true", "1", "yes"}:
+                        normalized.append(True)
+                    elif lowered in {"false", "0", "no"}:
+                        normalized.append(False)
+                    else:
+                        raise ValueError(f"Invalid boolean filter value: {v}")
+            elif isinstance(field, (Link, Location)) and not field.is_entity_valued:
+                text = str(v).strip()
+                if text:
+                    normalized.append(text)
             else:
                 # Non-categorical filter inputs normalize values through their concrete setter.
                 setattr(field, "value", v)  # noqa: B010 -- filter fields have heterogeneous value setters.
                 normalized.append(field.filter_value)
 
         # One condition compares text (including entity hashes) or numbers (including timestamps).
-        cast("list[str] | list[float]", normalized).sort()
+        if len(normalized) > 1:
+            cast("list[str] | list[float]", normalized).sort()
 
         if not normalized:
             self._condition_value = None

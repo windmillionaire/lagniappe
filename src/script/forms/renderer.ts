@@ -156,11 +156,11 @@ export class FormRenderer {
 		const element = this.elements.get(trigger.id);
 		if (!element) return;
 
-		if (this.statusTriggers.has(element)) {
+		const visibilityChanged = this.visibilityTriggers.has(element)
+			? this._updateVisibility(element)
+			: false;
+		if (!visibilityChanged && this.statusTriggers.has(element)) {
 			this.status?.update();
-		}
-		if (this.visibilityTriggers.has(element)) {
-			this._updateVisibility(element);
 		}
 	}
 
@@ -218,24 +218,26 @@ export class FormRenderer {
 	}
 
 	_updateDerivedState() {
-		this.status?.update();
-		this.visibilityConditions.forEach((_conditions, target) => {
-			this._updateVisibilityTarget(target);
+		const visibility = this._computeVisibilityMap();
+		visibility.forEach((visible, target) => {
+			const { elt } = target;
+			if (elt) elt.dataset.visible = visible ? "true" : "false";
 		});
+		this.status?.update();
 	}
 
-	_updateVisibility(trigger: RenderedFormElement) {
-		const targets = this.visibilityTriggers.get(trigger);
-		if (!targets) return;
+	_updateVisibility(_trigger?: RenderedFormElement): boolean {
+		if (!this.visibilityConditions.size) return false;
 
-		const changes = Array.from(targets, (target) => ({
-			target,
-			visible: this._visibilityConditionsMatch(target),
-		})).filter(
-			({ target, visible }) =>
-				target.elt?.dataset.visible !== (visible ? "true" : "false"),
-		);
-		if (!changes.length) return;
+		const visibility = this._computeVisibilityMap();
+		const changes: Array<{ target: RenderedFormElement; visible: boolean }> =
+			[];
+		visibility.forEach((visible, target) => {
+			if (target.elt?.dataset.visible !== (visible ? "true" : "false")) {
+				changes.push({ target, visible });
+			}
+		});
+		if (!changes.length) return false;
 
 		void withTransition(
 			() => {
@@ -243,9 +245,31 @@ export class FormRenderer {
 					const { elt } = target;
 					if (elt) elt.dataset.visible = visible ? "true" : "false";
 				});
+				this.status?.update();
 			},
 			{ label: "form:conditional-visibility" },
 		);
+		return true;
+	}
+
+	_computeVisibilityMap() {
+		const states = new Map<RenderedFormElement, boolean>();
+		for (const target of this.visibilityConditions.keys()) {
+			states.set(target, true);
+		}
+		const maxPasses = this.visibilityConditions.size + 1;
+		for (let pass = 0; pass < maxPasses; pass++) {
+			let changed = false;
+			for (const target of this.visibilityConditions.keys()) {
+				const next = this._visibilityConditionsMatch(target, states);
+				if (states.get(target) !== next) {
+					states.set(target, next);
+					changed = true;
+				}
+			}
+			if (!changed) break;
+		}
+		return states;
 	}
 
 	_updateVisibilityTarget(target: RenderedFormElement) {
@@ -254,7 +278,10 @@ export class FormRenderer {
 		if (elt) elt.dataset.visible = visible ? "true" : "false";
 	}
 
-	_visibilityConditionsMatch(target: RenderedFormElement) {
+	_visibilityConditionsMatch(
+		target: RenderedFormElement,
+		visibilityStates?: Map<RenderedFormElement, boolean>,
+	) {
 		const conditions = (this.visibilityConditions.get(target) || []).filter(
 			(condition) => condition?.id,
 		);
@@ -271,13 +298,19 @@ export class FormRenderer {
 		return Array.from(groups.entries()).every(([triggerId, group]) => {
 			const element = this.elements.get(`${triggerId}-${this.id}`);
 			if (!element) return false;
+			const triggerVisible = visibilityStates?.has(element)
+				? visibilityStates.get(element)
+				: element.elt?.dataset?.visible !== "false";
+			if (!triggerVisible) return false;
 			// Canonical conditions only reference checkbox, radio, or select fields.
 			const { active } = element;
 			if (!active)
 				throw new TypeError(
 					`Condition trigger ${triggerId} cannot match a value`,
 				);
-			return group.some((condition) => active.call(element, condition.value));
+			return group.some((condition) =>
+				active.call(element, condition.checked ?? condition.value),
+			);
 		});
 	}
 

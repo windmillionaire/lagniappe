@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from lagniappe.core.tools.files.ranges import ByteRange
 
 import hashlib
+import json
 from types import SimpleNamespace
 from typing import cast
 from flask import (
@@ -30,6 +31,7 @@ from flask import (
 )
 from flask_login import current_user
 from lagniappe.web import auth
+from lagniappe.web.start.jinja import _safe_json_default
 from lagniappe.core.definitions.asset import FileAsset
 from lagniappe.core.tools.cache.byte_lru import ByteLRU
 from smartypants import smartypants
@@ -98,13 +100,25 @@ def cell(
     entity: Entity,
     column: Mapping[str, object] | None = None,
     embedded: bool = False,
-) -> tuple[str, int]:
+) -> Response:
     template = get_template_attribute("cell.html", "format_table_cell")
     column_data: dict[str, object] = {"link": True, "parent": True}
     column_data.update(column or {})
     template_column = SimpleNamespace(**column_data)
     parent = SimpleNamespace(table=SimpleNamespace(embedded=embedded))
-    return template(field, entity, template_column, parent), 200
+    body = template(field, entity, template_column, parent)
+    response = make_response(body, 200)
+    sort_value = getattr(field, "sort_value", None)
+    ordering = getattr(field, "ordering", None)
+    if getattr(ordering, "value", ordering) == "exists":
+        sort_value = bool(sort_value)
+    if sort_value is not None:
+        response.headers["X-Lagniappe-Sort-Value"] = json.dumps(
+            sort_value, default=_safe_json_default
+        )
+    else:
+        response.headers["X-Lagniappe-Sort-Value"] = ""
+    return response
 
 
 # @template cell.html::cell

@@ -840,6 +840,13 @@ export class TableEditor extends Widget<
 					? response.html
 					: (response.html?.body?.innerHTML ?? edit.before ?? "");
 			cell.dataset.editValue = JSON.stringify(payload.value);
+			if (typeof response.sortValue === "string") {
+				if (response.sortValue) {
+					cell.dataset.sortValue = response.sortValue;
+				} else {
+					delete cell.dataset.sortValue;
+				}
+			}
 			if (checkbox && this.checkboxEdits.get(cell) === edit) {
 				edit.before = html;
 				edit.value = payload.value;
@@ -847,6 +854,7 @@ export class TableEditor extends Widget<
 				this._releaseEdit(edit);
 				this._renderValue(cell, html, { saved: this.visible });
 			}
+			this.component.emitCellUpdated?.(cell);
 			cell.dataset.editState = "saved";
 			this._scheduleSavedTimer(cell);
 			return true;

@@ -255,6 +255,20 @@ class AIReportAdapter(DeferredJobAdapter):
             )
 
             automation_completion.on_report_settled(report)
+        elif (
+            origin == "email"
+            and context.job.status == DeferredJobStatus.SUCCEEDED.value
+            and report.status in {"ready", "complete"}
+        ):
+            from lagniappe.core.tools.email import ai as ai_email
+
+            try:
+                ai_email.send_report_feedback(report, kind="success")
+            except Exception as feedback_error:
+                exceptions.capture(
+                    feedback_error,
+                    context={"operation": "ai_email_completion_feedback"},
+                )
 
     def _chain_auto_execution(self, context, report) -> bool:
         from lagniappe.core.tools.ai.auto_execute import (

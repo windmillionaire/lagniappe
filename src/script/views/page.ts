@@ -491,15 +491,20 @@ export default class Page extends Entity {
 				"[data-nav='view'] [data-menu-anchor]",
 			),
 			ariaLabel: "Page name",
-			onSave: async (nextName) => {
+			onSave: async (nextName, { showError }) => {
 				const { request } = await import("../shared/index.ts");
 				const response = await request.patch(`/pages/${this.key}/patch`, {
 					schema_id: "name",
 					value: nextName,
 				});
-				if (this.successfulResponse(response)) {
+				if (response?.ok && this.successfulResponse(response)) {
 					this._syncPageMetadata({ name: nextName });
+					return "restore";
 				}
+				showError(
+					response?.error || "Could not rename page. Please try again.",
+				);
+				return "keep-open";
 			},
 		});
 	}

@@ -46,7 +46,7 @@
       data-persistent="true"
       data-nav="true"
       data-controls="false"
-      class="{{ styles.list.container }}">
+      class="{{ styles.list.container }} [&:not(:has(>li))]:border-t-0">
     {% for t in project.model_tasks|sort(attribute='order') if t.allowed(Action.VIEW, current_user) %}{{ model_task(t) }}{% endfor %}
   </ul>
   <p data-role="model-order-error" role="alert" data-visible="false"

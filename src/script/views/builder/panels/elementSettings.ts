@@ -75,14 +75,17 @@ const _condition = (condition: FieldCondition, index: number) => {
 	target.textContent = condition.name ?? null;
 	target.className = `font-semibold text-form-dark`;
 
+	const isCheckbox = typeof condition.checked === "boolean";
 	const text = wrapper.appendChild(document.createElement("span"));
 	text.className = `italic text-base-dark`;
-	text.textContent = condition.checked ? " is " : " has the value ";
+	text.textContent = isCheckbox ? " is " : " has the value ";
 
 	const status = wrapper.appendChild(document.createElement("span"));
 	status.className = `font-semibold text-project-dark`;
-	status.textContent = condition.checked
-		? "checked"
+	status.textContent = isCheckbox
+		? condition.checked
+			? "checked"
+			: "unchecked"
 		: (condition.label ?? null);
 
 	const remove = _toggle(

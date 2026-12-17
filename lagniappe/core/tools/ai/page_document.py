@@ -243,6 +243,7 @@ class _DocumentMarkdownConverter(MarkdownConverter):
         self,
         *,
         owned_images: Mapping[str, str] | None = None,
+        use_asset_urls: bool = False,
         heading_style: str = "ATX",
         bullets: str = "-",
         code_language_callback=None,
@@ -253,13 +254,14 @@ class _DocumentMarkdownConverter(MarkdownConverter):
             code_language_callback=code_language_callback,
         )
         self._owned_images = dict(owned_images or {})
+        self._use_asset_urls = use_asset_urls
 
     def _doc_image_token(self, src: object) -> str | None:
         if not src or not self._owned_images:
             return None
         for name, url in self._owned_images.items():
             if _same_resource_url(src, url):
-                return f"{DOC_IMAGE_PREFIX}{name}"
+                return url if self._use_asset_urls else f"{DOC_IMAGE_PREFIX}{name}"
         return None
 
     def convert_img(self, el, text, parent_tags):

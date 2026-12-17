@@ -6,7 +6,7 @@ if TYPE_CHECKING:
     from ..entities.entity import Entity
     from ..entities.user import User
 
-from ..definitions import Action, Fetch
+from ..definitions import Action, Fetch, FetchReason
 from ..entities import Entities
 from lagniappe.core.tools.database import get as database_get
 from .base_property import UNSET
@@ -186,7 +186,19 @@ class StarredList(HomeProperty[str | int]):
             starred = []
             next_cursor = None
 
-        loaded = Entities.fetch(*starred, request=Fetch.direct())
+        loaded = list(Entities.fetch(*starred, request=Fetch.direct()))
+        needs_nested = [
+            entity
+            for entity in loaded
+            if isinstance(entity, (Entities.TASK, Entities.FILE))
+        ]
+        if needs_nested:
+            Entities.fetch(
+                *needs_nested,
+                request=Fetch.nested(
+                    because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION,
+                ),
+            )
 
         loaded_by_key = {entity.key: entity for entity in loaded}
         self._list = []

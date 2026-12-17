@@ -9,6 +9,7 @@ from .base_property import build_field
 from .base_columns import Columns
 from .base_filters import Filters
 from .common_entity import (
+    Created,
     Description,
     Modified,
     Name,
@@ -87,6 +88,7 @@ class CategoryFilters(Filters["Category"]):
             Document,
             Image,
             IsPublic,
+            Created,
             Modified,
         ]
         self._entity_fields = None

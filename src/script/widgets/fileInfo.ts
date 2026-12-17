@@ -32,7 +32,9 @@ export class FileInfo extends FormWidget {
 	declare _taskSettings: Record<FileTaskRole, FileTaskSettings>;
 	declare _refreshExtractOnReconcile: boolean;
 	declare view:
-		| (FormWidget["view"] & { showExtractReloadNotice?(): void })
+		| (FormWidget["view"] & {
+				showExtractReloadNotice?(): void;
+		  })
 		| undefined;
 
 	constructor(attributes: FormWidgetSettings) {
@@ -79,6 +81,15 @@ export class FileInfo extends FormWidget {
 
 	async init() {
 		await super.init();
+		const options = this.target?.dataset?.options;
+		if (options) {
+			try {
+				this.options = JSON.parse(options) as FileTaskOptions;
+			} catch {
+				// Keep existing options if dataset JSON is malformed.
+			}
+		}
+		this._boostProcessingPoll();
 	}
 
 	_buildNameElement(mount: MountedFormState) {
@@ -165,6 +176,39 @@ export class FileInfo extends FormWidget {
 		return fields;
 	}
 
+	hasRemoteMetadataChange(response: FormRevisionResponse): boolean {
+		const remoteTarget = (response.html || null)?.querySelector<HTMLElement>(
+			"[data-widget='FileInfo']",
+		);
+		if (!remoteTarget) return false;
+		return (
+			(remoteTarget.dataset.options || "") !==
+				(this.target?.dataset?.options || "") ||
+			(remoteTarget.dataset.hasText || "") !==
+				(this.target?.dataset?.hasText || "")
+		);
+	}
+
+	_hasActiveProcessing(options = this.options): boolean {
+		return Boolean(
+			(options?.extract?.enabled &&
+				!options.extract.complete &&
+				!options.extract.error) ||
+				(options?.summarize?.enabled &&
+					!options.summarize.complete &&
+					!options.summarize.error),
+		);
+	}
+
+	_boostProcessingPoll() {
+		const key = this.view?.key;
+		if (!key || !this._hasActiveProcessing()) return;
+		this.view?.PollingCoordinator?.boost?.(`view:entity:${key}`, {
+			durationMs: 120_000,
+			pollAfterMs: 3_000,
+		});
+	}
+
 	_facetElement(mount: MountedFormState, selector: string) {
 		const target = mount.target.querySelector<HTMLElement>(selector);
 		if (!target) return null;
@@ -230,6 +274,15 @@ export class FileInfo extends FormWidget {
 			} else if (!taskOptions.complete && taskOptions.error) {
 				statusText.className = "sm:text-sm text-delete-default italic";
 				statusText.textContent = taskOptions.error;
+				if (!readonly) {
+					status.appendChild(
+						primitives.checkbox({
+							name: `retry-${taskSettings.role}`,
+							label: `Retry ${taskSettings.action.toLowerCase()}`,
+							checked: false,
+						}),
+					);
+				}
 			} else if (taskOptions.complete && taskOptions.status) {
 				statusText.textContent = taskOptions.status;
 			}
@@ -258,6 +311,7 @@ export class FileInfo extends FormWidget {
 	}
 
 	onAfterMountCommit(mount: MountedFormState) {
+		const previousExtractComplete = this.options?.extract?.complete === true;
 		const options = mount.target?.dataset?.options;
 		if (options) {
 			try {
@@ -267,6 +321,19 @@ export class FileInfo extends FormWidget {
 			}
 		}
 		this.setEntityMetadata();
+		const hasTextTab = Boolean(document.getElementById("text"));
+		const extractComplete = this.options?.extract?.complete === true;
+		const hasText = mount.target?.dataset?.hasText !== "false";
+		if (
+			extractComplete &&
+			hasText &&
+			!hasTextTab &&
+			(!previousExtractComplete || this._refreshExtractOnReconcile)
+		) {
+			this._refreshExtractOnReconcile = false;
+			this.view?.showExtractReloadNotice?.();
+		}
+		this._boostProcessingPoll();
 	}
 
 	postreconcile() {
@@ -276,6 +343,7 @@ export class FileInfo extends FormWidget {
 			this._refreshExtractOnReconcile = false;
 			this.view?.showExtractReloadNotice?.();
 		}
+		this._boostProcessingPoll();
 	}
 
 	destroy() {

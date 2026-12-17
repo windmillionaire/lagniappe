@@ -6,7 +6,7 @@ if TYPE_CHECKING:
     from google.cloud.datastore import Entity as DatastoreRow, Key
     from lagniappe.core.entities.entity import Entity
     from lagniappe.core.entities.user import User
-    from lagniappe.core.entities.notification import Notification
+    from lagniappe.core.entities.notification import Notification, NotificationCreation
     from lagniappe.core.entities.ai_report import AIReport
     from collections.abc import Mapping, Iterable
     from lagniappe.core.tools.cache.notification_state import NotificationState
@@ -164,7 +164,12 @@ def clear_ordinary_notifications(user: User, keys: Iterable[Key]) -> int:
     return cleared
 
 
-def create_process_notification(payload: Mapping[str, str], body: str) -> Notification | None:
+def create_process_notification(
+    payload: Mapping[str, str],
+    body: str,
+    *,
+    target: Entity | None = None,
+) -> Notification | None:
     """Create a notification for the valid user named by a process payload."""
     from ...definitions import Fetch
     from ...entities import Entities
@@ -175,6 +180,9 @@ def create_process_notification(payload: Mapping[str, str], body: str) -> Notifi
     user = Entities.fetch_one(user_key, request=Fetch.direct())
     if not user or user.kind != "user":
         return None
-    notification = Entities.NOTIFICATION.create({"parent": user, "body": body})
+    data: NotificationCreation = {"parent": user, "body": body}
+    if target is not None:
+        data["target"] = target
+    notification = Entities.NOTIFICATION.create(data)
     Entities.save(notification)
     return notification

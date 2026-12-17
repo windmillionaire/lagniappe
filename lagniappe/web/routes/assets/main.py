@@ -127,10 +127,18 @@ def serve_file_asset(
 
 _THUMBNAIL_MAX_SIDE = 240
 _THUMBNAIL_QUALITY = 78
+_SIGNATURE_THUMBNAIL_MAX_SIZE = (240, 80)
+
+
+def _thumbnail_mode() -> str | None:
+    thumb = request.args.get("thumb")
+    if thumb in {"1", "signature"}:
+        return thumb
+    return None
 
 
 def _is_thumbnail_request() -> bool:
-    return request.args.get("thumb") == "1"
+    return _thumbnail_mode() is not None
 
 
 def _render_thumbnail(content: bytes, fallback_mimetype: str) -> tuple[bytes, str]:
@@ -153,6 +161,40 @@ def _render_thumbnail(content: bytes, fallback_mimetype: str) -> tuple[bytes, st
         return content, fallback_mimetype
 
 
+def _render_signature_thumbnail(
+    content: bytes, fallback_mimetype: str
+) -> tuple[bytes, str]:
+    """Trim empty margins around a drawn signature and return a crisp transparent WebP thumbnail."""
+    try:
+        with Image.open(BytesIO(content)) as opened:
+            image = ImageOps.exif_transpose(opened).convert("RGBA")
+            alpha = image.getchannel("A")
+            alpha_min, _alpha_max = alpha.getextrema()
+            if isinstance(alpha_min, (int, float)) and alpha_min < 255:
+                bbox = alpha.getbbox()
+            else:
+                bbox = ImageOps.invert(image.convert("L")).getbbox()
+            if bbox:
+                cropped = image.crop(bbox)
+                pad = max(6, int(max(cropped.width, cropped.height) * 0.12))
+                framed = Image.new(
+                    "RGBA",
+                    (cropped.width + pad * 2, cropped.height + pad * 2),
+                    (0, 0, 0, 0),
+                )
+                framed.paste(cropped, (pad, pad))
+                image = framed
+            image.thumbnail(
+                _SIGNATURE_THUMBNAIL_MAX_SIZE,
+                Image.Resampling.LANCZOS,
+            )
+            out = BytesIO()
+            image.save(out, format="WEBP", lossless=True, method=4)
+            return out.getvalue(), "image/webp"
+    except Exception:
+        return content, fallback_mimetype
+
+
 def _image_asset_fingerprint(entity: Entity, _user: object) -> str | None:
     """Bind private ImageAsset ETags to stored blob content instead of Page edits/deploys."""
     name = (request.view_args or {}).get("name")
@@ -165,7 +207,12 @@ def _image_asset_fingerprint(entity: Entity, _user: object) -> str | None:
         asset.size is not None and asset.size > LARGE_ASSET_BYTES
     ):
         return None
-    variant = ":thumb" if _is_thumbnail_request() else ""
+    thumb_mode = _thumbnail_mode()
+    variant = (
+        ":thumb:signature"
+        if thumb_mode == "signature"
+        else (":thumb" if thumb_mode == "1" else "")
+    )
     content_identity = asset.generation or asset.fingerprint
     if not content_identity:
         fallback = entity.fingerprint
@@ -206,7 +253,10 @@ def get_image(
         if not content:
             return responses.not_found("Content not found")
         mimetype = asset.content_type
-        if _is_thumbnail_request():
+        thumb_mode = _thumbnail_mode()
+        if thumb_mode == "signature":
+            content, mimetype = _render_signature_thumbnail(content, mimetype)
+        elif thumb_mode == "1":
             content, mimetype = _render_thumbnail(content, mimetype)
         return responses.image_response(content, mimetype)
     elif isinstance(asset, FileAsset):

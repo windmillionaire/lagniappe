@@ -184,7 +184,7 @@ const _presentation = (schema: FormFieldSchema) => {
 const checkbox = (schema: FormFieldSchema) => {
 	const element = _model(schema);
 	const display = _presentation(schema);
-	element.classList.add("flex", "flex-row", "gap-2");
+	element.classList.add("flex", "flex-row", "items-center", "gap-2");
 
 	element.appendChild(
 		primitives.checkbox({
@@ -192,6 +192,9 @@ const checkbox = (schema: FormFieldSchema) => {
 			checked: !!schema.checked,
 			name: schema.id,
 			disabled: true,
+			styles: {
+				label: STYLES.checkbox.label.replace("items-start", "items-center"),
+			},
 		}),
 	);
 

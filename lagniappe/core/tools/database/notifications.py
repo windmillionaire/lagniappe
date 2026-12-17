@@ -184,10 +184,15 @@ def ordinary_notification_key(user: User, identifier: str) -> Key:
 
 
 def prepare_ordinary_notification(
-    key: Key, user: User, *, body: str, target: DomainEntity | None = None
+    key: Key,
+    user: User,
+    *,
+    body: str,
+    target: DomainEntity | None = None,
+    target_tab: str | None = None,
 ) -> DatastoreEntity:
     now = datetime.now(UTC)
-    row = DatastoreEntity(key=key, exclude_from_indexes=("body",))
+    row = DatastoreEntity(key=key, exclude_from_indexes=("body", "target_tab"))
     row.update(
         {
             "type": "notification",
@@ -201,6 +206,8 @@ def prepare_ordinary_notification(
             "modified": now,
         }
     )
+    if target_tab:
+        row["target_tab"] = target_tab
     return row
 
 

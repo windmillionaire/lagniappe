@@ -123,11 +123,13 @@ class DeleteCollector:
     def page(self, page: Page, *, force: bool = False) -> None:
         if force or not page.categories:
             self.page_notes(page)
+            self.document_mentions(page)
             page_user = self._page_user(page)
             self.user_messages(page_user)
             self.delete(page_user)
             self.delete(page)
             self.page_tasks(page)
+            self.page_task_references(page)
             self.page_files(page)
         else:
             self.repair(
@@ -353,6 +355,70 @@ class DeleteCollector:
         for filter_key in database_get.filters(entity):
             self.delete(self.entities.FILTER(filter_key))
 
+    def document_mentions(self, document: Entity) -> None:
+        if document.key is None:
+            return
+        for marker_key in database_get.mention_markers(document):
+            self.delete(self.entities.MENTION_MARKER(marker_key))
+
+    def page_task_references(self, page: Page) -> None:
+        if page.key is None:
+            return
+        rows = database_get.tasks_referencing_page(page)
+        if not rows:
+            return
+        for task in self.entities.fetch(*rows, request=Fetch.direct()):
+            if not isinstance(task, self.entities.TASK):
+                continue
+            repaired: list[str] = []
+            linked_pages = task.db.get("linked_pages")
+            if isinstance(linked_pages, list) and page.key in linked_pages:
+                if not task.properties.linked_pages.remove(page):
+                    remaining = [key for key in linked_pages if key != page.key]
+                    if remaining:
+                        task.db["linked_pages"] = remaining
+                    else:
+                        task.db.pop("linked_pages", None)
+                repaired.append("linked_pages")
+            if task.properties.assigned_to.key == page.key:
+                task.assigned_to = None
+                repaired.append("assigned_to")
+            if repaired:
+                self.repair(task, *repaired, reason="page-delete-task-unlink")
+
+    def project_tasks(self, project: Project) -> None:
+        if project.key is None:
+            return
+        rows = database_get.tasks_by_project(project)
+        if not rows:
+            return
+        model_keys = {model.key for model in project.model_tasks if model.key is not None}
+        for task in self.entities.fetch(*rows, request=Fetch.direct()):
+            if not isinstance(task, self.entities.TASK):
+                continue
+            repaired: list[str] = []
+            if task.properties.project.key == project.key:
+                task.project = None
+                repaired.append("project")
+            if task.properties.model.key in model_keys:
+                task.model = None
+                repaired.append("model")
+            if repaired:
+                self.repair(task, *repaired, reason="project-delete-task-unlink")
+
+    def model_task_references(self, model: ModelTask) -> None:
+        if model.key is None:
+            return
+        rows = database_get.tasks_by_model(model)
+        if not rows:
+            return
+        for task in self.entities.fetch(*rows, request=Fetch.direct()):
+            if not isinstance(task, self.entities.TASK):
+                continue
+            if task.properties.model.key == model.key:
+                task.model = None
+                self.repair(task, "model", reason="model-delete-task-unlink")
+
     def category_pages(self, category: Category) -> None:
         if category.key is None:
             return
@@ -427,13 +493,16 @@ class NoteDeleteMutation(StandardDeleteMutation["Note"]):
 class ProjectDeleteMutation(StandardDeleteMutation["Project"]):
     def collect(self, entity: Project, collector: DeleteCollector) -> None:
         collector.delete(entity)
+        collector.document_mentions(entity)
         collector.filters(entity)
         collector.project_models(entity)
+        collector.project_tasks(entity)
 
 
 class ModelDeleteMutation(StandardDeleteMutation["ModelTask"]):
     def collect(self, entity: ModelTask, collector: DeleteCollector) -> None:
         collector.delete(entity)
+        collector.model_task_references(entity)
         for form in collector.model_forms(entity):
             collector.delete(form)
 

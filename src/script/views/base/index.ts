@@ -11,6 +11,11 @@ import { withTransition } from "../../shared/transitions.ts";
 import { parseTargetSpec } from "../../shared/utilities.ts";
 import type { LoadedWidget } from "../../types/widgets";
 import {
+	startCategoryDefaultFormEdit,
+	startCategoryDescriptionEdit,
+	startCategoryRename,
+} from "../../widgets/categoryHeader.ts";
+import {
 	attachTableScrollOverflow,
 	syncTableScrolledX,
 	syncTableScrollOverflow,
@@ -213,14 +218,10 @@ export default class EntityIndex extends Core {
 			const action = categoryAction.dataset.categoryAction;
 			e.preventDefault();
 			e.stopPropagation();
-			void import("../../widgets/categoryHeader.ts").then((mod) => {
-				if (this._destroyed) return;
-				if (action === "rename") mod.startCategoryRename(this);
-				else if (action === "description")
-					mod.startCategoryDescriptionEdit(this);
-				else if (action === "default-form")
-					mod.startCategoryDefaultFormEdit(this);
-			});
+			if (this._destroyed) return true;
+			if (action === "rename") startCategoryRename(this);
+			else if (action === "description") startCategoryDescriptionEdit(this);
+			else if (action === "default-form") startCategoryDefaultFormEdit(this);
 			return true;
 		}
 

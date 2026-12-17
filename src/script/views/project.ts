@@ -3,6 +3,10 @@ import { request } from "../shared/index.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { LoadedWidget } from "../types/widgets";
 import type { FilterBar, SavedConditionData } from "../widgets/filterBar.ts";
+import {
+	startProjectDescriptionEdit,
+	startProjectRename,
+} from "../widgets/projectHeader.ts";
 import type { IndexTable } from "../widgets/tables/indexTable.ts";
 import type {
 	TableScrollOverflowController,
@@ -201,12 +205,9 @@ class Project extends Entity {
 			const action = projectAction.dataset.projectAction;
 			event.preventDefault();
 			event.stopPropagation();
-			void import("../widgets/projectHeader.ts").then((mod) => {
-				if (this._destroyed) return;
-				if (action === "rename") mod.startProjectRename(this);
-				else if (action === "description")
-					mod.startProjectDescriptionEdit(this);
-			});
+			if (this._destroyed) return true;
+			if (action === "rename") startProjectRename(this);
+			else if (action === "description") startProjectDescriptionEdit(this);
 			return true;
 		}
 

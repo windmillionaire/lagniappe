@@ -3,7 +3,7 @@
 {% macro filter_condition(field) %}
   <h3 class="text-base font-semibold italic text-kind-default"
       data-field-type="{{ field.field_type.value }}">{{ field.filter_label }}</h3>
-  {% if field.field_type.value == "list" or field.multiple %}
+  {% if field.field_type.value == "list" or field.multiple or field.is_entity_valued %}
     {{ list_condition(field) }}
   {% elif field.field_type.value == "boolean" %}
     {{ boolean_condition(field) }}
@@ -52,8 +52,28 @@
 {% macro list_condition(field) %}
   {% if field.choices %}
     {{ select_condition(field) }}
-  {% else %}
+  {% elif field.index %}
     {{ facets_condition(field) }}
+  {% elif field.schema and field.schema.type == 'checkbox' %}
+    <div class="grid grid-cols-1" data-type="select" lp-select>
+      <select data-kind='{{ field.kind }}'
+              data-multiple='false'
+              data-placeholder='select...'
+              name="{{ field.filter_key }}_value"
+              class="{{ styles.select.default }}">
+        <option value="true">Checked</option>
+        <option value="false">Unchecked</option>
+      </select>
+    </div>
+  {% else %}
+    {% set list_input_type = 'number' if field.schema and field.schema.input == 'number' else 'date' if field.schema and field.schema.input == 'date' else 'time' if field.schema and field.schema.input == 'time' else 'text' %}
+    <div>
+      <input type="{{ list_input_type }}"
+             autocomplete="off"
+             data-1p-ignore
+             name="{{ field.filter_key }}_value"
+             class="{{ styles.input }}">
+    </div>
   {% endif %}
 {% endmacro %}
 
@@ -104,7 +124,7 @@
 {% endmacro %}
 
 {% macro range_condition(field) %}
-  {% set input_type = 'date' if field.field_type.value == 'timestamp' else 'number' %}
+  {% set input_type = 'time' if field.icon == 'time' else ('date' if field.field_type.value == 'timestamp' else 'number') %}
   <fieldset class="{{ styles.filterBar.seg }}">
     {% for option in field.field_options %}
       <label class="{{ styles.filterBar.segOption }}" title="{{ option.value }}">

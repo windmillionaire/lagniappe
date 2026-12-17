@@ -2,7 +2,7 @@ from collections.abc import Iterable
 from enum import Enum
 from typing import TYPE_CHECKING, Protocol, Self, cast
 
-from ..definitions import FieldType
+from ..definitions import FieldType, FilterOptions
 from .base_submission import SubmissionProperty
 from .form_checkbox import Checkbox
 from .form_inputs import (
@@ -64,6 +64,7 @@ class TableColumnFields(Enum):
         field.icon = "column"
         field.label = f"[{table.label}] {field.label}"
         field.field_type = FieldType.LIST
+        field.set_field_options(FilterOptions.LIST.value)
         return field
 
     @classmethod

@@ -4,11 +4,14 @@ import { BaseElement } from "./base/baseElement.ts";
 import { primitives } from "./primitives.ts";
 
 export class CheckboxElement extends BaseElement {
-	active() {
+	active(expected?: unknown) {
 		const input = this.elt?.querySelector("input");
-		if (input) return input.checked;
-		if (typeof this.submission === "boolean") return this.submission;
-		return Boolean(this.schema.checked);
+		const checked = input
+			? input.checked
+			: typeof this.submission === "boolean"
+				? this.submission
+				: Boolean(this.schema.checked);
+		return expected === false ? !checked : checked;
 	}
 
 	get value() {

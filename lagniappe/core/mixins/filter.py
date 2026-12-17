@@ -38,6 +38,7 @@ class FilterMixin(FieldHost):
     _filter_kind: str | None = None
     _kind: str | None
     _field_type: FieldType
+    _field_options: type[Enum] | None
 
     @property
     def filter_key(self) -> str:
@@ -83,6 +84,9 @@ class FilterMixin(FieldHost):
     @property
     def field_options(self) -> type[Enum] | None:
         return getattr(self, "_field_options", None)
+
+    def set_field_options(self, value: type[Enum] | None) -> None:
+        self._field_options = value
 
     @property
     def index(self) -> str | None:

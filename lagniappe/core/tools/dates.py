@@ -1,5 +1,6 @@
 """Generic timezone conversion and date parsing utilities."""
 
+from collections.abc import Mapping
 from datetime import date, datetime, UTC
 from typing import TYPE_CHECKING, Literal
 
@@ -22,7 +23,8 @@ def user_timezone(user: DateUser = None) -> ZoneInfo:
         user = current_context_user()
     user_timezone_name = session.get("timezone") if has_request_context() else None
     if not user_timezone_name and user and user.is_authenticated:
-        user_timezone_name = user.db.get("timezone")
+        user_db = getattr(user, "db", None)
+        user_timezone_name = user_db.get("timezone") if isinstance(user_db, Mapping) else None
     try:
         return ZoneInfo(user_timezone_name if isinstance(user_timezone_name, str) and user_timezone_name else "UTC")
     except Exception:

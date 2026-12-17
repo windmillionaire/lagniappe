@@ -16,7 +16,7 @@ import type { FormFieldSchema, FormSchema } from "../../types/forms.d.ts";
 import { FormChangeStatus } from "./changeStatus.ts";
 import type { Condition } from "./conditions/base.ts";
 import { loadCondition } from "./conditions/loader.ts";
-import type { ConditionName } from "./config.ts";
+import { CONFIG, type ConditionName } from "./config.ts";
 import { BuilderDraft } from "./draft.ts";
 import { fieldKind, needsMigration, repairConditions } from "./migrations.ts";
 import { ComponentsPanel } from "./panels/components.ts";
@@ -840,8 +840,18 @@ class FormBuilder {
 	}
 
 	createElement(definition: Omit<FormFieldSchema, "id"> & { id?: string }) {
+		const defaults = CONFIG.PRESENTATION_DEFAULTS[definition.type];
 		const schema: FormFieldSchema = Object.assign(definition, {
 			id: definition.id ?? generateElementId(definition.type),
+			...(definition.title === undefined && defaults?.title !== undefined
+				? { title: defaults.title }
+				: {}),
+			...(definition.input === undefined && defaults?.input !== undefined
+				? { input: defaults.input }
+				: {}),
+			...(definition.location === undefined && defaults?.location !== undefined
+				? { location: defaults.location }
+				: {}),
 		});
 		if (schema.type === "html" && !Object.hasOwn(this.htmlFields, schema.id))
 			this.htmlFields[schema.id] = "";
@@ -866,15 +876,21 @@ class FormBuilder {
 					["checkbox", "radio", "select"].includes(element.schema.type) &&
 					element !== this.selectedElement,
 			)
-			.map((element) => ({
-				label: element.schema.title ?? "",
-				value: element.schema.id,
-				details: {
-					icon: element.schema.type,
-					kind: "form",
-					name: element.schema.title,
-				},
-			}));
+			.map((element) => {
+				const title =
+					element.schema.title ??
+					CONFIG.PRESENTATION_DEFAULTS[element.schema.type]?.title ??
+					"";
+				return {
+					label: title,
+					value: element.schema.id,
+					details: {
+						icon: element.schema.type,
+						kind: "form",
+						name: title,
+					},
+				};
+			});
 	}
 
 	async showCondition(

@@ -1,3 +1,11 @@
+import { STYLES } from "../../generated/styles.mjs";
+import { setIcon } from "../../shared/icons.ts";
+import type {
+	OfflineMutationRecord,
+	OfflineQueue,
+	QueueContext,
+} from "../../shared/offlineQueue.ts";
+import { withTransition } from "../../shared/transitions.ts";
 import { Widget } from "../../widgets/base/widget.ts";
 
 export interface ListAttributes {
@@ -5,7 +13,11 @@ export interface ListAttributes {
 	target: HTMLElement;
 	name: string;
 	component: { active?: unknown };
-	view: { addFlash: (item: HTMLLIElement) => void };
+	view: {
+		addFlash: (item: HTMLLIElement) => void;
+		offlineQueue?: OfflineQueue | null;
+		ensureOfflineQueue?(): Promise<OfflineQueue | null>;
+	};
 	readonly?: boolean;
 	visible?: boolean;
 	modified?: boolean;
@@ -42,6 +54,7 @@ export class BaseList extends Widget<
 	declare _updated: HTMLElement | HTMLElement[] | null;
 	declare _itemCount: number;
 	declare _isEmpty: boolean;
+	declare _offlineClick: (e: Event) => Promise<void>;
 
 	onAfterSwap?(nextTarget: HTMLElement, prevTarget: HTMLElement): void;
 	onAfterCommitRefresh?(html: ListHtml): void;
@@ -53,6 +66,117 @@ export class BaseList extends Widget<
 		this._updated = null;
 		this._itemCount = 0;
 		this._isEmpty = false;
+		this._offlineClick = this._handleOfflineClick.bind(this);
+	}
+
+	init() {
+		if (this._handlesOfflinePageNotes()) {
+			this.target.removeEventListener("click", this._offlineClick);
+			this.target.addEventListener("click", this._offlineClick);
+		}
+	}
+
+	_handlesOfflinePageNotes() {
+		return this.target?.dataset?.offlineSurface === "page";
+	}
+
+	async _handleOfflineClick(e: Event) {
+		if (!(e.target instanceof Element)) return;
+		const button = e.target.closest<HTMLButtonElement>(
+			"[data-action='discard-offline-note']",
+		);
+		const key = button?.dataset.key;
+		if (!button || !key?.startsWith("offline:")) return;
+		const queue =
+			this.view.offlineQueue || (await this.view.ensureOfflineQueue?.());
+		await queue?.cancel({
+			action: "create",
+			client_key: key,
+		});
+	}
+
+	handleOfflineQueue({ phase, queue, record }: QueueContext) {
+		if (!this._handlesOfflinePageNotes()) return undefined;
+		if (record.kind !== "note" || record.action !== "create") return undefined;
+		const listRoute = this.target.dataset.route;
+		if (listRoute && record.route && record.route !== listRoute) {
+			return undefined;
+		}
+		if (phase === "queued") {
+			const key = record.client_key;
+			if (key) {
+				return queue.response(this._renderOfflinePageNote(record, queue, key));
+			}
+		}
+		if (phase === "cancelled" && record.client_key) {
+			const item = Array.from(
+				this.target.querySelectorAll<HTMLElement>("[data-key]"),
+			).find((candidate) => candidate.dataset.key === record.client_key);
+			if (!item) return undefined;
+			return withTransition(
+				() => {
+					item.remove();
+					this._syncTargetState();
+				},
+				{ label: "page:note-offline-remove" },
+			);
+		}
+		return undefined;
+	}
+
+	_renderOfflinePageNote(
+		record: OfflineMutationRecord,
+		queue: OfflineQueue,
+		key: string,
+	) {
+		const body = queue.field(record, "body");
+		const visibility = queue.field(record, "visibility") || "private";
+		const file = record.files?.[0]?.file;
+
+		const item = document.createElement("li");
+		item.dataset.key = key;
+		item.dataset.kind = "note";
+		item.dataset.offline = "true";
+		item.className = [STYLES.note.item.page, "opacity-80"].join(" ");
+
+		const content = document.createElement("div");
+		content.className = STYLES.note.content;
+		item.append(content);
+
+		if (body) {
+			const bodyElt = document.createElement("p");
+			bodyElt.className = STYLES.note.body;
+			bodyElt.textContent = body;
+			content.append(bodyElt);
+		}
+
+		if (file) {
+			const image = document.createElement("img");
+			image.src = URL.createObjectURL(file);
+			image.className = STYLES.note.photo.page;
+			image.alt = "";
+			content.append(image);
+		}
+
+		const meta = document.createElement("div");
+		meta.className = STYLES.note.meta;
+		meta.textContent = `Pending sync · ${visibility === "everyone" ? "Everyone" : "Private"}`;
+		content.append(meta);
+
+		const button = document.createElement("button");
+		button.className = STYLES.note.discard;
+		button.dataset.action = "discard-offline-note";
+		button.dataset.key = key;
+		button.type = "button";
+		button.setAttribute("aria-label", "Discard pending note");
+		button.title = "Discard pending note";
+		item.append(button);
+
+		const icon = document.createElement("span");
+		setIcon(icon, "close");
+		button.append(icon);
+
+		return item;
 	}
 
 	get itemCount() {
@@ -93,8 +217,12 @@ export class BaseList extends Widget<
 
 	_swapTarget(nextTarget: HTMLElement) {
 		const prevTarget = this.target;
+		prevTarget.removeEventListener("click", this._offlineClick);
 		prevTarget.replaceWith(nextTarget);
 		this.rebindTarget(nextTarget);
+		if (this._handlesOfflinePageNotes()) {
+			nextTarget.addEventListener("click", this._offlineClick);
+		}
 		this.onAfterSwap?.(nextTarget, prevTarget);
 	}
 
@@ -164,5 +292,10 @@ export class BaseList extends Widget<
 		}
 
 		this._syncTargetState();
+	}
+
+	destroy() {
+		this.target?.removeEventListener("click", this._offlineClick);
+		super.destroy();
 	}
 }

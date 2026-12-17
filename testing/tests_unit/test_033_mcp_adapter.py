@@ -1212,6 +1212,8 @@ def test_get_file_schema_projects_every_transport_extension() -> None:
         "mimetype",
         "large",
         "summary",
+        "created",
+        "modified",
         "permissions",
         "url",
         "content",

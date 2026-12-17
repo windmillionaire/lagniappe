@@ -22,6 +22,7 @@ VIEW_PRELOADS = {
 		"/chunks/entity-foundation.js",
 		"/chunks/foundation.js",
 		"/chunks/inlineRename.js",
+		"/chunks/modalShell.js",
 		"/chunks/ui-resources.js",
 		"/chunks/upstreamUnavailable.js"
 	],
@@ -34,6 +35,7 @@ VIEW_PRELOADS = {
 		"/chunks/forms.js",
 		"/chunks/foundation.js",
 		"/chunks/modal.js",
+		"/chunks/modalShell.js",
 		"/chunks/polling.js",
 		"/chunks/protocol.js",
 		"/chunks/ui-controls.js",
@@ -63,10 +65,15 @@ VIEW_PRELOADS = {
 	],
 	"index": [
 		"/chunks/views/index.js",
+		"/chunks/categoryHeader.js",
 		"/chunks/connectivity.js",
 		"/chunks/core-foundation.js",
+		"/chunks/entityHeader.js",
 		"/chunks/foundation.js",
 		"/chunks/index-foundation.js",
+		"/chunks/inlineRename.js",
+		"/chunks/protocol.js",
+		"/chunks/ui-resources.js",
 		"/chunks/upstreamUnavailable.js"
 	],
 	"manual": [
@@ -99,8 +106,11 @@ VIEW_PRELOADS = {
 		"/chunks/connectivity.js",
 		"/chunks/core-foundation.js",
 		"/chunks/entity-foundation.js",
+		"/chunks/entityHeader.js",
 		"/chunks/foundation.js",
+		"/chunks/inlineRename.js",
 		"/chunks/protocol.js",
+		"/chunks/ui-resources.js",
 		"/chunks/upstreamUnavailable.js"
 	],
 	"report": [
@@ -121,10 +131,15 @@ VIEW_PRELOADS = {
 	],
 	"user": [
 		"/chunks/views/user.js",
+		"/chunks/categoryHeader.js",
 		"/chunks/connectivity.js",
 		"/chunks/core-foundation.js",
+		"/chunks/entityHeader.js",
 		"/chunks/foundation.js",
 		"/chunks/index-foundation.js",
+		"/chunks/inlineRename.js",
+		"/chunks/protocol.js",
+		"/chunks/ui-resources.js",
 		"/chunks/upstreamUnavailable.js"
 	]
 }

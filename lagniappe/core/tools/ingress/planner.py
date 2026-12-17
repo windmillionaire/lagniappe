@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import zip_longest
 import json
 from typing import TYPE_CHECKING, Any, cast
 
@@ -197,6 +198,8 @@ class IngressMutationPlanner:
                 return None
             if isinstance(field, (CategoricalElement, TextInput)):
                 return values if isinstance(values, list) else [values]
+            if getattr(field, "icon", None) == "textarea":
+                return join_values(values)
             if len(values) > 1:
                 result.setdefault("warnings", []).append(
                     f"Field '{field.label}': Cannot have multiple values"
@@ -214,7 +217,11 @@ class IngressMutationPlanner:
                     ]
                     for sub_field_id in field.fields
                 ]
-                table_rows = [list(value) for value in zip(*values, strict=False)] if values else []
+                table_rows = (
+                    [list(value) for value in zip_longest(*values, fillvalue=None)]
+                    if any(values)
+                    else []
+                )
                 to_validate[field_id] = [value for value in table_rows if any(value)]
             elif column_ids:
                 to_validate[field_id] = import_value(

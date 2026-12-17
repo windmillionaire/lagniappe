@@ -706,12 +706,20 @@ def _feedback_payload(config, user, kind, *, report=None, message=None):
         text = f"Your email was accepted and a {label} report is being prepared."
         text += " Any proposed changes will require review in Lagniappe."
     elif kind == "success":
-        subject = f"{label} {'answer' if report and report.output_kind == 'answer' else 'proposal'} ready"
-        text = (
-            "Your answer is ready."
-            if report and report.output_kind == "answer"
-            else f"Your {label} proposal is ready for review. No changes were applied."
-        )
+        is_answer = bool(report and report.output_kind == "answer")
+        subject = f"{label} {'answer' if is_answer else 'proposal'} ready"
+        summary = str(
+            (getattr(report, "proposal", None) or {}).get("summary") or ""
+        ).strip()
+        if is_answer:
+            text = (
+                summary[:4000]
+                if summary
+                else "Your answer is ready."
+            )
+        else:
+            lead = f"Your {label} proposal is ready for review. No changes were applied."
+            text = f"{lead}\n\n{summary[:2000]}" if summary else lead
     elif kind == "failure":
         subject = f"{label} report could not be completed"
         text = message or "The report could not be completed. Open it for details."

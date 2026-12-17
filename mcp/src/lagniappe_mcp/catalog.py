@@ -56,6 +56,8 @@ GET_FILE_SAFE_PROPERTIES: dict[str, dict[str, object]] = {
     "mimetype": {"type": "string"},
     "large": {"type": "boolean"},
     "summary": {"type": "string"},
+    "created": {"type": "string"},
+    "modified": {"type": "string"},
     "permissions": {
         "type": "object",
         "required": ["can_view", "can_edit", "can_create"],
@@ -289,6 +291,35 @@ PAGE_IMAGE_URL_RESULT_SCHEMA: dict[str, object] = {
     },
     "additionalProperties": False,
 }
+
+
+def _create_artifact_input_schema(*, execute_plan: bool = False) -> dict[str, object]:
+    wire_props = _WIRE["createArtifact"]["properties"]
+    properties: dict[str, object] = {
+        "plan_id": {"type": "string", "minLength": 1, "maxLength": 2048},
+        "page": {**wire_props["page"]},
+        "name": {**wire_props["name"]},
+        "html": {**wire_props["html"]},
+        "require_review": {
+            "type": "boolean",
+            "description": "When true, lock this Plan to browser review only.",
+        },
+    }
+    if execute_plan:
+        properties["execute"] = {
+            **wire_props["execute"],
+            "description": "When true, immediately start executing the submitted proposal (requires operation_id). Plans marked require_review still pause in ready state for browser review.",
+        }
+        properties["operation_id"] = {
+            **wire_props["operation_id"],
+            "description": "Stable operation ID (required when execute is true).",
+        }
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["plan_id", "page", "name", "html"],
+        "properties": properties,
+    }
 
 
 def _update_artifact_input_schema(*, execute_plan: bool = False) -> dict[str, object]:
@@ -809,10 +840,7 @@ def lifecycle_tools() -> tuple[ToolDefinition, ...]:
             "hash of an editable Page and a self-contained HTML document with inline scripts, CSS, and data. "
             "The artifact appears in the Page's Files section once executed. Present preview_url for review "
             "or use execute_plan if authorized. For mixed requests, use a create_artifact action in submit_plan.",
-            _plan_id_input(
-                _WIRE["createArtifact"]["properties"],
-                required=tuple(_WIRE["createArtifact"]["required"]),
-            ),
+            _create_artifact_input_schema(execute_plan=False),
             SAFE_RECEIPT_SCHEMA,
             "create_artifact",
             START_ANNOTATIONS,
@@ -1075,6 +1103,15 @@ def build_tool_registry(catalog: Mapping[str, object], *, execute_plan: bool = F
                         "Pass execute=true with a stable operation_id to run safe proposals immediately, or call execute_plan with the returned fingerprint; poll get_plan for the outcome. Respect user requests for review by setting require_review=true.",
                     ),
                     input_schema=submit_schema,
+                )
+            elif tool.name == "create_artifact":
+                tool = replace(
+                    tool,
+                    description=tool.description.replace(
+                        "Present preview_url for review or use execute_plan if authorized.",
+                        "Pass execute=true with a stable operation_id to attach the artifact immediately, or call execute_plan with the returned fingerprint; respect user requests for review by setting require_review=true.",
+                    ),
+                    input_schema=_create_artifact_input_schema(execute_plan=True),
                 )
             elif tool.name == "update_artifact":
                 tool = replace(

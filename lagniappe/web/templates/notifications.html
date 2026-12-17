@@ -29,7 +29,12 @@
     <div class="whitespace-normal break-words {{ 'pr-8 ' if can_delete_notification }}text-sm leading-snug [overflow-wrap:anywhere]">
       {% if notification.pending %}{{ render_icon("spinner", "mr-1") }}{% endif %}
       {% if target %}
-        <a href="{{ url(target) }}"
+        {% set target_tab = notification.db.get("target_tab") or ("document" if notification.key and notification.key.name and (notification.key.name ~ "").startswith("document-mention-") else none) %}
+        {% set target_href = url(target) %}
+        {% if target_tab and "?" not in target_href %}
+          {% set target_href = target_href ~ "?tab=" ~ target_tab %}
+        {% endif %}
+        <a href="{{ target_href }}"
            data-role="target"
            data-kind="{{ target.kind }}"
            class="{{ styles.link.title }}">

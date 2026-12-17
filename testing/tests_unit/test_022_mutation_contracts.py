@@ -1020,6 +1020,13 @@ def test_delete_collector_page_tasks_touches_surviving_owners_and_deletes_moved_
         "lagniappe.core.mutations.delete.database_get.page_notes", lambda _page: []
     )
     monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.mention_markers", lambda _doc: []
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.tasks_referencing_page",
+        lambda _page: [],
+    )
+    monkeypatch.setattr(
         "lagniappe.core.mutations.delete.database_get.page_files", lambda _key: []
     )
     monkeypatch.setattr(

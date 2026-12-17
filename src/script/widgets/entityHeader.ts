@@ -143,9 +143,26 @@ export function startEntityDescriptionEdit(
 	textarea.className = STYLES.page.description.input;
 	form.appendChild(textarea);
 
+	const errorEl = document.createElement("p");
+	errorEl.dataset.role = "description-error";
+	errorEl.setAttribute("role", "alert");
+	errorEl.className = "hidden text-sm font-medium text-delete-default";
+	form.appendChild(errorEl);
+
 	let busy = false;
 	const close = () => {
 		form.remove();
+	};
+	const setBusy = (next: boolean) => {
+		busy = next;
+		textarea.disabled = next;
+		form.querySelectorAll("button").forEach((btn) => {
+			btn.disabled = next;
+		});
+	};
+	const showError = (message: string | null) => {
+		errorEl.textContent = message || "";
+		errorEl.classList.toggle("hidden", !message);
 	};
 
 	const save = async (nextValue: string) => {
@@ -155,28 +172,28 @@ export function startEntityDescriptionEdit(
 			close();
 			return;
 		}
-		busy = true;
-		textarea.disabled = true;
-		form.querySelectorAll("button").forEach((btn) => {
-			btn.disabled = true;
-		});
-		try {
-			const response = await request.patch<EntityDescriptionPatchResponse>(
-				`${routePrefix}/${view.key}/patch`,
-				{
-					schema_id: "description",
-					value: trimmed,
-				},
-			);
-			if (view.successfulResponse(response)) {
-				syncEntityHeaderMetadata(view, {
-					description: response?.description ?? trimmed,
-					fingerprint: response?.fingerprint,
-				});
-			}
-		} finally {
+		showError(null);
+		setBusy(true);
+		const response = await request.patch<EntityDescriptionPatchResponse>(
+			`${routePrefix}/${view.key}/patch`,
+			{
+				schema_id: "description",
+				value: trimmed,
+			},
+		);
+		if (response?.ok && view.successfulResponse(response)) {
+			syncEntityHeaderMetadata(view, {
+				description: response?.description ?? trimmed,
+				fingerprint: response?.fingerprint,
+			});
 			close();
+			return;
 		}
+		setBusy(false);
+		showError(
+			response?.error || "Could not save description. Please try again.",
+		);
+		textarea.focus({ preventScroll: true });
 	};
 
 	form.appendChild(

@@ -170,6 +170,8 @@ class FormMutation(StandardMutation["Form"]):
         }))
         for owner in owners:
             builder.touch(owner, refresh_cache=True, reason="form-user-invalidation")
+        if getattr(entity, "_permission_sources_changed", False):
+            builder.invalidate_public_discovery(reason="form-restriction-save")
 
 
 class FileMutation(StandardMutation["File"]):

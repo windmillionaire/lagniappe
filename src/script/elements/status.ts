@@ -37,9 +37,9 @@ export class StatusElement extends BaseElement {
 			const element = this.renderer.elements?.get(
 				`${status.id}-${this.renderer.id}`,
 			);
-			if (!element) return;
+			if (!element || element.elt?.dataset.visible === "false") return;
 
-			if (element.active?.(status.value)) {
+			if (element.active?.(status.checked ?? status.value)) {
 				messages.push(status.text);
 				activeElementIds.push(element.schema.id);
 			}

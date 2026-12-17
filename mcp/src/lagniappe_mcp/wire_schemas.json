@@ -906,6 +906,16 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 524288
+      },
+      "require_review": {
+        "type": "boolean"
+      },
+      "execute": {
+        "type": "boolean"
+      },
+      "operation_id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._-]{1,128}$"
       }
     }
   },

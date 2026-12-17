@@ -146,12 +146,14 @@ const STYLES = {
   },
   "note": {
     "item": {
-      "home": "group/note flex items-start justify-between gap-3 rounded-sm border border-note-light bg-note-bg px-3 py-3 text-base-dark shadow-sm"
+      "home": "group/note flex items-start justify-between gap-3 rounded-sm border border-note-light bg-note-bg px-3 py-3 text-base-dark shadow-sm",
+      "page": "group/note flex w-full items-start justify-between gap-4 rounded-sm border border-note-light bg-note-bg p-4 text-base-dark shadow-sm sm:p-5"
     },
     "content": "flex min-w-0 flex-1 flex-col gap-3",
     "body": "whitespace-pre-wrap break-words text-sm font-medium leading-relaxed text-base-dark",
     "photo": {
-      "home": "max-h-48 w-auto max-w-full rounded-md object-contain"
+      "home": "max-h-48 w-auto max-w-full rounded-md object-contain",
+      "page": "max-h-96 w-auto max-w-full rounded-md object-contain"
     },
     "meta": "flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-normal text-base-medium",
     "discard": "grid size-7 shrink-0 place-items-center rounded-md text-base-medium hover:bg-surface-raised hover:text-delete-default focus-visible:outline-2 focus-visible:outline-delete-default",

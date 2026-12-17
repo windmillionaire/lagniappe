@@ -38,6 +38,7 @@ export class EditorUIControllers {
 
 	init() {
 		if (this._destroyed) return this;
+		if (this.context.document?.readonly) return this;
 		this._mount("aiStatus", new DocumentAIStatus(this.context));
 		this._mount("markdownPastePrompt", new MarkdownPastePrompt(this.context));
 		this._mount("bubbleMenu", new SelectionBubbleMenu(this.context));

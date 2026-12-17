@@ -80,9 +80,16 @@ type FormTaskDeferredOperations = Partial<
 
 type FormWidgetView = NonNullable<ConstructorParameters<typeof Modal>[0]> & {
 	elt?: HTMLElement | null;
+	key?: string | null;
 	kind?: string | null;
 	offline?: boolean;
 	offlineQueue?: Pick<OfflineQueue, "presentFor"> | null;
+	PollingCoordinator?: {
+		boost?(
+			id: string,
+			options?: { durationMs?: number; pollAfterMs?: number },
+		): boolean;
+	} | null;
 	DeferredOperations?: FormTaskDeferredOperations | null;
 	EditWatcher?: FormEditWatcher | null;
 	ensureEditWatcher?(): Promise<FormEditWatcher | null | undefined>;
@@ -539,6 +546,10 @@ export class FormWidget extends Widget<
 			return response.schema === null || Array.isArray(response.schema);
 		}
 		return true;
+	}
+
+	hasRemoteMetadataChange(_response: FormRevisionResponse): boolean {
+		return false;
 	}
 
 	extractCurrentNonSchemaFields(): Record<string, string[]> {

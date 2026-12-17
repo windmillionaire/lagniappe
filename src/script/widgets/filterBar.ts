@@ -437,10 +437,58 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 
 	async applyConditions(conditions: SavedConditionData[]) {
 		this._resetChipsState();
+		let activeFormMeta: {
+			key: string;
+			hash: string;
+			label: string;
+		} | null = null;
+		for (const cond of conditions) {
+			const def = cond.definition as {
+				field?: string;
+				source_id?: string;
+				values?: unknown[];
+			};
+			if (def?.field === "form" && typeof def.values?.[0] === "string") {
+				const formHash = def.values[0];
+				const match = this.conditions.find(
+					(c) => c.hash === formHash && c.key && c.field !== "model",
+				);
+				if (match?.key) {
+					activeFormMeta = {
+						key: match.key,
+						hash: formHash,
+						label: match.label,
+					};
+				}
+			}
+		}
+		if (activeFormMeta) {
+			this._activeForm = {
+				...activeFormMeta,
+				conditions: [],
+			};
+		}
 		for (const cond of conditions) {
 			const badgeEl = parseHtmlElement(cond.badge);
 			if (!badgeEl) continue;
-			this._appendChip(badgeEl, JSON.stringify(cond.definition));
+			const def = cond.definition as {
+				field?: string;
+				source_id?: string;
+				values?: unknown[];
+			};
+			const isFormRoot =
+				Boolean(activeFormMeta) &&
+				def?.field === "form" &&
+				def.values?.[0] === activeFormMeta?.hash;
+			const isFormChild =
+				Boolean(activeFormMeta) && def?.source_id === activeFormMeta?.hash;
+			this._appendChip(
+				badgeEl,
+				JSON.stringify(cond.definition),
+				activeFormMeta && (isFormRoot || isFormChild)
+					? { formKey: activeFormMeta.key, isFormRoot }
+					: {},
+			);
 		}
 		this.closePopovers();
 		await this._runFilter();
@@ -475,6 +523,37 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		this.addTrigger.setAttribute("aria-expanded", "true");
 		this._renderFieldPicker();
 		this._clampPopover(this.addPopover);
+		if (this._activeForm && !this._activeForm.conditions.length) {
+			void this._hydrateActiveFormConditions(this._activeForm);
+		}
+	}
+
+	async _hydrateActiveFormConditions(activeForm: {
+		key: string;
+		hash: string;
+		label: string;
+		conditions: FilterConditionOption[];
+	}) {
+		const params = new URLSearchParams();
+		params.append("parent", this.key);
+		params.append("field", "form");
+		params.append("form_value", activeForm.hash);
+		params.append("form_key", activeForm.key);
+		const response = await request.get<FilterFieldsResponse>(
+			this.endpoints.condition,
+			params,
+		);
+		if (
+			this._activeForm?.key !== activeForm.key ||
+			!response?.conditions?.length
+		) {
+			return;
+		}
+		activeForm.conditions = response.conditions;
+		if (this._openPopover === "add") {
+			this._renderFieldPicker();
+			this._clampPopover(this.addPopover);
+		}
 	}
 
 	toggleAddPopover() {
@@ -1049,9 +1128,20 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 			}
 		}
 		if (!hasChips) {
-			this.matchStatus.textContent = "";
+			this._setMatchStatus("");
 		}
 		this._syncSaveButton();
+	}
+
+	_setMatchStatus(text: string, isError = false) {
+		this.matchStatus.textContent = text;
+		this.matchStatus.classList.toggle("text-delete-default", isError);
+		this.matchStatus.classList.toggle("text-base-medium", !isError);
+		if (isError) {
+			this.matchStatus.setAttribute("role", "alert");
+		} else {
+			this.matchStatus.removeAttribute("role");
+		}
 	}
 
 	_syncSaveButton(signature?: string) {
@@ -1099,7 +1189,7 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		if (!indexTable) return;
 		indexTable.invalidateUnfilteredSnapshot();
 		const count = indexTable.applyFilteredRows(response.html);
-		this.matchStatus.textContent = count === 1 ? "1 match" : `${count} matches`;
+		this._setMatchStatus(count === 1 ? "1 match" : `${count} matches`);
 	}
 
 	async _runFilter() {
@@ -1110,12 +1200,12 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		if (!indexTable) return;
 
 		if (!this._chips.length) {
-			this.matchStatus.textContent = "";
+			this._setMatchStatus("");
 			await indexTable.clearFilteredRows();
 			return;
 		}
 
-		this.matchStatus.textContent = "Filtering…";
+		this._setMatchStatus("Filtering…");
 		indexTable.showLoading("Filtering…");
 		const response = await request.get(
 			this.endpoints.test,
@@ -1128,12 +1218,12 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		if (!this._runLifecycle.isCurrent(token)) return;
 		if (!response?.ok || !response.html) {
 			indexTable.setEmptyRowVisibility();
-			this.matchStatus.textContent = response?.error || "Filter failed";
+			this._setMatchStatus(response?.error || "Filter failed", true);
 			return;
 		}
 
 		const count = indexTable.applyFilteredRows(response.html);
-		this.matchStatus.textContent = count === 1 ? "1 match" : `${count} matches`;
+		this._setMatchStatus(count === 1 ? "1 match" : `${count} matches`);
 	}
 
 	async saveCurrentFilter() {
@@ -1157,7 +1247,15 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 				this.endpoints.save,
 				data,
 			);
-			if (!response?.ok || this._destroyed) return;
+			if (!response?.ok || this._destroyed) {
+				if (!this._destroyed) {
+					this._setMatchStatus(
+						response?.error || "Could not save filter",
+						true,
+					);
+				}
+				return;
+			}
 			if (response.fingerprint) {
 				this.view.elt.dataset.fingerprint = response.fingerprint;
 			}
@@ -1167,7 +1265,9 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 			}
 			this._savedContracts.add(signature);
 		} catch {
-			// Leave the submitted conditions available for retry.
+			if (!this._destroyed) {
+				this._setMatchStatus("Could not save filter", true);
+			}
 		} finally {
 			this._savingContracts.delete(signature);
 			if (!this._destroyed) this._syncSaveButton();

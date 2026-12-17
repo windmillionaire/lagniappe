@@ -38,6 +38,10 @@ def _compatible(source, candidate, page):
     if source.key == candidate.key:
         return False
 
+    source_page_key = source.properties.page.key
+    if not source_page_key or source_page_key != page.key:
+        return False
+
     candidate_page_key = candidate.properties.page.key
     if not candidate_page_key or candidate_page_key != page.key:
         return False

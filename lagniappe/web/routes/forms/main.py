@@ -24,6 +24,7 @@ from lagniappe.core.tools.ai import schema as ai_schema
 from lagniappe.core.tools.forms import drafts as form_drafts
 from lagniappe.core.tools.ai.form_draft import prepare_generated_changes
 from lagniappe.core.tools.auth.references import SubmittedReferenceResolver
+from lagniappe.core.tools.database import get as database_get
 from lagniappe.web.auth import authenticated_user, load_route_entity, permission, require_ai_access
 
 from . import forms
@@ -288,6 +289,29 @@ def expand_table_cell(
     return responses.expanded_table_cell(field)
 
 
+def _form_has_public_exposure(form: models.Form) -> bool:
+    if form.form_type == "page":
+        for row in database_get.discoverable_page_rows():
+            if row.get("type") == "page" and row.get("active", True) and row.get("form") == form.key:
+                return True
+
+    owner_keys = []
+    for row in database_get.discoverable_file_rows():
+        if row.get("type") != "file" or not row.get("active", True):
+            continue
+        for relation in ("page", "task", "task_page"):
+            owner_key = row.get(relation)
+            if owner_key is not None:
+                owner_keys.append(owner_key)
+    if not owner_keys:
+        return False
+
+    for owner in Entities.fetch(*dict.fromkeys(owner_keys), request=Fetch.root()):
+        if owner.db.get("form") == form.key:
+            return True
+    return False
+
+
 # @scaffolding testing/resources/form.py::Builder.restrict_to_owner
 # @scaffolding testing/resources/form.py::Builder.restrict_to_group
 @forms.route("<key>/restrictions", methods=["PUT"])
@@ -303,6 +327,10 @@ def restrictions(
         resolver = SubmittedReferenceResolver(authenticated_user(), *keys)
         groups = [resolver.one(key, expected=Entities.USER_GROUP, action=Action.VIEW, required=True)
                   for key in keys]
+        if (admin_only or groups) and _form_has_public_exposure(form):
+            raise exceptions.ValidationError(
+                "This form is used by a public page or file. Make them private before adding access restrictions."
+            )
         form.groups = groups
         form.properties.restricted_to.materialize(admin_only=admin_only)
         form.save()

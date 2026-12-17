@@ -723,33 +723,43 @@ def create_artifact(plan_id: str) -> ResponseReturnValue:
     report = _load_plan(plan_id)
     external_api.require_draft(report)
     data = json_body()
+    envelope = definitions.artifact_request_schema()
+    properties = envelope["properties"]
+    assert isinstance(properties, dict)
+    unsupported = sorted(set(data) - set(properties))
     page = data.get("page")
     if (
-        set(data) != {"page", "name", "html"}
+        unsupported
+        or not {"page", "name", "html"}.issubset(data)
         or not isinstance(page, str)
         or not HASH_REFERENCE_REGEX.fullmatch(page)
     ):
         raise APIProblem("invalid_artifact", "Supply an exact Page hash, name, and self-contained HTML.", 422)
+    submission: dict[str, object] = {
+        "contract_version": external_api.CONTRACT_VERSION,
+        "file_usage": [],
+        "proposal": {
+            "summary": "Attach an interactive HTML artifact to the selected Page.",
+            "confidence": 1,
+            "actions": [{
+                "id": "artifact",
+                "type": "create_artifact",
+                "data": {"page": page, "name": data["name"], "artifact_html": data["html"]},
+            }],
+        },
+    }
+    for field in ("require_review", "execute", "operation_id"):
+        if field in data:
+            submission[field] = data[field]
     submitted = external_api.submit_plan_request(
         report,
         g.agent_api_user,
-        {
-            "contract_version": external_api.CONTRACT_VERSION,
-            "file_usage": [],
-            "proposal": {
-                "summary": "Attach an interactive HTML artifact to the selected Page.",
-                "confidence": 1,
-                "actions": [{
-                    "id": "artifact",
-                    "type": "create_artifact",
-                    "data": {"page": page, "name": data["name"], "artifact_html": data["html"]},
-                }],
-            },
-        },
+        submission,
         request_id=g.agent_api_request_id,
         draft_only=True,
     )
-    return _submission_receipt(submitted)
+    receipt = _submission_receipt(submitted)
+    return _maybe_execute_submitted_plan(plan_id, submitted, data, receipt)
 
 
 @api.patch("/plans/<plan_id>/artifacts")

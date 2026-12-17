@@ -1745,7 +1745,11 @@ def test_get_entity_returns_model_task_form_schema_for_ai_autofill(monkeypatch):
     assert result["hash"] == "hash:invoice-model-ai"
     assert "id" not in result
     assert result["model_name"] == "Invoices"
-    assert result["Form"] == {
+    assert result["Form"]["created"]
+    assert result["Form"]["modified"]
+    assert {
+        k: v for k, v in result["Form"].items() if k not in {"created", "modified"}
+    } == {
         "form_name": "Invoice",
         "hash": "hash:invoice-form-ai",
         "form_type": "task",
@@ -3250,21 +3254,25 @@ def test_get_task_history_returns_dates_submissions_and_files(monkeypatch):
     assert "Saved answers (original labels unavailable)" not in result["history"][0]
     assert "input-service-notes" not in result["history"][0]
     assert "submission" not in result["history"][0]
-    assert result["history"][0]["Attachments"] == [
-        {
-            "hash": "hash:history-oil-file",
-            "display_name": "Oil Change Receipt",
-            "filename": "oil-change.pdf",
-            "mimetype": "application/pdf",
-            "summary": "Receipt showing an oil change.",
-            "permissions": {
-                "can_view": True,
-                "can_edit": True,
-                "can_create": True,
-            },
-            "url": "/test/file/history-oil-file",
-        }
-    ]
+    assert len(result["history"][0]["Attachments"]) == 1
+    attachment = result["history"][0]["Attachments"][0]
+    assert attachment["created"]
+    assert attachment["modified"]
+    assert {
+        k: v for k, v in attachment.items() if k not in {"created", "modified"}
+    } == {
+        "hash": "hash:history-oil-file",
+        "display_name": "Oil Change Receipt",
+        "filename": "oil-change.pdf",
+        "mimetype": "application/pdf",
+        "summary": "Receipt showing an oil change.",
+        "permissions": {
+            "can_view": True,
+            "can_edit": True,
+            "can_create": True,
+        },
+        "url": "/test/file/history-oil-file",
+    }
 
     for options in ({}, {"limit": 999}):
         full = ai_get_task_history.execute_get_task_history({"id": "history-oil-task", **options}, user)
@@ -4031,8 +4039,9 @@ def test_ai_search_entity_urls_and_result_scrubbing():
         ai_search.entity_url(
             {"kind": "model", "id": "model", "parent": {"id": "project"}}
         )
-        == "/projects/project/tasks/model?completed=false"
+        == "/projects/project?tab=tasks&model=model"
     )
+    assert ai_search.entity_url({"kind": "user", "id": "user-page"}) == "/pages/user-page"
     assert ai_search.entity_url({"kind": "file", "id": "file"}) == "/files/file"
 
     formatted = ai_search.format_search_result(
@@ -4067,7 +4076,7 @@ def test_ai_search_entity_urls_and_result_scrubbing():
         "id": "model",
         "name": "Review",
         "parent": {"id": "project"},
-        "url": "/projects/project/tasks/model?completed=false",
+        "url": "/projects/project?tab=tasks&model=model",
     }
 
     for kind, expected_url in (
@@ -4077,7 +4086,8 @@ def test_ai_search_entity_urls_and_result_scrubbing():
         ("file", "/files/record-key"),
         ("form", "/forms/record-key"),
         ("project", "/projects/record-key"),
-        ("model", "/projects/parent-key/tasks/record-key?completed=false"),
+        ("model", "/projects/parent-key?tab=tasks&model=record-key"),
+        ("user", "/pages/record-key"),
     ):
         raw = {
             "kind": kind,
@@ -4101,7 +4111,7 @@ def test_ai_search_entity_urls_and_result_scrubbing():
     assert ai_search.entity_url({
         "kind": "model", "id": "record-key", "hash": "hash:abc123def456",
         "parent": {"id": "parent-key", "hash": "hash:def456abc123"},
-    }) == "/projects/parent-key/tasks/record-key?completed=false"
+    }) == "/projects/parent-key?tab=tasks&model=record-key"
 
 
 @pytest.mark.unit

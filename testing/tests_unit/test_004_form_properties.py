@@ -40,6 +40,9 @@ def test_form_schema_change_refreshes_table_fields_and_filter_conditions(get_sch
         "Address",
         "Signature",
         "Reference",
+        "[Contacts] Name",
+        "[Contacts] Email",
+        "[Contacts] Primary",
     ]
 
     form.schema = get_schema("basic_inputs")

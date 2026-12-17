@@ -15,6 +15,8 @@ def _advance_parent(builder: MutationPlanBuilder, entity: Entity) -> None:
     builder.touch(entity, refresh_cache=True, reason="document-parent")
     for owner in getattr(entity, "page_list_owners", ()):
         builder.touch(owner, reason="document-page-list-owner")
+    if getattr(entity, "is_public", False):
+        builder.invalidate_public_discovery(reason="public-document-parent")
 
 
 def plan_document_checkpoint(
@@ -40,6 +42,8 @@ def plan_document_checkpoint(
     builder.consume_intents(entity)
     if advance_parent:
         _advance_parent(builder, entity)
+    elif getattr(entity, "is_public", False):
+        builder.invalidate_public_discovery(reason="public-document-checkpoint")
     return builder.build()
 
 
