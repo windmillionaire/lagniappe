@@ -11,7 +11,7 @@ import {
 	setActionButtonBusy,
 	syncAutomationDynamicFields,
 } from "../shared/automationForm.ts";
-import { createIcon } from "../shared/icons.ts";
+import { createIcon, setIcon } from "../shared/icons.ts";
 import { createModalDialog } from "../shared/modalShell.ts";
 import { QueryLifecycle } from "../shared/queryLifecycle.ts";
 import { request } from "../shared/request.ts";
@@ -25,16 +25,20 @@ import type { ViewRoot } from "./base/shell.ts";
 interface AutomationStatusResponse {
 	ok?: boolean;
 	report_url?: string | null;
-	automation?: { last_status?: string };
+	automation?: { last_status?: string; enabled?: boolean };
 	operation?: {
+		key?: string;
+		revision?: number;
 		phase_label?: string;
 		elapsed_seconds?: number;
+		terminal?: boolean;
 	} | null;
 }
 
 export default class AutomationView extends Entity {
 	declare _activeCapture: InlineCaptureHandle | null;
 	declare _pollTimer: ReturnType<typeof setTimeout> | null;
+	declare _pollUnsubscribe: (() => void) | null;
 	declare _statusPoll: QueryLifecycle;
 	declare _selects: SelectBox[];
 	declare _selectsPromise: Promise<SelectBox[]> | null;
@@ -50,6 +54,7 @@ export default class AutomationView extends Entity {
 		this._defaultTabId = "configuration";
 		this._activeCapture = null;
 		this._pollTimer = null;
+		this._pollUnsubscribe = null;
 		this._statusPoll = new QueryLifecycle();
 		this._selects = [];
 		this._selectsPromise = null;
@@ -133,20 +138,32 @@ export default class AutomationView extends Entity {
 		return this._selectsPromise;
 	}
 
+	override hasUnsavedChanges(): boolean {
+		return this._dirty || super.hasUnsavedChanges();
+	}
+
 	destroy() {
 		this._captureOpening = false;
 		this._activeCapture?.cancel();
 		this._activeCapture = null;
-		if (this._pollTimer) {
-			clearTimeout(this._pollTimer);
-			this._pollTimer = null;
-		}
+		this._stopStatusPolling();
 		this._statusPoll?.destroy();
 		for (const box of this._selects) {
 			box.destroy();
 		}
 		this._selects = [];
 		super.destroy();
+	}
+
+	_stopStatusPolling() {
+		if (this._pollTimer) {
+			clearTimeout(this._pollTimer);
+			this._pollTimer = null;
+		}
+		if (this._pollUnsubscribe) {
+			this._pollUnsubscribe();
+			this._pollUnsubscribe = null;
+		}
 	}
 
 	_bindControls() {
@@ -576,6 +593,7 @@ export default class AutomationView extends Entity {
 				this._showBanner("error", response?.error || "Could not save changes.");
 				return;
 			}
+			this._dirty = false;
 			window.location.reload();
 		} finally {
 			this._saving = false;
@@ -593,10 +611,12 @@ export default class AutomationView extends Entity {
 		const route = root.dataset.updateRoute;
 		if (!route) return;
 		const currentlyEnabled = root.dataset.enabled === "true";
-		const response = await request.post<{ ok?: boolean; error?: string }>(
-			route,
-			{ enabled: !currentlyEnabled },
-		);
+		const nextEnabled = !currentlyEnabled;
+		const response = await request.post<{
+			ok?: boolean;
+			error?: string;
+			automation?: { enabled?: boolean };
+		}>(route, { enabled: nextEnabled });
 		if (!response?.ok) {
 			this._showBanner(
 				"error",
@@ -604,7 +624,41 @@ export default class AutomationView extends Entity {
 			);
 			return;
 		}
-		window.location.reload();
+		const enabled =
+			typeof response.automation?.enabled === "boolean"
+				? response.automation.enabled
+				: nextEnabled;
+		root.dataset.enabled = enabled ? "true" : "false";
+		const pill = root.querySelector<HTMLElement>(
+			"[data-role='automation-enabled-pill']",
+		);
+		if (pill) {
+			pill.textContent = enabled ? "Active" : "Paused";
+			pill.className = `inline-flex w-fit items-center rounded-md border px-2.5 py-0.5 font-semibold ${
+				enabled
+					? "border-project-light bg-project-bg text-project-dark"
+					: "border-task-light bg-task-bg text-task-dark"
+			}`;
+		}
+		const toggleBtn = root.querySelector<HTMLButtonElement>(
+			"[data-automation-action='toggle-enabled']",
+		);
+		if (toggleBtn) {
+			const icon = toggleBtn.querySelector<HTMLElement>(".icon");
+			if (icon) setIcon(icon, enabled ? "snooze" : "run.active");
+			const label = Array.from(toggleBtn.children).find(
+				(child) =>
+					child.tagName === "SPAN" && !child.classList.contains("icon"),
+			);
+			if (label) {
+				label.textContent = enabled ? "Pause schedule" : "Resume schedule";
+			}
+		}
+		void this.showToast?.({
+			id: `automation-toggle:${root.dataset.automationKey || ""}`,
+			tone: "success",
+			message: enabled ? "Schedule resumed." : "Schedule paused.",
+		});
 	}
 
 	_confirmClearHistory(): Promise<boolean> {
@@ -687,7 +741,29 @@ export default class AutomationView extends Entity {
 				if (labelEl) labelEl.textContent = "Clear run history";
 				return;
 			}
-			window.location.reload();
+			for (const item of root.querySelectorAll(
+				"[data-role='detail-run-item']",
+			)) {
+				item.remove();
+			}
+			const listEl = root.querySelector<HTMLElement>(
+				"[data-role='detail-run-list']",
+			);
+			const emptyEl = root.querySelector<HTMLElement>(
+				"[data-role='detail-history-empty']",
+			);
+			if (listEl) listEl.hidden = true;
+			if (emptyEl) emptyEl.hidden = false;
+			if (clearBtn) {
+				clearBtn.hidden = true;
+				clearBtn.disabled = false;
+			}
+			if (labelEl) labelEl.textContent = "Clear run history";
+			void this.showToast?.({
+				id: `automation-clear-history:${root.dataset.automationKey || ""}`,
+				tone: "success",
+				message: "Run history cleared.",
+			});
 		} catch (error) {
 			this._showBanner(
 				"error",
@@ -802,6 +878,8 @@ export default class AutomationView extends Entity {
 		const response = await request.post<{
 			ok?: boolean;
 			error?: string;
+			operation_key?: string | null;
+			operation_revision?: number;
 		}>(route, payload);
 		if (!response?.ok) {
 			this._setRunningState(false);
@@ -811,21 +889,217 @@ export default class AutomationView extends Entity {
 			);
 			return;
 		}
+		if (response.operation_key) {
+			root.dataset.operationKey = response.operation_key;
+			root.dataset.operationRevision = String(response.operation_revision ?? 0);
+		}
 		this._pollUntilSettled();
+	}
+
+	_settleFinishedRun(status: string, reportUrl: string | null) {
+		this._stopStatusPolling();
+		const storageKey = this._justRanStorageKey();
+		if (storageKey) {
+			try {
+				sessionStorage.setItem(
+					storageKey,
+					JSON.stringify({
+						status: status || "executed",
+						reportUrl,
+					}),
+				);
+			} catch {
+				// Ignore storage errors in private browsing.
+			}
+		}
+		if (this.hash) {
+			try {
+				localStorage.setItem(`${this.hash}-active`, "history");
+			} catch {
+				// Ignore storage errors.
+			}
+		}
+		this._dirty = false;
+		window.location.reload();
+	}
+
+	_subscribeOperationPoll(
+		opKey: string,
+		revision: number,
+		route: string,
+		pollLifecycle: QueryLifecycle,
+		token: NonNullable<ReturnType<QueryLifecycle["begin"]>>,
+	): boolean {
+		const coordinator = this.PollingCoordinator;
+		if (!coordinator || !opKey) return false;
+		let consecutiveErrors = 0;
+		const MAX_POLL_ERRORS = 5;
+		const unsubscribe = coordinator.subscribe(
+			{
+				id: `automation-op:${opKey}`,
+				type: "operation",
+				key: opKey,
+				revision: Number.isInteger(revision) && revision >= 0 ? revision : 0,
+			},
+			{
+				mode: "periodic",
+				initial: "immediate",
+				whileBlurred: () => true,
+				onResult: async (result) => {
+					if (this._destroyed || !pollLifecycle.isCurrent(token)) {
+						unsubscribe?.();
+						return;
+					}
+					if (result.status === "error") {
+						consecutiveErrors += 1;
+						if (consecutiveErrors >= MAX_POLL_ERRORS) {
+							this._stopStatusPolling();
+							this._setRunningState(false);
+							this._showBanner(
+								"error",
+								"Lost connection while checking automation status. Reload to check progress.",
+							);
+						}
+						return;
+					}
+					consecutiveErrors = 0;
+					if (result.status === "unavailable") {
+						await this._fetchFinalStatus(route, pollLifecycle, token);
+						return;
+					}
+					if (result.status === "changed" && result.payload) {
+						const payload = result.payload as {
+							phase_label?: string;
+							elapsed_seconds?: number;
+							terminal?: boolean;
+						};
+						if (payload.terminal) {
+							await this._fetchFinalStatus(route, pollLifecycle, token);
+							return;
+						}
+						this._setRunningState(true, {
+							phase_label: payload.phase_label,
+							elapsed_seconds: payload.elapsed_seconds,
+						});
+					}
+				},
+			},
+		);
+		if (!unsubscribe) return false;
+		this._pollUnsubscribe = unsubscribe;
+		return true;
+	}
+
+	async _fetchFinalStatus(
+		route: string,
+		pollLifecycle: QueryLifecycle,
+		token: NonNullable<ReturnType<QueryLifecycle["begin"]>>,
+	) {
+		this._stopStatusPolling();
+		let response: AutomationStatusResponse | null | undefined;
+		try {
+			response = await request.get<AutomationStatusResponse>(route, null, {
+				signal: token.signal,
+			});
+		} catch {
+			response = null;
+		}
+		if (this._destroyed || !pollLifecycle.isCurrent(token)) return;
+		if (!response?.ok || !response.automation) {
+			this._setRunningState(false);
+			this._showBanner(
+				"error",
+				"Lost connection while checking automation status. Reload to check progress.",
+			);
+			return;
+		}
+		const status = response.automation.last_status;
+		if (status === "running") {
+			const opKey = response.operation?.key || this.elt?.dataset.operationKey;
+			const opRev = Number(response.operation?.revision ?? 0);
+			if (
+				opKey &&
+				this._subscribeOperationPoll(opKey, opRev, route, pollLifecycle, token)
+			) {
+				this._setRunningState(true, response.operation ?? null);
+				return;
+			}
+			this._setRunningState(true, response.operation ?? null);
+			this._pollTimer = setTimeout(
+				() => void this._fetchFinalStatus(route, pollLifecycle, token),
+				2500,
+			);
+			return;
+		}
+		this._settleFinishedRun(status || "executed", response.report_url ?? null);
 	}
 
 	_pollUntilSettled() {
 		const root = this.elt;
 		const route = root?.dataset.statusRoute;
 		if (!route || this._destroyed) return;
-		if (this._pollTimer) {
-			clearTimeout(this._pollTimer);
-			this._pollTimer = null;
-		}
+		this._stopStatusPolling();
 		this._statusPoll ??= new QueryLifecycle();
 		const pollLifecycle = this._statusPoll;
 		const token = pollLifecycle.begin(route, { cancelTransport: true });
 		if (!token) return;
+
+		const opKey = root.dataset.operationKey?.trim() || "";
+		const opRev = Number.parseInt(root.dataset.operationRevision || "0", 10);
+		if (
+			opKey &&
+			this._subscribeOperationPoll(
+				opKey,
+				Number.isNaN(opRev) ? 0 : opRev,
+				route,
+				pollLifecycle,
+				token,
+			)
+		) {
+			return;
+		}
+		if (typeof this.ensurePollingCoordinator === "function" && opKey) {
+			void this.ensurePollingCoordinator().then((coordinator) => {
+				if (this._destroyed || !pollLifecycle.isCurrent(token)) return;
+				if (
+					coordinator &&
+					this._subscribeOperationPoll(
+						opKey,
+						Number.isNaN(opRev) ? 0 : opRev,
+						route,
+						pollLifecycle,
+						token,
+					)
+				) {
+					return;
+				}
+				this._startLegacyStatusPoll(route, pollLifecycle, token);
+			});
+			return;
+		}
+		if (
+			this.PollingCoordinator ||
+			typeof this.ensurePollingCoordinator === "function"
+		) {
+			// Running automation without an inline operation key: bootstrap once via /status
+			// to discover operation.key and hand off to PollingCoordinator.
+			void (async () => {
+				if (!this.PollingCoordinator && this.ensurePollingCoordinator) {
+					await this.ensurePollingCoordinator();
+				}
+				if (this._destroyed || !pollLifecycle.isCurrent(token)) return;
+				await this._fetchFinalStatus(route, pollLifecycle, token);
+			})();
+			return;
+		}
+		this._startLegacyStatusPoll(route, pollLifecycle, token);
+	}
+
+	_startLegacyStatusPoll(
+		route: string,
+		pollLifecycle: QueryLifecycle,
+		token: NonNullable<ReturnType<QueryLifecycle["begin"]>>,
+	) {
 		let consecutiveFailures = 0;
 		const MAX_POLL_FAILURES = 5;
 		const check = async () => {
@@ -861,29 +1135,10 @@ export default class AutomationView extends Entity {
 				this._pollTimer = setTimeout(() => void check(), 2500);
 				return;
 			}
-			this._pollTimer = null;
-			const storageKey = this._justRanStorageKey();
-			if (storageKey) {
-				try {
-					sessionStorage.setItem(
-						storageKey,
-						JSON.stringify({
-							status: status || "executed",
-							reportUrl: response.report_url ?? null,
-						}),
-					);
-				} catch {
-					// Ignore storage errors in private browsing.
-				}
-			}
-			if (this.hash) {
-				try {
-					localStorage.setItem(`${this.hash}-active`, "history");
-				} catch {
-					// Ignore storage errors.
-				}
-			}
-			window.location.reload();
+			this._settleFinishedRun(
+				status || "executed",
+				response.report_url ?? null,
+			);
 		};
 		this._pollTimer = setTimeout(() => void check(), 2000);
 	}

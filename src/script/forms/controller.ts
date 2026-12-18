@@ -635,6 +635,7 @@ export class FormController {
 			return;
 		}
 
+		this._queued = false;
 		if (this._widget.markUnsavedState) {
 			this._widget.markUnsavedState();
 		} else {
@@ -734,12 +735,20 @@ export class FormController {
 		if (!this.submitButton) return;
 
 		this._queued = true;
+		this.clearUnsavedState();
 		this.hideError();
 		this.setSubmitButton({
 			message: "queued",
 			icon: "offline",
 			disabled: false,
 		});
+	}
+
+	clearQueued() {
+		if (!this._queued) return;
+		this._queued = false;
+		this.clearUnsavedState();
+		this.syncOfflineState();
 	}
 
 	toggleSubForm(form?: FormControllerSubForm | null) {

@@ -398,6 +398,7 @@ export class TaskForm extends FormWidget {
 			return this.stageOfflineConflict();
 		}
 		if (phase === "replayed") this.form?.success();
+		if (phase === "cancelled") this.form?.clearQueued();
 	}
 
 	_resetHistoryFillCache() {

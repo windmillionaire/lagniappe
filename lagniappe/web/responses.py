@@ -1183,6 +1183,8 @@ def home_task_removed(task: models.Task | None = None) -> tuple[Response, int]:
     if task is not None:
         payload["name"] = task.name
         payload["scheduled"] = task.properties.due_date.value is not None
+        payload["completed"] = bool(task.completed)
+        payload["recurring"] = bool(task.schedule)
     return jsonify(payload), 200
 
 

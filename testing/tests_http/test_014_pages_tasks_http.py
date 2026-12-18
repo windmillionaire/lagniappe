@@ -754,6 +754,72 @@ def test_home_completion_retry_preserves_the_next_occurrence(offline_env, monkey
     assert len(database_get.task_history(task)) == 2
 
 
+def test_personal_home_task_creation_persists_recurring_schedule(offline_env, monkeypatch):
+    """POST /tasks/<page>/personal persists recurring schedule both online and via offline replay."""
+    monkeypatch.setattr(database_get, "user_task_count", lambda page: 1)
+    owner, _, _, _ = _task_list_fixture(offline_env, email="home-recurring@example.test")
+    client = offline_env.client_for(owner)
+    headers = offline_env.csrf_headers(client)
+    today_iso = datetime.now(UTC).strftime("%Y-%m-%d")
+
+    # 1. Online personal task creation applies recurring schedule.
+    online_resp = client.post(
+        f"/tasks/{owner.page.urlsafe_key}/personal",
+        data={
+            "name": "Home daily check",
+            "due-date": today_iso,
+            "recurring": "true",
+            "interval": "1",
+            "unit": "day",
+            "scope": "due",
+        },
+        headers=headers,
+    )
+    assert online_resp.status_code == 200, online_resp.get_data(as_text=True)
+    online_payload = online_resp.get_json()
+    soup = BeautifulSoup(online_payload["html"], "html.parser")
+    created_key = soup.select_one("[lp-entity]")["data-key"]
+    created = Entities.fetch_one(created_key, request=Fetch.direct())
+    assert isinstance(created, Entities.TASK)
+    assert created.properties.schedule.active is not None
+    assert created.properties.schedule.active.section_id == "recurring"
+    assert created.schedule["recurring"]["interval"] == 1
+    assert created.schedule["recurring"]["unit"] == "day"
+
+    # 2. Offline-id idempotent personal task creation also applies recurring schedule once.
+    offline_data = {
+        "name": "Offline daily check",
+        "due-date": today_iso,
+        "recurring": "true",
+        "interval": "2",
+        "unit": "day",
+        "offline-id": "offline-rec-task-1",
+        "scope": "due",
+    }
+    first = client.post(
+        f"/tasks/{owner.page.urlsafe_key}/personal",
+        data=offline_data,
+        headers=headers,
+    )
+    assert first.status_code == 200, first.get_data(as_text=True)
+    second = client.post(
+        f"/tasks/{owner.page.urlsafe_key}/personal",
+        data=offline_data,
+        headers=headers,
+    )
+    assert second.status_code == 200
+    soup2 = BeautifulSoup(first.get_json()["html"], "html.parser")
+    soup3 = BeautifulSoup(second.get_json()["html"], "html.parser")
+    assert soup2.select_one("[lp-entity]")["data-key"] == soup3.select_one("[lp-entity]")["data-key"]
+    offline_task = Entities.fetch_one(
+        soup2.select_one("[lp-entity]")["data-key"], request=Fetch.direct()
+    )
+    assert isinstance(offline_task, Entities.TASK)
+    assert offline_task.properties.schedule.active is not None
+    assert offline_task.schedule["recurring"]["interval"] == 2
+    assert offline_task.schedule["recurring"]["unit"] == "day"
+
+
 @pytest.mark.parametrize("delete_target", ["destination", "task"])
 def test_moved_task_history_follows_task_through_page_deletion(offline_env, delete_target):
     """The original page on a snapshot is historical, even after that page is deleted."""

@@ -825,10 +825,41 @@ export class WholeFormRevisionModal extends Modal {
 		this.widget = widget;
 	}
 
+	_nonSchemaPreview(): Array<{
+		label: string;
+		queued: string;
+		saved: string;
+	}> {
+		const state = this.reconciler?._state?.(this.marker);
+		const recordFields = state?.record?.fields;
+		if (!Array.isArray(recordFields)) return [];
+		const previews: Array<{ label: string; queued: string; saved: string }> =
+			[];
+		const queuedDescEntry = recordFields.find(
+			([name]) => name === "description",
+		);
+		if (queuedDescEntry) {
+			const queuedDesc = String(queuedDescEntry[1] ?? "").trim();
+			const savedDesc = String(
+				state?.response?.meta?.description ??
+					this.widget?.target?.dataset?.description ??
+					"",
+			).trim();
+			if (queuedDesc !== savedDesc) {
+				previews.push({
+					label: "Description",
+					queued: queuedDesc || "(empty)",
+					saved: savedDesc || "(empty)",
+				});
+			}
+		}
+		return previews;
+	}
+
 	async init() {
 		const { modal, body } = createModalDialog({
 			title: "Choose form version",
-			widthClass: "w-[min(32rem,calc(100vw-2rem))]",
+			widthClass: "w-[min(34rem,calc(100vw-2rem))]",
 			kind:
 				this.widget.kind ||
 				this.widget.component?.kind ||
@@ -842,12 +873,46 @@ export class WholeFormRevisionModal extends Modal {
 		copy.textContent =
 			"This form cannot be compared field by field. Use the saved version or retry the complete queued version.";
 
+		const previews = this._nonSchemaPreview();
+		if (previews.length > 0) {
+			const list = body.appendChild(document.createElement("div"));
+			list.dataset.role = "whole-review-preview";
+			list.className = "space-y-3";
+			for (const diff of previews) {
+				const section = list.appendChild(document.createElement("section"));
+				section.className =
+					"rounded-md border border-base-light/60 bg-base-bg p-3";
+				const heading = section.appendChild(document.createElement("h3"));
+				heading.className =
+					"mb-2 text-xs font-semibold uppercase text-base-medium";
+				heading.textContent = diff.label;
+				const grid = section.appendChild(document.createElement("div"));
+				grid.className = "grid gap-2 sm:grid-cols-2";
+
+				for (const [role, title, value] of [
+					["queued", "Your queued edit", diff.queued],
+					["saved", "Saved version", diff.saved],
+				] as const) {
+					const card = grid.appendChild(document.createElement("div"));
+					card.dataset.previewRole = role;
+					card.className =
+						"min-w-0 rounded-md border border-base-light/50 bg-surface p-2.5";
+					const label = card.appendChild(document.createElement("span"));
+					label.className = "mb-1 block text-xs font-semibold text-base-medium";
+					label.textContent = title;
+					const text = card.appendChild(document.createElement("p"));
+					text.className =
+						"whitespace-pre-wrap break-words text-sm text-base-dark";
+					text.textContent = value;
+				}
+			}
+		}
+
 		const actions = body.appendChild(document.createElement("div"));
-		actions.className =
-			"flex flex-col-reverse gap-2 sm:flex-row sm:justify-end";
+		actions.className = STYLES.button.group;
 		const retry = actions.appendChild(document.createElement("button"));
 		retry.type = "button";
-		retry.className = STYLES.button.cancel;
+		retry.className = STYLES.button.secondary;
 		retry.textContent = "Retry queued version";
 		const saved = actions.appendChild(document.createElement("button"));
 		saved.type = "button";

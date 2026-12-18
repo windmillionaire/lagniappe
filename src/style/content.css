@@ -615,3 +615,61 @@ dialog.lp-modal::backdrop {
 		}
 	}
 }
+
+/* @style toast.region */
+.lp-toast-region {
+	position: fixed;
+	inset: auto 1rem 1rem auto;
+	margin: 0;
+	border: 0;
+	padding: 0;
+	background: transparent;
+	overflow: visible;
+	z-index: 60;
+	width: min(26rem, calc(100vw - 1.5rem));
+	max-width: calc(100vw - 1.5rem);
+	display: none;
+	flex-direction: column;
+	gap: 0.5rem;
+	pointer-events: none;
+}
+
+/* @style toast.region */
+.lp-toast-region:is(:popover-open, .\:popover-open),
+.lp-toast-region[data-visible="true"] {
+	display: flex;
+}
+
+@media (max-width: 639.98px) {
+	/* @style toast.region */
+	.lp-toast-region {
+		inset: auto 0.75rem 0.75rem 0.75rem;
+		width: auto;
+	}
+}
+
+/* @style toast.item */
+.lp-toast {
+	min-width: 0;
+	transition:
+		opacity 150ms ease-out,
+		transform 150ms ease-out;
+	transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	/* @style toast.item */
+	.lp-toast {
+		@starting-style {
+			opacity: 0;
+			transform: translateY(0.5rem);
+		}
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	/* @style toast.item */
+	.lp-toast {
+		transition: none;
+	}
+}

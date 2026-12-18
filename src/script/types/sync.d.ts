@@ -42,6 +42,8 @@ interface DocumentUpdate extends DocumentIdentity, DocumentUpdateContent {
 	generation?: string | null;
 	revision?: number | null;
 	touch_parent?: boolean;
+	source_url?: string | null;
+	label?: string | null;
 }
 
 export interface SyncUpdate extends DocumentUpdate {

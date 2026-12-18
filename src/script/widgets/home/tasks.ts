@@ -24,6 +24,7 @@ type TaskListAttributes = ListAttributes & {
 	component: ListAttributes["component"] & { elt: HTMLElement };
 	view: Pick<Core, "addFlash" | "offlineQueue" | "ensureOfflineQueue"> & {
 		online: boolean;
+		showToast?: Core["showToast"];
 		syncHomeSectionState?(component: TaskListAttributes["component"]): void;
 		_refreshHomeWidget?(
 			component: TaskListAttributes["component"],
@@ -51,6 +52,8 @@ interface HomeTaskResult {
 	removed?: boolean;
 	name?: string;
 	scheduled?: boolean;
+	completed?: boolean;
+	recurring?: boolean;
 }
 
 const WEEKDAY_NAMES = [
@@ -537,8 +540,49 @@ export class HomeTaskList extends BaseList {
 			return;
 		}
 
+		const taskName = elt.dataset.name?.trim() || "Task";
+		const prevDueDate = elt.dataset.dueDate || "";
+		const prevPostponedFrom = elt.dataset.postponedFrom || "";
 		await withTransition(() => this._commitTaskResponse(elt, response), {
 			label: "home:task-complete",
+		});
+		if (
+			response.removed &&
+			response.completed === true &&
+			response.recurring !== true
+		) {
+			void this.view.showToast?.({
+				id: `task-complete:${key}`,
+				tone: "success",
+				message: `Completed “${taskName}”.`,
+				action: {
+					label: "Undo",
+					onClick: () =>
+						this._undoComplete(key, prevDueDate, prevPostponedFrom),
+				},
+			});
+		}
+	}
+
+	async _undoComplete(key: string, prevDueDate = "", prevPostponedFrom = "") {
+		if (!this.view.online) {
+			throw new Error("Connect to the server to undo completing this task.");
+		}
+		const data = new FormData();
+		data.append("completed", "false");
+		data.append("restore", "true");
+		data.append("restoreDueDate", prevDueDate);
+		data.append("restorePostponedFrom", prevPostponedFrom);
+		data.append("scope", this.scope);
+		const response = await request.put<HomeTaskResult>(
+			this.endpoints.completeTask(key),
+			data,
+		);
+		if (!response?.ok || response.error) {
+			throw new Error(response?.error || "Could not reopen task.");
+		}
+		await withTransition(() => this._insertRestoredTask(key, response), {
+			label: "home:task-undo-complete",
 		});
 	}
 
@@ -642,6 +686,9 @@ export class HomeTaskList extends BaseList {
 
 		const key = elt.dataset.key;
 		if (!key) return;
+		const taskName = elt.dataset.name?.trim() || "Task";
+		const prevDueDate = elt.dataset.dueDate || "";
+		const prevPostponedFrom = elt.dataset.postponedFrom || "";
 		elt.classList.add("opacity-50", "pointer-events-none");
 		button.disabled = true;
 
@@ -664,6 +711,62 @@ export class HomeTaskList extends BaseList {
 		await withTransition(() => this._commitTaskResponse(elt, response), {
 			label: "home:task-postpone",
 		});
+		const toastMsg =
+			value === null
+				? `Removed due date on “${taskName}”.`
+				: `Postponed “${taskName}”.`;
+		void this.view.showToast?.({
+			id: `task-postpone:${key}`,
+			tone: "info",
+			message: toastMsg,
+			action: {
+				label: "Undo",
+				onClick: () => this._undoPostpone(key, prevDueDate, prevPostponedFrom),
+			},
+		});
+	}
+
+	async _undoPostpone(
+		key: string,
+		prevDueDate: string,
+		prevPostponedFrom: string,
+	) {
+		if (!this.view.online) {
+			throw new Error("Connect to the server to undo rescheduling this task.");
+		}
+		const data = new FormData();
+		data.append("restore", "true");
+		data.append("restoreDueDate", prevDueDate);
+		data.append("restorePostponedFrom", prevPostponedFrom);
+		data.append("scope", this.scope);
+		const response = await request.put<HomeTaskResult>(
+			this.endpoints.changeDueDate(key),
+			data,
+		);
+		if (!response?.ok || response.error) {
+			throw new Error(response?.error || "Could not restore task due date.");
+		}
+		await withTransition(() => this._insertRestoredTask(key, response), {
+			label: "home:task-undo-postpone",
+		});
+	}
+
+	_insertRestoredTask(key: string, response: RequestResult<HomeTaskResult>) {
+		const existing = this._taskByKey(this.target, key);
+		if (existing) {
+			this._destroyDropdownsIn(existing);
+			existing.remove();
+		}
+		if (!response.removed && response.html) {
+			const restored = response.html.querySelector<HTMLElement>("[lp-entity]");
+			if (restored) {
+				_insertSorted(this.itemsContainer, restored);
+				this._initPostponeMenus(restored);
+				this.view.addFlash(restored);
+			}
+		}
+		this._syncList();
+		this._updateUserTaskCount(response.count);
 	}
 
 	_destroyDropdownsIn(root: HTMLElement) {

@@ -3,6 +3,7 @@ import type { Notifications } from "../../elements/notifications.ts";
 import { connectivity } from "../../shared/connectivity.ts";
 import type { PollingCoordinator } from "../../shared/polling.ts";
 import { recordRecentVisit } from "../../shared/storage.ts";
+import type { ToastHandle, ToastOptions } from "../../shared/toast.ts";
 import type Builder from "../builder/builder.ts";
 import type ViewComponent from "./component.ts";
 import type { SubmissionManager, ViewSubmitEvent } from "./submission.ts";
@@ -444,6 +445,17 @@ export default class ShellView {
 		if (this._shellShortcutKeydown) {
 			document.removeEventListener("keydown", this._shellShortcutKeydown);
 			this._shellShortcutKeydown = null;
+		}
+	}
+
+	async showToast(options: ToastOptions): Promise<ToastHandle | null> {
+		if (this._destroyed) return null;
+		try {
+			const { showShellToast } = await import("../../shared/toast.ts");
+			if (this._destroyed) return null;
+			return showShellToast(options);
+		} catch {
+			return null;
 		}
 	}
 

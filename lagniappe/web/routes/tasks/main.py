@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from flask import Request
     from flask.typing import ResponseReturnValue
     from lagniappe.core.entities import types as models
@@ -610,6 +611,20 @@ def update_direct(
     return direct_uploads.direct_upload_response()
 
 
+def _apply_requested_schedule(
+    task: models.Task, form: Mapping[str, object]
+) -> None:
+    if _ai_schedule_requested(form):
+        require_ai_access(AI.CREATE)
+
+    schedule = task.properties.schedule.update(form)
+    if isinstance(schedule, ScheduleType) and schedule.generate:
+        schedule.create()
+
+    if isinstance(schedule, ScheduleType) and schedule.error:
+        raise exceptions.ValidationError(schedule.error)
+
+
 @tasks.route("<key>/create", methods=["POST"])
 @permission(Resource.PAGE, Action.EDIT)
 def create(
@@ -625,15 +640,10 @@ def create(
     if request.form.get("explain") or request.form.get("role") == "explain":
         return responses.error("Initial Prompt is no longer available.")
 
-    if _ai_schedule_requested(request.form):
-        require_ai_access(AI.CREATE)
-
-    schedule = task.properties.schedule.update(request.form)
-    if isinstance(schedule, ScheduleType) and schedule.generate:
-        schedule.create()
-
-    if isinstance(schedule, ScheduleType) and schedule.error:
-        return responses.error(schedule.error)
+    try:
+        _apply_requested_schedule(task, request.form)
+    except exceptions.ValidationError as e:
+        return responses.error(str(e))
 
     task.save()
     task.updated = False
@@ -648,12 +658,15 @@ def personal(
 ) -> ResponseReturnValue:
     """Create a quick task on the current user's own page (from home)."""
     page = kwargs["entity"]
+    if _ai_schedule_requested(request.form):
+        require_ai_access(AI.CREATE)
     try:
         create_data = task_data(request, page)
         task = Entities.TASK.save_idempotent(
             create_data,
             actor=authenticated_user(),
             offline_id=request.form.get("offline-id"),
+            prepare=lambda created: _apply_requested_schedule(created, request.form),
         )
     except exceptions.ValidationError as e:
         return responses.error(str(e))
@@ -860,6 +873,18 @@ def _stale_occurrence() -> ResponseReturnValue:
     )
 
 
+def _apply_due_date_restore(task: models.Task, form: Mapping[str, str]) -> None:
+    restore_due = form.get("restoreDueDate", "").strip()
+    restore_postponed = form.get("restorePostponedFrom", "").strip()
+    task.due_date = restore_due or None
+    if restore_postponed:
+        task.db["postponed_from"] = (
+            task.properties.due_date.set_utc_datetime(restore_postponed)
+        )
+    else:
+        task.db.pop("postponed_from", None)
+
+
 @tasks.route("/<key>/complete", methods=["PUT"])
 @permission(Resource.TASK, Action.EDIT)
 def complete(
@@ -891,6 +916,8 @@ def complete(
             task.uncomplete(
                 submission_source=request.form.get("completion_submission", "modified"),
             )
+            if request.form.get("restore") == "true":
+                _apply_due_date_restore(task, request.form)
         task.save()
     except exceptions.MutationConflict as e:
         if completed and operation_id and expected:
@@ -905,7 +932,7 @@ def complete(
             if current.fingerprint != expected:
                 return _stale_occurrence()
         return responses.error(str(e))
-    except (exceptions.TaskCompletionError, exceptions.ValidationError) as e:
+    except (exceptions.TaskCompletionError, exceptions.ValidationError, ValueError) as e:
         return responses.error(str(e))
 
     return _home_task_response(task, scope=request.form.get("scope"))
@@ -921,11 +948,17 @@ def change_due_date(
         request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
     )
 
-    value = request.form.get("newDueDate")
-    if value is None:
-        task.due_date = None
+    if request.form.get("restore") == "true":
+        try:
+            _apply_due_date_restore(task, request.form)
+        except ValueError as error:
+            return responses.error(str(error))
     else:
-        task.postpone(value)
+        value = request.form.get("newDueDate")
+        if value is None or value == "null":
+            task.due_date = None
+        else:
+            task.postpone(value)
 
     task.save()
 

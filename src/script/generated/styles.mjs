@@ -159,6 +159,12 @@ const STYLES = {
     "discard": "grid size-7 shrink-0 place-items-center rounded-md text-base-medium hover:bg-surface-raised hover:text-delete-default focus-visible:outline-2 focus-visible:outline-delete-default",
     "empty": "rounded-sm border border-dashed border-note-light/80 bg-note-bg/40 px-4 py-3 text-sm italic text-base-medium"
   },
+  "toast": {
+    "region": "lp-toast-region",
+    "item": "lp-toast pointer-events-auto flex w-full items-center gap-2.5 rounded-lg border border-kind-light bg-surface px-3.5 py-2.5 shadow-lg",
+    "action": "shrink-0 cursor-pointer rounded-md border border-kind-light bg-kind-bg px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-light/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:opacity-50",
+    "dismiss": "inline-grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-base-medium transition-colors hover:bg-base-bg hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-medium"
+  },
   "icon": {
     "default": "text-kind-default"
   },

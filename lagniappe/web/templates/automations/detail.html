@@ -90,6 +90,8 @@
        data-direct-upload-route="{{ url_for('automations.direct_upload') }}"
        data-enabled="{{ automation.enabled|yesno }}"
        data-status="{{ automation.last_status }}"
+       data-operation-key="{{ active_operation.key if active_operation else '' }}"
+       data-operation-revision="{{ active_operation.revision if active_operation else 0 }}"
        data-inputs='{{ automation.input_types|tojson }}'
        data-text-placeholder="{{ automation.text_placeholder }}"
        data-keep-voice-file="{{ automation.keep_voice_file|yesno }}"

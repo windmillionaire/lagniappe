@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Literal, Self, TypedDict, cast
 
 from datetime import datetime, UTC
@@ -617,6 +617,7 @@ class Task(AssetMixin, SubmitterMixin, Entity):
         *,
         actor: User | None = None,
         offline_id: str | None = None,
+        prepare: Callable[[Self], None] | None = None,
     ) -> Self:
         """Create and persist a Task, deduplicating replayed offline creates."""
         from ..mutations import execute_mutation, plan_mutation
@@ -624,6 +625,8 @@ class Task(AssetMixin, SubmitterMixin, Entity):
         cleaned_id = offline_id.strip() if isinstance(offline_id, str) else ""
         if not cleaned_id:
             task = cls.create(data)
+            if prepare is not None:
+                prepare(task)
             task.save()
             return task
 
@@ -641,6 +644,8 @@ class Task(AssetMixin, SubmitterMixin, Entity):
             return existing
 
         task = cls.create(data, key=task_key)
+        if prepare is not None:
+            prepare(task)
         plan = plan_mutation(MutationOperation.SAVE, task)
         try:
             execute_mutation(plan, guards=[(task_key, None)])

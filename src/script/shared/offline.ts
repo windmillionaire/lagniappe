@@ -179,6 +179,8 @@ function isStoredSyncRecord(value: unknown): value is PersistedSyncRecord {
 		isOptionalText(value.html) &&
 		isOptionalText(value.generation) &&
 		isOptionalText(value.fingerprint) &&
+		isOptionalText(value.source_url) &&
+		isOptionalText(value.label) &&
 		(value.revision === undefined ||
 			value.revision === null ||
 			typeof value.revision === "number") &&

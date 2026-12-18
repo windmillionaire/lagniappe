@@ -662,7 +662,7 @@ test("test_offline_and_revision_modals_expose_dialog_aria_semantics", async (t) 
 	trigger.dataset.role = "offline";
 	document.body.append(trigger);
 
-	const offline = new OfflineModal({}, trigger);
+	const offline = new OfflineModal({ online: false }, trigger);
 	await offline.attach();
 	const dialog = document.querySelector("dialog#modal");
 	assert.ok(dialog instanceof HTMLDialogElement);
@@ -672,7 +672,10 @@ test("test_offline_and_revision_modals_expose_dialog_aria_semantics", async (t) 
 	assert.equal(dialog.getAttribute("role"), null);
 	assert.equal(dialog.getAttribute("aria-modal"), null);
 	assert.equal(dialog.getAttribute("aria-labelledby"), "modal-title");
-	assert.equal(dialog.querySelector("#modal-title")?.textContent, "Offline");
+	assert.equal(
+		dialog.querySelector("#modal-title")?.textContent,
+		"Offline & Sync",
+	);
 	assert.equal(
 		dialog.querySelector("button[lp-control='close']")?.getAttribute("type"),
 		"button",

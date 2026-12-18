@@ -716,6 +716,8 @@ const PRECACHE_CORE_CHUNKS = new Set([
 	"chunks/ui-resources.js",
 	"chunks/ui-controls.js",
 	"chunks/modal.js",
+	"chunks/toast.js",
+	"chunks/noteEditor.js",
 	"chunks/upstreamUnavailable.js",
 	"chunks/offline.js",
 	"chunks/offline-replay.js",

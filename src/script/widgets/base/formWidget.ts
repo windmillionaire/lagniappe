@@ -133,6 +133,7 @@ export interface LocalRevisionOptions {
 	remoteSnapshot?: string | null;
 	markUnsaved?: boolean;
 	selectedSubmission?: FormSubmission;
+	draft?: RevisionDraft | null;
 }
 
 export interface RevisionDraft {
@@ -844,11 +845,14 @@ export class FormWidget extends Widget<
 			remoteSnapshot = null,
 			markUnsaved = false,
 			selectedSubmission = undefined,
+			draft = undefined,
 		}: LocalRevisionOptions = {},
 	) {
 		const wasUnsaved = this.unsavedState === true;
 		const wasQueued = this.form?._queued === true;
-		const local = this.buildLocalRevision(response);
+		const local = draft
+			? this.buildLocalRevision(response, draft)
+			: this.buildLocalRevision(response);
 		if (selectedSubmission !== undefined) {
 			local.response.submission = selectedSubmission;
 		}
@@ -984,6 +988,9 @@ export class FormWidget extends Widget<
 				continue;
 			const values = fields.get(control.name) || [];
 			if (control instanceof HTMLInputElement) {
+				if (control.type !== "hidden" && control.closest?.("[lp-select]")) {
+					continue;
+				}
 				if (["checkbox", "radio"].includes(control.type)) {
 					const checked = values.includes(control.value);
 					control.checked = checked;

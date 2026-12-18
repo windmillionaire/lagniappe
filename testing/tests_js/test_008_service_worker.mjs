@@ -2202,6 +2202,125 @@ test("test_navigation_preload_is_cancelled_on_stored_invalidation_and_falls_back
 	assert.equal(fetchCalls.length, 2);
 });
 
+test("test_fetch_registers_navigation_preload_waitUntil_synchronously_when_serving_offline_cache", async () => {
+	const { context, listeners, responseCache } = createServiceWorkerContext();
+	const fetchHandler = listeners.get("fetch");
+	assert.equal(typeof fetchHandler, "function");
+
+	// Mark browser offline so handleCacheable returns cachedResponse without using preload.
+	context.receiveConnectivityMessage({
+		protocol: "lagniappe-browser",
+		protocol_version: 4,
+		type: "connectivity-state",
+		state: {
+			browser: "offline",
+			server: "offline",
+			visibility: "visible",
+			controller: "controlled",
+			online: false,
+		},
+	});
+
+	const request = new Request("https://example.test/pages/cached-offline", {
+		credentials: "include",
+	});
+	Object.defineProperty(request, "mode", { value: "navigate" });
+	responseCache.entries.set(
+		request.url,
+		new Response("offline-cached-page", { status: 200 }),
+	);
+
+	let rejectPreload;
+	const preloadResponse = new Promise((_resolve, reject) => {
+		rejectPreload = reject;
+	});
+
+	let responsePromise = null;
+	const syncWaitUntil = [];
+	let dispatched = false;
+	fetchHandler({
+		request,
+		preloadResponse,
+		respondWith(promise) {
+			responsePromise = promise;
+		},
+		waitUntil(promise) {
+			if (dispatched) {
+				throw new Error(
+					"waitUntil was called asynchronously after fetch dispatch",
+				);
+			}
+			syncWaitUntil.push(Promise.resolve(promise));
+		},
+	});
+	dispatched = true;
+
+	// waitUntil must be registered synchronously before any cache await.
+	assert.equal(syncWaitUntil.length, 1);
+
+	// Cached response settles immediately while preload is still pending.
+	const response = await responsePromise;
+	assert.equal(await response.text(), "offline-cached-page");
+
+	// Preload failing offline settles cleanly inside waitUntil with no unhandled rejection.
+	rejectPreload(new TypeError("ERR_INTERNET_DISCONNECTED"));
+	await Promise.all(syncWaitUntil);
+});
+
+test("test_offline_navigation_matches_cached_page_ignoring_tab_param_and_offline_fallback_ignores_vary", async () => {
+	const { context, responseCache, staticCache } = createServiceWorkerContext();
+	context.receiveConnectivityMessage({
+		protocol: "lagniappe-browser",
+		protocol_version: 4,
+		type: "connectivity-state",
+		state: {
+			browser: "offline",
+			server: "offline",
+			visibility: "visible",
+			controller: "controlled",
+			online: false,
+		},
+	});
+
+	// Page cached without ?tab=document is still returned when navigating to ?tab=document offline.
+	responseCache.entries.set(
+		"https://example.test/pages/page-doc-1",
+		new Response("cached-page-html", { status: 200 }),
+	);
+	const tabRequest = new Request(
+		"https://example.test/pages/page-doc-1?tab=document",
+		{ credentials: "include" },
+	);
+	Object.defineProperty(tabRequest, "mode", { value: "navigate" });
+
+	const tabResponse = await context.handleCacheable(
+		{
+			request: tabRequest,
+			waitUntil() {},
+		},
+		"/pages/page-doc-1",
+	);
+	assert.equal(await tabResponse.text(), "cached-page-html");
+
+	// offlineFallback passes ignoreVary: true when reading /offline from static cache.
+	let offlineMatchOptions = null;
+	const origMatch = staticCache.match.bind(staticCache);
+	staticCache.match = async (req, options) => {
+		if (req === "/offline") offlineMatchOptions = options;
+		return origMatch(req, options);
+	};
+	staticCache.entries.set(
+		"/offline",
+		new Response("styled-offline-page", {
+			status: 200,
+			headers: { Vary: "Cookie" },
+		}),
+	);
+	const fallback = await context.offlineFallback();
+	assert.equal(await fallback.text(), "styled-offline-page");
+	assert.equal(offlineMatchOptions?.ignoreVary, true);
+});
+
 test("test_auth_navigations_bypass_service_worker_interception", async () => {
 	const { listeners } = createServiceWorkerContext();
 	const fetchHandler = listeners.get("fetch");

@@ -37,6 +37,34 @@ type SyncSendResult = RequestResult<SyncResponse> | null | undefined;
 // Match the update limit in validate_sync_payload.
 const REPLAY_BATCH_SIZE = 64;
 
+function notifyOfflineWorkChanged() {
+	if (
+		typeof window !== "undefined" &&
+		typeof window.dispatchEvent === "function" &&
+		typeof CustomEvent === "function"
+	) {
+		window.dispatchEvent(new CustomEvent("offline-work-changed"));
+	}
+}
+
+function currentDocumentSourceMeta() {
+	if (typeof window === "undefined" || typeof document === "undefined") {
+		return { source_url: null, label: null };
+	}
+	const pathname = window.location?.pathname || "";
+	const source_url =
+		pathname && pathname !== "/" ? `${pathname}?tab=document` : null;
+	const label =
+		document
+			.querySelector<HTMLElement>(
+				"nav[data-nav='view'] [data-role='title'], [data-role='page-header'] [data-role='title']",
+			)
+			?.textContent?.trim() ||
+		document.title?.split(" - ")[0]?.trim() ||
+		null;
+	return { source_url, label };
+}
+
 function isParentTouch(record: PersistedSyncRecord) {
 	return (
 		record.touch_parent &&
@@ -72,6 +100,7 @@ export class SyncManager {
 	declare _pendingParentTouches: Set<string>;
 	declare _activating: Set<string>;
 	declare _offlineReplayAttempts: Map<string, number>;
+	declare _discardedSyncIds: Set<string>;
 	declare _registerPromise: Promise<void> | null;
 	declare _sendRunner: CoalescingRunner<QueuedSyncSend, SyncSendResult>;
 	declare _explicitSendPromise: Promise<SyncSendResult> | null;
@@ -89,6 +118,7 @@ export class SyncManager {
 		this._pendingParentTouches = new Set();
 		this._activating = new Set();
 		this._offlineReplayAttempts = new Map();
+		this._discardedSyncIds = new Set();
 		this._registerPromise = null;
 		this._explicitSendPromise = null;
 		this._sendRunner = new CoalescingRunner<QueuedSyncSend, SyncSendResult>(
@@ -269,17 +299,27 @@ export class SyncManager {
 	}
 
 	async _writeSyncRecord(update: SyncUpdate, expected?: PersistedSyncRecord) {
+		if (this._discardedSyncIds.has(update.sync_id)) return;
 		this._offlineSnapshot = null;
 		let record = update;
+		if (!update.source_url || !update.label) {
+			const meta = currentDocumentSourceMeta();
+			record = {
+				...record,
+				source_url: record.source_url ?? meta.source_url,
+				label: record.label ?? meta.label,
+			};
+		}
 		if (!update.ydoc && !update.touch_parent) {
 			const ydoc = this.widgets[update.sync_id]?._packageState?.();
-			if (ydoc) record = { ...update, ydoc };
+			if (ydoc) record = { ...record, ydoc };
 		}
 		// Keep Yjs in the lazy editor chunk. Load it before the transaction starts.
 		const combine = expected
 			? undefined
 			: (await import("../elements/editor/drafts.ts")).combineDrafts;
 		await updateSyncRecord(record, expected, combine);
+		notifyOfflineWorkChanged();
 	}
 
 	async _acknowledgeSave(
@@ -296,6 +336,7 @@ export class SyncManager {
 			await deleteSyncRecord(syncId, (stored) =>
 				checkpointCoversDraft(stored, update, touched),
 			);
+			notifyOfflineWorkChanged();
 			return;
 		}
 		const queued = replay.records.get(syncId);
@@ -309,11 +350,26 @@ export class SyncManager {
 		) {
 			this._offlineReplayAttempts.delete(syncId);
 		}
+		if (cleared) notifyOfflineWorkChanged();
 	}
 
 	async _deleteSyncRecords(syncIds: readonly string[]) {
 		this._offlineSnapshot = null;
 		await deleteSyncRecords(syncIds);
+		if (syncIds.length) notifyOfflineWorkChanged();
+	}
+
+	async discardLocalDraft(syncId: string): Promise<boolean> {
+		const active = Boolean(this.widgets[syncId]);
+		if (active) {
+			this._discardedSyncIds.add(syncId);
+			this._subscriptions.get(syncId)?.();
+			this._subscriptions.delete(syncId);
+		}
+		this._offlineSnapshot = null;
+		await deleteSyncRecord(syncId);
+		notifyOfflineWorkChanged();
+		return active;
 	}
 
 	async state(widget: SyncWidget) {
@@ -676,7 +732,12 @@ export class SyncManager {
 		const touches = new Set(touchSyncIds);
 		const included = new Set<string>();
 		for (const widget of Object.values(this.widgets)) {
-			if (this._replayBlocked(widget.syncId)) continue;
+			if (
+				this._replayBlocked(widget.syncId) ||
+				this._discardedSyncIds.has(widget.syncId)
+			) {
+				continue;
+			}
 			let payload: DocumentUpdateContent | null;
 			if (save) {
 				const checkpoint = widget.checkpoint("save");
@@ -888,6 +949,7 @@ export class SyncManager {
 		this._pendingParentTouches.clear();
 		this._activating.clear();
 		this._offlineReplayAttempts.clear();
+		this._discardedSyncIds.clear();
 		this._registerPromise = null;
 		window.removeEventListener("sync-save", this._syncSave);
 		this._initialized = false;

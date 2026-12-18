@@ -147,7 +147,11 @@ export const initializeCoreServices = (view: Core): Core["servicesReady"] => {
 	const idle = start.then(() => whenIdle());
 	const offlineWork = idle.then(async () => {
 		const { inspectOfflineWork } = await import("../../shared/offlineWork.ts");
-		return inspectOfflineWork(view);
+		const summary = await inspectOfflineWork(view);
+		if (!view._destroyed) {
+			void view.syncOfflineIndicator(summary);
+		}
+		return summary;
 	});
 	view.offlineQueueReady = offlineWork.then(({ mutations }) =>
 		mutations ? ensureOfflineQueue(view) : null,

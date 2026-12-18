@@ -382,6 +382,8 @@ export class PageInfo extends PageForm {
 		} else if (phase === "replayed") {
 			this.form?.success();
 			this.setEntityMetadata();
+		} else if (phase === "cancelled") {
+			this.form?.clearQueued();
 		}
 	}
 

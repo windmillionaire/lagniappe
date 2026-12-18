@@ -906,6 +906,28 @@ note:
     intent: empty-state hint shown in the Home notes list when no notes exist
     surfaces: [server, frontend]
 
+toast:
+  region:
+    classes: lp-toast-region
+    intent: fixed top-layer manual popover container stacking non-intrusive status toasts
+    surfaces: [frontend]
+    hooks: [lp-toast-region]
+    css: [src/style/content.css]
+  item:
+    classes: lp-toast pointer-events-auto flex w-full items-center gap-2.5 rounded-lg border border-kind-light bg-surface px-3.5 py-2.5 shadow-lg
+    intent: single accessible status toast row supporting optional action and dismiss controls
+    surfaces: [frontend]
+    hooks: [lp-toast]
+    css: [src/style/content.css]
+  action:
+    classes: shrink-0 cursor-pointer rounded-md border border-kind-light bg-kind-bg px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-light/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:opacity-50
+    intent: optional shortcut or Undo button inside a shell toast notification
+    surfaces: [frontend]
+  dismiss:
+    classes: inline-grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-base-medium transition-colors hover:bg-base-bg hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-medium
+    intent: explicit keyboard-focusable dismiss button inside a shell toast notification
+    surfaces: [frontend]
+
 icon:
   default:
     classes: text-kind-default

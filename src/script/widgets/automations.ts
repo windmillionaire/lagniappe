@@ -47,16 +47,21 @@ interface RunResponse {
 	started?: boolean;
 	report_key?: string;
 	report_url?: string | null;
+	operation_key?: string | null;
+	operation_revision?: number;
 	automation?: AutomationPayload;
 	error?: string;
 }
 
 interface OperationStatus {
+	key?: string;
+	revision?: number;
 	phase_label?: string;
 	elapsed_seconds?: number;
 	recovering?: boolean;
 	error?: string | null;
 	note?: string | null;
+	terminal?: boolean;
 }
 
 interface StatusResponse {
@@ -362,6 +367,7 @@ export class AutomationList extends BaseList {
 	declare component: AutomationComponent;
 	declare _activeCapture: InlineCaptureHandle | null;
 	declare _pollTimers: Map<string, ReturnType<typeof setTimeout>>;
+	declare _pollUnsubscribers: Map<string, () => void>;
 	declare _pollLifecycles: Map<string, QueryLifecycle>;
 	declare _elapsedTimers: Map<string, ReturnType<typeof setInterval>>;
 	declare _runStartedAt: Map<string, number>;
@@ -376,6 +382,7 @@ export class AutomationList extends BaseList {
 		super(attributes);
 		this._activeCapture = null;
 		this._pollTimers = new Map();
+		this._pollUnsubscribers = new Map();
 		this._pollLifecycles = new Map();
 		this._elapsedTimers = new Map();
 		this._runStartedAt = new Map();
@@ -408,6 +415,15 @@ export class AutomationList extends BaseList {
 	onAfterSwap() {
 		this._activeCapture?.cancel();
 		this._activeCapture = null;
+		for (const unsubscribe of this._pollUnsubscribers?.values() ?? []) {
+			unsubscribe();
+		}
+		this._pollUnsubscribers?.clear();
+	}
+
+	syncPollingSubscription() {
+		if (this._destroyed) return;
+		this._resumeActivePolls();
 	}
 
 	onAfterCommitRefresh() {
@@ -431,6 +447,10 @@ export class AutomationList extends BaseList {
 			clearTimeout(timer);
 		}
 		this._pollTimers.clear();
+		for (const unsubscribe of this._pollUnsubscribers?.values() ?? []) {
+			unsubscribe();
+		}
+		this._pollUnsubscribers?.clear();
 		for (const lifecycle of this._pollLifecycles?.values() ?? []) {
 			lifecycle.destroy();
 		}
@@ -572,6 +592,12 @@ export class AutomationList extends BaseList {
 				);
 				return;
 			}
+			if (response.operation_key) {
+				row.dataset.operationKey = response.operation_key;
+				row.dataset.operationRevision = String(
+					response.operation_revision ?? 0,
+				);
+			}
 			this._pollStatus(row);
 		} catch (error) {
 			playBtn.setAttribute("aria-busy", "false");
@@ -660,18 +686,28 @@ export class AutomationList extends BaseList {
 		}
 	}
 
+	_unsubscribeRowPoll(key: string) {
+		const timer = this._pollTimers.get(key);
+		if (timer) {
+			clearTimeout(timer);
+			this._pollTimers.delete(key);
+		}
+		const unsubscribe = this._pollUnsubscribers?.get(key);
+		if (unsubscribe) {
+			unsubscribe();
+			this._pollUnsubscribers.delete(key);
+		}
+	}
+
 	_pollStatus(row: HTMLElement) {
 		if (this._destroyed) return;
 		const key = row.dataset.automationKey || "";
 		const route = row.dataset.statusRoute;
 		if (!key || !route) return;
 
-		const existing = this._pollTimers.get(key);
-		if (existing) {
-			clearTimeout(existing);
-			this._pollTimers.delete(key);
-		}
+		this._unsubscribeRowPoll(key);
 		this._pollLifecycles ??= new Map();
+		this._pollUnsubscribers ??= new Map();
 		const lifecycles = this._pollLifecycles;
 		let lifecycle = lifecycles.get(key);
 		if (!lifecycle || lifecycle.destroyed) {
@@ -682,12 +718,11 @@ export class AutomationList extends BaseList {
 		if (!token) return;
 
 		this._setRowProgress(row, true);
-		let consecutiveFailures = 0;
 		const MAX_POLL_FAILURES = 5;
 
 		const cleanup = () => {
 			if (lifecycle.isCurrent(token)) {
-				this._pollTimers.delete(key);
+				this._unsubscribeRowPoll(key);
 				if (lifecycles.get(key) === lifecycle) {
 					lifecycles.delete(key);
 				}
@@ -707,6 +742,168 @@ export class AutomationList extends BaseList {
 			if (message) this._showRowFeedback(row, message, null);
 		};
 
+		const applySettledStatus = (response: StatusResponse) => {
+			const auto = response.automation;
+			if (!auto) return;
+			row.dataset.status = auto.last_status;
+			resetRow();
+			this._renderStatusPill(
+				row,
+				auto.last_status,
+				response.report_url || auto.url,
+				auto.enabled,
+			);
+			if (auto.last_status === "executed" || auto.last_status === "skipped") {
+				this._showRowFeedback(
+					row,
+					auto.last_summary || "Automation finished.",
+					response.report_url || auto.url,
+				);
+			}
+		};
+
+		const pollView = (this.view ?? {}) as {
+			PollingCoordinator?: {
+				subscribe?: (
+					descriptor: {
+						id: string;
+						type: "operation";
+						key: string;
+						revision: number;
+					},
+					options: {
+						mode: "periodic";
+						initial: "immediate" | "scheduled";
+						whileBlurred?: () => boolean;
+						onResult: (result: {
+							status: string;
+							payload?: OperationStatus;
+						}) => unknown;
+					},
+				) => (() => void) | null | undefined;
+			} | null;
+			ensurePollingCoordinator?: () => Promise<unknown>;
+		};
+
+		const subscribeOperation = (opKey: string, revision: number): boolean => {
+			const coordinator = pollView.PollingCoordinator;
+			if (!coordinator?.subscribe || !opKey) return false;
+			let consecutiveErrors = 0;
+			const unsubscribe = coordinator.subscribe(
+				{
+					id: `automation-op:${opKey}`,
+					type: "operation",
+					key: opKey,
+					revision: Number.isInteger(revision) && revision >= 0 ? revision : 0,
+				},
+				{
+					mode: "periodic",
+					initial: "immediate",
+					whileBlurred: () => row.isConnected,
+					onResult: async (result) => {
+						if (this._destroyed || !lifecycle.isCurrent(token)) {
+							unsubscribe?.();
+							return;
+						}
+						if (!row.isConnected) {
+							cleanup();
+							this._stopElapsedTimer(key);
+							return;
+						}
+						if (result.status === "error") {
+							consecutiveErrors += 1;
+							if (consecutiveErrors >= MAX_POLL_FAILURES) {
+								resetRow(
+									"Lost connection while checking automation status. Refresh to check progress.",
+								);
+							}
+							return;
+						}
+						consecutiveErrors = 0;
+						if (result.status === "unavailable") {
+							await fetchStatusOnce();
+							return;
+						}
+						if (result.status === "changed" && result.payload) {
+							if (result.payload.terminal) {
+								await fetchStatusOnce();
+								return;
+							}
+							this._setRowProgress(row, true, result.payload);
+						}
+					},
+				},
+			);
+			if (!unsubscribe) return false;
+			this._pollUnsubscribers.set(key, unsubscribe);
+			return true;
+		};
+
+		const fetchStatusOnce = async () => {
+			this._unsubscribeRowPoll(key);
+			let response: StatusResponse | null | undefined;
+			try {
+				response = await request.get<StatusResponse>(route, null, {
+					signal: token.signal,
+				});
+			} catch {
+				response = null;
+			}
+			if (this._destroyed || !lifecycle.isCurrent(token)) return;
+			if (!row.isConnected) {
+				cleanup();
+				this._stopElapsedTimer(key);
+				return;
+			}
+			const auto = response?.ok ? response.automation : null;
+			if (!auto) {
+				resetRow(
+					"Lost connection while checking automation status. Refresh to check progress.",
+				);
+				return;
+			}
+			if (auto.last_status === "running") {
+				this._setRowProgress(row, true, response?.operation);
+				const opKey = response?.operation?.key || row.dataset.operationKey;
+				const opRev = Number(response?.operation?.revision ?? 0);
+				if (opKey) {
+					row.dataset.operationKey = opKey;
+					row.dataset.operationRevision = String(opRev);
+					if (subscribeOperation(opKey, opRev)) return;
+				}
+				const next = setTimeout(() => void fetchStatusOnce(), 2500);
+				this._pollTimers.set(key, next);
+				return;
+			}
+			applySettledStatus(response as StatusResponse);
+		};
+
+		const opKey = row.dataset.operationKey?.trim() || "";
+		const opRev = Number.parseInt(row.dataset.operationRevision || "0", 10);
+		if (opKey && subscribeOperation(opKey, Number.isNaN(opRev) ? 0 : opRev)) {
+			return;
+		}
+		if (
+			pollView.PollingCoordinator?.subscribe ||
+			typeof pollView.ensurePollingCoordinator === "function"
+		) {
+			void (async () => {
+				if (!pollView.PollingCoordinator && pollView.ensurePollingCoordinator) {
+					await pollView.ensurePollingCoordinator();
+				}
+				if (this._destroyed || !lifecycle.isCurrent(token)) return;
+				if (
+					opKey &&
+					subscribeOperation(opKey, Number.isNaN(opRev) ? 0 : opRev)
+				) {
+					return;
+				}
+				await fetchStatusOnce();
+			})();
+			return;
+		}
+
+		let consecutiveFailures = 0;
 		const poll = async () => {
 			if (this._destroyed || !lifecycle.isCurrent(token)) return;
 			this._pollTimers.delete(key);
@@ -750,20 +947,7 @@ export class AutomationList extends BaseList {
 				this._pollTimers.set(key, next);
 				return;
 			}
-			resetRow();
-			this._renderStatusPill(
-				row,
-				auto.last_status,
-				response?.report_url || auto.url,
-				auto.enabled,
-			);
-			if (auto.last_status === "executed" || auto.last_status === "skipped") {
-				this._showRowFeedback(
-					row,
-					auto.last_summary || "Automation finished.",
-					response?.report_url || auto.url,
-				);
-			}
+			applySettledStatus(response as StatusResponse);
 		};
 
 		const initial = setTimeout(() => void poll(), 2000);

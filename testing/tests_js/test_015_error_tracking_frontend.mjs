@@ -151,24 +151,52 @@ test("test_configure_sentry_removes_invalid_trace_context_without_dropping_event
 	assert.equal(result.contexts.browser.name, "Chrome");
 });
 
-test("test_configure_sentry_filters_notification_long_task_spans", (t) => {
-	const { options } = setupErrorTracking(t);
+test("test_configure_sentry_filters_notification_long_task_spans_and_uses_stream_options", (t) => {
+	const { options, processors } = setupErrorTracking(t);
 	configureSentry();
-	const result = options.beforeSendTransaction(
-		{
-			type: "transaction",
-			transaction: "internal.notifications",
-			spans: [
-				{ op: "ui.long-task", description: "Main UI thread blocked" },
-				{
-					op: "ui.long-animation-frame",
-					description: "Main UI thread blocked",
-				},
-				{ op: "http.client", description: "GET /l/notifications" },
-			],
-		},
-		{},
+	assert.equal(options.beforeSendTransaction, undefined);
+	assert.ok(Array.isArray(options.ignoreSpans));
+	assert.ok(
+		options.ignoreSpans.some((rule) => rule.op === "ui.long-task") &&
+			options.ignoreSpans.some((rule) => rule.op === "ui.long-animation-frame"),
 	);
+
+	// Streamed span sanitizer redacts sensitive attributes while keeping safe metadata.
+	const sanitizedSpan = options.beforeSendSpan({
+		trace_id: "2ef4092f9ce74f18b84c868c5a569581",
+		span_id: "abcdef1234567890",
+		name: "POST /items?password=span-secret",
+		start_timestamp: 1,
+		status: "ok",
+		is_segment: false,
+		attributes: {
+			"sentry.op": "http.client",
+			"http.response.status_code": 200,
+			prompt: "prompt-secret",
+			authorization: "Bearer auth-secret",
+			omitted: undefined,
+		},
+	});
+	assert.equal(sanitizedSpan.attributes["sentry.op"], "http.client");
+	assert.equal(sanitizedSpan.attributes["http.response.status_code"], 200);
+	assert.equal(sanitizedSpan.attributes.prompt, "[REDACTED]");
+	assert.equal(sanitizedSpan.attributes.authorization, "[REDACTED]");
+	assert.equal("omitted" in sanitizedSpan.attributes, false);
+	assert.equal(sanitizedSpan.name.includes("span-secret"), false);
+
+	// Event processor still strips notification blocking spans on legacy transaction events.
+	const result = processors[0]({
+		type: "transaction",
+		transaction: "internal.notifications",
+		spans: [
+			{ op: "ui.long-task", description: "Main UI thread blocked" },
+			{
+				op: "ui.long-animation-frame",
+				description: "Main UI thread blocked",
+			},
+			{ op: "http.client", description: "GET /l/notifications" },
+		],
+	});
 	assert.equal(result.spans.length, 1);
 	assert.equal(result.spans[0].op, "http.client");
 });
@@ -276,6 +304,9 @@ test("test_configure_sentry_uses_installation_dsn_without_default_pii", (t) => {
 	assert.equal(inits.length, 1);
 	assert.equal(inits[0].dsn, dsn);
 	assert.equal(inits[0].sendDefaultPii, false);
+	assert.equal(inits[0].beforeSendTransaction, undefined);
+	assert.equal(typeof inits[0].beforeSendSpan, "function");
+	assert.ok(Array.isArray(inits[0].ignoreSpans));
 });
 
 test("test_configure_sentry_does_not_initialize_without_dsn", (t) => {
