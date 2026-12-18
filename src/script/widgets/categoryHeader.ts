@@ -1,9 +1,9 @@
-import type { FacetsBox } from "../elements/combobox/facets.ts";
+import type { FacetControl } from "../elements/sectionToggle.ts";
 import { STYLES } from "../generated/styles.mjs";
+import { createIcon } from "../shared/icons.ts";
 import { request } from "../shared/index.ts";
 import type EntityIndex from "../views/base/index.ts";
 import {
-	buildInlineEditorActions,
 	startEntityDescriptionEdit,
 	syncEntityHeaderMetadata,
 } from "./entityHeader.ts";
@@ -14,6 +14,7 @@ interface PreloadedForm {
 	name?: string;
 	hash?: string;
 	kind?: string;
+	[key: string]: unknown;
 }
 
 interface CategoryPatchResponse {
@@ -79,7 +80,7 @@ export function startCategoryDefaultFormEdit(view: EntityIndex) {
 		"[data-role='default-form-editor']",
 	);
 	if (existing) {
-		existing.querySelector<HTMLInputElement>("input[type='text']")?.focus();
+		existing.querySelector<HTMLInputElement>("input")?.focus();
 		return;
 	}
 
@@ -94,55 +95,73 @@ export function startCategoryDefaultFormEdit(view: EntityIndex) {
 	const originalId = preloaded?.id || "";
 	displayEl.hidden = true;
 
-	const form = document.createElement("form");
-	form.dataset.role = "default-form-editor";
-	form.dataset.kind = "form";
-	form.className = STYLES.category.defaultForm.editor;
+	const container = document.createElement("div");
+	container.dataset.role = "default-form-editor";
+	container.dataset.kind = "form";
+	container.className = STYLES.category.defaultForm.editor;
 
-	const label = document.createElement("span");
-	label.className = STYLES.category.defaultForm.label;
-	label.textContent = "Default form";
-	form.appendChild(label);
+	const heading = document.createElement("h3");
+	heading.className = STYLES.select.heading;
+	heading.appendChild(createIcon("form", STYLES.icon.default));
+	const headingText = document.createElement("span");
+	headingText.textContent = "Default Form";
+	heading.appendChild(headingText);
+	container.appendChild(heading);
 
-	const selectWrap = document.createElement("div");
-	selectWrap.className = "grid grid-cols-1";
-	selectWrap.dataset.type = "select";
-	selectWrap.setAttribute("lp-select", "");
-
-	const input = document.createElement("input");
-	input.type = "text";
-	input.name = "form";
-	input.dataset.index = "form";
-	input.dataset.kind = "form";
-	input.dataset.multiple = "false";
-	input.dataset.creatable = "true";
-	input.dataset.formType = "page";
-	input.dataset.placeholder = "Select a default page form...";
-	input.setAttribute("aria-label", "Default page form");
-	input.className = STYLES.select.default;
+	const selectBtn = document.createElement("button");
+	selectBtn.type = "button";
+	selectBtn.setAttribute("lp-select", "");
+	selectBtn.dataset.action = "select-form";
+	selectBtn.dataset.placeholder = "Select a default page form...";
+	selectBtn.dataset.index = "form";
+	selectBtn.dataset.creatable = "true";
+	selectBtn.dataset.formType = "page";
+	selectBtn.dataset.title = "Default Form";
+	selectBtn.dataset.kind = "form";
+	selectBtn.className = STYLES.select.button;
 	if (preloaded?.id) {
-		input.dataset.preload = JSON.stringify(preloaded);
+		selectBtn.dataset.preload = JSON.stringify(preloaded);
 	}
-	selectWrap.appendChild(input);
-	form.appendChild(selectWrap);
+	container.appendChild(selectBtn);
+
+	const footer = document.createElement("div");
+	footer.className = "flex items-center justify-between gap-2";
+
+	const statusEl = document.createElement("span");
+	statusEl.dataset.role = "default-form-status";
+	statusEl.className = "text-xs font-medium text-base-medium";
+	statusEl.setAttribute("aria-live", "polite");
+
+	const closeBtn = document.createElement("button");
+	closeBtn.type = "button";
+	closeBtn.dataset.role = "default-form-cancel";
+	closeBtn.className =
+		"ml-auto cursor-pointer text-xs font-medium text-base-medium hover:text-base-dark";
+	closeBtn.textContent = "Done";
+
+	footer.append(statusEl, closeBtn);
+	container.appendChild(footer);
 
 	const errorEl = document.createElement("p");
 	errorEl.dataset.role = "default-form-error";
 	errorEl.setAttribute("role", "alert");
 	errorEl.className = "hidden text-sm font-medium text-delete-default";
-	form.appendChild(errorEl);
+	container.appendChild(errorEl);
 
-	let combobox: FacetsBox | null = null;
+	let control: FacetControl | null = null;
 	let closed = false;
 	let busy = false;
 	const close = () => {
 		closed = true;
-		combobox?.destroy();
-		form.remove();
+		control?.destroy();
+		control = null;
+		container.remove();
+		displayEl.hidden = false;
 	};
 	const setBusy = (next: boolean) => {
 		busy = next;
-		form
+		statusEl.textContent = next ? "Saving…" : "";
+		container
 			.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input")
 			.forEach((el) => {
 				el.disabled = next;
@@ -154,11 +173,8 @@ export function startCategoryDefaultFormEdit(view: EntityIndex) {
 	};
 
 	const save = async (nextFormId: string) => {
-		if (busy) return;
-		if (nextFormId === originalId) {
-			close();
-			return;
-		}
+		if (busy || closed) return;
+		if (nextFormId === originalId) return;
 		showError(null);
 		setBusy(true);
 		const response = await request.patch<CategoryPatchResponse>(
@@ -167,7 +183,9 @@ export function startCategoryDefaultFormEdit(view: EntityIndex) {
 				schema_id: "form",
 				value: nextFormId || null,
 			},
+			{ replaceErrorPage: false },
 		);
+		if (closed) return;
 		if (response?.ok && view.successfulResponse(response)) {
 			close();
 			// Reload so table columns, CreatePage default form, and filter fields stay in sync.
@@ -178,47 +196,50 @@ export function startCategoryDefaultFormEdit(view: EntityIndex) {
 		showError(
 			response?.error || "Could not update default form. Please try again.",
 		);
+		// Restore previous selection so the control reflects persisted state.
+		if (control) {
+			control.select?.clear();
+			if (preloaded?.id) {
+				control.addOption(preloaded);
+			} else {
+				control.details = {};
+				control._syncHeadingActions();
+			}
+		}
 	};
 
-	form.appendChild(
-		buildInlineEditorActions({
-			hasValue: Boolean(originalId),
-			removeRole: "default-form-remove",
-			cancelRole: "default-form-cancel",
-			saveKind: "form",
-			onRemove: () => {
-				void save("");
-			},
-			onCancel: close,
-		}),
-	);
-	displayEl.after(form);
-
-	void import("../elements/combobox/facets.ts")
-		.then(({ FacetsBox: FacetsBoxCtor }) => {
-			if (closed || !form.isConnected) return;
-			combobox = new FacetsBoxCtor(selectWrap);
-			combobox.init();
-			input.focus({ preventScroll: true });
-		})
-		.catch(() => {
-			if (closed || !form.isConnected) return;
-			showError("You are offline. Reconnect to change the default form.");
-		});
-
-	form.addEventListener("submit", (e) => {
+	closeBtn.addEventListener("click", (e) => {
 		e.preventDefault();
-		if (!combobox) {
-			showError("You are offline. Reconnect to change the default form.");
-			return;
-		}
-		const selectedValue = Array.from(combobox.values ?? [])[0] || "";
-		void save(selectedValue);
+		close();
 	});
-	form.addEventListener("keydown", (e) => {
+	container.addEventListener("keydown", (e) => {
 		if (e.key === "Escape") {
 			e.preventDefault();
 			close();
 		}
 	});
+	displayEl.after(container);
+
+	void import("../elements/sectionToggle.ts")
+		.then(({ SectionToggle }) => {
+			if (closed || !container.isConnected) return;
+			const facet = SectionToggle.facet({ readonly: false }, selectBtn);
+			control = facet;
+			facet.init();
+			const originalClear = facet.clear.bind(facet);
+			facet.clear = () => {
+				originalClear();
+				void save("");
+			};
+			facet.select?.element?.addEventListener("updated", () => {
+				if (busy || closed) return;
+				const selectedValue = Array.from(facet.select?.values ?? [])[0] || "";
+				void save(selectedValue);
+			});
+			facet.element?.focus({ preventScroll: true });
+		})
+		.catch(() => {
+			if (closed || !container.isConnected) return;
+			showError("You are offline. Reconnect to change the default form.");
+		});
 }

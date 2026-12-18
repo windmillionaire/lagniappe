@@ -326,6 +326,7 @@ class PageProperties(StandardProperties):
     groups: common_related.Groups
     user: page_related.PageUser
     files: page_related.PageFiles
+    linked_pages: page_related.PageLinkedPages
     document: common_assets.Document
     image: page_assets.Image
     is_public: page_public.PageIsPublic

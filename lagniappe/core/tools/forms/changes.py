@@ -408,6 +408,23 @@ def apply_target(
         for owner in converted.task_list_owners:
             builder.touch(owner, reason="form-change-task-list")
     else:
+        page_entity = cast("Page", converted)
+        derived_keys = page_entity.derived_page_keys
+        if derived_keys or page_entity.db.get("linked_pages"):
+            fetched = (
+                Entities.fetch(*derived_keys, request=Fetch.direct())
+                if derived_keys
+                else []
+            )
+            linked: list[Page] = []
+            for target in fetched:
+                if isinstance(target, Entities.USER):
+                    target = target.page
+                if isinstance(target, Entities.PAGE) and target.key != page_entity.key:
+                    linked.append(target)
+            page_entity.linked_pages = linked
+            builder.consume_intents(page_entity)
+            builder.patch(page_entity, "linked_pages", reason="form-change-links")
         for owner in cast("Page", entity).categories:
             builder.touch(owner, reason="form-change-page-list")
     guards: list[tuple[Key, Mapping[str, object] | None]] = [

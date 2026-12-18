@@ -17,6 +17,7 @@ import Entity, { type PreparedEntityLayout } from "./base/entity.ts";
 import type { ViewRoot } from "./base/shell.ts";
 
 interface StatusBarResponse {
+	key?: string;
 	conditions?: SavedConditionData[];
 }
 
@@ -90,12 +91,18 @@ class Project extends Entity {
 		if (filter) {
 			return `/filters/${encodeURIComponent(filter)}?format=bar`;
 		}
+		const fc = params.get("fc");
+		if (fc && this.key) {
+			return `/filters/${encodeURIComponent(this.key)}/test?mode=bar&contract=${encodeURIComponent(fc)}`;
+		}
 		return null;
 	}
 
 	_initialTabId() {
 		const params = new URLSearchParams(window.location.search);
-		if (params.get("model") || params.get("filter")) return "tasks";
+		if (params.get("model") || params.get("filter") || params.get("fc")) {
+			return "tasks";
+		}
 		const raw = super._initialTabId();
 		if (raw === "filters") return "tasks";
 		if (raw === "info") return this._defaultTabId;
@@ -337,7 +344,9 @@ class Project extends Entity {
 		]);
 		if (this._destroyed || !filterBar) return;
 		if (response?.ok && Array.isArray(response.conditions)) {
-			await filterBar.applyConditions(response.conditions);
+			await filterBar.applyConditions(response.conditions, {
+				savedKey: response.key ?? null,
+			});
 		} else {
 			indexTable?.setEmptyRowVisibility();
 		}

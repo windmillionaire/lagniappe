@@ -232,6 +232,7 @@ const STYLES = {
     "wrapper": "grid grid-cols-1 h-10",
     "default": "form-input col-start-1 row-start-1 h-10 w-full appearance-none rounded-md py-1.25 pr-8 pl-3 sm:text-sm placeholder:text-base-medium",
     "icon": "select-icon pointer-events-none col-start-1 row-start-1 mr-2.5 self-center justify-self-end z-25 text-base-medium",
+    "button": "select-button form-input group/toggle flex h-10 min-w-0 w-full flex-1 flex-row items-center gap-2 rounded-md px-3 text-left sm:text-sm font-semibold disabled:pointer-events-none",
     "heading": "select-heading flex min-h-6 items-center gap-1.5 sm:text-sm font-semibold leading-none text-base-dark mb-1",
     "label": "min-w-0 flex-1 truncate text-left",
     "row": "flex w-full items-center gap-2",
@@ -328,6 +329,8 @@ const STYLES = {
   },
   "filterBar": {
     "icon": "icon-sm text-base-medium",
+    "saveButton": "inline-flex cursor-pointer items-center gap-1 rounded-md border border-kind-light bg-surface px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-bg disabled:pointer-events-none disabled:opacity-50",
+    "clearButton": "cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark disabled:pointer-events-none disabled:opacity-50",
     "chip": "lp-filter-chip",
     "chipRemove": "ml-1.5 -my-1 inline-grid w-7 self-stretch cursor-pointer place-items-center border-l border-kind-light text-base-medium transition-colors hover:bg-delete-bg hover:text-delete-default focus-visible:bg-delete-bg focus-visible:text-delete-default focus-visible:outline-none",
     "searchInput": "form-input w-full rounded-md px-2.5 py-1.5 text-sm",
@@ -339,8 +342,8 @@ const STYLES = {
     "stepBody": "filter-popover-form flex flex-col gap-3",
     "error": "rounded-md bg-delete-bg px-2.5 py-1.5 text-xs font-medium text-delete-dark",
     "empty": "px-2.5 py-2 text-sm italic text-base-medium",
-    "savedRow": "flex items-center justify-between gap-2 rounded-sm p-1.5 transition-colors hover:bg-base-bg",
-    "savedApply": "flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-1 text-left",
+    "savedRow": "flex flex-col gap-2 px-2.5 pt-2.5 pb-3.5 transition-colors hover:bg-base-bg first:rounded-t-sm last:rounded-b-sm",
+    "savedApply": "flex w-full min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-1.5 text-left",
     "savedDelete": "group/toggle action-icon-button size-7 shrink-0 cursor-pointer transition-colors duration-100 hover:bg-surface-raised"
   }
 };

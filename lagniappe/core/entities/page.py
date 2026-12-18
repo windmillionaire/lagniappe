@@ -17,6 +17,7 @@ from ..properties import (
 )
 from lagniappe.core.tools.database import get as database_get
 from ..tools.auth.context import current_context_user
+from ..tools.forms.definitions import require_mutable_submission
 from ..tools.tasks.ordering import sort_tasks
 from .category import UNCATEGORIZED_PAGES_NAME
 from .entity import Entity, EntityProperties
@@ -91,6 +92,7 @@ class Page(AssetMixin, SubmitterMixin, Entity):
 
         @property
         def files(self) -> list[File]: ...
+        linked_pages: list[Page]
         user: User | None
         deferred_job: dict[str, object] | None
 
@@ -202,6 +204,7 @@ class Page(AssetMixin, SubmitterMixin, Entity):
                 "groups": common_related.Groups,
                 "user": page_related.PageUser,
                 "files": page_related.PageFiles,
+                "linked_pages": page_related.PageLinkedPages,
                 "document": common_assets.Document,
                 "image": page_assets.Image,
                 "is_public": page_public.PageIsPublic,
@@ -492,7 +495,36 @@ class Page(AssetMixin, SubmitterMixin, Entity):
             target_user.properties.permissions.create()
 
     def save_submission(self) -> None:
+        require_mutable_submission(self)
+        target_keys = self.properties.submission.internal_link_keys()
+        resolved_by_key: dict[Key, Entity] = {}
+        fetch_keys: list[Key] = []
+        for key in target_keys:
+            if self.key is not None and key == self.key:
+                resolved_by_key[key] = self
+            else:
+                fetch_keys.append(key)
+        if fetch_keys:
+            for entity in Entities.fetch(*fetch_keys, request=Fetch.direct()):
+                if entity is None or entity.key is None:
+                    continue
+                resolved_by_key[entity.key] = entity
+                if isinstance(entity, Entities.USER) and entity.page and entity.page.key:
+                    resolved_by_key.setdefault(entity.page.key, entity.page)
+        if target_keys:
+            self.properties.submission.reconcile_internal_links(
+                target_keys=set(target_keys),
+                resolved_by_key=resolved_by_key,
+            )
         super().save_submission()
+        linked_pages: list[Page] = []
+        for key in self.derived_page_keys:
+            target = resolved_by_key.get(key)
+            if isinstance(target, Entities.USER):
+                target = target.page
+            if isinstance(target, Entities.PAGE) and target.key != self.key:
+                linked_pages.append(target)
+        self.linked_pages = linked_pages
         self._sync_default_user_form_email()
 
     def _uses_default_user_form(self) -> bool:

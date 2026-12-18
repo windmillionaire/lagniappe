@@ -1,5 +1,6 @@
 {% from 'common.html' import autofill %}
 {% from 'pages/photo.html' import image_controls %}
+{% import 'badge.html' as badges %}
 {% import 'controls.html' as controls %}
 {% import 'pages/restrictions.html' as restrictions %}
 
@@ -285,7 +286,7 @@
   </form>
 {% endmacro %}
 
-{% macro info_form(page) %}
+{% macro info_form(page, referenced_by=()) %}
   {% set review_state = form_state(page) %}
   <form lp-update
         lp-offline
@@ -349,12 +350,23 @@
                 class="{{ styles.select.button }}"></button>
       </div>
     {% endif %}
+    {% if referenced_by %}
+      <section data-role="referenced-by"
+               class="flex flex-col gap-2 border-t border-base-light/50 pt-4">
+        <h3 class="{{ styles.label.sectionHeading }}">Referenced by</h3>
+        <div class="flex flex-row flex-wrap items-center gap-2">
+          {% for ref_page in referenced_by %}
+            {{ badges.entity_badge(ref_page.reference_details) }}
+          {% endfor %}
+        </div>
+      </section>
+    {% endif %}
     {{ controls.edited_marker(url_for('pages.info', key=page.urlsafe_key), review_state) }}
     {% if page.allowed(Action.EDIT) %}{{ autofill(enabled=current_user.access(AI.CREATE)) }}{% endif %}
   </form>
 {% endmacro %}
 
-{% macro info_tab(page, is_owner_page, is_admin_viewer, is_owner_viewer, view_permissions, is_own_page, can_view_user_settings) %}
+{% macro info_tab(page, is_owner_page, is_admin_viewer, is_owner_viewer, view_permissions, is_own_page, can_view_user_settings, referenced_by=()) %}
   <div id="info"
        lp-component
        data-title="Info"
@@ -363,7 +375,7 @@
        data-visible="false"
        data-kind="page"
        data-parent-nav="tabs">
-    {{ info_form(page) }}
+    {{ info_form(page, referenced_by=referenced_by) }}
     {% if can_view_user_settings %}
       {{ user_settings(page, is_own_page, is_admin_viewer, is_owner_viewer, is_owner_page, view_permissions, 'PageInfo') }}
     {% endif %}

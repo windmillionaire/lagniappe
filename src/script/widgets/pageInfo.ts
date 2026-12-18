@@ -169,6 +169,12 @@ export class PageForm extends FormWidget {
 		return this._facetElement(mount, '[data-role="categories"]');
 	}
 
+	_buildReferencedByElement(mount: MountedFormState) {
+		return mount.target.querySelector<HTMLElement>(
+			'[data-role="referenced-by"]',
+		);
+	}
+
 	_buildAutofillElement(mount: MountedFormState) {
 		return sections.autofill(this, mount);
 	}
@@ -200,6 +206,7 @@ export class PageForm extends FormWidget {
 		return [
 			this._buildFormSelectElement(mount),
 			this._buildCategoriesElement(mount),
+			this._buildReferencedByElement(mount),
 			this._buildAutofillElement(mount),
 		];
 	}

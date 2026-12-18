@@ -606,6 +606,15 @@ def filters(entity: Identifier, user_key: Identifier = None) -> list[Entity]:
     return query.fetch_all()
 
 
+def filters_referencing(entity: Identifier) -> list[Entity]:
+    """Fetch saved filters whose conditions reference an entity."""
+    entity_key = datastore_key(entity)
+    if not entity_key:
+        return []
+
+    return Query(KINDS.filters).filter(Filter().eq("related", entity_key)).fetch_all()
+
+
 # --- Forms ---
 
 
@@ -841,6 +850,23 @@ def tasks_referencing_page(page: Identifier) -> list[Entity]:
             ):
                 seen[row.key] = row
     return list(seen.values())
+
+
+def referencing_pages(page: Identifier, *, active_only: bool = True) -> list[Entity]:
+    """Fetch Page rows whose ``linked_pages`` references ``page``."""
+    page_key = datastore_key(page)
+    if not page_key:
+        return []
+    return [
+        row
+        for row in Query(KINDS.instances)
+        .filter(Filter().eq("linked_pages", page_key))
+        .fetch_all()
+        if row.key is not None
+        and row.key != page_key
+        and row.get("type") == "page"
+        and (not active_only or row.get("active", True))
+    ]
 
 
 def tasks_by_project(project: Identifier) -> list[Entity]:

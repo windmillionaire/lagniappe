@@ -43,6 +43,7 @@ export interface SavedConditionData {
 
 interface SavedFilterItem {
 	key: string;
+	name?: string;
 	fingerprint: string;
 	url: string;
 	export_url?: string;
@@ -137,23 +138,26 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 	declare matchStatus: HTMLElement;
 	declare exportLink: HTMLAnchorElement | null;
 	declare saveButton: HTMLButtonElement | null;
+	declare savePopover: HTMLElement | null;
 	declare clearButton: HTMLButtonElement;
 
 	declare _chips: ActiveChip[];
 	declare _activeForm: ActiveFormContext | null;
+	declare _activeSavedKey: string | null;
 	declare _savedFilters: SavedFilterItem[] | null;
 	declare _savedLoadError: string | null;
 	declare _savedContracts: Set<string>;
 	declare _savingContracts: Set<string>;
 	declare _saveButtonLabel: string;
 	declare _savedLoading: boolean;
-	declare _openPopover: "saved" | "add" | null;
+	declare _openPopover: "saved" | "add" | "save" | null;
 	declare _optionSelect: FacetsBox | SelectBox | null;
 	declare _runLifecycle: QueryLifecycle;
 	declare _refreshContract: string | null;
 	declare _cleanupPopover: (() => void) | null;
 	declare _savedToggleGuard: ReturnType<typeof createTriggerToggleGuard>;
 	declare _addToggleGuard: ReturnType<typeof createTriggerToggleGuard>;
+	declare _saveToggleGuard: ReturnType<typeof createTriggerToggleGuard> | null;
 	declare _onRangeInput: (event: Event) => void;
 
 	constructor(attributes: FilterBarSettings) {
@@ -183,10 +187,14 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		this.saveButton = this.target.querySelector<HTMLButtonElement>(
 			"[data-role='save-filter']",
 		);
+		this.savePopover = this.target.querySelector<HTMLElement>(
+			"[data-role='save-popover']",
+		);
 		this.clearButton = requireEl("clear-filters");
 
 		this._chips = [];
 		this._activeForm = null;
+		this._activeSavedKey = null;
 		this._savedFilters = null;
 		this._savedLoadError = null;
 		this._savedContracts = new Set();
@@ -201,6 +209,14 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		this._cleanupPopover = null;
 		this.savedPopover.popover = "auto";
 		this.addPopover.popover = "auto";
+		if (this.savePopover) {
+			this.savePopover.popover = "auto";
+			this._saveToggleGuard = createTriggerToggleGuard(
+				() => this.savePopover as HTMLElement,
+			);
+		} else {
+			this._saveToggleGuard = null;
+		}
 		this._savedToggleGuard = createTriggerToggleGuard(() => this.savedPopover);
 		this._addToggleGuard = createTriggerToggleGuard(() => this.addPopover);
 		this._onRangeInput = this._handleRangeInput.bind(this);
@@ -230,11 +246,27 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 			e.stopPropagation();
 			void this.clearAll();
 		});
-		this.disposables.listen(this.saveButton, "click", (e) => {
-			e.preventDefault();
-			e.stopPropagation();
-			void this.saveCurrentFilter();
-		});
+		if (this.saveButton && this.savePopover) {
+			this.disposables.listen(this.saveButton, "pointerdown", () => {
+				this._saveToggleGuard?.onPointerDown();
+			});
+			this.disposables.listen(this.saveButton, "click", (e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				if (this._saveToggleGuard?.shouldSuppressOpen()) return;
+				this.toggleSavePopover();
+			});
+			this.disposables.listen(this.savePopover, "toggle", (event) => {
+				if ((event as ToggleEvent).newState !== "closed") return;
+				this._syncPopoverClosed("save");
+			});
+		} else {
+			this.disposables.listen(this.saveButton, "click", (e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				void this.saveCurrentFilter();
+			});
+		}
 
 		this.disposables.listen(this.savedPopover, "toggle", (event) => {
 			if ((event as ToggleEvent).newState !== "closed") return;
@@ -257,19 +289,27 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 	_clampPopover(popover: HTMLElement) {
 		this._cleanupPopover?.();
 		this._cleanupPopover = null;
+		const isSave = popover === this.savePopover;
 		const anchor =
-			popover === this.savedPopover ? this.savedTrigger : this.addTrigger;
+			popover === this.savedPopover
+				? this.savedTrigger
+				: isSave && this.saveButton
+					? this.saveButton
+					: this.addTrigger;
 		this._cleanupPopover = positionFixedPopover(anchor, popover, {
-			placement: "bottom-start",
+			placement: isSave ? "bottom-end" : "bottom-start",
 			gap: 6,
 			viewportPadding: 12,
 		});
 	}
 
-	_syncPopoverClosed(kind: "saved" | "add") {
+	_syncPopoverClosed(kind: "saved" | "add" | "save") {
 		if (kind === "saved") {
 			this.savedPopover.dataset.visible = "false";
 			this.savedTrigger.setAttribute("aria-expanded", "false");
+		} else if (kind === "save") {
+			if (this.savePopover) this.savePopover.dataset.visible = "false";
+			this.saveButton?.setAttribute("aria-expanded", "false");
 		} else {
 			this._cleanupOptionSelect();
 			this.addPopover.dataset.visible = "false";
@@ -296,7 +336,91 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 			this.addPopover.dataset.visible = "false";
 			this.addTrigger.setAttribute("aria-expanded", "false");
 		}
+		if (this._openPopover === "save" && this.savePopover) {
+			hidePopover(this.savePopover);
+			this.savePopover.dataset.visible = "false";
+			this.saveButton?.setAttribute("aria-expanded", "false");
+		}
 		this._openPopover = null;
+	}
+
+	toggleSavePopover() {
+		if (!this.savePopover || !this.saveButton || !this._chips.length) return;
+		if (this._openPopover === "save") {
+			this.closePopovers();
+			return;
+		}
+		this.closePopovers();
+		this._openPopover = "save";
+		this.savePopover.dataset.visible = "true";
+		showPopover(this.savePopover, this.saveButton);
+		this.saveButton.setAttribute("aria-expanded", "true");
+		this._renderSaveForm();
+		this._clampPopover(this.savePopover);
+	}
+
+	_renderSaveForm() {
+		if (!this.savePopover) return;
+		const form = document.createElement("form");
+		form.className = "flex flex-col gap-2.5";
+
+		const label = document.createElement("label");
+		label.className =
+			"flex flex-col gap-1 text-xs font-semibold text-base-dark";
+		label.textContent = "Save filter";
+
+		const input = document.createElement("input");
+		input.type = "text";
+		input.name = "name";
+		input.maxLength = 120;
+		input.autocomplete = "off";
+		input.setAttribute("data-1p-ignore", "");
+		input.placeholder = "Filter name (optional)";
+		input.setAttribute("aria-label", "Filter name");
+		input.className = STYLES.filterBar.searchInput;
+		label.appendChild(input);
+
+		const actions = document.createElement("div");
+		actions.className = "flex items-center justify-end gap-2";
+
+		const cancelBtn = document.createElement("button");
+		cancelBtn.type = "button";
+		cancelBtn.className = STYLES.filterBar.clearButton;
+		cancelBtn.textContent = "Cancel";
+		cancelBtn.addEventListener("click", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			this.closePopovers();
+			this.saveButton?.focus();
+		});
+
+		const submitBtn = document.createElement("button");
+		submitBtn.type = "submit";
+		submitBtn.dataset.kind = this.kind || "default";
+		submitBtn.className = STYLES.filterBar.saveButton;
+		submitBtn.textContent = "Save";
+
+		actions.append(cancelBtn, submitBtn);
+		form.append(label, actions);
+
+		form.addEventListener("keydown", (e) => {
+			if (e.key === "Escape") {
+				e.preventDefault();
+				e.stopPropagation();
+				this.closePopovers();
+				this.saveButton?.focus();
+			}
+		});
+		form.addEventListener("submit", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			const name = input.value.trim();
+			this.closePopovers();
+			void this.saveCurrentFilter(name);
+		});
+
+		this.savePopover.replaceChildren(form);
+		input.focus();
 	}
 
 	async toggleSavedPopover() {
@@ -364,27 +488,10 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		for (const item of items) {
 			const row = document.createElement("div");
 			row.className = STYLES.filterBar.savedRow;
+			row.dataset.filterKey = item.key;
 
-			if (item.unavailable) {
-				const span = document.createElement("span");
-				span.className = STYLES.filterBar.empty;
-				span.textContent = "Unavailable saved filter";
-				row.appendChild(span);
-			} else {
-				const applyBtn = document.createElement("button");
-				applyBtn.type = "button";
-				applyBtn.className = STYLES.filterBar.savedApply;
-				for (const cond of item.conditions) {
-					const badgeEl = parseHtmlElement(cond.badge);
-					if (badgeEl) applyBtn.appendChild(badgeEl);
-				}
-				applyBtn.addEventListener("click", (e) => {
-					e.preventDefault();
-					e.stopPropagation();
-					this._applySavedFilter(item);
-				});
-				row.appendChild(applyBtn);
-			}
+			const actions = document.createElement("div");
+			actions.className = "flex shrink-0 items-center gap-0.5";
 
 			if (!item.unavailable && item.export_url) {
 				const exportAnchor = document.createElement("a");
@@ -399,10 +506,25 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 				exportAnchor.addEventListener("click", (e) => {
 					e.stopPropagation();
 				});
-				row.appendChild(exportAnchor);
+				actions.appendChild(exportAnchor);
 			}
 
 			if (item.can_edit) {
+				const renameBtn = document.createElement("button");
+				renameBtn.type = "button";
+				renameBtn.dataset.role = "saved-rename";
+				renameBtn.dataset.kind = this.kind || "default";
+				renameBtn.className = STYLES.filterBar.savedDelete;
+				renameBtn.setAttribute("aria-label", "Rename saved filter");
+				renameBtn.title = "Rename saved filter";
+				renameBtn.appendChild(createIcon("edit", "icon-sm"));
+				renameBtn.addEventListener("click", (e) => {
+					e.preventDefault();
+					e.stopPropagation();
+					this._startRenameSavedFilter(item, row);
+				});
+				actions.appendChild(renameBtn);
+
 				const delBtn = document.createElement("button");
 				delBtn.type = "button";
 				delBtn.dataset.role = "saved-delete";
@@ -420,7 +542,59 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 					e.stopPropagation();
 					void this._deleteSavedFilter(item, delBtn);
 				});
-				row.appendChild(delBtn);
+				actions.appendChild(delBtn);
+			}
+
+			const hasActions = actions.childElementCount > 0;
+			const onApply = (e: MouseEvent) => {
+				e.preventDefault();
+				e.stopPropagation();
+				this._applySavedFilter(item);
+			};
+
+			if (item.unavailable) {
+				const header = document.createElement("div");
+				header.className = "flex items-center justify-between gap-2";
+				const span = document.createElement("span");
+				span.className = `${STYLES.filterBar.empty} min-w-0 flex-1 px-0 py-0`;
+				span.textContent = item.name
+					? `${item.name} (Unavailable)`
+					: "Unavailable saved filter";
+				header.appendChild(span);
+				if (hasActions) header.appendChild(actions);
+				row.appendChild(header);
+			} else {
+				const applyBtn = document.createElement("button");
+				applyBtn.type = "button";
+				applyBtn.className = STYLES.filterBar.savedApply;
+				for (const cond of item.conditions) {
+					const badgeEl = parseHtmlElement(cond.badge);
+					if (badgeEl) applyBtn.appendChild(badgeEl);
+				}
+				applyBtn.addEventListener("click", onApply);
+
+				if (item.name) {
+					const header = document.createElement("div");
+					header.className = "flex items-center justify-between gap-2";
+					const titleBtn = document.createElement("button");
+					titleBtn.type = "button";
+					titleBtn.className =
+						"min-w-0 flex-1 cursor-pointer truncate text-left text-sm font-semibold text-base-dark";
+					const nameEl = document.createElement("span");
+					nameEl.dataset.role = "saved-name";
+					nameEl.textContent = item.name;
+					titleBtn.appendChild(nameEl);
+					titleBtn.addEventListener("click", onApply);
+					header.appendChild(titleBtn);
+					if (hasActions) header.appendChild(actions);
+					row.append(header, applyBtn);
+				} else {
+					const body = document.createElement("div");
+					body.className = "flex items-start justify-between gap-2";
+					body.appendChild(applyBtn);
+					if (hasActions) body.appendChild(actions);
+					row.appendChild(body);
+				}
 			}
 
 			fragment.appendChild(row);
@@ -428,15 +602,116 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		this.savedPopover.replaceChildren(fragment);
 	}
 
+	_startRenameSavedFilter(item: SavedFilterItem, row: HTMLElement) {
+		const form = document.createElement("form");
+		form.className = "flex w-full flex-col gap-1.5";
+		form.dataset.role = "saved-rename-form";
+
+		const controls = document.createElement("div");
+		controls.className = "flex items-center gap-1";
+
+		const input = document.createElement("input");
+		input.type = "text";
+		input.name = "name";
+		input.value = item.name || "";
+		input.maxLength = 120;
+		input.autocomplete = "off";
+		input.setAttribute("data-1p-ignore", "");
+		input.placeholder = "Filter name (optional)";
+		input.setAttribute("aria-label", "Rename saved filter");
+		input.className = `${STYLES.filterBar.searchInput} min-w-0 flex-1`;
+
+		const saveBtn = document.createElement("button");
+		saveBtn.type = "submit";
+		saveBtn.dataset.kind = this.kind || "default";
+		saveBtn.className = STYLES.filterBar.savedDelete;
+		saveBtn.setAttribute("aria-label", "Save filter name");
+		saveBtn.title = "Save";
+		saveBtn.appendChild(createIcon("check", "icon-sm"));
+
+		const cancelBtn = document.createElement("button");
+		cancelBtn.type = "button";
+		cancelBtn.className = STYLES.filterBar.savedDelete;
+		cancelBtn.setAttribute("aria-label", "Cancel rename");
+		cancelBtn.title = "Cancel";
+		cancelBtn.appendChild(createIcon("x", "icon-sm"));
+
+		controls.append(input, saveBtn, cancelBtn);
+		form.appendChild(controls);
+
+		let busy = false;
+		const cancel = () => {
+			this._renderSavedList();
+			this._clampPopover(this.savedPopover);
+		};
+		cancelBtn.addEventListener("click", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			cancel();
+		});
+		input.addEventListener("keydown", (e) => {
+			if (e.key === "Escape") {
+				e.preventDefault();
+				e.stopPropagation();
+				cancel();
+			}
+		});
+		form.addEventListener("submit", async (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			if (busy) return;
+			busy = true;
+			input.disabled = true;
+			saveBtn.disabled = true;
+			cancelBtn.disabled = true;
+			form.querySelector("[data-role='popover-error']")?.remove();
+			const response = await request.patch<SavedFilterBarCreateResponse>(
+				`/filters/${item.key}/rename`,
+				{ name: input.value.trim() },
+				{ replaceErrorPage: false },
+			);
+			if (this._destroyed) return;
+			if (response?.ok && response.filter) {
+				if (response.fingerprint) {
+					this.view.elt.dataset.fingerprint = response.fingerprint;
+				}
+				this._savedFilters = (this._savedFilters ?? []).map((entry) =>
+					entry.key === item.key ? (response.filter as SavedFilterItem) : entry,
+				);
+				this._rebuildSavedContracts();
+				this._renderSavedList();
+				this._clampPopover(this.savedPopover);
+				return;
+			}
+			busy = false;
+			input.disabled = false;
+			saveBtn.disabled = false;
+			cancelBtn.disabled = false;
+			this._showPopoverError(
+				response?.error || "Could not rename saved filter",
+				form,
+			);
+			input.focus();
+		});
+
+		row.replaceChildren(form);
+		input.focus();
+		input.select();
+	}
+
 	_applySavedFilter(item: SavedFilterItem) {
 		this._savedContracts.add(
 			contractSignature(item.conditions.map((cond) => cond.definition)),
 		);
-		void this.applyConditions(item.conditions);
+		void this.applyConditions(item.conditions, { savedKey: item.key });
 	}
 
-	async applyConditions(conditions: SavedConditionData[]) {
+	async applyConditions(
+		conditions: SavedConditionData[],
+		options: { savedKey?: string | null } = {},
+	) {
 		this._resetChipsState();
+		this._activeSavedKey = options.savedKey ?? null;
 		let activeFormMeta: {
 			key: string;
 			hash: string;
@@ -486,8 +761,8 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 				badgeEl,
 				JSON.stringify(cond.definition),
 				activeFormMeta && (isFormRoot || isFormChild)
-					? { formKey: activeFormMeta.key, isFormRoot }
-					: {},
+					? { formKey: activeFormMeta.key, isFormRoot, preserveSavedKey: true }
+					: { preserveSavedKey: true },
 			);
 		}
 		this.closePopovers();
@@ -506,6 +781,10 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 			this._savedFilters = (this._savedFilters ?? []).filter(
 				(entry) => entry.key !== item.key,
 			);
+			if (this._activeSavedKey === item.key) {
+				this._activeSavedKey = null;
+				this._syncUrl();
+			}
 			this._rebuildSavedContracts();
 			this._syncBarActions();
 			this._renderSavedList();
@@ -992,10 +1271,17 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 	_appendChip(
 		badgeEl: HTMLElement,
 		definition: string,
-		meta: { formKey?: string; isFormRoot?: boolean } = {},
+		meta: {
+			formKey?: string;
+			isFormRoot?: boolean;
+			preserveSavedKey?: boolean;
+		} = {},
 	) {
 		if (this._chips.some((chip) => chip.definition === definition)) {
 			return;
+		}
+		if (!meta.preserveSavedKey) {
+			this._activeSavedKey = null;
 		}
 
 		const id = `chip-${++chipSeq}`;
@@ -1048,6 +1334,7 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 			}
 			return true;
 		});
+		this._activeSavedKey = null;
 		this._syncBarActions();
 		void this._runFilter();
 	}
@@ -1056,6 +1343,7 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		for (const chip of this._chips) chip.element.remove();
 		this._chips = [];
 		this._activeForm = null;
+		this._activeSavedKey = null;
 		this._syncBarActions();
 	}
 
@@ -1192,10 +1480,52 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		this._setMatchStatus(count === 1 ? "1 match" : `${count} matches`);
 	}
 
+	_syncUrl() {
+		if (
+			typeof window === "undefined" ||
+			typeof window.history?.replaceState !== "function"
+		) {
+			return;
+		}
+		try {
+			const url = new URL(window.location.href);
+			if (url.protocol !== "http:" && url.protocol !== "https:") return;
+			if (!this._chips.length) {
+				url.searchParams.delete("filter");
+				url.searchParams.delete("fc");
+				url.searchParams.delete("model");
+				url.searchParams.delete("completed");
+			} else if (this._activeSavedKey) {
+				url.searchParams.set("filter", this._activeSavedKey);
+				url.searchParams.delete("fc");
+				url.searchParams.delete("model");
+				url.searchParams.delete("completed");
+			} else {
+				const contract = this.contract;
+				if (contract.length <= 1800) {
+					url.searchParams.set("fc", contract);
+				} else {
+					url.searchParams.delete("fc");
+				}
+				url.searchParams.delete("filter");
+				url.searchParams.delete("model");
+				url.searchParams.delete("completed");
+			}
+			const next = `${url.pathname}${url.search}${url.hash}`;
+			const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+			if (next !== current) {
+				window.history.replaceState(window.history.state, "", next);
+			}
+		} catch {
+			// Ignore non-HTTP origins or restricted history states.
+		}
+	}
+
 	async _runFilter() {
 		const contract = this._chips.length ? this.contract : "";
 		const token = this._runLifecycle.begin(contract);
 		if (!token) return;
+		this._syncUrl();
 		const indexTable = this._indexTable();
 		if (!indexTable) return;
 
@@ -1226,7 +1556,7 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		this._setMatchStatus(count === 1 ? "1 match" : `${count} matches`);
 	}
 
-	async saveCurrentFilter() {
+	async saveCurrentFilter(name = "") {
 		if (!this._chips.length || !this.saveButton) return;
 		const contract = this._currentContract();
 		const signature = contractSignature(contract.conditions);
@@ -1243,6 +1573,10 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 			const data = new FormData();
 			data.append("contract", JSON.stringify(contract));
 			data.append("format", "bar");
+			const trimmedName = name.trim();
+			if (trimmedName) {
+				data.append("name", trimmedName);
+			}
 			const response = await request.post<SavedFilterBarCreateResponse>(
 				this.endpoints.save,
 				data,
@@ -1259,9 +1593,13 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 			if (response.fingerprint) {
 				this.view.elt.dataset.fingerprint = response.fingerprint;
 			}
-			if (response.filter && this._savedFilters !== null) {
-				this._savedFilters = [response.filter, ...this._savedFilters];
-				this._rebuildSavedContracts();
+			if (response.filter) {
+				this._activeSavedKey = response.filter.key;
+				this._syncUrl();
+				if (this._savedFilters !== null) {
+					this._savedFilters = [response.filter, ...this._savedFilters];
+					this._rebuildSavedContracts();
+				}
 			}
 			this._savedContracts.add(signature);
 		} catch {
@@ -1289,6 +1627,7 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 	destroy() {
 		this._savedToggleGuard.reset();
 		this._addToggleGuard.reset();
+		this._saveToggleGuard?.reset();
 		this._runLifecycle.destroy();
 		this.closePopovers();
 		super.destroy();

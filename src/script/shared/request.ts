@@ -314,7 +314,8 @@ const postRequest = async <T extends object = Record<never, never>>(
 const patchRequest = async <T extends object = Record<never, never>>(
 	url: RequestUrl,
 	body?: RequestBody,
-) => _request<T>(url, { method: "PATCH", body });
+	options: RequestOptions = {},
+) => _request<T>(url, { method: "PATCH", body, ...options });
 
 const deleteRequest = async <T extends object = Record<never, never>>(
 	url: RequestUrl,

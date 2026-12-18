@@ -130,6 +130,8 @@ class DeleteCollector:
             self.delete(page)
             self.page_tasks(page)
             self.page_task_references(page)
+            self.page_page_references(page)
+            self.page_linked_targets(page)
             self.page_files(page)
         else:
             self.repair(
@@ -385,6 +387,40 @@ class DeleteCollector:
                 repaired.append("assigned_to")
             if repaired:
                 self.repair(task, *repaired, reason="page-delete-task-unlink")
+
+    def page_page_references(self, page: Page) -> None:
+        if page.key is None:
+            return
+        rows = database_get.referencing_pages(page, active_only=False)
+        if not rows:
+            return
+        for referencing in self.entities.fetch(*rows, request=Fetch.direct()):
+            if not isinstance(referencing, self.entities.PAGE):
+                continue
+            linked_pages = referencing.db.get("linked_pages")
+            if isinstance(linked_pages, list) and page.key in linked_pages:
+                if not referencing.properties.linked_pages.remove(page):
+                    remaining = [key for key in linked_pages if key != page.key]
+                    if remaining:
+                        referencing.db["linked_pages"] = remaining
+                    else:
+                        referencing.db.pop("linked_pages", None)
+                self.repair(referencing, "linked_pages", reason="page-delete-page-unlink")
+
+    def page_linked_targets(self, page: Page) -> None:
+        raw_linked = page.db.get("linked_pages")
+        if not isinstance(raw_linked, list):
+            return
+        linked_keys = [
+            key
+            for key in raw_linked
+            if key is not None and key != page.key
+        ]
+        if not linked_keys:
+            return
+        for target in self.entities.fetch(*linked_keys, request=Fetch.direct()):
+            if isinstance(target, self.entities.PAGE):
+                self.repair(target, reason="page-delete-linked-page-invalidation")
 
     def project_tasks(self, project: Project) -> None:
         if project.key is None:

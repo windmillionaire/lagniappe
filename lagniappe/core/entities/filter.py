@@ -171,8 +171,11 @@ class Filter(Entity):
 
     @classmethod
     def create(
-        cls, entity: Category | Project, definitions: CompiledFilter | Iterable[object],
+        cls,
+        entity: Category | Project,
+        definitions: CompiledFilter | Iterable[object],
         temporary: bool = False,
+        name: str | None = None,
     ) -> Self:
         from ..tools.filters.contract import (
             CompiledFilter,
@@ -185,6 +188,9 @@ class Filter(Entity):
         # The relation setter accepts the active Flask user through its forwarding proxy.
         filter.creator = cast("User", current_user)
         filter.parent = entity
+        cleaned_name = name.strip()[:120] if isinstance(name, str) else ""
+        if cleaned_name:
+            filter.name = cleaned_name
 
         if not isinstance(definitions, CompiledFilter):
             legacy_values = [

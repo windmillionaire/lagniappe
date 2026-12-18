@@ -427,6 +427,7 @@ def test_note_delete_repairs_owners_and_parent_cascades(monkeypatch):
     monkeypatch.setattr(database_get, "page_tasks_with_history", lambda _page: [])
     monkeypatch.setattr(database_get, "mention_markers", lambda _doc: [])
     monkeypatch.setattr(database_get, "tasks_referencing_page", lambda _page: [])
+    monkeypatch.setattr(database_get, "referencing_pages", lambda _page, **_kw: [])
     fetch_requests = []
 
     def fetch_entities(*entities, request):

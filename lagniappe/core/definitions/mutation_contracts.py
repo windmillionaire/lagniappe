@@ -197,6 +197,7 @@ ENTITY_MUTATION_CONTRACTS = {
                 relation("model", "category", "users"),
                 relation("categories", "category", cardinality="many"),
                 relation("groups", "group", "public_group", cardinality="many"),
+                relation("linked_pages", "page", cardinality="many"),
                 relation(
                     "user",
                     "user",

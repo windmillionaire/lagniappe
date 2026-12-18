@@ -845,6 +845,11 @@ form.bg-kind-bg > .form-footer {
 }
 
 /* @style form.footer.container */
+form.bg-kind-bg.rounded-md > .form-footer {
+	--form-footer-radius: calc(var(--radius-md) - 1px);
+}
+
+/* @style form.footer.container */
 form.bg-kind-bg.sm\:px-6 > .form-footer {
 	@media (min-width: 640px) {
 		--form-footer-pad-x: 1.5rem;

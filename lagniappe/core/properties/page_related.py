@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     from ..entities.page import Page
     from ..entities.user import User as User
 
-from ..definitions import Action, Fetch, FetchReason
+from ..definitions import Action, Fetch, FetchReason, MutationIntent
 from ..entities import Entities
 from ..mixins import (
     AIMixin,
@@ -200,6 +200,48 @@ class PageFiles(RelatedEntityListMixin["File"], Property["list[File]", "Page"]):
     @property
     def sort_value(self) -> int | None:
         return len(self.value) if self.value else None
+
+
+class PageLinkedPages(
+    RelatedEntityListMixin["Page"], DBProperty["list[Page]", "Page"]
+):
+    """Pages linked from a Page's form submission (excluding self)."""
+
+    _id = "linked_pages"
+    _kind: str | None = "page"
+    _label = "Linked Pages"
+    _icon = "page"
+
+    @property
+    def value(self) -> list[Page]:
+        return super().value
+
+    @value.setter
+    def value(self, value: list[Page] | None) -> None:
+        existing_keys = list(self.keys)
+        existing = {p.key: p for p in super().value if p}
+        self_key = self.entity.key
+        linked = list(
+            {
+                p.key: p
+                for p in value or []
+                if p and getattr(p, "key", None) and p.key != self_key
+            }.values()
+        )
+
+        self._write_related_list(linked)
+        previous_keys = set(existing_keys)
+        updated_keys = {p.key for p in linked}
+        for key, page in existing.items():
+            if key not in updated_keys:
+                self.entity.add_mutation_intents(
+                    MutationIntent.touch(page, reason="page-previous-linked-page")
+                )
+        for page in linked:
+            if page.key not in previous_keys:
+                self.entity.add_mutation_intents(
+                    MutationIntent.touch(page, reason="page-linked-page")
+                )
 
 
 class PageUser(RelatedEntityMixin["User"], DBProperty["User", "Page"]):

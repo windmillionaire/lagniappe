@@ -352,6 +352,15 @@ def public_document(entity: models.Page) -> Response:
             )
         )
 
+    def preview_url(resolved: public_documents.ResolvedPagePreview) -> str:
+        version = (resolved.fingerprint or "")[:12]
+        preview_path = (
+            url_for("pages.public_preview", public_id=entity.public_id, v=version)
+            if version
+            else url_for("pages.public_preview", public_id=entity.public_id)
+        )
+        return absolute_url(preview_path)
+
     indexing, directory_url, feed_url, footer_links = _public_site_chrome()
     metadata = public_documents.metadata(
         entity,
@@ -360,6 +369,7 @@ def public_document(entity: models.Page) -> Response:
             f"/images/logo-512x512.png?v={CONFIG.BUILD_ID}"
         ),
         public_image_url=image_url,
+        public_preview_url=preview_url,
         indexing=indexing,
     )
     response = make_response(
@@ -516,7 +526,18 @@ def expanded_table_cell(field: Table) -> tuple[Response, int]:
 # --- Page Responses ---
 
 
+def _public_analytics_url(actor: models.User | None) -> str:
+    if (
+        CONFIG.ANALYTICS
+        and actor is not None
+        and Resource.SITE.allowed(Action.EDIT, user=actor)
+    ):
+        return url_for("analytics.index", tab="activity")
+    return ""
+
+
 def _public_page_settings_context(page):
+    from lagniappe.core.definitions.asset import ImageAsset
     from lagniappe.core.tools.site import public_documents, public_pages
 
     live = public_pages.normalize_public_page_settings(
@@ -525,12 +546,21 @@ def _public_page_settings_context(page):
             context_keys=g.get("request_context_keys"),
         )
     )
+    actor = auth.authenticated_user() if current_user.is_authenticated else None
     return {
         "settings": page.public_settings,
-        "images": [
-            {"name": image.name, "url": image.url, "alt": image.alt}
-            for image in public_documents.document_images(page)
-        ],
+        "images": public_documents.page_preview_images(page),
+        "allow_preview_upload": True,
+        "has_uploaded_preview": isinstance(
+            page.get_asset(public_documents.PAGE_PREVIEW_ASSET_NAME),
+            ImageAsset,
+        ),
+        "private_links": public_documents.private_internal_links(
+            page,
+            actor,
+            public_origin=request.url_root if request else None,
+        ),
+        "analytics_url": _public_analytics_url(actor),
         "directory_categories": [
             {"id": category.urlsafe_key, "name": category.name}
             for category in sorted(
@@ -542,6 +572,38 @@ def _public_page_settings_context(page):
         "site_directory": bool(live["PUBLIC_DIRECTORY_ENABLED"]),
         "site_image": f"/images/logo-512x512.png?v={CONFIG.BUILD_ID}",
     }
+
+
+def _visible_referencing_pages(page: models.Page) -> list[models.Page]:
+    from lagniappe.core.entities import Entities
+
+    if getattr(page, "key", None) is None:
+        return []
+    actor = auth.authenticated_user() if current_user.is_authenticated else None
+    if actor is None:
+        return []
+    try:
+        rows = database_get.referencing_pages(page, active_only=True)
+    except Exception:
+        return []
+    if not rows:
+        return []
+    loaded = Entities.fetch(
+        *rows,
+        request=Fetch.nested(
+            because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+        ),
+    )
+    visible = [
+        ref
+        for ref in loaded
+        if isinstance(ref, Entities.PAGE)
+        and getattr(ref, "active", True)
+        and ref.key != page.key
+        and ref.allowed(Action.VIEW, user=actor)
+    ]
+    visible.sort(key=lambda ref: (ref.name or "").casefold())
+    return visible
 
 
 def page(page: models.Page, focus_task: models.Task | None = None) -> tuple[str, int]:
@@ -556,6 +618,7 @@ def page(page: models.Page, focus_task: models.Task | None = None) -> tuple[str,
         focus_task=focus_task,
         public_context=None,
         document_ai_operation=document_ai_operation,
+        referenced_by=_visible_referencing_pages(page),
     ), 200
 
 
@@ -610,7 +673,10 @@ def page_info(
         (
             jsonify(
                 {
-                    "html": template(page),
+                    "html": template(
+                        page,
+                        referenced_by=_visible_referencing_pages(page),
+                    ),
                     "schema": schema,
                     "submission": submission,
                     "generation": page.generation,
@@ -756,6 +822,7 @@ def _public_file_settings_context(file: models.File) -> dict[str, object]:
     )
     from lagniappe.core.definitions.asset import ImageAsset
 
+    actor = auth.authenticated_user() if current_user.is_authenticated else None
     return {
         "settings": file.public_settings,
         "images": public_files.file_preview_images(file),
@@ -764,6 +831,7 @@ def _public_file_settings_context(file: models.File) -> dict[str, object]:
             file.get_asset(public_files.FILE_PREVIEW_ASSET_NAME),
             ImageAsset,
         ),
+        "analytics_url": _public_analytics_url(actor),
         "directory_categories": [
             {"id": category.urlsafe_key, "name": category.name}
             for category in sorted(
@@ -1141,6 +1209,7 @@ def _serialize_bar_filter(filter_entity: models.Filter) -> dict[str, object]:
     conditions = [] if unavailable else _serialize_bar_conditions(filter_entity)
     return {
         "key": filter_entity.urlsafe_key,
+        "name": filter_entity.name or "",
         "fingerprint": filter_entity.fingerprint,
         "url": url_for("filters.run", key=filter_entity.urlsafe_key),
         "export_url": url_for("filters.export_csv", key=filter_entity.urlsafe_key),
@@ -1182,7 +1251,13 @@ def saved_filters_bar(
 
 
 def filter_bar_conditions(filter_entity: models.Filter) -> tuple[Response, int]:
-    return jsonify({"conditions": _serialize_bar_conditions(filter_entity)}), 200
+    payload: dict[str, object] = {
+        "conditions": _serialize_bar_conditions(filter_entity),
+    }
+    if not getattr(filter_entity, "temporary", False) and filter_entity.key is not None:
+        payload["key"] = filter_entity.urlsafe_key
+        payload["name"] = filter_entity.name or ""
+    return jsonify(payload), 200
 
 
 def filter_condition(

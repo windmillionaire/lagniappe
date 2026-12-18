@@ -75,9 +75,48 @@ export default class EntityIndex extends Core {
 			if (toolsNav) toolsNav.style.display = "none";
 		}
 
+		const searchParams = new URLSearchParams(window.location.search);
+		const initialFilterKey = filterBar ? searchParams.get("filter") : null;
+		const initialFilterContract =
+			filterBar && this.key ? searchParams.get("fc") : null;
+		const hasInitialFilter = Boolean(initialFilterKey || initialFilterContract);
+
 		if (!table.elt.hasAttribute("lp-prefetch")) {
 			indexTable = await table.loadWidget("IndexTable");
 		}
+		let initialFilterApplied = false;
+		if (hasInitialFilter && filterBar) {
+			try {
+				const [bar, { request }] = await Promise.all([
+					this._ensureFilterBar(filterBar),
+					import("../../shared/request.ts"),
+				]);
+				if (!this._destroyed && bar?.applyConditions) {
+					const route = initialFilterKey
+						? `/filters/${encodeURIComponent(initialFilterKey)}?format=bar`
+						: `/filters/${encodeURIComponent(this.key || "")}/test?mode=bar&contract=${encodeURIComponent(initialFilterContract || "")}`;
+					const response = await request.get<{
+						key?: string;
+						conditions?: unknown[];
+					}>(route);
+					if (
+						!this._destroyed &&
+						response?.ok &&
+						Array.isArray(response.conditions)
+					) {
+						await bar.applyConditions(response.conditions, {
+							savedKey: initialFilterKey
+								? response.key || initialFilterKey
+								: null,
+						});
+						initialFilterApplied = true;
+					}
+				}
+			} catch {
+				// Fall through and reveal the unfiltered table cleanly.
+			}
+		}
+		if (this._destroyed) return;
 		await table.prepareRender(true);
 		await withTransition(
 			() => {
@@ -87,13 +126,15 @@ export default class EntityIndex extends Core {
 		);
 		this._syncTableScrollOverflow(table.elt);
 
-		if (table.elt.hasAttribute("lp-prefetch")) {
+		if (table.elt.hasAttribute("lp-prefetch") && !initialFilterApplied) {
 			this._scheduleTableLoading(table.elt);
 		}
 
-		const continuation = indexTable?.target?.querySelector<HTMLTableRowElement>(
-			"tr[lp-load]:not([data-lazy='true'])",
-		);
+		const continuation = !initialFilterApplied
+			? indexTable?.target?.querySelector<HTMLTableRowElement>(
+					"tr[lp-load]:not([data-lazy='true'])",
+				)
+			: null;
 		if (continuation && indexTable?.target) {
 			const route = continuation.dataset.route;
 			continuation.remove();
@@ -159,31 +200,13 @@ export default class EntityIndex extends Core {
 			await this._renderDefaultTool(tools);
 		}
 
-		if (filterBar) {
-			const filterKey = new URLSearchParams(window.location.search).get(
-				"filter",
-			);
-			if (filterKey) {
-				const [bar, { request }] = await Promise.all([
-					this._ensureFilterBar(filterBar),
-					import("../../shared/request.ts"),
-				]);
-				if (!this._destroyed && bar?.applyConditions) {
-					const response = await request.get<{ conditions?: unknown[] }>(
-						`/filters/${encodeURIComponent(filterKey)}?format=bar`,
-					);
-					if (
-						!this._destroyed &&
-						response?.ok &&
-						Array.isArray(response.conditions)
-					) {
-						await bar.applyConditions(response.conditions);
-					}
-				}
-			} else if (this._defaultToolSlug() === "filters") {
-				const bar = await this._ensureFilterBar(filterBar);
-				bar?.openAddPopover?.();
-			}
+		if (
+			filterBar &&
+			!hasInitialFilter &&
+			this._defaultToolSlug() === "filters"
+		) {
+			const bar = await this._ensureFilterBar(filterBar);
+			bar?.openAddPopover?.();
 		}
 	}
 
@@ -195,7 +218,10 @@ export default class EntityIndex extends Core {
 					openAddPopover?: () => void;
 					toggleAddPopover?: () => void;
 					toggleSavedPopover?: () => Promise<void>;
-					applyConditions?: (conditions: unknown[]) => Promise<void>;
+					applyConditions?: (
+						conditions: unknown[],
+						options?: { savedKey?: string | null },
+					) => Promise<void>;
 			  }
 			| undefined;
 		if (existing) return existing;

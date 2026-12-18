@@ -52,6 +52,7 @@ from .migration_steps.v2_0_permissions import (
     migrate_file_ownership,
     migrate_local_restrictions,
 )
+from .migration_steps.v3_0_page_links import migrate_page_links
 
 
 MIGRATION_LEASE_SECONDS = 600
@@ -287,6 +288,10 @@ MIGRATION_CATALOG = (
     MigrationDefinition(
         sequence=7, id="RST-002", introduced_in="2.0",
         label="Canonical restriction groups", runner=migrate_canonical_restrictions,
+    ),
+    MigrationDefinition(
+        sequence=8, id="PLK-001", introduced_in="3.0",
+        label="Backfill page linked_pages", runner=migrate_page_links,
     ),
 )
 

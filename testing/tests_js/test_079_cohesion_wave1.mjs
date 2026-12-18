@@ -587,11 +587,11 @@ test("test_category_default_form_offline_import_failure_surfaces_inline_error", 
 	const { startCategoryDefaultFormEdit } = await esmock.strict(
 		"../../src/script/widgets/categoryHeader.ts",
 		{
-			"../../src/script/elements/combobox/facets.ts": {
-				FacetsBox: class {
-					constructor() {
+			"../../src/script/elements/sectionToggle.ts": {
+				SectionToggle: {
+					facet() {
 						throw new TypeError("Failed to fetch dynamically imported module");
-					}
+					},
 				},
 			},
 		},

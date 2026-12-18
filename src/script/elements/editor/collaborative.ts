@@ -332,6 +332,30 @@ export class CollaborativeDocument extends Widget<
 	setSaveState(state: DocumentSaveState) {
 		this._saveState = state;
 		this.toolbar?.setSaveState(state);
+		if (
+			state === "saved" &&
+			typeof this.target?.dispatchEvent === "function" &&
+			typeof CustomEvent === "function"
+		) {
+			this.target.dispatchEvent(
+				new CustomEvent("document-saved", { bubbles: true }),
+			);
+		}
+	}
+
+	onDeactivated() {
+		if (
+			this._destroyed ||
+			!this._dirty ||
+			!this.initialized ||
+			this.headless ||
+			this.readonly ||
+			typeof window === "undefined"
+		) {
+			return;
+		}
+		clearTimeout(this._idleSaveTimer);
+		window.dispatchEvent(new CustomEvent("sync-save"));
 	}
 
 	_scheduleIdleSave() {

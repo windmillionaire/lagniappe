@@ -1515,7 +1515,7 @@ select:
   button:
     classes: select-button form-input group/toggle flex h-10 min-w-0 w-full flex-1 flex-row items-center gap-2 rounded-md px-3 text-left sm:text-sm font-semibold disabled:pointer-events-none
     intent: single-line select button with truncated label, thin flat border, and trailing chevron
-    surfaces: [server]
+    surfaces: [server, frontend]
     hooks: [select-button, form-input]
     css: [src/style/forms.css, src/style/icons.css]
   heading:
@@ -2095,13 +2095,13 @@ filterBar:
   saveButton:
     classes: inline-flex cursor-pointer items-center gap-1 rounded-md border border-kind-light bg-surface px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-bg disabled:pointer-events-none disabled:opacity-50
     intent: compact button saving the active filter bar conditions
-    surfaces: [server]
+    surfaces: [server, frontend]
   clearButton:
     classes: cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark disabled:pointer-events-none disabled:opacity-50
     intent: compact button clearing all active filter bar chips
-    surfaces: [server]
+    surfaces: [server, frontend]
   savedPopover:
-    classes: lp-filter-popover w-80 max-w-[calc(100vw-2rem)] flex-col gap-1 rounded-md bg-surface p-1.5 shadow-lg outline outline-base-light/60
+    classes: lp-filter-popover w-[26rem] max-w-[calc(100vw-2rem)] flex-col divide-y divide-base-light/30 rounded-md bg-surface p-1.5 shadow-lg outline outline-base-light/60
     intent: top-layer anchored popover listing saved filters for one-click application or deletion
     surfaces: [server]
     hooks: [lp-filter-popover]
@@ -2163,11 +2163,11 @@ filterBar:
     intent: empty-state message inside the saved filters or field search popover
     surfaces: [frontend]
   savedRow:
-    classes: flex items-center justify-between gap-2 rounded-sm p-1.5 transition-colors hover:bg-base-bg
+    classes: flex flex-col gap-2 px-2.5 pt-2.5 pb-3.5 transition-colors hover:bg-base-bg first:rounded-t-sm last:rounded-b-sm
     intent: single saved filter entry row inside the saved filters dropdown
     surfaces: [frontend]
   savedApply:
-    classes: flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-1 text-left
+    classes: flex w-full min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-1.5 text-left
     intent: clickable badge summary applying a saved filter in place
     surfaces: [frontend]
   savedDelete:

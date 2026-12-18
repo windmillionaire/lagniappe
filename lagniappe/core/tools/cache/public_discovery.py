@@ -225,6 +225,9 @@ def cached_sitemap(builder: Callable[[], str], *, public_manual: bool = False) -
 
 def invalidate_public_discovery() -> bool:
     """Expire cached discovery outputs without blocking the durable mutation."""
+    from lagniappe.core.tools.site import public_documents
+
+    public_documents.clear_rendered_document_cache()
     try:
         with cache.redis.pipeline() as pipe:
             pipe.incr(Keys.PUBLIC_DISCOVERY_EPOCH.value)

@@ -232,10 +232,17 @@
           <span>Export CSV</span>
         </a>
         {% if entity.allowed(Action.EDIT) %}
-          <button type="button"
-                  data-role="save-filter"
-                  data-kind="{{ resolved_kind }}"
-                  class="{{ styles.filterBar.saveButton }}">Save filter</button>
+          <div class="relative inline-flex" data-role="save-anchor">
+            <button type="button"
+                    data-role="save-filter"
+                    data-kind="{{ resolved_kind }}"
+                    aria-expanded="false"
+                    class="{{ styles.filterBar.saveButton }}">Save filter</button>
+            <div data-role="save-popover"
+                 popover="auto"
+                 data-visible="false"
+                 class="{{ styles.filterBar.addPopover }}"></div>
+          </div>
         {% endif %}
         <button type="button"
                 data-role="clear-filters"

@@ -12,7 +12,7 @@
         <span class="font-semibold text-kind-default {{ styles.entity.name.parent }}"
               data-kind="{{ r.details.parent.kind }}">{{- r.details.parent.name -}}{{- name_separator() -}}</span><wbr>
       {%- endif -%}
-      <span class="font-semibold text-kind-default" data-kind="{{ r.kind }}">{{ r.name }}</span>
+      <span class="font-semibold text-kind-default" data-kind="{{ r.kind }}" data-role="name">{{ r.name }}</span>
     </span>
   </p>
   {%- if r.form_field -%}
@@ -90,6 +90,7 @@
   {%- for r in results -%}
     <div role="option"
          data-result='{{ r|tojson }}'
+         data-name="{{ r.name }}"
          class="{{ styles.dropdown.search.link }}"
          data-url="{{ url(r.details) }}">{{ result(r) }}</div>
   {%- endfor -%}

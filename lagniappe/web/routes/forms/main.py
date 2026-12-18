@@ -148,6 +148,29 @@ def form_change(
         return responses.error(str(error))
 
 
+@forms.route("/<key>/filter-impact", methods=["POST"])
+@permission(Resource.FORM, Action.EDIT, no_store=True)
+def filter_impact_preview(
+    key: str, **kwargs: Unpack[EntityContext[models.Form]]
+) -> ResponseReturnValue:
+    from lagniappe.core.tools.forms import filter_impact
+
+    form = kwargs["entity"]
+    data = request.get_json(silent=True) or request.form
+    try:
+        schema = form_drafts.validate_draft_schema(
+            _draft_json(data, "schema"),
+            form.form_type,
+        )
+    except exceptions.ValidationError as error:
+        return responses.error(str(error))
+
+    summary = filter_impact.inspect_saved_filter_impact(
+        form, schema, authenticated_user()
+    )
+    return responses.json_response(summary)
+
+
 @forms.route("<key>/update", methods=["PUT"])
 @permission(Resource.FORM, Action.EDIT)
 def update(
