@@ -167,7 +167,11 @@
       <p>
         A receipt confirms your message arrived, and you open the saved report
         to read the answer or review proposed changes. Replying with new
-        instructions above the reply marker starts a fresh request.
+        instructions above the reply marker starts a fresh request. You can also
+        use plus-addressing: add <code>+note</code> to the local part to save a
+        private Home note directly without an AI call, or <code>+slug</code> to
+        trigger one of your Automations. Automation digest emails set
+        <code>Reply-To</code> to the AI address so you can reply to follow up.
       </p>
     </div>
     {% if managed_reader and CONFIG.AI_ENABLED and CONFIG.AI_EMAIL_PUBLIC.enabled %}

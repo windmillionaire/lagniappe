@@ -56,6 +56,9 @@ GET_FILE_SAFE_PROPERTIES: dict[str, dict[str, object]] = {
     "mimetype": {"type": "string"},
     "large": {"type": "boolean"},
     "summary": {"type": "string"},
+    "is_public": {"type": "boolean"},
+    "public_url": {"type": "string"},
+    "is_artifact": {"type": "boolean"},
     "created": {"type": "string"},
     "modified": {"type": "string"},
     "permissions": {
@@ -111,6 +114,18 @@ SAFE_PLAN_SCHEMA = _model_projection(_WIRE["Plan"], (
     "preview_url", "review_url", "correction", "superseded_by", "output_kind", "file_usage",
     "proposal", "execution", "original_brief", "action_summary", "require_review",
 ))
+SAFE_PLAN_LIST_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["plans", "returned_count", "has_more", "next_cursor"],
+    "properties": {
+        "plans": {"type": "array", "maxItems": 50, "items": SAFE_PLAN_SCHEMA},
+        "returned_count": {"type": "integer", "minimum": 0, "maximum": 50},
+        "has_more": {"type": "boolean"},
+        "next_cursor": {"type": ["string", "null"]},
+    },
+}
+DELETE_PLAN_RESULT_SCHEMA = _WIRE["PlanDeleteReceipt"]
 SAFE_RECEIPT_SCHEMA = _model_projection(_WIRE["SubmissionReceipt"], (
     "id", "status", "preview_url", "review_url", "contract_version", "proposal_fingerprint",
     "action_summary", "operation", "execution",
@@ -790,6 +805,49 @@ def lifecycle_tools() -> tuple[ToolDefinition, ...]:
             SAFE_PLAN_SCHEMA,
             "get_plan",
             READ_ANNOTATIONS,
+        ),
+        ToolDefinition(
+            "list_plans",
+            "List the current actor's external Plans in reverse chronological order without full proposal bodies. Filter optionally by lifecycle status and paginate with next_cursor. Call get_plan(plan_id, include_proposal=true) to inspect a specific proposal.",
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "status": {
+                        "type": "string",
+                        "enum": list(_WIRE["Plan"]["properties"]["status"]["enum"]),
+                        "description": "Optional lifecycle status filter.",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 50,
+                        "description": "Maximum number of plans to return (1-50, default 20).",
+                    },
+                    "cursor": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048,
+                        "description": "Opaque next_cursor token from a previous list_plans call.",
+                    },
+                },
+            },
+            SAFE_PLAN_LIST_SCHEMA,
+            "list_plans",
+            READ_ANNOTATIONS,
+        ),
+        ToolDefinition(
+            "delete_plan",
+            "Permanently delete an idle creator-owned external Plan and any unreferenced staged uploads. Refused while the Plan is running, revising, or waiting on a pending schema migration.",
+            _plan_id_input({}),
+            DELETE_PLAN_RESULT_SCHEMA,
+            "delete_plan",
+            ToolAnnotations(
+                read_only_hint=False,
+                destructive_hint=True,
+                idempotent_hint=False,
+                open_world_hint=True,
+            ),
         ),
         ToolDefinition(
             "get_plan_contract",

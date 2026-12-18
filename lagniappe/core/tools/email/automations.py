@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from html import escape
 from typing import TYPE_CHECKING
 
 from lagniappe import CONFIG
 from lagniappe.core import exceptions
+from lagniappe.core.definitions import AI
 from lagniappe.core.tools.email import smtp as smtp_email
 from lagniappe.core.tools.email.notifications.links import origin
 from lagniappe.core.tools.files.html import render_markdown, strip_tags
@@ -75,11 +77,27 @@ def _created_notes(report: AIReport) -> list[str]:
     return notes[:15]
 
 
+def _ai_reply_to_address(config: object = CONFIG) -> str | None:
+    if not getattr(config, "AI_ENABLED", False):
+        return None
+    public = getattr(config, "AI_EMAIL_PUBLIC", None)
+    if not isinstance(public, Mapping) or not public.get("enabled"):
+        return None
+    addresses = public.get("addresses")
+    address = (
+        str(addresses.get("ai") or "").strip()
+        if isinstance(addresses, Mapping)
+        else ""
+    )
+    return address or None
+
+
 def build_automation_email(
     automation: Automation,
     report: AIReport,
     *,
     base_url: str | None = None,
+    reply_to: str | None = None,
 ) -> tuple[str, str, str]:
     """Build (subject, text_body, html_body) for one completed automation run."""
     app_name = str(getattr(CONFIG, "APP_NAME", None) or "Lagniappe").strip()
@@ -115,6 +133,8 @@ def build_automation_email(
         text_lines.append("")
     text_lines.append(f"View full run: {report_url}")
     text_lines.append(f"Manage automation: {automation_url}")
+    if reply_to:
+        text_lines.append("Reply to this email to follow up with AI.")
     text_body = "\n".join(text_lines)
 
     notes_html = ""
@@ -130,6 +150,13 @@ def build_automation_email(
         )
         links_html = f"<p><strong>Updated items</strong></p><ul>{items}</ul>"
 
+    reply_hint_html = (
+        "<p style='font-size:12px;color:#6b7280;margin-top:6px;'>"
+        "Reply to this email to follow up with AI."
+        "</p>"
+        if reply_to
+        else ""
+    )
     title_text = str(automation.name or "Automation")
     html_body = (
         f"<!doctype html><html><body style='font-family:sans-serif;line-height:1.5;color:#1f2937;'>"
@@ -141,7 +168,7 @@ def build_automation_email(
         f"<p style='font-size:13px;color:#6b7280;'>"
         f"<a href='{escape(report_url, quote=True)}'>View full run</a> · "
         f"<a href='{escape(automation_url, quote=True)}'>Manage automation</a>"
-        f"</p></body></html>"
+        f"</p>{reply_hint_html}</body></html>"
     )
     return subject, text_body, html_body
 
@@ -159,13 +186,21 @@ def send_automation_email(
     if not recipient_email or not automation_email_available():
         return False
 
-    subject, text_body, html_body = build_automation_email(automation, report)
+    reply_to = (
+        _ai_reply_to_address()
+        if getattr(recipient_user, "access", None) and recipient_user.access(AI.ASK)
+        else None
+    )
+    subject, text_body, html_body = build_automation_email(
+        automation, report, reply_to=reply_to
+    )
     try:
         return smtp_email.send_email(
             recipient_email,
             subject,
             text_body,
             html_body,
+            reply_to=reply_to,
         )
     except Exception as error:
         exceptions.capture(

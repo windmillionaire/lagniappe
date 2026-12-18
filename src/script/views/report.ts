@@ -1,6 +1,8 @@
+import type { SelectBox } from "../elements/combobox/index.ts";
 import type { FormController } from "../forms/controller.ts";
 import { STYLES } from "../generated/styles.mjs";
 import { createIcon, setIcon } from "../shared/icons.ts";
+import { createModalDialog } from "../shared/modalShell.ts";
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { DeferredOperationStatus } from "../types/api.d.ts";
@@ -23,6 +25,7 @@ export default class Report extends Entity {
 	declare ReviseReportForm?: FormController;
 	declare _runningReport?: boolean;
 	declare _revisingReport?: boolean;
+	declare _rerunningReport?: boolean;
 	declare _reportFormsReady?: boolean;
 	declare _reportReloadScheduled?: boolean;
 	declare _reportFormsPromise?: Promise<this | null> | null;
@@ -232,6 +235,14 @@ export default class Report extends Entity {
 			event.stopPropagation();
 			if (action === "rename") {
 				this.startRename();
+				return;
+			}
+			if (action === "rerun") {
+				void this._rerunReport();
+				return;
+			}
+			if (action === "save-as-automation") {
+				void this._openSaveAsAutomationModal();
 				return;
 			}
 		}
@@ -592,6 +603,510 @@ export default class Report extends Entity {
 				skipped ? button.dataset.restoreIcon : button.dataset.skipIcon,
 			);
 		}
+	}
+
+	_readReportInstructions(): string {
+		const script = this.elt.querySelector<HTMLScriptElement>(
+			"script[data-role='report-instructions-data']",
+		);
+		if (!script?.textContent) return "";
+		try {
+			const parsed = JSON.parse(script.textContent);
+			return typeof parsed === "string" ? parsed : "";
+		} catch {
+			return "";
+		}
+	}
+
+	_readReportScope(): {
+		kind?: string;
+		key?: string;
+		name?: string;
+	} | null {
+		const raw = this.elt.dataset.reportScope;
+		if (!raw) return null;
+		try {
+			const parsed = JSON.parse(raw);
+			return parsed && typeof parsed === "object" ? parsed : null;
+		} catch {
+			return null;
+		}
+	}
+
+	async _rerunReport() {
+		if (this._rerunningReport) return;
+		const route = this.elt.dataset.rerunRoute;
+		if (!route) return;
+		this._rerunningReport = true;
+		const btn = this.elt.querySelector<HTMLButtonElement>(
+			"[data-role='report-rerun-button']",
+		);
+		if (btn) btn.disabled = true;
+		try {
+			const formData = new FormData();
+			formData.append("response_mode", "json");
+			const response = await request.post<{
+				ok?: boolean;
+				report_url?: string;
+				error?: string;
+			}>(route, formData);
+			if (response?.ok && response.report_url) {
+				window.location.assign(response.report_url);
+				return;
+			}
+			this._showRenameError(response?.error || "Could not re-run report.");
+		} catch (error) {
+			this._showRenameError(
+				error instanceof Error ? error.message : "Could not re-run report.",
+			);
+		} finally {
+			this._rerunningReport = false;
+			if (btn) btn.disabled = false;
+		}
+	}
+
+	async _openSaveAsAutomationModal() {
+		const createRoute = this.elt.dataset.createAutomationRoute;
+		if (!createRoute) return;
+		const [
+			{ formatTimeLabel, readTriggerValue, syncAutomationDynamicFields },
+			{ initAutomationSelects },
+		] = await Promise.all([
+			import("../shared/automationForm.ts"),
+			import("../shared/automationSelects.ts"),
+		]);
+		if (this._destroyed) return;
+		const titleEl = this.elt.querySelector<HTMLElement>(
+			"[data-nav='view'] [data-role='title']",
+		);
+		const rawTitle = (titleEl?.textContent || "Automation")
+			.replace(/^AI:\s*/i, "")
+			.trim()
+			.slice(0, 100);
+		const instructions = this._readReportInstructions();
+		const scope = this._readReportScope();
+		const bindableScope =
+			scope?.key &&
+			scope?.kind &&
+			["filter", "page", "category", "project"].includes(scope.kind)
+				? scope
+				: null;
+		const canCreate = this.elt.dataset.canCreateAi === "true";
+		const canAuto = this.elt.dataset.canAutoExecute === "true";
+		const emailAvailable = this.elt.dataset.emailAvailable === "true";
+		const defaultMode =
+			this.elt.dataset.reportOutputKind === "answer" || !canCreate
+				? "answer_only"
+				: this.elt.dataset.reportAutoExecute === "true" && canAuto
+					? "auto_execute"
+					: "review";
+
+		const { modal, body, closeButton } = createModalDialog({
+			title: "Save as Automation",
+			widthClass: "max-w-lg",
+			role: "save-as-automation-modal",
+			bodyClass: "p-4 sm:p-6",
+		});
+
+		const form = document.createElement("form");
+		form.className = "flex flex-col gap-4";
+		form.dataset.role = "save-automation-form";
+
+		const nameLabel = document.createElement("label");
+		nameLabel.className = STYLES.label.column;
+		const nameSpan = document.createElement("span");
+		nameSpan.textContent = "Title";
+		const nameInput = document.createElement("input");
+		nameInput.type = "text";
+		nameInput.name = "name";
+		nameInput.maxLength = 100;
+		nameInput.required = true;
+		nameInput.value = rawTitle || "Saved Automation";
+		nameInput.className = STYLES.input;
+		nameLabel.append(nameSpan, nameInput);
+		form.appendChild(nameLabel);
+
+		const prefix = "save-auto-";
+		const makeComboboxSelect = (
+			name: string,
+			role: string,
+			placeholder: string,
+			options: Array<[string, string]>,
+			selectedValue: string,
+		): { wrapper: HTMLDivElement; select: HTMLSelectElement } => {
+			const wrapper = document.createElement("div");
+			wrapper.className = STYLES.select.wrapper;
+			wrapper.dataset.role = "automation-select";
+			wrapper.setAttribute("lp-select", "");
+			const select = document.createElement("select");
+			select.name = name;
+			select.dataset.kind = "default";
+			select.dataset.multiple = "false";
+			select.dataset.placeholder = placeholder;
+			select.dataset.role = role;
+			select.className = STYLES.select.default;
+			for (const [val, text] of options) {
+				const opt = document.createElement("option");
+				opt.value = val;
+				opt.textContent = text;
+				if (val === selectedValue) opt.selected = true;
+				select.appendChild(opt);
+			}
+			wrapper.append(select, createIcon("dropdown", STYLES.select.icon));
+			return { wrapper, select };
+		};
+
+		const makeStyledCheckbox = (
+			labelText: string,
+			checked: boolean,
+			role?: string,
+			name?: string,
+		): { wrap: HTMLLabelElement; input: HTMLInputElement } => {
+			const wrap = document.createElement("label");
+			wrap.className = `${STYLES.checkbox.label} cursor-pointer`;
+			const boxWrap = document.createElement("div");
+			boxWrap.className = STYLES.checkbox.container;
+			const input = document.createElement("input");
+			input.type = "checkbox";
+			if (name) input.name = name;
+			if (role) input.dataset.role = role;
+			input.checked = checked;
+			input.className = STYLES.checkbox.default;
+			boxWrap.append(input, createIcon("check", STYLES.checkbox.icon));
+			const span = document.createElement("span");
+			span.className = "text-sm font-normal text-base-dark";
+			span.textContent = labelText;
+			wrap.append(boxWrap, span);
+			return { wrap, input };
+		};
+
+		const scheduleRoot = document.createElement("div");
+		scheduleRoot.className = STYLES.task.schedule.root;
+		scheduleRoot.dataset.kind = "default";
+
+		const triggerSection = document.createElement("div");
+		triggerSection.className = "flex flex-col gap-2";
+		const triggerHeading = document.createElement("span");
+		triggerHeading.className = STYLES.label.default;
+		triggerHeading.textContent = "Schedule";
+		const triggerGroup = document.createElement("fieldset");
+		triggerGroup.className = STYLES.task.schedule.seg;
+		triggerGroup.dataset.role = `${prefix}trigger-group`;
+		for (const [val, text] of [
+			["manual", "Manual"],
+			["daily", "Daily"],
+			["weekly", "Weekly"],
+			["monthly", "Monthly"],
+		]) {
+			const optLabel = document.createElement("label");
+			optLabel.className = STYLES.task.schedule.segOption;
+			const radio = document.createElement("input");
+			radio.type = "radio";
+			radio.name = `${prefix}trigger`;
+			radio.value = val;
+			radio.dataset.role = `${prefix}trigger`;
+			radio.checked = val === "manual";
+			radio.className = STYLES.task.schedule.srInput;
+			const span = document.createElement("span");
+			span.textContent = text;
+			optLabel.append(radio, span);
+			triggerGroup.appendChild(optLabel);
+		}
+		triggerSection.append(triggerHeading, triggerGroup);
+		scheduleRoot.appendChild(triggerSection);
+
+		const scheduleSub = document.createElement("div");
+		scheduleSub.className = STYLES.task.schedule.sub;
+		scheduleSub.dataset.role = `${prefix}schedule-fields`;
+		scheduleSub.hidden = true;
+
+		const weeklyFields = document.createElement("div");
+		weeklyFields.className = "flex flex-col gap-2";
+		weeklyFields.dataset.role = `${prefix}weekly-fields`;
+		weeklyFields.hidden = true;
+		const weeklyLabel = document.createElement("span");
+		weeklyLabel.className = STYLES.label.default;
+		weeklyLabel.textContent = "Days of week";
+		const weekdayRow = document.createElement("div");
+		weekdayRow.className = STYLES.task.schedule.days;
+		for (const [idx, shortLabel, fullLabel] of [
+			[0, "Mon", "Monday"],
+			[1, "Tue", "Tuesday"],
+			[2, "Wed", "Wednesday"],
+			[3, "Thu", "Thursday"],
+			[4, "Fri", "Friday"],
+			[5, "Sat", "Saturday"],
+			[6, "Sun", "Sunday"],
+		] as const) {
+			const dayLabel = document.createElement("label");
+			dayLabel.className = STYLES.task.schedule.day;
+			dayLabel.title = fullLabel;
+			const box = document.createElement("input");
+			box.type = "checkbox";
+			box.name = "weekday";
+			box.value = String(idx);
+			box.setAttribute("aria-label", fullLabel);
+			box.dataset.role = `${prefix}weekday`;
+			box.checked = idx === 0;
+			box.className = STYLES.task.schedule.srInput;
+			const span = document.createElement("span");
+			span.textContent = shortLabel;
+			dayLabel.append(box, span);
+			weekdayRow.appendChild(dayLabel);
+		}
+		weeklyFields.append(weeklyLabel, weekdayRow);
+		scheduleSub.appendChild(weeklyFields);
+
+		const monthlyFields = document.createElement("div");
+		monthlyFields.className = "flex flex-col gap-3";
+		monthlyFields.dataset.role = `${prefix}monthly-fields`;
+		monthlyFields.hidden = true;
+		const dayOptions: Array<[string, string]> = [];
+		for (let day = 1; day <= 28; day += 1) {
+			const suffix =
+				day >= 11 && day <= 13
+					? "th"
+					: day % 10 === 1
+						? "st"
+						: day % 10 === 2
+							? "nd"
+							: day % 10 === 3
+								? "rd"
+								: "th";
+			dayOptions.push([String(day), `${day}${suffix}`]);
+		}
+		const dayWrap = document.createElement("label");
+		dayWrap.className = STYLES.label.column;
+		dayWrap.dataset.role = `${prefix}monthly-day-wrap`;
+		const daySpan = document.createElement("span");
+		daySpan.textContent = "Day of month";
+		const { wrapper: daySelectWrap, select: daySelect } = makeComboboxSelect(
+			"day_of_month",
+			`${prefix}day`,
+			"Choose day",
+			dayOptions,
+			"1",
+		);
+		dayWrap.append(daySpan, daySelectWrap);
+		const { wrap: lastDayWrap, input: lastDayBox } = makeStyledCheckbox(
+			"Run on the last day of the month",
+			false,
+			`${prefix}last-day`,
+			"last_day_of_month",
+		);
+		monthlyFields.append(dayWrap, lastDayWrap);
+		scheduleSub.appendChild(monthlyFields);
+
+		const timeOptions: Array<[string, string]> = [];
+		for (let hour = 0; hour < 24; hour += 1) {
+			for (const minute of [0, 30]) {
+				const hh = String(hour).padStart(2, "0");
+				const mm = String(minute).padStart(2, "0");
+				const value = `${hh}:${mm}`;
+				timeOptions.push([value, formatTimeLabel(value)]);
+			}
+		}
+		const timeLabel = document.createElement("label");
+		timeLabel.className = STYLES.label.column;
+		const timeSpan = document.createElement("span");
+		timeSpan.textContent = "Local time";
+		const { wrapper: timeSelectWrap, select: timeSelect } = makeComboboxSelect(
+			"schedule_time",
+			`${prefix}time`,
+			"Choose time",
+			timeOptions,
+			"08:00",
+		);
+		timeLabel.append(timeSpan, timeSelectWrap);
+		scheduleSub.appendChild(timeLabel);
+		scheduleRoot.appendChild(scheduleSub);
+		form.appendChild(scheduleRoot);
+
+		const modeLabel = document.createElement("label");
+		modeLabel.className = STYLES.label.column;
+		const modeSpan = document.createElement("span");
+		modeSpan.textContent = "Run mode";
+		const modeOptions: Array<[string, string]> = [];
+		if (canAuto) modeOptions.push(["auto_execute", "Auto-run safe changes"]);
+		if (canCreate) modeOptions.push(["review", "Review plan first"]);
+		modeOptions.push(["answer_only", "Answer only"]);
+		const { wrapper: modeSelectWrap, select: modeSelect } = makeComboboxSelect(
+			"execution_mode",
+			`${prefix}mode`,
+			"Choose run mode",
+			modeOptions,
+			defaultMode,
+		);
+		modeLabel.append(modeSpan, modeSelectWrap);
+		form.appendChild(modeLabel);
+
+		let bindScopeCheckbox: HTMLInputElement | null = null;
+		if (bindableScope) {
+			const scopeKindLabel =
+				bindableScope.kind === "filter" ? "saved filter" : bindableScope.kind;
+			const { wrap: scopeWrap, input: scopeInput } = makeStyledCheckbox(
+				`Keep focus on ${scopeKindLabel}: ${bindableScope.name || "selected item"}`,
+				true,
+				undefined,
+				"bind_scope",
+			);
+			bindScopeCheckbox = scopeInput;
+			form.appendChild(scopeWrap);
+		}
+
+		const deliveryWrap = document.createElement("div");
+		deliveryWrap.className =
+			"flex flex-wrap items-center gap-x-5 gap-y-2 text-sm";
+		const { wrap: notifyWrap, input: notifyBox } = makeStyledCheckbox(
+			"In-app notification",
+			true,
+		);
+		deliveryWrap.appendChild(notifyWrap);
+		let emailBox: HTMLInputElement | null = null;
+		if (emailAvailable) {
+			const built = makeStyledCheckbox("Email me", false);
+			emailBox = built.input;
+			deliveryWrap.appendChild(built.wrap);
+		}
+		const { wrap: skipWrap, input: skipBox } = makeStyledCheckbox(
+			"Only if something to report",
+			false,
+		);
+		deliveryWrap.appendChild(skipWrap);
+		form.appendChild(deliveryWrap);
+
+		const promptLabel = document.createElement("label");
+		promptLabel.className = STYLES.label.column;
+		const promptSpan = document.createElement("span");
+		promptSpan.textContent = "Prompt";
+		const promptInput = document.createElement("textarea");
+		promptInput.name = "prompt";
+		promptInput.rows = 6;
+		promptInput.required = true;
+		promptInput.value = instructions;
+		promptInput.className = STYLES.textarea;
+		promptLabel.append(promptSpan, promptInput);
+		form.appendChild(promptLabel);
+
+		const errorEl = document.createElement("p");
+		errorEl.className = "text-sm text-delete-default";
+		errorEl.setAttribute("role", "alert");
+		errorEl.hidden = true;
+		form.appendChild(errorEl);
+
+		const actions = document.createElement("div");
+		actions.className = STYLES.modal.actions;
+		const submitBtn = document.createElement("button");
+		submitBtn.type = "submit";
+		submitBtn.dataset.kind = "default";
+		submitBtn.className = STYLES.button.submit;
+		submitBtn.textContent = "Save Automation";
+		actions.appendChild(submitBtn);
+		form.appendChild(actions);
+
+		body.appendChild(form);
+
+		let modalSelects: SelectBox[] = [];
+		const destroySelects = () => {
+			for (const box of modalSelects) {
+				box.destroy();
+			}
+			modalSelects = [];
+		};
+		const cleanup = () => {
+			destroySelects();
+			if (modal.open) modal.close();
+			modal.remove();
+		};
+		closeButton.addEventListener("click", cleanup);
+		modal.addEventListener("close", () => {
+			destroySelects();
+			modal.remove();
+		});
+
+		const syncScheduleFields = () => {
+			syncAutomationDynamicFields(form, prefix);
+		};
+		for (const radio of form.querySelectorAll<HTMLInputElement>(
+			`input[type='radio'][data-role='${prefix}trigger']`,
+		)) {
+			radio.addEventListener("change", syncScheduleFields);
+		}
+		lastDayBox.addEventListener("change", syncScheduleFields);
+
+		form.addEventListener("submit", async (event) => {
+			event.preventDefault();
+			const name = nameInput.value.trim();
+			const prompt = promptInput.value.trim();
+			if (!name || !prompt) {
+				errorEl.textContent = "Title and prompt are required.";
+				errorEl.hidden = false;
+				return;
+			}
+			const trigger = readTriggerValue(form, `${prefix}trigger`);
+			const weekdays: number[] = [];
+			for (const box of form.querySelectorAll<HTMLInputElement>(
+				`[data-role='${prefix}weekday']`,
+			)) {
+				if (box.checked) weekdays.push(Number(box.value));
+			}
+			if (trigger === "weekly" && !weekdays.length) {
+				errorEl.textContent = "Select at least one day of the week.";
+				errorEl.hidden = false;
+				return;
+			}
+			errorEl.hidden = true;
+			submitBtn.disabled = true;
+			submitBtn.textContent = "Saving…";
+			try {
+				const payload: Record<string, unknown> = {
+					name,
+					prompt,
+					trigger,
+					schedule: {
+						time: timeSelect.value || "08:00",
+						weekdays: trigger === "weekly" ? weekdays : [],
+						day_of_month: Number(daySelect.value || "1"),
+						last_day_of_month: Boolean(lastDayBox.checked),
+					},
+					execution_mode: modeSelect.value || defaultMode,
+					delivery: {
+						notify: notifyBox.checked,
+						email_self: Boolean(emailBox?.checked),
+						skip_if_empty: skipBox.checked,
+					},
+				};
+				if (bindableScope && bindScopeCheckbox?.checked) {
+					payload.target_key = bindableScope.key;
+					payload.target_kind = bindableScope.kind;
+				}
+				const response = await request.post<{
+					ok?: boolean;
+					error?: string;
+					automation?: { url?: string };
+				}>(createRoute, payload);
+				if (response?.ok && response.automation?.url) {
+					cleanup();
+					window.location.assign(response.automation.url);
+					return;
+				}
+				errorEl.textContent = response?.error || "Could not save automation.";
+				errorEl.hidden = false;
+			} catch (error) {
+				errorEl.textContent =
+					error instanceof Error ? error.message : "Could not save automation.";
+				errorEl.hidden = false;
+			} finally {
+				submitBtn.disabled = false;
+				submitBtn.textContent = "Save Automation";
+			}
+		});
+
+		document.body.appendChild(modal);
+		modalSelects = initAutomationSelects(form);
+		syncScheduleFields();
+		modal.showModal();
+		nameInput.focus();
 	}
 
 	async _toggleAccordion(button: HTMLButtonElement) {

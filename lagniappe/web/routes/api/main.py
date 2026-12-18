@@ -9,6 +9,7 @@ from hashlib import sha256
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
 
+import base64
 import json
 import logging
 import re
@@ -34,7 +35,10 @@ from lagniappe.core.tools.ai.references import (
     hash_reference,
     normalize_hash_references,
 )
+from lagniappe.core.tools.ai.report_history import delete_report_record
 from lagniappe.core.tools.cache.rate_limit import client_ip
+from lagniappe.core.tools.database import agent_api as agent_api_store
+from lagniappe.core.tools.database import get as database_get
 
 from . import api, api_family
 from .http import APIProblem, api_absolute_url, api_route, json_body, rate_limit
@@ -380,6 +384,160 @@ def get_document_image_preview(
     return response
 
 
+PLAN_LIST_DEFAULT_LIMIT = 20
+PLAN_LIST_MAX_LIMIT = 50
+PLAN_LIST_SCAN_BATCH_SIZE = 50
+PLAN_LIST_MAX_SCAN = 250
+PLAN_LIST_STATUSES = frozenset(
+    {"draft", "ready", "revising", "running", "complete", "failed", "undoing", "undo_failed"}
+)
+
+
+def _encode_plan_list_cursor(db_cursor: str | None, offset: int) -> str:
+    raw = json.dumps(
+        {"c": db_cursor, "o": offset},
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_plan_list_cursor(token: str) -> tuple[str | None, int]:
+    cleaned = str(token or "").strip()
+    if not cleaned or len(cleaned) > 2048 or not re.fullmatch(r"[A-Za-z0-9_-]+", cleaned):
+        raise APIProblem("invalid_query", "cursor is invalid.", 422)
+    padded = cleaned + "=" * (-len(cleaned) % 4)
+    try:
+        parsed = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as error:
+        raise APIProblem("invalid_query", "cursor is invalid.", 422) from error
+    if not isinstance(parsed, dict) or set(parsed) != {"c", "o"}:
+        raise APIProblem("invalid_query", "cursor is invalid.", 422)
+    db_cursor = parsed["c"]
+    offset = parsed["o"]
+    if db_cursor is not None and (not isinstance(db_cursor, str) or not db_cursor):
+        raise APIProblem("invalid_query", "cursor is invalid.", 422)
+    if type(offset) is not int or not (0 <= offset < PLAN_LIST_MAX_SCAN):
+        raise APIProblem("invalid_query", "cursor is invalid.", 422)
+    return db_cursor, offset
+
+
+@api.get("/plans")
+@api_route
+def list_plans() -> ResponseReturnValue:
+    actor = g.agent_api_user
+    raw_status = request.args.get("status")
+    status_filter: str | None = None
+    if raw_status is not None and str(raw_status).strip() != "":
+        candidate = str(raw_status).strip().casefold()
+        if candidate not in PLAN_LIST_STATUSES:
+            raise APIProblem(
+                "invalid_query",
+                "status must be one of: " + ", ".join(sorted(PLAN_LIST_STATUSES)) + ".",
+                422,
+            )
+        status_filter = candidate
+
+    raw_limit = request.args.get("limit")
+    if raw_limit is None or str(raw_limit).strip() == "":
+        limit = PLAN_LIST_DEFAULT_LIMIT
+    else:
+        try:
+            limit = int(str(raw_limit).strip())
+        except ValueError as error:
+            raise APIProblem(
+                "invalid_query",
+                f"limit must be an integer between 1 and {PLAN_LIST_MAX_LIMIT}.",
+                422,
+            ) from error
+        if not (1 <= limit <= PLAN_LIST_MAX_LIMIT):
+            raise APIProblem(
+                "invalid_query",
+                f"limit must be an integer between 1 and {PLAN_LIST_MAX_LIMIT}.",
+                422,
+            )
+
+    raw_cursor = request.args.get("cursor")
+    batch_cursor: str | None = None
+    skip = 0
+    if raw_cursor is not None and str(raw_cursor).strip() != "":
+        batch_cursor, skip = _decode_plan_list_cursor(raw_cursor)
+
+    plans: list[dict[str, object]] = []
+    scanned = 0
+    has_more = False
+    next_cursor: str | None = None
+
+    while scanned < PLAN_LIST_MAX_SCAN:
+        batch = database_get.ai_reports(
+            actor,
+            start_cursor=batch_cursor,
+            limit=PLAN_LIST_SCAN_BATCH_SIZE,
+        )
+        if not batch.results:
+            break
+        loaded = [
+            entity
+            for entity in Entities.fetch(*batch.results, actor, request=Fetch.direct())
+            if isinstance(entity, Entities.REPORT)
+        ]
+        by_key = {entity.key: entity for entity in loaded}
+        stopped_early = False
+        for index, row in enumerate(batch.results):
+            if index < skip:
+                continue
+            scanned += 1
+            report = by_key.get(row.key)
+            if (
+                report is None
+                or report.origin != "api"
+                or not report.available
+                or (status_filter is not None and report.status != status_filter)
+            ):
+                if scanned >= PLAN_LIST_MAX_SCAN:
+                    if index + 1 < len(batch.results):
+                        has_more = True
+                        next_cursor = _encode_plan_list_cursor(batch_cursor, index + 1)
+                    elif batch.next_cursor:
+                        has_more = True
+                        next_cursor = _encode_plan_list_cursor(batch.next_cursor, 0)
+                    stopped_early = True
+                    break
+                continue
+            if len(plans) == limit:
+                has_more = True
+                next_cursor = _encode_plan_list_cursor(batch_cursor, index)
+                stopped_early = True
+                break
+            plans.append(_plan_payload(report, include_proposal=False))
+            if scanned >= PLAN_LIST_MAX_SCAN and len(plans) < limit:
+                if index + 1 < len(batch.results):
+                    has_more = True
+                    next_cursor = _encode_plan_list_cursor(batch_cursor, index + 1)
+                elif batch.next_cursor:
+                    has_more = True
+                    next_cursor = _encode_plan_list_cursor(batch.next_cursor, 0)
+                stopped_early = True
+                break
+        if stopped_early:
+            break
+        skip = 0
+        if not batch.next_cursor or len(batch.results) < PLAN_LIST_SCAN_BATCH_SIZE:
+            break
+        batch_cursor = batch.next_cursor
+        if scanned >= PLAN_LIST_MAX_SCAN:
+            has_more = True
+            next_cursor = _encode_plan_list_cursor(batch_cursor, 0)
+            break
+
+    return {
+        "plans": plans,
+        "returned_count": len(plans),
+        "has_more": has_more,
+        "next_cursor": next_cursor,
+    }
+
+
 @api.post("/plans")
 @api_route
 def create_plan() -> ResponseReturnValue:
@@ -458,6 +616,29 @@ def get_plan(plan_id: str) -> ResponseReturnValue:
                 422,
             )
     return _plan_payload(_load_plan(plan_id), include_proposal=include_proposal)
+
+
+@api.delete("/plans/<plan_id>")
+@api_route
+def delete_plan(plan_id: str) -> ResponseReturnValue:
+    report = _load_plan(plan_id)
+    outcome = delete_report_record(report)
+    if outcome == agent_api_store.PLAN_OPERATION_COMMITTED:
+        Entities.touch(g.agent_api_user)
+        return {"deleted": True, "id": report.urlsafe_key}, 200
+    if outcome == agent_api_store.PLAN_OPERATION_MISSING:
+        raise APIProblem("plan_not_found", "Plan not found.", 404)
+    if outcome == agent_api_store.PLAN_OPERATION_BUSY:
+        raise APIProblem(
+            "plan_operation_in_progress",
+            "This plan is currently being updated or executed and cannot be deleted right now.",
+            409,
+        )
+    raise APIProblem(
+        "plan_state_conflict",
+        "This plan changed while being deleted. Check its current state and try again.",
+        409,
+    )
 
 
 def _execution_allowed():

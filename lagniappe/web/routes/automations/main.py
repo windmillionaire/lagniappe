@@ -28,6 +28,7 @@ from lagniappe.core.tools.ai.auto_execute import can_auto_execute_onsite_plan
 from lagniappe.core.tools.ai.automations import draft_automation
 from lagniappe.core.tools.automations import runner as automation_runner
 from lagniappe.core.tools.automations import scheduler as automation_scheduler
+from lagniappe.core.tools.automations import targets as automation_targets
 from lagniappe.core.tools.database import automations as database_automations
 from lagniappe.core.tools.email.automations import automation_email_available
 from lagniappe.core.tools.services import places as places_service
@@ -119,6 +120,36 @@ def _validate_automation_fields(
                 f"You can have at most {MAX_ACTIVE_SCHEDULES_PER_USER} active scheduled automations."
             )
 
+    if "target_key" in payload or "target_kind" in payload:
+        target_key, target_kind = automation_targets.validate_automation_target(
+            user,
+            payload.get("target_key"),
+            payload.get("target_kind"),
+        )
+    elif existing is not None:
+        target_key = existing.target_key
+        target_kind = existing.target_kind
+    else:
+        target_key, target_kind = None, None
+
+    if "slug" in payload:
+        slug = automation_targets.resolve_unique_slug(
+            user.key,
+            payload.get("slug"),
+            fallback_name=name,
+            exclude_key=existing.key if existing else None,
+            explicit=True,
+        )
+    elif existing is not None:
+        slug = existing.slug
+    else:
+        slug = automation_targets.resolve_unique_slug(
+            user.key,
+            None,
+            fallback_name=name,
+            explicit=False,
+        )
+
     return {
         "name": name,
         "prompt": prompt,
@@ -128,7 +159,24 @@ def _validate_automation_fields(
         "execution_mode": execution_mode,
         "delivery": delivery,
         "enabled": enabled,
+        "target_key": target_key,
+        "target_kind": target_kind,
+        "slug": slug,
     }
+
+
+def _automation_trigger_email(slug: str | None) -> str | None:
+    if not slug:
+        return None
+    ai_email = getattr(CONFIG, "AI_EMAIL_PUBLIC", None)
+    if not isinstance(ai_email, Mapping) or not ai_email.get("enabled"):
+        return None
+    addresses = ai_email.get("addresses")
+    base = str(addresses.get("ai") or "").strip() if isinstance(addresses, Mapping) else ""
+    if "@" not in base:
+        return None
+    local, domain = base.rsplit("@", 1)
+    return f"{local}+{slug}@{domain}"
 
 
 def _parse_revision(value: object) -> int:
@@ -181,6 +229,22 @@ def _active_operation_info(
     }
 
 
+@automations.route("/targets", methods=["GET"])
+@logged_in
+def list_targets() -> ResponseReturnValue:
+    _require_non_public()
+    user = authenticated_user()
+    query = request.args.get("q") or ""
+    return jsonify(
+        {
+            "ok": True,
+            "targets": automation_targets.search_bindable_targets(
+                user, query=query, limit=15
+            ),
+        }
+    )
+
+
 @automations.route("/<key>", methods=["GET"])
 @logged_in
 def view(key: str) -> ResponseReturnValue:
@@ -196,12 +260,16 @@ def view(key: str) -> ResponseReturnValue:
         for entity in Entities.fetch(*page.results, request=Fetch.direct())
         if getattr(entity, "entity_kind", None) == "report"
     ]
+    bound_target = automation_targets.resolve_automation_target(automation, user)
     return render_template(
         "automations/detail.html",
         automation=automation,
         runs=runs,
         next_cursor=page.next_cursor,
         active_operation=_active_operation_info(automation, user),
+        bound_target=bound_target,
+        bindable_targets=[],
+        trigger_email=_automation_trigger_email(automation.slug),
         can_ask_ai=user.access(AI.ASK),
         can_create_ai=user.access(AI.CREATE),
         can_auto_manual=can_auto_execute_onsite_plan(user),
@@ -284,6 +352,9 @@ def update(key: str) -> ResponseReturnValue:
         automation.execution_mode = str(fields["execution_mode"])
         automation.delivery = cast(dict[str, bool], fields["delivery"])
         automation.enabled = bool(fields["enabled"])
+        automation.target_key = cast(str | None, fields["target_key"])
+        automation.target_kind = cast(str | None, fields["target_kind"])
+        automation.slug = cast(str | None, fields["slug"])
         if automation.enabled and not was_enabled:
             automation.consecutive_failures = 0
             if automation.last_status == "failed":

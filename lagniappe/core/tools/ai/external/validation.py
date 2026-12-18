@@ -479,8 +479,11 @@ def _reference_values(proposal):
             for reference in value if isinstance(value, list) else [value]:
                 if isinstance(reference, str) and reference:
                     yield field, reference
+        action_type = action.get("type")
         for field, value in data.items():
-            if field not in REFERENCE_FIELDS:
+            if field not in REFERENCE_FIELDS and not (
+                field == "note" and action_type in {"update_note", "delete_note"}
+            ):
                 continue
             if isinstance(value, dict):
                 value = value.get("id") or value.get("key") or value.get("hash")
@@ -545,9 +548,28 @@ def _validate_reference_visibility(proposal, report, user) -> dict[str, Entity]:
     if not hashes:
         return {}
     details = cache.get_details_by_hash(sorted(hashes))
+    if not isinstance(details, dict):
+        details = {}
+    note_hashes = {
+        match.group(1)
+        for action in (proposal.get("actions") or [])
+        if isinstance(action, dict)
+        and action.get("type") in {"update_note", "delete_note"}
+        and isinstance((action.get("data") or {}).get("note"), str)
+        and (match := HASH_REFERENCE_REGEX.fullmatch((action.get("data") or {})["note"]))
+    }
+    by_hash: dict[str, Entity] = {}
+    missing_note_hashes = note_hashes - set(details)
+    for note_hash in sorted(missing_note_hashes):
+        raw_note = database_get.note_by_hash(note_hash)
+        if not raw_note:
+            continue
+        loaded_note = Entities.fetch_one(raw_note, request=Fetch.direct())
+        if isinstance(loaded_note, Entities.NOTE) and loaded_note.ai_readable_by(user):
+            details[note_hash] = {"id": loaded_note.urlsafe_key, "kind": "note"}
+            by_hash[note_hash] = loaded_note
     if (
-        not isinstance(details, dict)
-        or set(details) != hashes
+        set(details) != hashes
         or any(
             not isinstance(details.get(value), dict) or not details[value].get("id")
             for value in hashes
@@ -557,13 +579,22 @@ def _validate_reference_visibility(proposal, report, user) -> dict[str, Entity]:
             "Proposal contains an inaccessible or unknown entity reference."
         )
 
-    entities = Entities.fetch(
-        *[details[value].get("id") for value in hashes],
-        request=Fetch.nested(
-            because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
-        ),
+    fetch_ids = [
+        details[value].get("id")
+        for value in hashes
+        if value not in by_hash
+    ]
+    entities = (
+        Entities.fetch(
+            *fetch_ids,
+            request=Fetch.nested(
+                because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+            ),
+        )
+        if fetch_ids
+        else []
     )
-    by_hash = {entity.hash: entity for entity in entities if entity}
+    by_hash.update({entity.hash: entity for entity in entities if entity})
     by_id: dict[str, Entity] = {}
     report_files = {file.hash for file in report.input_files}
     for value in hashes:

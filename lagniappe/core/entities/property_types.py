@@ -100,10 +100,15 @@ class AutomationProperties(StandardProperties):
     active_report_key: automation.ActiveReportKey
     last_run_at: automation.LastRunAt
     last_scheduled_run_at: automation.LastScheduledRunAt
+    last_completed_run_at: automation.LastCompletedRunAt
+    last_completed_summary: automation.LastCompletedSummary
     last_status: automation.LastStatus
     last_report_key: automation.LastReportKey
     last_summary: automation.LastSummary
     consecutive_failures: automation.ConsecutiveFailures
+    target_key: automation.TargetKey
+    target_kind: automation.TargetKind
+    slug: automation.Slug
 
 
 class CategoryProperties(StandardProperties):

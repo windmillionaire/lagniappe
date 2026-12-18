@@ -15,7 +15,17 @@ from .actions import ACTION_ORDER, DELETE_TARGETS, UPDATE_TARGETS
 def allowed_report_actions(user: models.User) -> tuple[str, ...]:
     """Return report action types this user may ask the runner to execute."""
     capabilities = user.properties.restrictions.ai_action_capabilities
-    allowed = {"create_task", "complete_task", "create_note", "skip", "needs_review", *UPDATE_TARGETS}
+    allowed = {
+        "create_task",
+        "complete_task",
+        "reopen_task",
+        "create_note",
+        "update_note",
+        "delete_note",
+        "skip",
+        "needs_review",
+        *UPDATE_TARGETS,
+    }
 
     if capabilities["can_create_forms"]:
         allowed.add("create_form")
@@ -31,6 +41,8 @@ def allowed_report_actions(user: models.User) -> tuple[str, ...]:
         allowed.update({"append_page_document", "replace_page_document", "create_artifact"})
         if not getattr(user, "is_public", False):
             allowed.update({"set_page_image", "remove_page_image"})
+    if capabilities.get("can_update_projects"):
+        allowed.update({"append_project_document", "replace_project_document"})
     if capabilities["can_update_pages"] or capabilities["can_update_tasks"]:
         allowed.add("attach_file")
         allowed.add("move_file")
@@ -70,10 +82,16 @@ def report_action_permission_context(
         rules.append("Creating tasks requires an editable target.")
     if "complete_task" in allowed_set:
         rules.append("Completing tasks requires an exact editable Task and its required fields.")
+    if "reopen_task" in allowed_set:
+        rules.append("Reopening a completed Task via reopen_task archives the completed run into TaskHistory and clears its live submission and due date; pair with a subsequent update_task in the same plan to set new details or submission.")
     if "append_page_document" in allowed_set:
         rules.append("Document appends require an exact editable Page and preserve existing content.")
     if "replace_page_document" in allowed_set:
         rules.append("Document replacement requires an exact editable Page, explicit user intent, and the complete replacement text. The previous document is pinned before the collaborative edit.")
+    if "append_project_document" in allowed_set:
+        rules.append("Project document appends require an exact editable Project (or earlier create_project action) and preserve existing content.")
+    if "replace_project_document" in allowed_set:
+        rules.append("Project document replacement requires an exact editable Project, explicit user intent, and the complete replacement text. The previous document is pinned before the collaborative edit.")
     if "attach_file" in allowed_set:
         rules.append("Attaching files requires an editable target. Each File has one owning Page or Task; attach_file never moves an already-owned File. Repeating the same attachment is a no-op. Use move_file for explicit ownership changes, or the existing File URL for references elsewhere. TaskHistory evidence remains owned by its live Task.")
     if "create_artifact" in allowed_set:
@@ -86,6 +104,10 @@ def report_action_permission_context(
         rules.append("Removing a Page Image requires an exact editable existing Page and pauses for browser confirmation on ordinary user accounts.")
     if "create_note" in allowed_set:
         rules.append("Creating notes requires non-empty data.body. Omit page/page_action for a personal Home note (visibility defaults to 'private'; 'everyone' on Home requires site edit permission), or supply an editable page/page_action for a Page note.")
+    if "update_note" in allowed_set:
+        rules.append("Updating a note requires an exact editable Note hash in data.note and at least one of data.body or data.visibility.")
+    if "delete_note" in allowed_set:
+        rules.append("Deleting a note requires an exact deletable Note hash in data.note and pauses for browser confirmation on ordinary user accounts.")
     if "move_task" in allowed_set:
         rules.append("Moving tasks requires editable source and target entities.")
     if "move_file" in allowed_set:

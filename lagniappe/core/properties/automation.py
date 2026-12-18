@@ -13,6 +13,7 @@ from .base_db import DBProperty
 AUTOMATION_TRIGGERS = frozenset({"manual", "daily", "weekly", "monthly"})
 AUTOMATION_INPUTS = frozenset({"location", "voice", "text", "image"})
 AUTOMATION_EXECUTION_MODES = frozenset({"auto_execute", "review", "answer_only"})
+AUTOMATION_TARGET_KINDS = frozenset({"filter", "page", "category", "project"})
 AUTOMATION_STATUSES = frozenset(
     {"idle", "running", "executed", "needs_review", "skipped", "failed"}
 )
@@ -20,6 +21,41 @@ WEEKDAY_VALUES = frozenset({0, 1, 2, 3, 4, 5, 6})
 TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 MAX_PROMPT_LENGTH = 8000
 MAX_PLACEHOLDER_LENGTH = 160
+MAX_COMPLETED_SUMMARY_LENGTH = 1500
+MAX_SLUG_LENGTH = 40
+RESERVED_AUTOMATION_SLUGS = frozenset(
+    {"note", "ai", "help", "admin", "postmaster", "mailer-daemon"}
+)
+_SLUG_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+
+
+def normalize_target_kind(value: object) -> str | None:
+    if value is None:
+        return None
+    normalized = str(value).strip().casefold()
+    if not normalized:
+        return None
+    if normalized not in AUTOMATION_TARGET_KINDS:
+        raise ValueError(
+            "Automation target kind must be filter, page, category, or project."
+        )
+    return normalized
+
+
+def normalize_slug(value: object, *, allow_reserved: bool = False) -> str | None:
+    if value is None:
+        return None
+    cleaned = _SLUG_NON_ALNUM_RE.sub("-", str(value).strip().casefold()).strip("-")
+    if not cleaned:
+        return None
+    cleaned = cleaned[:MAX_SLUG_LENGTH].rstrip("-")
+    if not cleaned:
+        return None
+    if not allow_reserved and cleaned in RESERVED_AUTOMATION_SLUGS:
+        raise ValueError(
+            f"The email trigger slug '{cleaned}' is reserved. Choose another slug."
+        )
+    return cleaned
 
 
 def normalize_trigger(value: object) -> str:
@@ -330,3 +366,89 @@ class ConsecutiveFailures(DBProperty[int]):
     def value(self, value: object) -> None:
         parsed = int(cast(int | str, value or 0))
         self._write_db_value(max(0, parsed))
+
+
+class LastCompletedRunAt(DBProperty[datetime]):
+    """UTC timestamp of the last non-skipped, non-failed completed/review run."""
+
+    _id = "last_completed_run_at"
+
+
+class LastCompletedSummary(DBProperty[str]):
+    """Bounded prior-run summary fed into subsequent runs for stateful continuity."""
+
+    _id = "last_completed_summary"
+
+    @property
+    def value(self) -> str | None:
+        raw = self._read_db_value()
+        if raw is None:
+            return None
+        text = str(raw).strip()
+        return text or None
+
+    @value.setter
+    def value(self, value: object) -> None:
+        if value is None:
+            self._write_db_value(None)
+            return
+        cleaned = str(value).strip()[:MAX_COMPLETED_SUMMARY_LENGTH]
+        self._write_db_value(cleaned or None)
+
+
+class TargetKey(DBProperty[str]):
+    """Optional urlsafe key of a bound Saved Filter, Page, Category, or Project."""
+
+    _id = "target_key"
+
+    @property
+    def value(self) -> str | None:
+        raw = self._read_db_value()
+        if not isinstance(raw, str):
+            return None
+        cleaned = raw.strip()
+        return cleaned or None
+
+    @value.setter
+    def value(self, value: object) -> None:
+        if value is None:
+            self._write_db_value(None)
+            return
+        cleaned = str(value).strip()
+        self._write_db_value(cleaned or None)
+
+
+class TargetKind(DBProperty[str]):
+    """Entity kind for TargetKey (filter, page, category, or project)."""
+
+    _id = "target_kind"
+
+    @property
+    def value(self) -> str | None:
+        raw = self._read_db_value()
+        if not isinstance(raw, str):
+            return None
+        normalized = raw.strip().casefold()
+        return normalized if normalized in AUTOMATION_TARGET_KINDS else None
+
+    @value.setter
+    def value(self, value: object) -> None:
+        self._write_db_value(normalize_target_kind(value))
+
+
+class Slug(DBProperty[str]):
+    """Normalized per-user slug for inbound email plus-addressing (ai+<slug>@)."""
+
+    _id = "slug"
+
+    @property
+    def value(self) -> str | None:
+        raw = self._read_db_value()
+        if not isinstance(raw, str):
+            return None
+        cleaned = raw.strip().casefold()
+        return cleaned or None
+
+    @value.setter
+    def value(self, value: object) -> None:
+        self._write_db_value(normalize_slug(value))

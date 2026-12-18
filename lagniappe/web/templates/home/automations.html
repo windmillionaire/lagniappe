@@ -74,7 +74,12 @@
   email_val=False,
   skip_val=False,
   prompt_val="",
-  prompt_rows=8
+  prompt_rows=8,
+  target_val="",
+  target_kind_val="",
+  target_name_val="",
+  bindable_targets=[],
+  slug_val=""
 ) %}
   {% set is_scheduled = trigger_val != "manual" %}
   <label class="{{ styles.label.column }}">
@@ -230,6 +235,61 @@
     </div>
   </div>
 
+  <div class="flex flex-col gap-2" data-role="{{ prefix }}-target-picker">
+    <label for="{{ prefix }}-target-search" class="{{ styles.label.default }}">Focus on item or saved filter (optional)</label>
+    <input type="hidden"
+           name="target_key"
+           value="{{ target_val }}"
+           data-role="{{ prefix }}-target-key"
+           data-target-name="{{ target_name_val }}" />
+    <input type="hidden"
+           name="target_kind"
+           value="{{ target_kind_val }}"
+           data-role="{{ prefix }}-target-kind" />
+    <div data-role="{{ prefix }}-target-pill-host"
+         class="flex flex-wrap items-center gap-2"
+         {% if not (target_val and target_kind_val) %}hidden{% endif %}></div>
+    <div class="relative">
+      <input id="{{ prefix }}-target-search"
+             type="text"
+             role="combobox"
+             aria-expanded="false"
+             aria-autocomplete="list"
+             autocomplete="off"
+             data-1p-ignore
+             placeholder="Search saved filters, categories, projects, or pages…"
+             data-role="{{ prefix }}-target-search"
+             class="{{ styles.input }}" />
+      <div data-role="{{ prefix }}-target-panel"
+           role="listbox"
+           class="absolute left-0 right-0 z-30 mt-1 rounded-md bg-surface shadow-lg outline outline-base-light/60"
+           hidden></div>
+    </div>
+  </div>
+
+  {% set ai_email_cfg = CONFIG.AI_EMAIL_PUBLIC if CONFIG.AI_EMAIL_PUBLIC is defined else {} %}
+  {% if ai_email_cfg and ai_email_cfg.get("enabled") and (ai_email_cfg.get("addresses") or {}).get("ai") %}
+    {% set ai_base_addr = ai_email_cfg.get("addresses").get("ai") %}
+    {% set ai_local, ai_domain = ai_base_addr.rsplit("@", 1) %}
+    <label class="{{ styles.label.column }}">
+      <span>Email trigger slug (optional)</span>
+      <input type="text"
+             name="slug"
+             value="{{ slug_val }}"
+             maxlength="40"
+             autocomplete="off"
+             data-1p-ignore
+             placeholder="e.g. morning-briefing"
+             data-role="{{ prefix }}-slug"
+             data-email-local="{{ ai_local }}"
+             data-email-domain="{{ ai_domain }}"
+             class="{{ styles.input }}" />
+      <span class="text-xs text-base-medium">
+        Email <code data-role="{{ prefix }}-slug-preview" class="font-mono text-base-dark">{{ ai_local }}+{{ slug_val or 'slug' }}@{{ ai_domain }}</code> to trigger this automation.
+      </span>
+    </label>
+  {% endif %}
+
   <label class="{{ styles.label.column }}">
     <span>Saved prompt</span>
     <textarea name="prompt"
@@ -247,6 +307,7 @@
         data-kind="default"
         data-draft-route="{{ url_for('automations.draft') }}"
         data-create-route="{{ url_for('automations.create') }}"
+        data-targets-route="{{ url_for('automations.list_targets') }}"
         data-destination="automations:AutomationList"
         data-can-create="{{ can_create_plan|yesno }}"
         data-can-auto="{{ can_auto_manual|yesno }}"

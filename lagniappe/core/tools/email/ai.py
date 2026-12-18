@@ -130,6 +130,7 @@ class InboundMessage:
     headers: dict[str, object]
     received_at: str
     attachments: tuple[InboundAttachment, ...]
+    tag: str | None = None
 
 
 @dataclass(frozen=True)
@@ -497,17 +498,42 @@ def _select_inline_attachments(attachments, body, html):
     return frozenset(selected)
 
 
+_PLUS_TAG_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
 def _validate_recipient(recipients, config):
     if not isinstance(recipients, (list, tuple)):
         raise AIEmailRejection("route_invalid", "AI email recipient is invalid.")
-    recognized = []
+    from lagniappe.core.properties.automation import normalize_slug
+
+    expected_domain = str(config["domain"]).casefold()
+    alias_lower = AI_EMAIL_ALIAS.casefold()
+    recognized: list[tuple[str, str | None]] = []
     for value in recipients:
         try:
             mailbox = parse_mailbox(value)
         except AIEmailRejection:
             continue
-        if mailbox.casefold() == receiving_address(config).casefold():
-            recognized.append("ai")
+        local, domain = mailbox.rsplit("@", 1)
+        if domain.casefold() != expected_domain:
+            continue
+        local_lower = local.casefold()
+        if local_lower == alias_lower:
+            recognized.append(("ai", None))
+        elif local_lower.startswith(f"{alias_lower}+"):
+            raw_tag = local[len(alias_lower) + 1 :]
+            if not _PLUS_TAG_PATTERN.fullmatch(raw_tag):
+                raise AIEmailRejection(
+                    "route_invalid",
+                    "AI email plus-address tag is invalid.",
+                )
+            normalized_tag = normalize_slug(raw_tag, allow_reserved=True)
+            if not normalized_tag:
+                raise AIEmailRejection(
+                    "route_invalid",
+                    "AI email plus-address tag is invalid.",
+                )
+            recognized.append(("ai", normalized_tag))
     unique = tuple(dict.fromkeys(recognized))
     if len(unique) != 1:
         raise AIEmailRejection(
@@ -558,7 +584,7 @@ def normalize_resend_message(message: object, attachments: Sequence[object], con
     recipients = message.get("to")
     if not isinstance(recipients, list):
         raise AIEmailProviderError("Resend returned invalid recipients.")
-    _validate_recipient(recipients, config)
+    _alias, tag = _validate_recipient(recipients, config)
     sender = parse_mailbox(message.get("from"))
     subject = _normalize_subject(message.get("subject"))
     body = normalize_message_body(message.get("text"), message.get("html"))
@@ -585,6 +611,7 @@ def normalize_resend_message(message: object, attachments: Sequence[object], con
         headers=headers,
         received_at=received_at,
         attachments=normalized_attachments,
+        tag=tag,
     )
 
 
@@ -806,6 +833,222 @@ def _send_rejection(config, user, rejection, digest, client):
     )
 
 
+def _site_home_url(config: Mapping[str, object] | None = None) -> str:
+    if config is None:
+        from lagniappe import CONFIG
+
+        domain = CONFIG.CUSTOM_DOMAIN
+    else:
+        domain = config.get("applicationDomain") or config.get("customDomain")
+    return f"https://{domain}/"
+
+
+def _send_direct_reply(
+    config,
+    user,
+    *,
+    subject: str,
+    text: str,
+    link_label: str | None = None,
+    link_url: str | None = None,
+    idempotency_key: str,
+    client: ResendAIEmailClient,
+):
+    body_text = text
+    if link_url and link_label:
+        body_text = f"{body_text}\n\n{link_label}: {link_url}"
+    body_text = f"{body_text}\n\n{REPLY_MARKER}"
+    html_parts = [f"<p>{escape(paragraph)}</p>" for paragraph in body_text.split("\n\n")]
+    if link_url and link_label:
+        escaped_link = escape(link_url, quote=True)
+        html_parts = [
+            part.replace(
+                escape(f"{link_label}: {link_url}"),
+                f'{escape(link_label)}: <a href="{escaped_link}">{escaped_link}</a>',
+            )
+            for part in html_parts
+        ]
+    resend = config["resend"]
+    return client.send_email(
+        {
+            "from": f"{resend['senderName']} <{resend['senderEmail']}>",
+            "to": [user.email],
+            "reply_to": receiving_address(config),
+            "subject": subject,
+            "text": body_text,
+            "html": "".join(html_parts),
+            "headers": {
+                "Auto-Submitted": "auto-generated",
+                "X-Auto-Response-Suppress": "All",
+            },
+        },
+        idempotency_key=idempotency_key,
+    )
+
+
+def _create_email_note(message, user, attachments, digest, config, client):
+    from lagniappe.core.definitions import FileConsumer, enforce_file_consumer
+    from lagniappe.core.entities import Entities
+
+    if len(attachments) > 1 or any(
+        not item.content_type.casefold().startswith("image/") for item in attachments
+    ):
+        raise AIEmailRejection(
+            "note_attachments_unsupported",
+            "ai+note@ accepts at most one image attachment.",
+        )
+    parts = [part for part in (message.subject, message.text_body) if part]
+    body = "\n\n".join(parts).strip()
+    if not body and not attachments:
+        raise AIEmailRejection(
+            "body_required",
+            "Send note text or an image attachment to save a Home note.",
+        )
+
+    photo_upload = None
+    try:
+        if attachments:
+            photo_record = attachments[0].job_record()
+            photo_upload, actual_size = client.download_received_attachment(
+                message.provider_message_id,
+                photo_record,
+                max_file_bytes=AI_EMAIL_LIMITS["maxFileBytes"],
+                max_total_bytes=AI_EMAIL_LIMITS["maxTotalFileBytes"],
+            )
+            enforce_file_consumer(
+                photo_upload,
+                FileConsumer.AI_EMAIL_ATTACHMENT,
+                filename=photo_record["filename"],
+                size=actual_size,
+            )
+        note = Entities.NOTE.save_idempotent(
+            {
+                "parent": user,
+                "user": user,
+                "body": body,
+                "visibility": "private",
+                "scope": "home",
+                "photo": photo_upload,
+            },
+            offline_id=f"email-note-{digest[:40]}",
+        )
+        Entities.touch(user)
+    finally:
+        if photo_upload is not None:
+            photo_upload.close()
+
+    _send_direct_reply(
+        config,
+        user,
+        subject="Note saved to Home",
+        text="Your private note was saved to your Home notes.",
+        link_label="Open Home",
+        link_url=_site_home_url(),
+        idempotency_key=f"ai-email/note/{digest[:40]}",
+        client=client,
+    )
+    return note
+
+
+def _trigger_email_automation(message, user, attachments, digest, config, client):
+    from lagniappe.core import exceptions
+    from lagniappe.core.definitions import FileConsumer, Fetch, enforce_file_consumer
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.automations import runner as automation_runner
+    from lagniappe.core.tools.automations import targets as automation_targets
+    from lagniappe.core.tools.database import utility as database_utility
+
+    slug = str(message.tag or "").strip().casefold()
+    automation = automation_targets.find_user_automation_by_slug(user, slug)
+    if automation is None:
+        raise AIEmailRejection(
+            "automation_not_found",
+            f"No automation matching email trigger '{slug}' was found in your account.",
+        )
+
+    unsupported_inputs = [
+        name for name in automation.input_types if name in {"voice", "location"}
+    ]
+    if unsupported_inputs:
+        raise AIEmailRejection(
+            "automation_inputs_unsupported",
+            f"Automation '{automation.name}' requires browser input ({', '.join(unsupported_inputs)}) and cannot be triggered by email.",
+        )
+
+    if len(attachments) > 1 or any(
+        not item.content_type.casefold().startswith("image/") for item in attachments
+    ):
+        raise AIEmailRejection(
+            "automation_attachments_unsupported",
+            "Email automation triggers support at most one image attachment.",
+        )
+    if "image" in automation.input_types and not attachments:
+        raise AIEmailRejection(
+            "automation_image_required",
+            f"Automation '{automation.name}' requires an image attachment.",
+        )
+
+    image_files = []
+    if attachments:
+        record = attachments[0].job_record()
+        identity = hashlib.sha256(f"{digest}:{record['id']}".encode()).hexdigest()
+        file_key = database_utility.create_named_key("file", f"email-{identity}")
+        existing_file = Entities.fetch_one(file_key, request=Fetch.direct())
+        if isinstance(existing_file, Entities.FILE):
+            image_files.append(existing_file)
+        else:
+            upload, actual_size = client.download_received_attachment(
+                message.provider_message_id,
+                record,
+                max_file_bytes=AI_EMAIL_LIMITS["maxFileBytes"],
+                max_total_bytes=AI_EMAIL_LIMITS["maxTotalFileBytes"],
+            )
+            try:
+                enforce_file_consumer(
+                    upload,
+                    FileConsumer.AI_EMAIL_ATTACHMENT,
+                    filename=record["filename"],
+                    size=actual_size,
+                )
+                file_entity = Entities.FILE.create(
+                    upload=upload,
+                    data={
+                        "filename": record["filename"],
+                        "mimetype": record["content_type"],
+                    },
+                    key=file_key,
+                    report_user=user,
+                )
+            finally:
+                upload.close()
+            image_files.append(file_entity)
+
+    quick_parts = [part for part in (message.subject, message.text_body) if part]
+    quick_text = "\n\n".join(quick_parts).strip() or None
+    try:
+        report, _started = automation_runner.start_automation_run(
+            automation,
+            user,
+            trigger_source="email",
+            quick_text=quick_text,
+            input_files=image_files or None,
+        )
+    except (PermissionError, exceptions.ValidationError) as error:
+        raise AIEmailRejection("automation_rejected", str(error)) from error
+
+    _send_direct_reply(
+        config,
+        user,
+        subject=f"Automation started: {automation.name}",
+        text=f"Your email triggered the automation '{automation.name}'.",
+        link_label="Open run",
+        link_url=report_url(report),
+        idempotency_key=f"ai-email/automation/{digest[:40]}",
+        client=client,
+    )
+    return report
+
+
 def _create_email_report(
     message, user, instructions, attachments, digest, config
 ):
@@ -907,6 +1150,20 @@ def process_resend_email(event: ReceivedEvent, event_id: str, config: AIEmailCon
             instructions, attachments = _preflight_submission(
                 message, user, config
             )
+            if message.tag == "note":
+                _create_email_note(
+                    message, user, attachments, digest, config, client
+                )
+                terminal_state = "accepted"
+                return AIEmailSubmissionResult("accepted", code="note_created")
+            if message.tag:
+                report = _trigger_email_automation(
+                    message, user, attachments, digest, config, client
+                )
+                terminal_state = "accepted"
+                return AIEmailSubmissionResult(
+                    "accepted", code="automation_started", report=report
+                )
         except AIEmailRejection as rejection:
             if rejection.silent:
                 terminal_state = "ignored"

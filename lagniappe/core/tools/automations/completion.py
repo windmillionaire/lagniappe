@@ -14,6 +14,7 @@ from lagniappe.core.entities.automation import (
     MAX_CONSECUTIVE_FAILURES,
     RUN_HISTORY_RETENTION_LIMIT,
 )
+from lagniappe.core.properties.automation import MAX_COMPLETED_SUMMARY_LENGTH
 from lagniappe.core.mutations import execute_mutation, plan_root
 from lagniappe.core.tools.ai.report_history import delete_report_record
 from lagniappe.core.tools.automations import scheduler as automation_scheduler
@@ -120,44 +121,61 @@ def _detect_and_clean_empty(report: AIReport, *, skip_if_empty: bool) -> bool:
     proposal = report.proposal if isinstance(report.proposal, dict) else None
     if not proposal:
         return False
+    structured_empty = proposal.get("nothing_to_report") is True
     answer_md_raw = proposal.get("answer_markdown")
     answer_html_raw = proposal.get("answer_html")
     summary_raw = proposal.get("summary")
     answer_md_clean, answer_md_hit = _strip_sentinel(answer_md_raw)
     answer_html_clean, answer_html_hit = _strip_sentinel_html(answer_html_raw)
     summary_clean, summary_hit = _strip_sentinel(summary_raw)
-    if not (answer_md_hit or answer_html_hit or summary_hit):
+    sentinel_hit = answer_md_hit or answer_html_hit or summary_hit
+    if not (structured_empty or sentinel_hit):
         return False
 
     has_actions = bool(proposal.get("actions"))
     mark_skipped = bool(skip_if_empty and not has_actions)
 
-    updated_proposal = dict(proposal)
-    if "answer_markdown" in updated_proposal:
-        updated_proposal["answer_markdown"] = (
-            answer_md_clean or "Nothing new to report."
-        )
-    if "answer_html" in updated_proposal:
-        updated_proposal["answer_html"] = (
-            answer_html_clean or "<p>Nothing new to report.</p>"
-        )
-    updated_proposal["summary"] = summary_clean or "Nothing new to report."
-    report.proposal = updated_proposal
-    report.summary = updated_proposal["summary"]
-    processes = getattr(report, "processes", None)
-    if isinstance(processes, dict) and processes.get("process"):
-        report.db["process"] = json.dumps(processes["process"])
+    mask: list[str] = []
+    if sentinel_hit:
+        updated_proposal = dict(proposal)
+        if "answer_markdown" in updated_proposal:
+            updated_proposal["answer_markdown"] = (
+                answer_md_clean or "Nothing new to report."
+            )
+        if "answer_html" in updated_proposal:
+            updated_proposal["answer_html"] = (
+                answer_html_clean or "<p>Nothing new to report.</p>"
+            )
+        updated_proposal["summary"] = summary_clean or "Nothing new to report."
+        report.proposal = updated_proposal
+        report.summary = updated_proposal["summary"]
+        processes = getattr(report, "processes", None)
+        if isinstance(processes, dict) and processes.get("process"):
+            report.db["process"] = json.dumps(processes["process"])
+        mask.append("process")
     if mark_skipped:
         manifest = dict(report.automation_manifest or {})
         manifest["skipped_empty"] = True
         report.automation_manifest = manifest
-    Entities.save_root(
-        report,
-        property_mask=("process", "automation_manifest")
-        if mark_skipped
-        else ("process",),
-    )
+        mask.append("automation_manifest")
+    if mask:
+        Entities.save_root(report, property_mask=tuple(mask))
     return mark_skipped
+
+
+def _completed_memory_summary(report: AIReport, fallback_summary: str) -> str:
+    proposal = report.proposal if isinstance(report.proposal, dict) else {}
+    parts: list[str] = []
+    headline = str(proposal.get("summary") or report.summary or fallback_summary or "").strip()
+    if headline:
+        parts.append(headline)
+    answer_md = str(proposal.get("answer_markdown") or "").strip()
+    if answer_md and answer_md != headline:
+        parts.append(answer_md)
+    combined = "\n\n".join(parts).strip() or fallback_summary
+    if len(combined) > MAX_COMPLETED_SUMMARY_LENGTH:
+        combined = combined[: MAX_COMPLETED_SUMMARY_LENGTH - 1].rstrip() + "…"
+    return combined
 
 
 def _finish_run(
@@ -274,13 +292,18 @@ def on_report_settled(report: AIReport) -> None:
             )
 
     automation.consecutive_failures = 0
-    if _finish_run(automation, report, status, summary, "consecutive_failures"):
+    extra_fields = ["consecutive_failures"]
+    if status in {"executed", "needs_review"}:
+        automation.last_completed_run_at = datetime.now(UTC)
+        automation.last_completed_summary = _completed_memory_summary(report, summary)
+        extra_fields.extend(("last_completed_run_at", "last_completed_summary"))
+    if _finish_run(automation, report, status, summary, *extra_fields):
         Entities.touch(user)
     prune_automation_history(automation)
 
 
 def on_report_failed(report: AIReport, error_message: str) -> None:
-    """Record failure, auto-pause scheduled automations after 3 consecutive failures, and notify."""
+    """Record failure, auto-pause scheduled automations after 3 consecutive scheduled failures, and notify."""
     automation, user = _resolve_owner_and_automation(report)
     if not automation or not user:
         return
@@ -292,17 +315,22 @@ def on_report_failed(report: AIReport, error_message: str) -> None:
     report.automation_manifest = manifest
     Entities.save_root(report, property_mask=("automation_manifest",))
 
-    failures = automation.consecutive_failures + 1
+    is_scheduled_run = manifest.get("trigger_source") == "scheduled"
+    failures = automation.consecutive_failures
     auto_paused = False
     previous_task = automation.scheduled_task_name
-    fields = ["consecutive_failures"]
-    if automation.is_scheduled and automation.enabled and failures >= MAX_CONSECUTIVE_FAILURES:
-        automation.enabled = False
-        automation.schedule_generation = automation.schedule_generation + 1
-        fields.extend(("enabled", "schedule_generation", "scheduled_task_name", "next_run_at"))
-        automation.scheduled_task_name = None
-        automation.next_run_at = None
-        auto_paused = True
+    fields: list[str] = []
+    if is_scheduled_run:
+        failures = automation.consecutive_failures + 1
+        automation.consecutive_failures = failures
+        fields.append("consecutive_failures")
+        if automation.is_scheduled and automation.enabled and failures >= MAX_CONSECUTIVE_FAILURES:
+            automation.enabled = False
+            automation.schedule_generation = automation.schedule_generation + 1
+            fields.extend(("enabled", "schedule_generation", "scheduled_task_name", "next_run_at"))
+            automation.scheduled_task_name = None
+            automation.next_run_at = None
+            auto_paused = True
 
     clean_error = str(error_message or "Automation run failed.").strip()
     summary = (
@@ -311,7 +339,6 @@ def on_report_failed(report: AIReport, error_message: str) -> None:
         else clean_error
     )
 
-    automation.consecutive_failures = failures
     if not _finish_run(automation, report, "failed", summary, *fields):
         return
     if auto_paused:

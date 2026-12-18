@@ -115,7 +115,7 @@ def _creation_key_spec(action, created, context):
 def _capture_action_before(action, report, user, created, context=None):
     action_type = action.get("type")
     data = _data(action)
-    if action_type == "complete_task":
+    if action_type in {"complete_task", "reopen_task"}:
         task = _resolve_entity(data.get("task"), created, expected=Entities.TASK)
         return {"entity": _entity_result(task), "completion_state": _completion_state(task), "task": _task_checkpoint_state(task)}
     if action_type == "create_task" and _is_completed_task_event(data):
@@ -129,10 +129,15 @@ def _capture_action_before(action, report, user, created, context=None):
 
 
 def _prepare_action_checkpoint(action, report, user, created, context, record):
-    if action.get("type") in {"append_page_document", "replace_page_document"}:
+    if action.get("type") in {
+        "append_page_document",
+        "replace_page_document",
+        "append_project_document",
+        "replace_project_document",
+    }:
         prepare_document_append(action, report, user, created, record)
         return
-    if action.get("type") == "create_page" and (
+    if action.get("type") in {"create_page", "create_project"} and (
         _data(action).get("document_markdown") or _data(action).get("document")
     ):
         record["document_at"] = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -141,12 +146,12 @@ def _prepare_action_checkpoint(action, report, user, created, context, record):
     # they no longer need a second copy of the reviewed proposal/before-state.
     record["before"] = (
         _capture_action_before(action, report, user, created, context)
-        if action.get("type") == "complete_task" or (
+        if action.get("type") in {"complete_task", "reopen_task"} or (
             action.get("type") == "create_task" and _is_completed_task_event(_data(action))
         ) else {}
     )
     output_key = None
-    if action.get("type") == "complete_task":
+    if action.get("type") in {"complete_task", "reopen_task"}:
         task = _resolve_entity(_data(action).get("task"), created, expected=Entities.TASK)
         history_key = database_utility.create_key("task_history", task)
         _store_prepared_key(

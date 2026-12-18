@@ -161,7 +161,18 @@ def text_generation_prompt(
         )
     elif context_data.get("project_info"):
         prompt.add_context("project_info", context_data.get("project_info"))
-        tools.append("get_document_images")
+        tools.extend(
+            [
+                "get_entities",
+                "get_filter_schema",
+                "query_workspace_filter",
+                "list_saved_filters",
+                "run_saved_filter",
+                "list_workspace_resources",
+                "get_file",
+                "get_document_images",
+            ]
+        )
     elif context_data.get("form_info"):
         prompt.add_context("form_info", context_data.get("form_info"))
 

@@ -16,7 +16,10 @@ from .contract import (
 from .ai_query import (
     compile_filter_definitions,
     describe_filter_fields,
+    list_saved_filters,
     query_workspace_filter,
+    resolve_saved_filter,
+    run_saved_filter,
 )
 
 __all__ = [
@@ -33,5 +36,8 @@ __all__ = [
     "resolve_filter_field",
     "compile_filter_definitions",
     "describe_filter_fields",
+    "list_saved_filters",
     "query_workspace_filter",
+    "resolve_saved_filter",
+    "run_saved_filter",
 ]

@@ -46,6 +46,19 @@
               data-role="start-report"
               class="{{ styles.button.submit }}">Start</button>
     </div>
+    {% set ai_email_cfg = CONFIG.AI_EMAIL_PUBLIC if CONFIG.AI_EMAIL_PUBLIC is defined else {} %}
+    {% if CONFIG.AI_ENABLED and ai_email_cfg and ai_email_cfg.get("enabled") and (ai_email_cfg.get("addresses") or {}).get("ai") and not current_user.is_public and current_user.access(AI.ASK) %}
+      {% set ai_email_addr = ai_email_cfg.get("addresses").get("ai") %}
+      <div data-role="home-ai-email-hint"
+           class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-base-light/50 bg-base-bg px-3 py-2 text-xs text-base-medium">
+        <span>Or email <code class="font-mono text-base-dark">{{ ai_email_addr }}</code></span>
+        <button type="button"
+                data-copy-text="{{ ai_email_addr }}"
+                class="inline-flex items-center rounded border border-base-light/70 bg-white px-2 py-0.5 text-xs font-semibold text-base-dark hover:bg-base-bg dark:bg-transparent">
+          Copy
+        </button>
+      </div>
+    {% endif %}
   </form>
 {% endmacro %}
 
@@ -221,9 +234,17 @@
           <div class="{{ styles.home.card.actions }}">{{ controls.delete(label='Delete ' ~ report.name) }}</div>
         {% endif %}
       </div>
-      {% if stage_label %}
-        <span data-role="report-stage"
-              class="inline-flex w-fit items-center rounded-md border px-2 py-0.5 text-xs font-semibold {{ report_stage_pill_classes(report)|trim }}">{{ stage_label }}</span>
+      {% if stage_label or report.origin == "automation" %}
+        <div class="flex flex-wrap items-center gap-1.5">
+          {% if stage_label %}
+            <span data-role="report-stage"
+                  class="inline-flex w-fit items-center rounded-md border px-2 py-0.5 text-xs font-semibold {{ report_stage_pill_classes(report)|trim }}">{{ stage_label }}</span>
+          {% endif %}
+          {% if report.origin == "automation" %}
+            <span data-role="report-origin-badge"
+                  class="inline-flex w-fit items-center rounded-md border border-base-light/60 bg-base-bg px-2 py-0.5 text-xs font-medium text-base-medium">Automation</span>
+          {% endif %}
+        </div>
       {% endif %}
       {% if report.pending and operation_key %}
         <p class="text-xs text-base-medium" aria-live="polite">

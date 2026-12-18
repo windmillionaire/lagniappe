@@ -11,8 +11,13 @@ import {
 	collectAutomationPayload,
 	setActionButtonBusy,
 	syncAutomationDynamicFields,
+	syncAutomationSlugPreview,
 } from "../shared/automationForm.ts";
 import { initAutomationSelects } from "../shared/automationSelects.ts";
+import {
+	type AutomationTargetPickerHandle,
+	initAutomationTargetPicker,
+} from "../shared/automationTargetPicker.ts";
 import { QueryLifecycle } from "../shared/queryLifecycle.ts";
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
@@ -100,6 +105,7 @@ export class CreateAutomation extends Widget<
 	declare _drafting: boolean;
 	declare _saving: boolean;
 	declare _keepVoiceFile: boolean;
+	declare _targetPicker: AutomationTargetPickerHandle | null;
 	declare _selects: SelectBox[];
 
 	constructor(
@@ -117,6 +123,7 @@ export class CreateAutomation extends Widget<
 		this._drafting = false;
 		this._saving = false;
 		this._keepVoiceFile = false;
+		this._targetPicker = null;
 		this._selects = [];
 	}
 
@@ -125,6 +132,13 @@ export class CreateAutomation extends Widget<
 		this._bound = true;
 
 		this._selects = initAutomationSelects(this.target);
+		if (this.target.dataset.targetsRoute) {
+			this._targetPicker = initAutomationTargetPicker(
+				this.target,
+				"automation-field-",
+				this.target.dataset.targetsRoute,
+			);
+		}
 
 		const draftBtn = this.target.querySelector<HTMLButtonElement>(
 			"[data-role='automation-draft-submit']",
@@ -163,6 +177,13 @@ export class CreateAutomation extends Widget<
 			this._syncDynamicFields(),
 		);
 
+		const slugInput = this.target.querySelector<HTMLInputElement>(
+			"[data-role='automation-field-slug']",
+		);
+		this.disposables.listen(slugInput, "input", () =>
+			syncAutomationSlugPreview(this.target, "automation-field-"),
+		);
+
 		this.disposables.listen(this.target, "submit", (event) => {
 			event.preventDefault();
 			void this._save();
@@ -184,6 +205,8 @@ export class CreateAutomation extends Widget<
 			box.destroy();
 		}
 		this._selects = [];
+		this._targetPicker?.destroy();
+		this._targetPicker = null;
 		super.destroy();
 	}
 
@@ -197,6 +220,9 @@ export class CreateAutomation extends Widget<
 		if (s1) s1.hidden = step !== 1;
 		if (s2) s2.hidden = step !== 2;
 		this._syncDynamicFields();
+		if (step === 2) {
+			syncAutomationSlugPreview(this.target, "automation-field-");
+		}
 	}
 
 	_setError(role: string, message: string | null) {
@@ -760,9 +786,13 @@ export class AutomationList extends BaseList {
 					response.report_url || auto.url,
 				);
 			}
+			if (auto.last_status === "needs_review") {
+				void pollView.refreshToolReports?.();
+			}
 		};
 
 		const pollView = (this.view ?? {}) as {
+			refreshToolReports?: () => Promise<unknown>;
 			PollingCoordinator?: {
 				subscribe?: (
 					descriptor: {

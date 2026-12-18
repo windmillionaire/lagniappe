@@ -1009,7 +1009,7 @@ label:
   column:
     classes: flex flex-col gap-1 sm:text-sm font-semibold text-base-dark
     intent: column presentation within label
-    surfaces: [server]
+    surfaces: [server, frontend]
   row:
     classes: flex min-h-6 flex-row items-center gap-1 sm:text-sm font-semibold text-base-dark
     intent: row presentation within label
@@ -1845,37 +1845,37 @@ task:
     seg:
       classes: lp-schedule-seg
       intent: segmented mode bar inside the schedule picker
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [lp-schedule-seg]
       css: [src/style/forms.css]
     segOption:
       classes: lp-schedule-seg-option
       intent: selectable option pill inside the schedule segmented bar
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [lp-schedule-seg-option]
       css: [src/style/forms.css]
     srInput:
       classes: lp-schedule-sr-input
       intent: visually hidden native radio or checkbox covering a schedule pill
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [lp-schedule-sr-input]
       css: [src/style/forms.css]
     sub:
       classes: lp-schedule-sub
       intent: white sub-panel holding detailed schedule fields
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [lp-schedule-sub]
       css: [src/style/forms.css]
     days:
       classes: lp-schedule-days
       intent: weekday pill row inside weekly schedule options
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [lp-schedule-days]
       css: [src/style/forms.css]
     day:
       classes: lp-schedule-day
       intent: single weekday toggle pill inside weekly schedule options
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [lp-schedule-day]
       css: [src/style/forms.css]
   home:
@@ -2142,13 +2142,13 @@ filterBar:
   chip:
     classes: lp-filter-chip
     intent: modifier making an active filter badge flush on the right for its divided remove button
-    surfaces: [frontend]
+    surfaces: [server, frontend]
     hooks: [lp-filter-chip]
     css: [src/style/content.css]
   chipRemove:
     classes: ml-1.5 -my-1 inline-grid w-7 self-stretch cursor-pointer place-items-center border-l border-kind-light text-base-medium transition-colors hover:bg-delete-bg hover:text-delete-default focus-visible:bg-delete-bg focus-visible:text-delete-default focus-visible:outline-none
     intent: divided right-hand remove segment inside an active filter condition chip
-    surfaces: [frontend]
+    surfaces: [server, frontend]
   searchInput:
     classes: form-input w-full rounded-md px-2.5 py-1.5 text-sm
     intent: search input filtering available fields inside the add-filter popover

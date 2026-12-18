@@ -339,6 +339,10 @@ def _report_action_data_properties():
             },
         },
         "due_date": {"type": "string"},
+        "assigned_to": {
+            "type": "string",
+            "description": "Optional hash token of an eligible User's personal Page to assign this task to.",
+        },
         "schedule": task_schedule_response_schema(),
         "completed": {"type": "boolean"},
         "completed_on": {"type": "string"},
@@ -641,6 +645,7 @@ def _external_report_action_response_schema(
         data_schema["properties"]["schedule"] = external_task_schedule_response_schema()
         descriptions = {
             "due_date": "One-time deadline or first due date. Omit schedule for a one-time reminder.",
+            "assigned_to": "Optional hash token of an eligible User's personal Page to assign this open task to (not valid when completed=true).",
             "page": "Hash token of the editable destination Page; a Task or model-task reference cannot replace it.",
             "page_action": "Id of an earlier create_page action for the editable destination Page.",
             "model": "Hash token of the reusable model task describing this work type.",
@@ -720,6 +725,27 @@ def _external_report_action_response_schema(
         data_schema["properties"]["page_action"] = {
             **data_schema["properties"]["page_action"],
             "description": "Optional id of an earlier create_page action to attach the note to. Do not combine with page.",
+        }
+    if action_type == "update_note":
+        data_schema["properties"]["note"] = {
+            **data_schema["properties"]["note"],
+            "description": "Hash token of the existing editable Note from get_notes or get_page_details.",
+        }
+        data_schema["allOf"] = [
+            {
+                "description": "Provide at least one of body or visibility.",
+                "anyOf": [{"required": ["body"]}, {"required": ["visibility"]}],
+            }
+        ]
+    if action_type == "delete_note":
+        data_schema["properties"]["note"] = {
+            **data_schema["properties"]["note"],
+            "description": "Hash token of the existing deletable Note from get_notes or get_page_details.",
+        }
+    if action_type == "reopen_task":
+        data_schema["properties"]["task"] = {
+            **data_schema["properties"]["task"],
+            "description": "Hash token of the completed editable Task to reopen (archives the completed run to TaskHistory).",
         }
     if action_type == "summarize_file":
         terms_schema = data_schema["properties"]["retrieval_terms"]

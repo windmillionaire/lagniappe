@@ -10,13 +10,13 @@ from collections.abc import Iterable, Mapping
 from enum import Enum
 from typing import TYPE_CHECKING, Never, Self, cast
 
-from flask_login import current_user
 from ..definitions import Comparator, Fetch, FieldType, FilterDefinition
 from ..entities import Entities
 from ..properties.form_checkbox import Checkbox
 from ..properties.form_links import Link, Location
 from ..properties.form_select import CategoricalElement
 from ..tools import cache
+from ..tools.auth.context import current_context_user
 
 
 if TYPE_CHECKING:
@@ -261,7 +261,7 @@ class Condition:
             field = table_fields[name]
         elif source.filters.visible_entity_fields.get(name):
             field = source.filters.visible_entity_fields[name]
-            field.user = current_user
+            field.user = current_context_user()
         else:
             raise ValueError("Field not found: " + name)
 

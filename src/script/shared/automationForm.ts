@@ -1,4 +1,5 @@
 import type { SelectBox } from "../elements/combobox/index.ts";
+import { setAutomationTargetValue } from "./automationTargetPicker.ts";
 import { createIcon } from "./icons.ts";
 
 type SelectHost = HTMLElement & { _lp_combobox?: SelectBox };
@@ -129,6 +130,9 @@ export interface AutomationDraft {
 		email_self?: boolean;
 		skip_if_empty?: boolean;
 	};
+	target_key?: string | null;
+	target_kind?: string | null;
+	target_name?: string | null;
 	unsupported_requests?: string[];
 }
 
@@ -223,6 +227,19 @@ export function applyAutomationDraft(
 	setChk(`${prefix}delivery-email`, Boolean(draft.delivery?.email_self));
 	setChk(`${prefix}delivery-skip`, Boolean(draft.delivery?.skip_if_empty));
 	setVal(`${prefix}prompt`, draft.prompt || "");
+	if ("target_key" in draft || "target_kind" in draft) {
+		setAutomationTargetValue(
+			root,
+			prefix,
+			draft.target_key && draft.target_kind
+				? {
+						key: draft.target_key,
+						kind: draft.target_kind,
+						name: draft.target_name || "",
+					}
+				: null,
+		);
+	}
 
 	if (warningOpts) {
 		const warnList = root.querySelector<HTMLElement>(
@@ -246,6 +263,75 @@ export function applyAutomationDraft(
 	syncAutomationDynamicFields(root, prefix);
 }
 
+export interface BindableTargetOption {
+	key: string;
+	kind: string;
+	name: string;
+	group: string;
+}
+
+export function populateAutomationTargets(
+	select: HTMLSelectElement | null,
+	targets: BindableTargetOption[],
+) {
+	if (!select) return;
+	const current = select.value || select.dataset.selectedTarget || "";
+	select.replaceChildren();
+	const noneOption = document.createElement("option");
+	noneOption.value = "";
+	noneOption.textContent = "None (workspace-wide)";
+	select.appendChild(noneOption);
+
+	const groups = ["Saved Filters", "Categories", "Projects", "Recent Pages"];
+	let matchedCurrent = false;
+	for (const groupName of groups) {
+		const groupItems = targets.filter((item) => item.group === groupName);
+		if (!groupItems.length) continue;
+		const optgroup = document.createElement("optgroup");
+		optgroup.label = groupName;
+		for (const item of groupItems) {
+			const opt = document.createElement("option");
+			const token = `${item.kind}|${item.key}`;
+			opt.value = token;
+			opt.textContent = item.name;
+			if (token === current) {
+				opt.selected = true;
+				matchedCurrent = true;
+			}
+			optgroup.appendChild(opt);
+		}
+		select.appendChild(optgroup);
+	}
+	if (current && !matchedCurrent) {
+		const fallback = document.createElement("option");
+		fallback.value = current;
+		fallback.textContent = "Current bound target";
+		fallback.selected = true;
+		select.appendChild(fallback);
+	}
+}
+
+export function syncAutomationSlugPreview(root: ParentNode, prefix: string) {
+	const input = root.querySelector<HTMLInputElement>(
+		`[data-role='${prefix}slug']`,
+	);
+	const preview = root.querySelector<HTMLElement>(
+		`[data-role='${prefix}slug-preview']`,
+	);
+	if (!input || !preview) return;
+	const local = input.dataset.emailLocal || "ai";
+	const domain = input.dataset.emailDomain || "";
+	const normalized = input.value
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "")
+		.slice(0, 40);
+	if (domain) {
+		preview.textContent = `${local}+${normalized || "slug"}@${domain}`;
+	}
+}
+
 export function collectAutomationPayload(
 	root: ParentNode,
 	prefix: string,
@@ -267,6 +353,27 @@ export function collectAutomationPayload(
 			inputTypes.push(inputName);
 		}
 	}
+
+	const hiddenTargetKey =
+		root
+			.querySelector<HTMLInputElement>(`[data-role='${prefix}target-key']`)
+			?.value.trim() || "";
+	const hiddenTargetKind =
+		root
+			.querySelector<HTMLInputElement>(`[data-role='${prefix}target-kind']`)
+			?.value.trim() || "";
+	const rawTarget =
+		root.querySelector<HTMLSelectElement>(`[data-role='${prefix}target']`)
+			?.value || "";
+	const [selectTargetKind, selectTargetKey] = rawTarget.includes("|")
+		? rawTarget.split("|", 2)
+		: ["", ""];
+	const parsedTargetKey = hiddenTargetKey || selectTargetKey;
+	const parsedTargetKind = hiddenTargetKind || selectTargetKind;
+	const slugInput = root.querySelector<HTMLInputElement>(
+		`[data-role='${prefix}slug']`,
+	);
+	const slugField = slugInput !== null ? { slug: slugInput.value.trim() } : {};
 
 	return {
 		name:
@@ -320,5 +427,8 @@ export function collectAutomationPayload(
 				)?.checked,
 			),
 		},
+		target_key: parsedTargetKey || null,
+		target_kind: parsedTargetKind || null,
+		...slugField,
 	};
 }

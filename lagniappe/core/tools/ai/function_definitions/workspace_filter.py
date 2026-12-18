@@ -12,7 +12,13 @@ from google.genai import types
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import Action, Fetch
 from lagniappe.core.entities import Entities
-from lagniappe.core.tools.filters import describe_filter_fields, query_workspace_filter
+from lagniappe.core.tools.filters import (
+    describe_filter_fields,
+    list_saved_filters,
+    query_workspace_filter,
+    resolve_saved_filter,
+    run_saved_filter,
+)
 
 
 FILTER_COMPARATORS = (
@@ -137,6 +143,62 @@ QUERY_WORKSPACE_FILTER = types.FunctionDeclaration(
 )
 
 
+LIST_SAVED_FILTERS = types.FunctionDeclaration(
+    name="list_saved_filters",
+    description=(
+        "List saved filters visible to the current user across the workspace, or "
+        "scoped to one project or category when id is provided. Returns each "
+        "filter's hash token, name, parent, url, and readable conditions so you "
+        "can run an existing saved view directly with run_saved_filter."
+    ),
+    parameters=types.Schema.model_validate({
+        "type": "object",
+        "properties": {
+            "id": {
+                "type": "string",
+                "description": (
+                    "Optional project or category hash token to list saved "
+                    "filters for that container only."
+                ),
+            },
+        },
+    }),
+)
+
+
+RUN_SAVED_FILTER = types.FunctionDeclaration(
+    name="run_saved_filter",
+    description=(
+        "Execute an existing saved filter by its hash token from "
+        "list_saved_filters (or workspace context) through the shared parent "
+        "cache with live view permission checks and deduplicated form schemas."
+    ),
+    parameters=types.Schema.model_validate({
+        "type": "object",
+        "properties": {
+            "id": {
+                "type": "string",
+                "description": "The saved filter hash token from list_saved_filters.",
+            },
+            "limit": {
+                "type": "integer",
+                "description": "Maximum results to return; defaults to 25, max 100.",
+            },
+            "sort": {
+                "type": "string",
+                "enum": list(FILTER_SORTS),
+                "description": "Result ordering; defaults to modified_desc.",
+            },
+            "include_inactive": {
+                "type": "boolean",
+                "description": "Include inactive records. Defaults to false.",
+            },
+        },
+        "required": ["id"],
+    }),
+)
+
+
 def execute_get_filter_schema(args: Mapping[str, object], user: User) -> Mapping[str, object]:
     """Return a permission-filtered filter schema for a project/category."""
     parent, error = _filter_parent(args, user)
@@ -159,6 +221,43 @@ def execute_query_workspace_filter(args: Mapping[str, object], user: User) -> Ma
         return query_workspace_filter(
             parent,
             args.get("conditions"),
+            user,
+            limit=args.get("limit"),
+            sort=args.get("sort") or "modified_desc",
+            include_inactive=bool(args.get("include_inactive", False)),
+        )
+    except exceptions.ValidationError as error:
+        return {"error": str(error)}
+
+
+def execute_list_saved_filters(args: Mapping[str, object], user: User) -> Mapping[str, object]:
+    """Return saved filters visible to the user, optionally scoped to one parent."""
+    args = args or {}
+    parent: FilterParent | None = None
+    if args.get("id"):
+        parent, error = _filter_parent(args, user)
+        if error:
+            return error
+    try:
+        return list_saved_filters(user, parent=parent)
+    except exceptions.ValidationError as error:
+        return {"error": str(error)}
+
+
+def execute_run_saved_filter(args: Mapping[str, object], user: User) -> Mapping[str, object]:
+    """Compile and run an existing saved filter by hash token."""
+    args = args or {}
+    identifier = args.get("id")
+    if not isinstance(identifier, str) or not identifier.strip():
+        return {"error": "id is required"}
+    saved_filter = resolve_saved_filter(identifier)
+    if saved_filter is None:
+        return {"error": "Saved filter not found"}
+    if not saved_filter.parent or not saved_filter.allowed(Action.VIEW, user=user):
+        return {"error": "Access denied"}
+    try:
+        return run_saved_filter(
+            saved_filter,
             user,
             limit=args.get("limit"),
             sort=args.get("sort") or "modified_desc",

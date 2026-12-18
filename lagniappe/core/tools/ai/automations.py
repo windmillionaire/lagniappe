@@ -82,6 +82,13 @@ AUTOMATION_DRAFT_SCHEMA: dict[str, object] = {
                 "skip_if_empty": {"type": "boolean"},
             },
         },
+        "target_ref": {
+            "type": "string",
+            "description": (
+                "Optional exact hash:... reference of one Saved Filter, Category, "
+                "or Project from the inventory if the automation specifically focuses on it."
+            ),
+        },
         "unsupported_requests": {
             "type": "array",
             "items": {"type": "string"},
@@ -141,11 +148,34 @@ def _compact_inventory(user: User) -> str:
             if isinstance(raw_forms, list)
             else []
         )
-        categories_out.append({"name": item.get("name"), "forms": form_names})
+        categories_out.append(
+            {"name": item.get("name"), "hash": item.get("hash"), "forms": form_names}
+        )
+    saved_filters_out: list[dict[str, object]] = []
+    try:
+        from lagniappe.core.tools.filters.ai_query import list_saved_filters
+
+        listed = list_saved_filters(user)
+        raw_filters = listed.get("filters")
+        if isinstance(raw_filters, list):
+            for flt in raw_filters[:25]:
+                if not isinstance(flt, Mapping):
+                    continue
+                parent = flt.get("parent")
+                saved_filters_out.append(
+                    {
+                        "name": flt.get("name"),
+                        "hash": flt.get("hash"),
+                        "parent": parent.get("name") if isinstance(parent, Mapping) else None,
+                    }
+                )
+    except Exception:
+        pass
     compact = {
+        "saved_filters": saved_filters_out,
         "categories": categories_out,
         "projects": [
-            {"name": item.get("name")}
+            {"name": item.get("name"), "hash": item.get("hash")}
             for item in projects_list[:40]
             if isinstance(item, Mapping)
         ],
@@ -206,6 +236,19 @@ def _normalize_draft(
         )
         delivery["notify"] = True
 
+    target_key: str | None = None
+    target_kind: str | None = None
+    target_name: str | None = None
+    raw_target_ref = str(raw.get("target_ref") or "").strip()
+    if raw_target_ref:
+        from lagniappe.core.tools.automations.targets import resolve_target_reference
+
+        resolved = resolve_target_reference(user, raw_target_ref)
+        if resolved:
+            target_key = resolved["key"]
+            target_kind = resolved["kind"]
+            target_name = resolved["name"]
+
     return {
         "name": title,
         "prompt": prompt_text,
@@ -214,6 +257,9 @@ def _normalize_draft(
         "inputs": inputs,
         "execution_mode": execution_mode,
         "delivery": delivery,
+        "target_key": target_key,
+        "target_kind": target_kind,
+        "target_name": target_name,
         "unsupported_requests": unsupported,
     }
 
@@ -235,7 +281,9 @@ def draft_automation(
             "Translate the user's plain-English request into a clean, self-contained, "
             "structured Automation configuration using ONLY supported capabilities. "
             "Write a clear, reusable runtime `prompt` that references exact existing "
-            "Category or Project names from the workspace inventory when they match. "
+            "Category, Project, or Saved Filter names from the workspace inventory when they match. "
+            "If the automation clearly focuses on one specific Saved Filter, Category, or Project "
+            "in the inventory, also set `target_ref` to its exact `hash:...` token; otherwise omit `target_ref`. "
             "If the user requests anything unsupported (like SMS, emailing others, "
             "hourly schedules, or external apps), list it plainly in `unsupported_requests` "
             "and choose the closest supported fallback.",

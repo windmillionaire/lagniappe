@@ -37,6 +37,7 @@
             {{ menus.download_link("Download CSV template", url_for('files.ingress_template', category=category.urlsafe_key)) }}
           {% endif %}
           {% if can_star %}{{ menus.star(is_starred(category)) }}{% endif %}
+          {{ menus.ask_ai(category.urlsafe_key, "category", category.name, "category") }}
           {% if category.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
         {% endcall %}{%- endif -%}
       </span>

@@ -105,6 +105,66 @@ class Note(AssetMixin, Entity):
             and self.parent.allowed(Action.VIEW, user=user)
         )
 
+    def ai_readable_by(self, user: FieldUser = None) -> bool:
+        """Fail closed on other users' private notes even for admin/owner AI runs."""
+        user = current_context_user(user._get_current_object() if isinstance(user, LocalProxy) else user)
+        if not user or not getattr(user, "is_authenticated", False):
+            return False
+        if not self.allowed(Action.VIEW, user=user):
+            return False
+        author_key = self.properties.user.key
+        if self.visibility != "everyone" and author_key != user.key:
+            return False
+        if self.scope == "page":
+            return bool(self.parent and self.parent.allowed(Action.VIEW, user=user))
+        return True
+
+    def can_mutate_by(self, user: FieldUser = None, *, action: Action = Action.EDIT) -> bool:
+        """Mirror web-route mutation rules, including parent Page access for non-admins."""
+        user = current_context_user(user._get_current_object() if isinstance(user, LocalProxy) else user)
+        if not user or not getattr(user, "is_authenticated", False):
+            return False
+        if not self.allowed(action, user=user):
+            return False
+        if self.scope == "page" and not (
+            getattr(user, "is_admin", False) or getattr(user, "is_owner", False)
+        ):
+            return bool(self.parent and self.parent.allowed(Action.VIEW, user=user))
+        return True
+
+    def to_ai(self, user: FieldUser = None) -> dict[str, object]:
+        resolved_user = current_context_user(
+            user._get_current_object() if isinstance(user, LocalProxy) else user
+        )
+        values = super().to_ai(resolved_user)
+        from ..tools.ai.references import hash_reference
+
+        values["body"] = self.body or ""
+        values["scope"] = self.scope or "home"
+        values["visibility"] = self.visibility or "private"
+        author = self.user
+        if author is not None:
+            author_page = getattr(author, "page", None)
+            author_ref = hash_reference(author_page) if author_page is not None else None
+            values["author"] = {
+                **({"hash": author_ref} if author_ref else {}),
+                "name": author.name or "",
+            }
+        if self.scope == "page" and self.parent is not None:
+            parent_ref = hash_reference(self.parent)
+            values["page"] = {
+                **({"hash": parent_ref} if parent_ref else {}),
+                "name": getattr(self.parent, "name", "") or "",
+            }
+        if self.get_asset("photo"):
+            values["has_photo"] = True
+        values["permissions"] = {
+            "can_view": self.ai_readable_by(resolved_user),
+            "can_edit": self.can_mutate_by(resolved_user, action=Action.EDIT),
+            "can_delete": self.can_mutate_by(resolved_user, action=Action.DELETE),
+        }
+        return {k: v for k, v in values.items() if v is not None}
+
     @classmethod
     def create(cls, data: NoteCreation, *, key: Key | None = None) -> Self:
         parent = data.get("parent") or data.get("user")

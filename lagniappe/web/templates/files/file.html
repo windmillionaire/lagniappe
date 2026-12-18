@@ -29,7 +29,8 @@
     <div>
       <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
         {% set can_star = not current_user.is_demo_guest %}
-        {% set has_file_menu = can_star or file.allowed(Action.DELETE) %}
+        {% set can_ask_ai = CONFIG.AI_ENABLED and not current_user.is_public and not current_user.is_demo_guest and current_user.access(AI.ASK) %}
+        {% set has_file_menu = can_star or can_ask_ai or file.allowed(Action.DELETE) %}
         {% if file.preview %}
           <a href="{{ file.preview }}"
              data-kind="file"
@@ -39,6 +40,7 @@
           <span data-role="title">{{- file.name -}}</span>
         {% endif %}{%- if has_file_menu -%}{%- call menus.title("File actions") -%}
           {% if can_star %}{{ menus.star(is_starred(file)) }}{% endif %}
+          {{ menus.ask_ai(file.urlsafe_key, "file", file.name, "file") }}
           {% if file.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
         {% endcall %}{%- endif -%}
       </span>

@@ -615,6 +615,19 @@ def filters_referencing(entity: Identifier) -> list[Entity]:
     return Query(KINDS.filters).filter(Filter().eq("related", entity_key)).fetch_all()
 
 
+def all_saved_filters() -> list[Entity]:
+    """Fetch all saved filters across the workspace."""
+    return Query(KINDS.filters).fetch_all()
+
+
+def saved_filter_by_hash(filter_hash: str) -> Entity | None:
+    """Fetch one saved filter by its public hash without Redis indexing."""
+    raw = str(filter_hash or "").strip()
+    if not raw:
+        return None
+    return Query(KINDS.filters).filter(Filter().eq("hash", raw)).fetch_one()
+
+
 # --- Forms ---
 
 
@@ -729,6 +742,17 @@ def notes_by_user(user: Identifier) -> list[Entity]:
         .fetch_all()
         if item.get("type") == "note"
     ]
+
+
+def note_by_hash(note_hash: str) -> Entity | None:
+    """Fetch one note activity record by its public hash without Redis indexing."""
+    raw = str(note_hash or "").strip()
+    if not raw:
+        return None
+    for item in Query(KINDS.activity).filter(Filter().eq("hash", raw)).fetch_all():
+        if item.get("type") == "note":
+            return item
+    return None
 
 
 def ai_reports(user_key: Identifier, *, start_cursor: str | None = None, limit: int | None = 10) -> Results[Entity]:

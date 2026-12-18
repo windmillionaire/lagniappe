@@ -176,11 +176,21 @@
          data-kind="{{ card_kind or resolved_kind }}"
        {% endif %}
        class="{{ styles.filterBar.inCard if in_card else styles.filterBar.container }}">
+    {% set can_ask_ai = CONFIG.AI_ENABLED and not current_user.is_public and not current_user.is_demo_guest and current_user.access(AI.ASK) %}
+    {% set can_create_ai = current_user.access(AI.CREATE) %}
+    {% set can_auto_ai = can_create_ai and auto_execute_site_enabled() %}
     <div data-widget="FilterBar"
          data-persistent="true"
          data-visible="true"
          data-key="{{ entity.urlsafe_key }}"
          data-kind="{{ resolved_kind }}"
+         data-entity-kind="{{ entity.entity_kind }}"
+         data-entity-name="{{ entity.name }}"
+         data-can-ask-ai="{{ can_ask_ai|yesno }}"
+         data-ask-ai-route="{{ url_for('tools.create_ai_report') }}"
+         data-ask-ai-can-create="{{ can_create_ai|yesno }}"
+         data-ask-ai-can-auto="{{ can_auto_ai|yesno }}"
+         data-ask-ai-auto-default="{{ current_user.allow_auto_execute|yesno }}"
          {% if table_target %}data-table-target="{{ table_target }}"{% endif %}
          data-can-edit="{{ entity.allowed(Action.EDIT)|yesno }}"
          data-conditions='{{ entity.properties.filters.preload|tojson }}'
@@ -231,6 +241,21 @@
           {{ render_icon("download", "icon-xs") }}
           <span>Export CSV</span>
         </a>
+        {% if can_ask_ai %}
+          <button type="button"
+                  data-role="ask-ai-filter"
+                  data-ask-ai-scope-key="{{ entity.urlsafe_key }}"
+                  data-ask-ai-scope-kind="{{ entity.entity_kind }}"
+                  data-ask-ai-scope-name="{{ entity.name }}"
+                  data-ask-ai-route="{{ url_for('tools.create_ai_report') }}"
+                  data-ask-ai-can-create="{{ can_create_ai|yesno }}"
+                  data-ask-ai-can-auto="{{ can_auto_ai|yesno }}"
+                  data-ask-ai-auto-default="{{ current_user.allow_auto_execute|yesno }}"
+                  class="{{ styles.filterBar.saveButton }}">
+            {{ render_icon("generate", "icon-xs") }}
+            <span>Ask AI</span>
+          </button>
+        {% endif %}
         {% if entity.allowed(Action.EDIT) %}
           <div class="relative inline-flex" data-role="save-anchor">
             <button type="button"

@@ -27,6 +27,10 @@ Your message must come from an active **managed** Lagniappe account (public and 
 ## Sending a request and limits
 
 - **Addressing and sender match**: Send to the site's `ai@` receiving address in the **`To`** header (`Cc`/`Bcc`-only messages are rejected). The sender address must match the **exact** email saved on your Lagniappe account (local-part spelling is preserved — Gmail `+` aliases and dot variants do not match). Automated, bulk, mailing-list, and out-of-office messages are silently ignored.
+- **Plus-addressing shortcuts**:
+  - **`ai+note@`**: Saves a private Home note directly (with optional single image attachment) without running an AI model, and replies with a link to Home.
+  - **`ai+SLUG@`**: Triggers the matching personal Automation by its normalized slug (configured on the Automation's detail page), passing the email text (and optional image attachment) as run input. Automations that require browser location or voice capture cannot be triggered by email.
+- **Replying to Automation digests**: When AI email is enabled, Automation digest emails set `Reply-To` to `ai@` so you can reply directly from your inbox to start a follow-up AI request.
 - **Instructions and attachments**: Include a subject, body, or attachment. Adding a brief instruction in the subject or body tells the planner whether to answer a question, organize attached files, or treat attachments as evidence-only without filing them onto pages or tasks. Intentional inline images above the reply marker are included, while email-signature and quoted-reply images are filtered out.
 - **Exact limits**:
   - **Subject + body**: Up to **64 KiB** combined UTF-8 text.

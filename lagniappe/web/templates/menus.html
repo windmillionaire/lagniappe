@@ -102,3 +102,25 @@
     <span>{{ label }}</span>
   </a>
 {% endmacro %}
+
+{% macro ask_ai(scope_key, scope_kind, scope_name, kind="default") %}
+  {% if CONFIG.AI_ENABLED and not current_user.is_public and not current_user.is_demo_guest and current_user.access(AI.ASK) %}
+    {% set can_create_ai = current_user.access(AI.CREATE) %}
+    {% set can_auto_ai = can_create_ai and auto_execute_site_enabled() %}
+    <button type="button"
+            data-menu-item
+            data-kind="{{ kind }}"
+            data-role="ask-ai-menu-item"
+            data-ask-ai-scope-key="{{ scope_key }}"
+            data-ask-ai-scope-kind="{{ scope_kind }}"
+            data-ask-ai-scope-name="{{ scope_name }}"
+            data-ask-ai-route="{{ url_for('tools.create_ai_report') }}"
+            data-ask-ai-can-create="{{ can_create_ai|yesno }}"
+            data-ask-ai-can-auto="{{ can_auto_ai|yesno }}"
+            data-ask-ai-auto-default="{{ current_user.allow_auto_execute|yesno }}"
+            class="{{ styles.dropdown.option.action }}">
+      {{ render_icon("generate", (styles.dropdown.icon ~ " text-kind-default")) }}
+      <span>{{ "Ask AI / Create Plan" if can_create_ai else "Ask AI" }}</span>
+    </button>
+  {% endif %}
+{% endmacro %}

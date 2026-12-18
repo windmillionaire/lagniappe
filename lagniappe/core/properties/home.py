@@ -346,6 +346,67 @@ def _report_category(report: Entity) -> str:
     return "active"
 
 
+def _report_created_sort_key(report: Entity) -> float:
+    created = getattr(report, "created", None)
+    if created is not None and hasattr(created, "timestamp"):
+        try:
+            return float(created.timestamp())
+        except (TypeError, ValueError, OSError):
+            return 0.0
+    return 0.0
+
+
+def _needs_review_automation_reports(user: User) -> list[Entity]:
+    """Fetch user's Automation runs currently awaiting browser review (zero new indexes)."""
+    if getattr(user, "is_public", False) or getattr(user, "key", None) is None:
+        return []
+    from ..tools.database import automations as database_automations
+
+    try:
+        rows = database_automations.user_automations(user.key)
+    except Exception:
+        return []
+    candidate_keys = list(
+        dict.fromkeys(
+            str(row.get("last_report_key") or "").strip()
+            for row in rows
+            if row.get("last_status") == "needs_review"
+            and isinstance(row.get("last_report_key"), str)
+            and str(row.get("last_report_key")).strip()
+        )
+    )
+    if not candidate_keys:
+        return []
+    loaded = Entities.fetch(*candidate_keys, request=Fetch.direct())
+    ready: list[Entity] = []
+    for entity in loaded:
+        if not isinstance(entity, Entities.REPORT):
+            continue
+        if (
+            entity.origin == "automation"
+            and entity.available
+            and entity.status == "ready"
+            and bool((entity.proposal or {}).get("actions"))
+            and entity.properties.user.key == user.key
+        ):
+            ready.append(entity)
+    return ready
+
+
+def _merge_reports_by_created(primary: list[Entity], extra: list[Entity]) -> list[Entity]:
+    if not extra:
+        return primary
+    seen = {entity.urlsafe_key for entity in primary if getattr(entity, "urlsafe_key", None)}
+    merged = list(primary)
+    for item in extra:
+        key = getattr(item, "urlsafe_key", None)
+        if key and key not in seen:
+            seen.add(key)
+            merged.append(item)
+    merged.sort(key=_report_created_sort_key, reverse=True)
+    return merged
+
+
 class ToolsList(HomeProperty):
     _id = "tools"
     _label = "Plans & Reports"
@@ -403,7 +464,7 @@ class ToolsList(HomeProperty):
 
         if self._filters is None:
             db = database_get.ai_reports(self._user, start_cursor=self.cursor)
-            self._list = (
+            loaded = (
                 [
                     entity
                     for entity in Entities.fetch(
@@ -414,6 +475,11 @@ class ToolsList(HomeProperty):
                 if db.results
                 else []
             )
+            if not self.cursor:
+                loaded = _merge_reports_by_created(
+                    loaded, _needs_review_automation_reports(self._user)
+                )
+            self._list = loaded
             self.cursor = db.next_cursor
             return self._list
 
@@ -447,6 +513,9 @@ class ToolsList(HomeProperty):
             ]
             if raw_rows
             else []
+        )
+        loaded = _merge_reports_by_created(
+            loaded, _needs_review_automation_reports(self._user)
         )
         counts = {"active": 0, "executed": 0, "answers": 0}
         for report in loaded:

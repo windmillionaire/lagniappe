@@ -177,6 +177,65 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
             }
         },
         "/api/v1/plans": {
+            "get": {
+                "operationId": "listPlans",
+                "summary": "List the actor's external plans",
+                "description": (
+                    "Returns compact external-API plan summaries owned by the "
+                    "authenticated actor in reverse chronological order, optionally "
+                    "filtered by status and paginated with next_cursor. Proposals "
+                    "are omitted; call getPlan with include_proposal=true to inspect "
+                    "a specific proposal."
+                ),
+                "tags": ["Plans"],
+                "parameters": [
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "required": False,
+                        "description": "Optional lifecycle status filter.",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "draft",
+                                "ready",
+                                "revising",
+                                "running",
+                                "complete",
+                                "failed",
+                                "undoing",
+                                "undo_failed",
+                            ],
+                        },
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": False,
+                        "description": "Maximum number of plans to return (1-50, default 20).",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 50,
+                            "default": 20,
+                        },
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "required": False,
+                        "description": "Opaque next_cursor token from a previous listPlans response.",
+                        "schema": {"type": "string", "minLength": 1, "maxLength": 2048},
+                    },
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Paginated list of external plans.",
+                        **json_content({"$ref": "#/components/schemas/PlanList"}),
+                    },
+                    "default": error_response,
+                },
+            },
             "post": {
                 "operationId": "createPlan",
                 "summary": "Create an AI plan draft",
@@ -273,7 +332,25 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                     },
                     "default": error_response,
                 },
-            }
+            },
+            "delete": {
+                "operationId": "deletePlan",
+                "summary": "Delete an idle external plan",
+                "description": (
+                    "Permanently deletes a creator-owned external plan and any "
+                    "unreferenced staged uploads when the plan is idle (not "
+                    "running, revising, or waiting on a pending schema migration)."
+                ),
+                "tags": ["Plans"],
+                "parameters": [plan_parameter],
+                "responses": {
+                    "200": {
+                        "description": "Plan deleted.",
+                        **json_content({"$ref": "#/components/schemas/PlanDeleteReceipt"}),
+                    },
+                    "default": error_response,
+                },
+            },
         },
         "/api/v1/plans/{plan_id}/contract": {
             "get": {
@@ -816,6 +893,7 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                             "enum": [
                                 "draft",
                                 "ready",
+                                "revising",
                                 "running",
                                 "complete",
                                 "failed",
@@ -885,6 +963,30 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                             "type": ["object", "null"],
                             "description": "Initial name/instructions, retained when the current brief is revised.",
                         },
+                    },
+                },
+                "PlanList": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["plans", "returned_count", "has_more", "next_cursor"],
+                    "properties": {
+                        "plans": {
+                            "type": "array",
+                            "maxItems": 50,
+                            "items": {"$ref": "#/components/schemas/Plan"},
+                        },
+                        "returned_count": {"type": "integer", "minimum": 0, "maximum": 50},
+                        "has_more": {"type": "boolean"},
+                        "next_cursor": {"type": ["string", "null"]},
+                    },
+                },
+                "PlanDeleteReceipt": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["deleted", "id"],
+                    "properties": {
+                        "deleted": {"const": True},
+                        "id": {"type": "string"},
                     },
                 },
                 "PlanOperation": {

@@ -32,6 +32,7 @@ class ReportProposal(TypedDict, total=False):
     confidence: float
     answer_html: str
     answer_markdown: str
+    nothing_to_report: bool
 
 
 READ_ONLY_CONTEXT_TOOLS = (
@@ -48,9 +49,12 @@ READ_ONLY_CONTEXT_TOOLS = (
     "get_page_details",
     "get_page_file_list",
     "get_page_tasks",
+    "get_notes",
     "get_form_instances",
     "preview_form_schema_update",
     "get_category_details",
+    "list_saved_filters",
+    "run_saved_filter",
 )
 
 UPDATE_TARGETS = {
@@ -72,7 +76,14 @@ DELETE_TARGETS = {
 }
 
 DOCUMENT_ACTION_TYPES = frozenset(
-    {"create_page", "append_page_document", "replace_page_document"}
+    {
+        "create_page",
+        "append_page_document",
+        "replace_page_document",
+        "create_project",
+        "append_project_document",
+        "replace_project_document",
+    }
 )
 
 REPORT_ACTION_DATA_CONTRACTS = {
@@ -95,7 +106,7 @@ REPORT_ACTION_DATA_CONTRACTS = {
         "required": ("name",),
     },
     "create_project": {
-        "fields": ("name", "description"),
+        "fields": ("name", "description", "document_markdown"),
         "required": ("name",),
     },
     "create_model_task": {
@@ -137,6 +148,16 @@ REPORT_ACTION_DATA_CONTRACTS = {
         "required": ("document_markdown",),
         "required_groups": (("page", "page_action"),),
     },
+    "replace_project_document": {
+        "fields": ("project", "project_action", "project_name", "document_markdown"),
+        "required": ("document_markdown",),
+        "required_groups": (("project", "project_action"),),
+    },
+    "append_project_document": {
+        "fields": ("project", "project_action", "project_name", "document_markdown"),
+        "required": ("document_markdown",),
+        "required_groups": (("project", "project_action"),),
+    },
     "create_task": {
         "fields": (
             "name",
@@ -156,6 +177,7 @@ REPORT_ACTION_DATA_CONTRACTS = {
             "form",
             "form_action",
             "form_name",
+            "assigned_to",
             "due_date",
             "schedule",
             "completed",
@@ -208,6 +230,10 @@ REPORT_ACTION_DATA_CONTRACTS = {
         "fields": ("task", "task_name"),
         "required": ("task",),
     },
+    "reopen_task": {
+        "fields": ("task", "task_name"),
+        "required": ("task",),
+    },
     "attach_file": {
         "fields": ("entity", "entity_action", "entity_name", "file", "display_name"),
         "required": ("file",),
@@ -235,6 +261,14 @@ REPORT_ACTION_DATA_CONTRACTS = {
     "create_note": {
         "fields": ("body", "page", "page_action", "page_name", "visibility"),
         "required": ("body",),
+    },
+    "update_note": {
+        "fields": ("note", "body", "visibility"),
+        "required": ("note",),
+    },
+    "delete_note": {
+        "fields": ("note",),
+        "required": ("note",),
     },
     "suggest_page_deletion": {
         "fields": ("page", "page_action", "page_name"),

@@ -429,7 +429,7 @@ def test_consecutive_failures_auto_pauses_scheduled_automation(monkeypatch):
         urlsafe_key="rep-fail-3",
         origin="automation",
         status="failed",
-        automation_manifest={},
+        automation_manifest={"trigger_source": "scheduled"},
         db={},
     )
 

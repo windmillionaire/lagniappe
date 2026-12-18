@@ -143,6 +143,7 @@ def send_email(
     smtp_ssl_factory: type[smtplib.SMTP_SSL] = smtplib.SMTP_SSL,
     tls_context: ssl.SSLContext | None = None,
     message_id: str | None = None,
+    reply_to: str | None = None,
 ) -> bool:
     """Send one multipart application email through the configured SMTP service."""
     if config is None:
@@ -160,6 +161,10 @@ def send_email(
         (smtp_config["senderName"], smtp_config["senderEmail"])
     )
     message["Subject"] = str(subject or "").strip()
+    if reply_to:
+        cleaned_reply_to = str(reply_to).replace("\r", "").replace("\n", "").strip()
+        if EMAIL_PATTERN.fullmatch(cleaned_reply_to):
+            message["Reply-To"] = cleaned_reply_to
     if message_id:
         message["Message-ID"] = str(message_id)
     message.set_content(str(text_body or ""))

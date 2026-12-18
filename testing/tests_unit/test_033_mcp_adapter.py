@@ -1212,6 +1212,9 @@ def test_get_file_schema_projects_every_transport_extension() -> None:
         "mimetype",
         "large",
         "summary",
+        "is_public",
+        "public_url",
+        "is_artifact",
         "created",
         "modified",
         "permissions",
@@ -3986,5 +3989,55 @@ def test_get_document_images_schema_and_adapter_inline_multi_image_delivery() ->
             assert url_err.value.code == "incompatible_url"
         finally:
             await client.aclose()
+
+    asyncio.run(exercise())
+
+
+def test_list_plans_and_delete_plan_mcp_lifecycle_tools():
+    class PlanLifecycleREST(_WorkflowREST):
+        async def request_json(self, method, target, *, body=None, **kwargs):
+            if method == "GET" and target.startswith("plans"):
+                self.requests.append((method, target, body))
+                return {
+                    "plans": [_plan()],
+                    "returned_count": 1,
+                    "has_more": True,
+                    "next_cursor": "cursor-page-2",
+                }, "list-plans"
+            if method == "DELETE" and target == "plans/abcdefghijkl":
+                self.requests.append((method, target, body))
+                return {"deleted": True, "id": "abcdefghijkl"}, "delete-plan"
+            return await super().request_json(method, target, body=body, **kwargs)
+
+    async def exercise():
+        rest = PlanLifecycleREST()
+        adapter = LagniappeAdapter(
+            ConnectionConfig(normalize_site_url("https://example.com"), "api-secret"),
+            rest=rest,
+        )
+        await adapter.initialize()
+        assert "list_plans" in adapter.tools
+        assert "delete_plan" in adapter.tools
+
+        listed = await adapter.execute(
+            "list_plans", {"status": "draft", "limit": 5, "cursor": "tok1"}
+        )
+        assert listed.value["returned_count"] == 1
+        assert listed.value["has_more"] is True
+        assert listed.value["next_cursor"] == "cursor-page-2"
+        assert listed.value["plans"][0]["id"] == "abcdefghijkl"
+        assert "contract_url" not in listed.value["plans"][0]
+        assert any(
+            method == "GET"
+            and target.startswith("plans?")
+            and "status=draft" in target
+            and "limit=5" in target
+            and "cursor=tok1" in target
+            for method, target, _ in rest.requests
+        )
+
+        deleted = await adapter.execute("delete_plan", {"plan_id": "abcdefghijkl"})
+        assert deleted.value == {"deleted": True, "id": "abcdefghijkl"}
+        assert ("DELETE", "plans/abcdefghijkl", None) in rest.requests
 
     asyncio.run(exercise())

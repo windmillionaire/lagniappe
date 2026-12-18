@@ -50,6 +50,13 @@ GET_PAGE_DETAILS = types.FunctionDeclaration(
                     "and summaries are included by default."
                 ),
             },
+            "exclude_notes": {
+                "type": "boolean",
+                "description": (
+                    "When true, omit notes attached to the page. Visible page "
+                    "notes are included by default when present."
+                ),
+            },
             "compact_tasks": {
                 "type": "boolean",
                 "description": "Return compact active tasks; page/category and file details keep their existing shape. Defaults to false; exclude_tasks takes precedence.",
@@ -115,6 +122,18 @@ def execute_get_page_details(args: Mapping[str, object], user: User) -> Mapping[
 
     if not args.get("exclude_files"):
         result["files"] = [f.to_ai(user) for f in page.files]
+
+    if (
+        not args.get("exclude_notes")
+        and not getattr(page, "_testing", False)
+        and getattr(page, "has_notes", False)
+    ):
+        from lagniappe.core.tools.database import get as database_get
+        from .get_notes import _load_notes
+
+        page_notes = _load_notes(database_get.page_notes(page), user)[:50]
+        if page_notes:
+            result["notes"] = [note.to_ai(user) for note in page_notes]
 
     if schemas or is_edit:
         result["schemas"] = schemas

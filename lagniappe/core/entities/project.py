@@ -51,10 +51,33 @@ class Project(Entity, AssetMixin):
 
     def to_ai(self, user: FieldUser = None) -> dict[str, object]:
         values = super().to_ai(user)
+        values["is_public"] = bool(self.is_public)
+        if self.is_public:
+            from ..tools.site.public_documents import _canonical_public_target_url
+
+            if public_url := _canonical_public_target_url(self):
+                values["public_url"] = public_url
         from ..tools.ai.page_document import document_image_summaries
+        from ..tools.ai.references import hash_reference
 
         if images := document_image_summaries(self):
             values["document_images"] = images
+        model_tasks_prop = self.properties.model_tasks
+        if model_tasks_prop.is_set or not self._testing:
+            values["model_tasks"] = [
+                {
+                    "hash": hash_reference(model),
+                    "name": model.name,
+                    "order": model.order,
+                    "form": (
+                        hash_reference(model.form)
+                        if model.form and model.form.allowed(Action.VIEW, user=user)
+                        else None
+                    ),
+                }
+                for model in self.model_tasks
+                if model.allowed(Action.VIEW, user=user)
+            ]
         return values
 
     def _get_properties(self) -> EntityProperties:

@@ -493,6 +493,29 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 			const actions = document.createElement("div");
 			actions.className = "flex shrink-0 items-center gap-0.5";
 
+			if (!item.unavailable && this.target.dataset.canAskAi === "true") {
+				const askBtn = document.createElement("button");
+				askBtn.type = "button";
+				askBtn.dataset.role = "saved-ask-ai";
+				askBtn.dataset.kind = "default";
+				askBtn.dataset.askAiScopeKey = item.key;
+				askBtn.dataset.askAiScopeKind = "filter";
+				askBtn.dataset.askAiScopeName = item.name || "Saved filter";
+				askBtn.dataset.askAiRoute =
+					this.target.dataset.askAiRoute || "/tools/ai";
+				askBtn.dataset.askAiCanCreate =
+					this.target.dataset.askAiCanCreate || "false";
+				askBtn.dataset.askAiCanAuto =
+					this.target.dataset.askAiCanAuto || "false";
+				askBtn.dataset.askAiAutoDefault =
+					this.target.dataset.askAiAutoDefault || "false";
+				askBtn.className = STYLES.filterBar.savedDelete;
+				askBtn.setAttribute("aria-label", "Ask AI about this saved filter");
+				askBtn.title = "Ask AI";
+				askBtn.appendChild(createIcon("generate", "icon-sm"));
+				actions.appendChild(askBtn);
+			}
+
 			if (!item.unavailable && item.export_url) {
 				const exportAnchor = document.createElement("a");
 				exportAnchor.href = item.export_url;
@@ -1418,7 +1441,41 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		if (!hasChips) {
 			this._setMatchStatus("");
 		}
+		this._syncAskAiButton();
 		this._syncSaveButton();
+	}
+
+	_syncAskAiButton() {
+		const btn = this.barActions.querySelector<HTMLButtonElement>(
+			"[data-role='ask-ai-filter']",
+		);
+		if (!btn) return;
+		const savedItems = this._savedFilters || [];
+		const byActiveKey = this._activeSavedKey
+			? savedItems.find(
+					(item) => !item.unavailable && item.key === this._activeSavedKey,
+				)
+			: undefined;
+		const signature = contractSignature(this._currentContract().conditions);
+		const matched =
+			byActiveKey ||
+			savedItems.find(
+				(item) =>
+					!item.unavailable &&
+					Array.isArray(item.conditions) &&
+					contractSignature(item.conditions.map((cond) => cond.definition)) ===
+						signature,
+			);
+		if (matched) {
+			btn.dataset.askAiScopeKey = matched.key;
+			btn.dataset.askAiScopeKind = "filter";
+			btn.dataset.askAiScopeName = matched.name || "Saved filter";
+		} else {
+			btn.dataset.askAiScopeKey = this.target.dataset.key || "";
+			btn.dataset.askAiScopeKind =
+				this.target.dataset.entityKind || this.kind || "";
+			btn.dataset.askAiScopeName = this.target.dataset.entityName || "";
+		}
 	}
 
 	_setMatchStatus(text: string, isError = false) {

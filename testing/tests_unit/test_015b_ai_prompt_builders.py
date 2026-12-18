@@ -365,6 +365,13 @@ def test_ai_prompt_builders_capture_product_context_and_tool_choices():
     assert project_text_prompt.tools == [
         "search_entities",
         "get_help",
+        "get_entities",
+        "get_filter_schema",
+        "query_workspace_filter",
+        "list_saved_filters",
+        "run_saved_filter",
+        "list_workspace_resources",
+        "get_file",
         "get_document_images",
     ]
     assert _context_json(project_text_prompt, "Project Info") == {

@@ -32,6 +32,7 @@
             {{ menus.download_link("Download document (.html)", url_for('projects.export_document', key=project.urlsafe_key, format='html'), kind="project") }}
           {% endif %}
           {% if can_star %}{{ menus.star(is_starred(project)) }}{% endif %}
+          {{ menus.ask_ai(project.urlsafe_key, "project", project.name, "project") }}
           {% if project.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
         {% endcall %}{%- endif -%}
       </span>

@@ -10,7 +10,12 @@ import {
 	collectAutomationPayload,
 	setActionButtonBusy,
 	syncAutomationDynamicFields,
+	syncAutomationSlugPreview,
 } from "../shared/automationForm.ts";
+import {
+	type AutomationTargetPickerHandle,
+	initAutomationTargetPicker,
+} from "../shared/automationTargetPicker.ts";
 import { createIcon, setIcon } from "../shared/icons.ts";
 import { createModalDialog } from "../shared/modalShell.ts";
 import { QueryLifecycle } from "../shared/queryLifecycle.ts";
@@ -48,6 +53,7 @@ export default class AutomationView extends Entity {
 	declare _running: boolean;
 	declare _dirty: boolean;
 	declare _keepVoiceFile: boolean;
+	declare _targetPicker: AutomationTargetPickerHandle | null;
 
 	constructor(elt: ViewRoot) {
 		super(elt);
@@ -64,6 +70,7 @@ export default class AutomationView extends Entity {
 		this._running = false;
 		this._dirty = false;
 		this._keepVoiceFile = false;
+		this._targetPicker = null;
 		this.postRender = () => this._syncEditButtons();
 	}
 
@@ -152,6 +159,8 @@ export default class AutomationView extends Entity {
 			box.destroy();
 		}
 		this._selects = [];
+		this._targetPicker?.destroy();
+		this._targetPicker = null;
 		super.destroy();
 	}
 
@@ -211,6 +220,12 @@ export default class AutomationView extends Entity {
 			?.addEventListener("change", () => this._syncEditFields());
 
 		root
+			.querySelector<HTMLInputElement>("[data-role='edit-slug']")
+			?.addEventListener("input", () =>
+				syncAutomationSlugPreview(root, "edit-"),
+			);
+
+		root
 			.querySelector<HTMLButtonElement>("[data-role='detail-revise-apply']")
 			?.addEventListener("click", () => void this._reviseWithAi());
 
@@ -222,7 +237,8 @@ export default class AutomationView extends Entity {
 				const target = event.target;
 				if (
 					target instanceof Element &&
-					target.closest("[data-role='detail-revise-input']")
+					(target.closest("[data-role='detail-revise-input']") ||
+						target.closest("[data-role='edit-target-search']"))
 				) {
 					return;
 				}
@@ -477,11 +493,20 @@ export default class AutomationView extends Entity {
 		read.hidden = showEdit;
 		if (showEdit) {
 			void this._ensureSelects();
+			this._ensureTargetPicker();
+			syncAutomationSlugPreview(this.elt, "edit-");
 		} else {
 			this._setDirty(false);
 		}
 		this._syncEditButtons();
 		this._syncEditFields();
+	}
+
+	_ensureTargetPicker() {
+		if (this._targetPicker || !this.elt || this._destroyed) return;
+		const route = this.elt.dataset.targetsRoute;
+		if (!route) return;
+		this._targetPicker = initAutomationTargetPicker(this.elt, "edit-", route);
 	}
 
 	_syncEditFields() {

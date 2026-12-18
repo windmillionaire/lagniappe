@@ -85,6 +85,7 @@
        data-run-route="{{ url_for('automations.run', key=automation.urlsafe_key) }}"
        data-status-route="{{ url_for('automations.status', key=automation.urlsafe_key) }}"
        data-draft-route="{{ url_for('automations.draft') }}"
+       data-targets-route="{{ url_for('automations.list_targets') }}"
        data-history-route="{{ url_for('automations.clear_history', key=automation.urlsafe_key) }}"
        data-nearby-route="{{ url_for('automations.nearby_places') }}"
        data-direct-upload-route="{{ url_for('automations.direct_upload') }}"
@@ -205,6 +206,33 @@
                   {{ parts|join(" · ") if parts else "History only" }}
                 </dd>
               </div>
+              {% if bound_target %}
+                <div class="rounded-md bg-base-bg p-3" data-role="detail-bound-target">
+                  <dt class="text-base-medium font-semibold">Focused {{ bound_target.kind }}</dt>
+                  <dd class="mt-0.5 font-semibold text-base-dark">
+                    {% if bound_target.status == "ok" and bound_target.url %}
+                      <a href="{{ bound_target.url }}" class="{{ styles.link.default }}">{{ bound_target.name }}</a>
+                    {% elif bound_target.status == "ok" %}
+                      {{ bound_target.name }}
+                    {% else %}
+                      <span class="text-task-dark">Unavailable (edit to pick another target or clear)</span>
+                    {% endif %}
+                  </dd>
+                </div>
+              {% endif %}
+              {% if trigger_email %}
+                <div class="rounded-md bg-base-bg p-3" data-role="detail-trigger-email">
+                  <dt class="text-base-medium font-semibold">Trigger by email</dt>
+                  <dd class="mt-1 flex flex-wrap items-center gap-2">
+                    <code class="font-mono text-xs text-base-dark break-all">{{ trigger_email }}</code>
+                    <button type="button"
+                            data-copy-text="{{ trigger_email }}"
+                            class="inline-flex items-center rounded border border-base-light/70 bg-white px-2 py-0.5 text-xs font-semibold text-base-dark hover:bg-base-bg dark:bg-transparent">
+                      Copy
+                    </button>
+                  </dd>
+                </div>
+              {% endif %}
             </dl>
             <div class="flex flex-col gap-1.5">
               <span class="{{ styles.label.default }}">Saved prompt</span>
@@ -266,7 +294,11 @@
               email_val=automation.delivery.email_self,
               skip_val=automation.delivery.skip_if_empty,
               prompt_val=automation.prompt,
-              prompt_rows=8
+              prompt_rows=8,
+              target_val=automation.target_key or "",
+              target_kind_val=automation.target_kind or "",
+              target_name_val=(bound_target.name if bound_target and bound_target.status == "ok" else ""),
+              slug_val=automation.slug or ""
             ) }}
 
             <div class="{{ styles.form.submit.group }}">

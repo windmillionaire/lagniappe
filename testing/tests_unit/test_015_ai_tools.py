@@ -3266,6 +3266,7 @@ def test_get_task_history_returns_dates_submissions_and_files(monkeypatch):
         "filename": "oil-change.pdf",
         "mimetype": "application/pdf",
         "summary": "Receipt showing an oil change.",
+        "is_public": False,
         "permissions": {
             "can_view": True,
             "can_edit": True,

@@ -140,9 +140,11 @@ class AIReportAdapter(DeferredJobAdapter):
             raise exceptions.ValidationError("Deferred report is invalid.")
         if not report.available:
             raise exceptions.ValidationError("this plan is no longer available")
-        if report.db.get("correction") and not context.actor.access(AI.CREATE):
+        if (report.db.get("correction") or getattr(report, "origin", "web") == "api") and not context.actor.access(AI.CREATE):
             raise exceptions.ValidationError(
-                "Creating corrective plans requires Create AI access."
+                "Revising external plans requires Create AI access."
+                if getattr(report, "origin", "web") == "api" and not report.db.get("correction")
+                else "Creating corrective plans requires Create AI access."
             )
         if not report.allowed(Action.EDIT, user=context.actor):
             raise exceptions.ValidationError(
@@ -192,6 +194,11 @@ class AIReportAdapter(DeferredJobAdapter):
         snapshot = external_operations.report_snapshot(report)
         report.properties.process.set_proposal(proposal)
         report.file_usage = deepcopy(context.checkpoint.get("file_usage") or [])
+        if getattr(report, "origin", "web") == "api":
+            manifest = dict(report.agent_manifest or {})
+            manifest["proposal_fingerprint"] = proposal_fingerprint(report.proposal)
+            manifest.pop("public_references", None)
+            report.agent_manifest = manifest
         job_key, lease_token = context.job.key, context.job.lease_token
         if job_key is None or not isinstance(lease_token, str):
             raise DeferredJobDriftError("Report generation was cancelled or replaced.")

@@ -1,16 +1,20 @@
 """Validated, read-only filter queries for AI workspace tools."""
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ...definitions import FilterDefinition
+    from ...entities.filter import Filter as SavedFilter
     from ...entities.user import User
-    from .contract import FilterParent
+    from .contract import CompiledFilter, FilterParent
 
 from contextlib import suppress
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import Action, Fetch, FetchReason
 from lagniappe.core.entities import Entities
+from lagniappe.core.tools.auth.context import acting_as_user
+from lagniappe.core.tools.database import get as database_get
 
 from .cache import FilterCache
 from .contract import compile_filter_contract, describe_filter_contract
@@ -70,6 +74,26 @@ def query_workspace_filter(
         user,
         allow_default_source=True,
     )
+    return _execute_compiled_filter(
+        parent,
+        compiled,
+        user,
+        limit=limit,
+        sort=sort,
+        include_inactive=include_inactive,
+    )
+
+
+def _execute_compiled_filter(
+    parent: FilterParent,
+    compiled: CompiledFilter,
+    user: User,
+    *,
+    limit: object = DEFAULT_LIMIT,
+    sort: object = "modified_desc",
+    include_inactive: bool = False,
+) -> dict[str, object]:
+    """Execute one already-compiled filter contract through the shared cache."""
     cache = FilterCache(parent, user=user)
     cache.update(queue=False)
     results = cache.query(compiled)
@@ -125,6 +149,200 @@ def query_workspace_filter(
             else {}
         ),
     }
+
+
+def _format_condition_item(item: object) -> str:
+    if isinstance(item, str):
+        return item
+    if isinstance(item, Mapping):
+        return str(item.get("name") or item.get("label") or item.get("title") or "")
+    return str(getattr(item, "name", item) or "")
+
+
+def _format_condition_display(details: Mapping[str, object]) -> str:
+    if isinstance(or_values := details.get("or"), list) and or_values:
+        parts = [_format_condition_item(item) for item in or_values]
+        return " or ".join(part for part in parts if part)
+    if (entity := details.get("entity")) is not None:
+        return _format_condition_item(entity)
+    status = str(details.get("status") or "")
+    if details.get("type") == "boolean":
+        return "True" if status == "IS_TRUE" else "False" if status == "IS_FALSE" else ""
+    value = details.get("value")
+    if value is None:
+        return ""
+    if isinstance(value, list):
+        joiner = " and " if status == "BETWEEN" else ", "
+        return joiner.join(_format_condition_item(item) for item in value if item is not None)
+    return _format_condition_item(value)
+
+
+def _describe_saved_filter_conditions(saved_filter: SavedFilter) -> list[dict[str, object]]:
+    summaries: list[dict[str, object]] = []
+    for condition in saved_filter.conditions:
+        try:
+            details = condition.details
+        except Exception:
+            details = {}
+        field_obj = details.get("field") or getattr(condition, "field", None)
+        field_label = str(
+            getattr(field_obj, "filter_label", None)
+            or getattr(field_obj, "label", None)
+            or getattr(field_obj, "name", None)
+            or getattr(field_obj, "filter_key", None)
+            or getattr(condition, "label", None)
+            or getattr(condition, "id", "")
+            or ""
+        ).strip()
+        raw_comparator = getattr(condition, "comparator", None)
+        fallback_comp = (
+            raw_comparator.name.lower().replace("_", " ")
+            if hasattr(raw_comparator, "name")
+            else str(raw_comparator or "")
+        )
+        if details.get("type") == "boolean":
+            comparator_text = "is"
+        else:
+            comparator_text = str(
+                details.get("text")
+                or getattr(condition, "comparator_label", None)
+                or fallback_comp
+            ).strip()
+        display_text = (
+            _format_condition_display(details)
+            if details
+            else str(getattr(condition, "display_value", None) or "").strip()
+        )
+        summaries.append(
+            {
+                "field": field_label,
+                "comparator": comparator_text,
+                "display": display_text,
+            }
+        )
+    return summaries
+
+
+def _saved_filter_fallback_name(conditions: list[dict[str, object]], parent_name: str) -> str:
+    parts = []
+    for cond in conditions[:3]:
+        label = str(cond.get("field") or "").strip()
+        comp = str(cond.get("comparator") or "").strip()
+        disp = str(cond.get("display") or "").strip()
+        piece = " ".join(p for p in (label, comp, disp) if p)
+        if piece:
+            parts.append(piece)
+    if parts:
+        return " & ".join(parts)
+    return f"Saved filter on {parent_name}" if parent_name else "Saved filter"
+
+
+def list_saved_filters(
+    user: User,
+    *,
+    parent: FilterParent | None = None,
+) -> dict[str, object]:
+    """List permission-checked saved filters for one parent or across the workspace."""
+    raw = (
+        database_get.filters(parent)
+        if parent is not None
+        else database_get.all_saved_filters()
+    )
+    loaded = [
+        entity
+        for entity in Entities.fetch(*raw, request=Fetch.direct())
+        if isinstance(entity, Entities.FILTER)
+    ]
+    items: list[dict[str, object]] = []
+    for saved in loaded:
+        owner = parent if parent is not None else saved.parent
+        if owner is None or owner.kind not in {"project", "category"}:
+            continue
+        if not owner.allowed(Action.VIEW, user=user):
+            continue
+        try:
+            with acting_as_user(user):
+                compiled = saved.compile(user)
+                conditions = _describe_saved_filter_conditions(saved)
+        except exceptions.ValidationError:
+            continue
+        explicit_name = (saved.name or "").strip()
+        items.append(
+            {
+                "hash": f"hash:{saved.hash}",
+                "name": explicit_name or _saved_filter_fallback_name(conditions, owner.name or ""),
+                "named": bool(explicit_name),
+                "parent": _entity_reference(owner),
+                "result_kind": "task" if owner.kind == "project" else "page",
+                "url": saved.url,
+                "condition_count": len(compiled.definitions),
+                "conditions": conditions,
+            }
+        )
+    items.sort(
+        key=lambda row: (
+            not row["named"],
+            str(row["name"]).casefold(),
+            str(row["hash"]),
+        )
+    )
+    result: dict[str, object] = {
+        "count": len(items),
+        "filters": items,
+    }
+    if parent is not None:
+        result["parent"] = _entity_reference(parent)
+    return result
+
+
+def resolve_saved_filter(identifier: str) -> SavedFilter | None:
+    """Resolve a saved filter by ``hash:<token>`` or Datastore urlsafe key."""
+    token = str(identifier or "").strip()
+    if not token:
+        return None
+    if token.startswith("hash:"):
+        raw = database_get.saved_filter_by_hash(token.removeprefix("hash:"))
+        if not raw:
+            return None
+        loaded = Entities.fetch_one(raw, request=Fetch.direct())
+        return loaded if isinstance(loaded, Entities.FILTER) else None
+    loaded = Entities.fetch_one(token, request=Fetch.direct())
+    return loaded if isinstance(loaded, Entities.FILTER) else None
+
+
+def run_saved_filter(
+    saved_filter: SavedFilter,
+    user: User,
+    *,
+    limit: object = DEFAULT_LIMIT,
+    sort: object = "modified_desc",
+    include_inactive: bool = False,
+) -> dict[str, object]:
+    """Compile and execute an existing saved filter with live permission checks."""
+    parent = saved_filter.parent
+    if parent is None or parent.kind not in {"project", "category"}:
+        raise exceptions.ValidationError("Saved filter parent is unavailable.")
+    if not parent.allowed(Action.VIEW, user=user):
+        raise exceptions.ValidationError("Access denied.")
+    with acting_as_user(user):
+        compiled = saved_filter.compile(user)
+        payload = _execute_compiled_filter(
+            parent,
+            compiled,
+            user,
+            limit=limit,
+            sort=sort,
+            include_inactive=include_inactive,
+        )
+        conditions = _describe_saved_filter_conditions(saved_filter)
+    explicit_name = (saved_filter.name or "").strip()
+    payload["filter"] = {
+        "hash": f"hash:{saved_filter.hash}",
+        "name": explicit_name or _saved_filter_fallback_name(conditions, parent.name or ""),
+        "named": bool(explicit_name),
+        "url": saved_filter.url,
+    }
+    return payload
 
 
 def _serialize_results(results, user, schemas=None):

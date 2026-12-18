@@ -41,19 +41,58 @@ def page_details(
         details.document_image_previews(data)
 
 
+def project_details(
+    details: ProposalDetailCollector,
+    data: ActionData,
+    action: ReportAction | None = None,
+) -> None:
+    if data.get("document_markdown") or data.get("document"):
+        details.add(
+            "Document", data.get("document_markdown") or data.get("document"),
+            preview="document",
+        )
+        details.document_image_previews(data)
+
+
 def document_details(
     details: ProposalDetailCollector,
     data: ActionData,
     action: ReportAction | None = None,
 ) -> None:
-    details.reference("Page", data, "page")
-    replacing = (action or {}).get("type") == "replace_page_document"
+    action_type = (action or {}).get("type")
+    if action_type in {"append_project_document", "replace_project_document"}:
+        details.reference("Project", data, "project")
+    else:
+        details.reference("Page", data, "page")
+    replacing = action_type in {"replace_page_document", "replace_project_document"}
     details.add(
         "Replacement" if replacing else "Append", data.get("document_markdown") or data.get("document"),
         preview="document",
     )
     details.document_image_previews(data)
     details.add("Recovery" if replacing else "Attribution", "The previous document will be pinned; this replaces its content as a collaborative edit." if replacing else "Server-recorded time and source; existing text is preserved.")
+
+
+def update_note_details(
+    details: ProposalDetailCollector,
+    data: ActionData,
+    action: ReportAction | None = None,
+) -> None:
+    details.reference("Note", data, "note")
+    if "visibility" in data and data.get("visibility") is not None:
+        visibility = str(data.get("visibility") or "private")
+        details.add("Visibility", "Everyone" if visibility == "everyone" else "Private")
+    if "body" in data and data.get("body") is not None:
+        details.add("Body", str(data.get("body") or ""))
+
+
+def delete_note_details(
+    details: ProposalDetailCollector,
+    data: ActionData,
+    action: ReportAction | None = None,
+) -> None:
+    details.reference("Note", data, "note")
+    details.add("Effect", "Permanently deletes this note.")
 
 
 def note_details(
@@ -93,9 +132,13 @@ def delete_details(
 ENTITY_ACTION_DISPLAYS = (
     ProposalActionDisplay("append_page_document", "Append Page Document", document_details),
     ProposalActionDisplay("replace_page_document", "Replace Page Document", document_details),
+    ProposalActionDisplay("append_project_document", "Append Project Document", document_details),
+    ProposalActionDisplay("replace_project_document", "Replace Project Document", document_details),
     ProposalActionDisplay("create_category", "Category", category_details),
-    ProposalActionDisplay("create_project", "Project"),
+    ProposalActionDisplay("create_project", "Project", project_details),
     ProposalActionDisplay("create_note", "Note", note_details),
+    ProposalActionDisplay("update_note", "Update Note", update_note_details),
+    ProposalActionDisplay("delete_note", "Delete Note", delete_note_details),
     ProposalActionDisplay(
         "create_page",
         "Page",

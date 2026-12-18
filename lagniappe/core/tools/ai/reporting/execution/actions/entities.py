@@ -2,7 +2,7 @@
 
 from config.form_schema import normalize_form_schema
 from lagniappe.core import exceptions
-from lagniappe.core.definitions import Action, MutationIntent, Resource
+from lagniappe.core.definitions import Action, Fetch, MutationIntent, Resource
 from lagniappe.core.entities import Entities
 from lagniappe.core.entities.category import UNCATEGORIZED_PAGES_NAME
 from ...contracts.actions import DELETE_TARGETS
@@ -66,7 +66,7 @@ def _create_category(action, _report, user, created, context=None):
     return category, [category]
 
 
-def _create_project(action, _report, user, _created, context=None):
+def _create_project(action, _report, user, created, context=None):
     _require_allowed(
         Resource.PROJECT.allowed(Action.CREATE, user),
         "You do not have permission to create projects.",
@@ -79,6 +79,30 @@ def _create_project(action, _report, user, _created, context=None):
         }, key=_prepared_output_key(context),
     )
     project.ai_generated = True
+    if data.get("document_markdown") or data.get("document"):
+        from datetime import datetime
+        from lagniappe.core.tools.document_crdt import append_fragment
+        from .documents import document_source_quote, render_action_document_html
+
+        record = (context or {}).get("action_record") or {}
+        from .checkpoints import _assign_preallocated_key
+        _assign_preallocated_key(project, record, context or {})
+        batch = (context or {}).get("batch")
+        if batch is not None:
+            batch.add_document(project)
+        timestamp = record.get("document_at") or datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+        body_html = render_action_document_html(
+            project,
+            data,
+            report=_report,
+            user=user,
+            created=created,
+            batch=batch,
+            replacing=False,
+        )
+        html = document_source_quote(_report, timestamp) + body_html
+        snapshot, _receipt = append_fragment(None, html, record.get("idempotency_key") or "creation")
+        project.properties.document.save(html=html, ydoc=snapshot)
     return project, [project]
 
 
@@ -370,6 +394,76 @@ def _create_note(action, _report, user, created, context=None):
     if scope == "page":
         metadata["target"] = _entity_result(parent)
     return note, [note], metadata
+
+
+def _resolve_note_entity(reference, created):
+    if isinstance(reference, str) and reference.strip().startswith("hash:"):
+        from lagniappe.core.tools.database import get as database_get
+
+        raw_note = database_get.note_by_hash(reference.strip().removeprefix("hash:"))
+        if raw_note is None:
+            raise exceptions.ValidationError(f"Referenced note not found: {reference}")
+        loaded = Entities.fetch_one(raw_note, request=Fetch.direct())
+        if not isinstance(loaded, Entities.NOTE):
+            raise exceptions.ValidationError(f"Referenced entity {reference} is not a note.")
+        return loaded
+    return _resolve_entity(reference, created, expected=Entities.NOTE)
+
+
+def _update_note(action, _report, user, created, context=None):
+    data = _data(action)
+    note = _resolve_note_entity(data.get("note"), created)
+    _require_allowed(
+        note.can_mutate_by(user, action=Action.EDIT),
+        "You do not have permission to edit this note.",
+    )
+    if "body" in data and data.get("body") is not None:
+        new_body = str(data.get("body") or "").strip()
+        if not new_body and not note.get_asset("photo"):
+            raise exceptions.ValidationError("Note body cannot be empty without a photo.")
+        note.body = new_body or None
+    if "visibility" in data and data.get("visibility") is not None:
+        visibility = str(data.get("visibility") or "").strip()
+        if visibility not in {"private", "everyone"}:
+            raise exceptions.ValidationError("Note visibility must be 'private' or 'everyone'.")
+        if note.scope == "home" and visibility == "everyone":
+            _require_allowed(
+                Resource.SITE.allowed(Action.EDIT, user),
+                "Only site editors can make Home notes visible to everyone.",
+            )
+        note.visibility = visibility
+    metadata: dict[str, object] = {
+        "scope": note.scope,
+        "visibility": note.visibility,
+        "body": (note.body or "")[:200],
+    }
+    if note.scope == "page" and note.parent is not None:
+        metadata["target"] = _entity_result(note.parent)
+    return note, [note], metadata
+
+
+def _delete_note(action, _report, user, created, context=None):
+    data = _data(action)
+    note = _resolve_note_entity(data.get("note"), created)
+    _require_allowed(
+        note.can_mutate_by(user, action=Action.DELETE),
+        "You do not have permission to delete this note.",
+    )
+    batch = context.get("batch") if isinstance(context, dict) else None
+    if batch is not None and batch.indices:
+        batch.commit()
+    parent = note.parent if note.scope == "page" else None
+    preview = (note.body or "")[:200]
+    Entities.delete(note)
+    metadata: dict[str, object] = {
+        "deleted": True,
+        "scope": note.scope,
+        "body": preview,
+        "note": "Deleted note.",
+    }
+    if parent is not None:
+        metadata["target"] = _entity_result(parent)
+    return note, [], metadata
 
 
 def _skip_action(_action, _report, _user, _created):

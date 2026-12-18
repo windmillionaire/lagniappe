@@ -690,6 +690,15 @@ export default class Home extends Core {
 		if (changes.some(({ type }) => type === "delete")) this._hideEmptyLists();
 	}
 
+	async refreshToolReports() {
+		const toolsComponent = this.getComponent(document.getElementById("tools"));
+		if (!toolsComponent) return;
+		const toolsWidget = toolsComponent.widgets.ToolReportList;
+		if (toolsWidget?.loaded) {
+			await this._refreshHomeWidget(toolsComponent, toolsWidget);
+		}
+	}
+
 	async _refreshStarred() {
 		const starredComponent = this.getComponent(
 			document.getElementById("starred"),

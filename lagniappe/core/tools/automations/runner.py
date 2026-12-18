@@ -18,6 +18,7 @@ from lagniappe.core.tools.ai.report_history import delete_report_record
 from lagniappe.core.tools.ai.reporting import uploads as report_uploads
 from lagniappe.core.tools.automations import completion as automation_completion
 from lagniappe.core.tools.automations import scheduler as automation_scheduler
+from lagniappe.core.tools.automations import targets as automation_targets
 from lagniappe.core.tools.database import agent_api as agent_api_store
 from lagniappe.core.tools.database import automations as database_automations
 from lagniappe.core.tools.dates import user_timezone
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
     from google.cloud.datastore import Entity as DatastoreRow
     from lagniappe.core.entities.ai_report import AIReport
     from lagniappe.core.entities.automation import Automation
+    from lagniappe.core.entities.file import File
     from lagniappe.core.entities.user import User
 
 
@@ -122,6 +124,7 @@ def _build_runtime_instructions(
     quick_text: str | None = None,
     has_voice: bool = False,
     has_image: bool = False,
+    bound_target: Mapping[str, object] | None = None,
 ) -> str:
     tz = user_timezone(user)
     local_now = datetime.now(UTC).astimezone(tz)
@@ -138,8 +141,48 @@ def _build_runtime_instructions(
 
     if automation.delivery.get("skip_if_empty"):
         parts.append(
-            f"Skip-if-empty rule: If there is genuinely nothing relevant to report (for example, zero matching or overdue items), begin answer_markdown with {automation_completion.NOTHING_TO_REPORT_SENTINEL} so notifications and email are skipped."
+            f"Skip-if-empty rule: If there is genuinely nothing relevant to report (for example, zero matching or overdue items), set nothing_to_report=true and actions=[] in your JSON response (you may also begin answer_markdown with {automation_completion.NOTHING_TO_REPORT_SENTINEL}) so notifications and email are skipped."
         )
+
+    if bound_target and bound_target.get("status") == "ok":
+        target_kind = str(bound_target.get("kind") or "")
+        target_name = str(bound_target.get("raw_name") or bound_target.get("name") or "")
+        target_hash = str(bound_target.get("hash") or "")
+        if target_kind == "filter":
+            parts.append(
+                f"Bound saved filter: \"{target_name}\" ({target_hash}). "
+                f"Start by running this saved filter with run_saved_filter(id=\"{target_hash}\")."
+            )
+        elif target_kind == "page":
+            parts.append(
+                f"Bound Page: \"{target_name}\" ({target_hash}). "
+                f"Start by inspecting this page with get_page_details(id=\"{target_hash}\") or get_entities(ids=[\"{target_hash}\"])."
+            )
+        elif target_kind == "category":
+            parts.append(
+                f"Bound Category: \"{target_name}\" ({target_hash}). "
+                f"Start by inspecting this category with get_category_details(id=\"{target_hash}\") or get_category_pages(id=\"{target_hash}\")."
+            )
+        elif target_kind == "project":
+            parts.append(
+                f"Bound Project: \"{target_name}\" ({target_hash}). "
+                f"Start by inspecting this project with get_entities(ids=[\"{target_hash}\"]) or query_workspace_filter."
+            )
+
+    last_completed_at = getattr(automation, "last_completed_run_at", None)
+    last_completed_summary = getattr(automation, "last_completed_summary", None)
+    if last_completed_at is not None or last_completed_summary:
+        prior_lines = [
+            "Prior completed run context (reference only — avoid repeating already-handled items unless still relevant):"
+        ]
+        if isinstance(last_completed_at, datetime):
+            prior_local = last_completed_at.astimezone(tz)
+            prior_lines.append(
+                f"- Last completed run: {prior_local.strftime('%A, %Y-%m-%d %H:%M %Z')} ({last_completed_at.isoformat()})"
+            )
+        if last_completed_summary:
+            prior_lines.append(f"- Prior run summary:\n{last_completed_summary}")
+        parts.append("\n".join(prior_lines))
 
     if place:
         place_lines = ["Captured location context:"]
@@ -231,6 +274,7 @@ def start_automation_run(
     place: Mapping[str, object] | None = None,
     quick_text: str | None = None,
     upload_manifest: list[dict[str, object]] | None = None,
+    input_files: list[File] | None = None,
     target_run_at: datetime | None = None,
 ) -> tuple[AIReport, bool]:
     """Start one REPORT_AI run for an Automation. Returns (report, started_new)."""
@@ -247,6 +291,7 @@ def start_automation_run(
             "AI Create access is required for workspace-changing automations."
         )
 
+    attached_files = list(input_files or [])
     has_voice = any(
         (record.get("input_name") or VOICE_UPLOAD_INPUT_NAME) == VOICE_UPLOAD_INPUT_NAME
         for record in (upload_manifest or [])
@@ -254,9 +299,12 @@ def start_automation_run(
     has_image = any(
         record.get("input_name") == IMAGE_UPLOAD_INPUT_NAME
         for record in (upload_manifest or [])
+    ) or any(
+        str(getattr(file, "mimetype", "") or "").casefold().startswith("image/")
+        for file in attached_files
     )
     if (
-        trigger_source == "manual"
+        trigger_source in {"manual", "email"}
         and "image" in automation.input_types
         and not has_image
     ):
@@ -283,6 +331,13 @@ def start_automation_run(
             DeferredJobs.ensure_recovery()
         return existing, False
 
+    bound_target = automation_targets.resolve_automation_target(automation, user)
+    if bound_target is not None and bound_target.get("status") != "ok":
+        raise exceptions.ValidationError(
+            "The bound target for this automation is no longer available or accessible. "
+            "Edit the automation to select a different target or clear it."
+        )
+
     auto_execute, downgrade_reason = _resolve_auto_execute(
         automation, user, trigger_source=trigger_source
     )
@@ -294,6 +349,7 @@ def start_automation_run(
         quick_text=quick_text,
         has_voice=has_voice,
         has_image=has_image,
+        bound_target=bound_target,
     )
 
     manifest: dict[str, object] = {
@@ -317,6 +373,7 @@ def start_automation_run(
             "user": user,
             "name": automation.name,
             "instructions": instructions,
+            "input_files": attached_files,
             "upload_manifest": upload_manifest or None,
             "origin": "automation",
             "automation_manifest": manifest,
@@ -324,6 +381,8 @@ def start_automation_run(
             "pending": True,
         }
     )
+    if attached_files:
+        Entities.save(*attached_files)
     if has_voice or has_image:
         report.db["originals_first"] = True
     if downgrade_reason:

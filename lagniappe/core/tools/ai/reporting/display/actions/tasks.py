@@ -35,6 +35,7 @@ def task_details(
     details.reference("Project", data, "project")
     details.reference("Model Task", data, "model")
     details.reference("Form", data, "form")
+    details.reference("Assigned To", data, "assigned_to")
     details.add("Due Date", data.get("due_date") or data.get("due-date"))
     completed_on = data.get("completed_on") or data.get("completed-on")
     details.add("Completed On", completed_on)
@@ -67,5 +68,6 @@ TASK_ACTION_DISPLAYS = (
         ),
     ),
     ProposalActionDisplay("complete_task", "Complete Task", task_details),
+    ProposalActionDisplay("reopen_task", "Reopen Task", task_details),
     ProposalActionDisplay("move_task", "Move Task", move_task_details),
 )

@@ -63,12 +63,12 @@ def publish_pending_documents(
         return
     try:
         for reference in pending:
-            page = workspace.resolve(reference) if workspace is not None else Entities.fetch_one(reference, request=Fetch.direct())
-            if not isinstance(page, Entities.PAGE):
+            owner = workspace.resolve(reference) if workspace is not None else Entities.fetch_one(reference, request=Fetch.direct())
+            if not isinstance(owner, (Entities.PAGE, Entities.PROJECT)):
                 continue
-            sync_id = page.properties.document.sync_id
+            sync_id = owner.properties.document.sync_id
             with nullcontext() if workspace is not None else documents.document_write_lock(sync_id):
-                documents.publish_document_checkpoint(sync_id, seed=document_seed(page))
+                documents.publish_document_checkpoint(sync_id, seed=document_seed(owner))
         report.db["execution_documents"] = []
         report._form_additional_guards = [(report.key, {"execution_commit": report.db.get("execution_commit")})]
         Entities.save(report)
@@ -212,7 +212,7 @@ class ExecutionBatch:
         size = sum(len(json.dumps(dict(self.workspace[key].db), default=str).encode()) for key in self.roots)
         return size >= MAX_BATCH_BYTES
 
-    def add_document(self, entity: models.Page) -> bool:
+    def add_document(self, entity: models.Page | models.Project) -> bool:
         if entity.key not in self.documents:
             self.documents[entity.key] = {
                 "expected": deepcopy(entity.db.get("assets")),
@@ -302,15 +302,15 @@ class ExecutionBatch:
                 current = documents.current_document_state(document["sync_id"], seed=document["seed"], reconcile=False)
                 if current.get("updates") or document_state(current.get("ydoc")) != document_state(document["seed"].get("ydoc")):
                     raise MutationConflict("Document changed during execution; retry the plan.")
-                page = self.workspace[key]
-                if not isinstance(page, Entities.PAGE):
-                    raise MutationConflict("The document no longer belongs to a Page.")
+                owner = self.workspace[key]
+                if not isinstance(owner, (Entities.PAGE, Entities.PROJECT)):
+                    raise MutationConflict("The document no longer belongs to a Page or Project.")
                 guards.append((key, None if key in self.workspace.new_keys else {"assets": document["expected"]}))
                 if key not in self.roots:
                     document_intents.extend((
-                        MutationIntent.patch(page, "assets", "document_history", reason="report-document"),
-                        *page.mutation_intents,
-                        *(MutationIntent.touch(owner, reason="report-document-owner") for owner in page.page_list_owners),
+                        MutationIntent.patch(owner, "assets", "document_history", reason="report-document"),
+                        *owner.mutation_intents,
+                        *(MutationIntent.touch(parent_owner, reason="report-document-owner") for parent_owner in getattr(owner, "page_list_owners", ())),
                     ))
             self.ensure_active()
             try:

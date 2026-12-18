@@ -357,6 +357,7 @@ class Restrictions(Property[list[str], "User"]):
             "can_create_pages": can_create_pages,
             "can_create_model_tasks": can_create_models or can_edit_projects,
             "can_update_pages": can_edit_pages,
+            "can_update_projects": can_edit_projects,
             "can_update_tasks": can_edit_tasks,
             "can_update_forms": can_edit_forms,
             "can_delete_pages": can_delete_pages,

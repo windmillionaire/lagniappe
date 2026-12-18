@@ -187,6 +187,12 @@ class Page(AssetMixin, SubmitterMixin, Entity):
         values = super().to_ai(user)
         if self.get_asset("image"):
             values["has_image"] = True
+        values["is_public"] = bool(self.is_public)
+        if self.is_public:
+            from ..tools.site.public_documents import _canonical_public_target_url
+
+            if public_url := _canonical_public_target_url(self):
+                values["public_url"] = public_url
         from ..tools.ai.page_document import document_image_summaries
 
         if images := document_image_summaries(self):

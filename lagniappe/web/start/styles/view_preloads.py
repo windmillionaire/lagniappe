@@ -17,6 +17,7 @@ VIEW_PRELOADS = {
 	"automation": [
 		"/chunks/views/automation.js",
 		"/chunks/automationForm.js",
+		"/chunks/automationTargetPicker.js",
 		"/chunks/connectivity.js",
 		"/chunks/core-foundation.js",
 		"/chunks/entity-foundation.js",
@@ -120,6 +121,7 @@ VIEW_PRELOADS = {
 		"/chunks/entity-foundation.js",
 		"/chunks/foundation.js",
 		"/chunks/inlineRename.js",
+		"/chunks/modalShell.js",
 		"/chunks/ui-resources.js",
 		"/chunks/upstreamUnavailable.js"
 	],

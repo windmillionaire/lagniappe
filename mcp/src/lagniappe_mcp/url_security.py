@@ -157,6 +157,7 @@ def validate_api_url(
         pairs = parse_qsl(parsed.query, keep_blank_values=True)
         is_contract = bool(re.fullmatch(r"/api/v1/plans/[^/]+/contract", parsed.path))
         is_plan = bool(re.fullmatch(r"/api/v1/plans/[^/]+", parsed.path))
+        is_plans_list = parsed.path == "/api/v1/plans"
         valid_contract_query = (
             is_contract
             and all(
@@ -186,11 +187,23 @@ def validate_api_url(
             and pairs[0][0] == "include_proposal"
             and pairs[0][1] in {"true", "false"}
         )
+        valid_plans_list_query = is_plans_list and all(
+            (
+                key == "status"
+                and item in {
+                    "draft", "ready", "revising", "running",
+                    "complete", "failed", "undoing", "undo_failed",
+                }
+            )
+            or (key == "limit" and item.isdigit() and 1 <= int(item) <= 50)
+            or (key == "cursor" and 1 <= len(item) <= 2048 and bool(re.fullmatch(r"[A-Za-z0-9_-]+", item)))
+            for key, item in pairs
+        )
         if (
             len(parsed.query) > 8192
             or not pairs
             or len({key for key, _ in pairs}) != len(pairs)
-            or not (valid_contract_query or valid_plan_query)
+            or not (valid_contract_query or valid_plan_query or valid_plans_list_query)
         ):
             raise TransportError("incompatible_url", "Unexpected contract query.")
     elif parsed.query:

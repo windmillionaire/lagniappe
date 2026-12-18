@@ -40,6 +40,7 @@ SCHEMA_CONTRACT_FIELDS = (
 UPLOAD_INPUT_NAME = "agent-api-files"
 REFERENCE_FIELDS = frozenset(
     {
+        "assigned_to",
         "category",
         "entity",
         "file",

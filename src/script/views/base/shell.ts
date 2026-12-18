@@ -286,6 +286,60 @@ export default class ShellView {
 		this._shellColdControl = (event) => {
 			const { target } = event;
 			if (!hasClosest(target)) return;
+			if (event.type === "click") {
+				const copyBtn = target.closest<HTMLElement>("[data-copy-text]");
+				if (copyBtn) {
+					const text = copyBtn.dataset.copyText || "";
+					if (text) {
+						event.preventDefault();
+						event.stopPropagation();
+						void this._copyTextFromButton(copyBtn, text);
+						return;
+					}
+				}
+				const askAiBtn = target.closest<HTMLElement>("[data-ask-ai-scope-key]");
+				if (askAiBtn) {
+					event.preventDefault();
+					event.stopPropagation();
+					const popover = askAiBtn.closest<HTMLElement>("[popover]");
+					if (popover && typeof popover.hidePopover === "function") {
+						try {
+							popover.hidePopover();
+						} catch {
+							// Ignore if popover is already closed.
+						}
+					}
+					void import("../../shared/askAiModal.ts").then(
+						({ openAskAiModal }) => {
+							if (this._destroyed) return;
+							const canCreate = askAiBtn.dataset.askAiCanCreate === "true";
+							openAskAiModal({
+								route: askAiBtn.dataset.askAiRoute || "/tools/ai",
+								scopeKey: askAiBtn.dataset.askAiScopeKey || "",
+								scopeKind: askAiBtn.dataset.askAiScopeKind || "",
+								scopeName: askAiBtn.dataset.askAiScopeName || "",
+								canCreate,
+								canAuto: askAiBtn.dataset.askAiCanAuto === "true",
+								autoDefault: askAiBtn.dataset.askAiAutoDefault === "true",
+								onSubmitted: (reportUrl) => {
+									void this.showToast({
+										id: "ask-ai-submitted",
+										tone: "success",
+										message: "Submitted to AI.",
+										action: reportUrl
+											? {
+													label: "View",
+													onClick: () => window.location.assign(reportUrl),
+												}
+											: null,
+									});
+								},
+							});
+						},
+					);
+					return;
+				}
+			}
 			const search = target.closest("[lp-search]");
 			if (search && !this.SearchBox) {
 				const clearBtn = target.closest<HTMLButtonElement>(
@@ -445,6 +499,44 @@ export default class ShellView {
 		if (this._shellShortcutKeydown) {
 			document.removeEventListener("keydown", this._shellShortcutKeydown);
 			this._shellShortcutKeydown = null;
+		}
+	}
+
+	async _copyTextFromButton(button: HTMLElement, text: string) {
+		try {
+			if (navigator.clipboard?.writeText) {
+				await navigator.clipboard.writeText(text);
+			} else {
+				const area = document.createElement("textarea");
+				area.value = text;
+				area.setAttribute("readonly", "");
+				area.style.position = "fixed";
+				area.style.opacity = "0";
+				document.body.appendChild(area);
+				area.select();
+				document.execCommand("copy");
+				area.remove();
+			}
+			const original =
+				button.dataset.copyOriginalLabel || button.textContent || "Copy";
+			button.dataset.copyOriginalLabel = original;
+			button.textContent = "Copied";
+			setTimeout(() => {
+				if (button.isConnected) {
+					button.textContent = original;
+				}
+			}, 1800);
+			void this.showToast({
+				id: "copy-text",
+				tone: "success",
+				message: "Copied to clipboard.",
+			});
+		} catch {
+			void this.showToast({
+				id: "copy-text-error",
+				tone: "error",
+				message: "Could not copy to clipboard.",
+			});
 		}
 	}
 

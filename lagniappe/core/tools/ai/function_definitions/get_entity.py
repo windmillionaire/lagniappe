@@ -32,8 +32,8 @@ GET_ENTITY = types.FunctionDeclaration(
         "and description — useful for understanding a category before "
         "drilling into its pages with get_category_pages. For forms and "
         "form-bearing pages, tasks, or model tasks, the result includes the "
-        "schema needed to create valid submission objects. An editable Page in edit view "
-        "includes page_document_markdown and a flag indicating whether it can be round-tripped."
+        "schema needed to create valid submission objects. An editable Page or Project in edit view "
+        "includes page_document_markdown / project_document_markdown and a flag indicating whether it can be round-tripped."
     ),
     parameters=types.Schema.model_validate({
         "type": "object",
@@ -56,7 +56,7 @@ GET_ENTITIES = types.FunctionDeclaration(
         "Load full details for one or more known entity hashes together, including "
         "descriptions, dates, relationships and attached form schemas (deduplicated "
         "in top-level schemas keyed by form hash). Pass a one-item "
-        "array for one entity. Use view=edit for editable fields, answers, and Page document "
+        "array for one entity. Use view=edit for editable fields, answers, and Page or Project document "
         "Markdown. Results follow input order, including repeats. Each position "
         "contains either an entity or an error. Reuse details already in search or page results."
     ),
@@ -220,6 +220,14 @@ def edit_entity(entity: Entity, user: User, schemas: dict[str, list[dict[str, ob
             owned_images=owned_document_images(page),
         ))
         result["has_image"] = bool(page.get_asset("image"))
+    elif entity.entity_kind == "project" and entity.allowed(Action.EDIT, user=user):
+        project = cast("Project", entity)
+        result.update(document_edit_projection(
+            project.properties.document.source_html,
+            has_snapshot=bool(project.get_asset("snapshot")),
+            owned_images=owned_document_images(project),
+            key_prefix="project_document_markdown",
+        ))
     form_owner = cast("Task | Page | ModelTask", entity)
     has_visible_form_schema = False
     if entity.entity_kind in {"task", "page", "model"} and (form := form_owner.form) and form.allowed(Action.VIEW, user=user):

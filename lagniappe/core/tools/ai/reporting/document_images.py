@@ -126,17 +126,20 @@ def document_markdown_file_refs(proposal: Mapping[str, object]) -> set[str]:
     return file_refs
 
 
-def _target_existing_page_ref(action_type: str, data: Mapping[str, object]) -> str | None:
-    if action_type == "create_page":
-        return None
-    if _data_action_reference(data, "page"):
-        return None
-    raw = _first_data_reference(data, "page")
+def _target_existing_document_owner_ref(
+    action_type: str, data: Mapping[str, object]
+) -> tuple[str | None, str]:
+    if action_type in {"create_page", "create_project"}:
+        return None, "project" if action_type == "create_project" else "page"
+    field = "project" if action_type in {"append_project_document", "replace_project_document"} else "page"
+    if _data_action_reference(data, field):
+        return None, field
+    raw = _first_data_reference(data, field)
     if isinstance(raw, str):
         cleaned = raw.strip()
         if cleaned and not cleaned.startswith(("$", "action:")):
-            return cleaned
-    return None
+            return cleaned, field
+    return None, field
 
 
 def prepare_document_image_actions(
@@ -169,23 +172,26 @@ def prepare_document_image_actions(
         return proposal
 
     unique_sources: dict[str, models.File] = {}
-    resolved_pages: dict[str, models.Page] = {}
+    resolved_owners: dict[tuple[str, str], models.Page | models.Project] = {}
 
-    def _require_editable_page(page_ref: str) -> models.Page:
-        if page_ref in resolved_pages:
-            return resolved_pages[page_ref]
-        page = _resolve_entity(page_ref, loaded_by_id=loaded_by_id, report=report)
-        if not isinstance(page, Entities.PAGE) or (
-            user is not None and not page.allowed(Action.EDIT, user=user)
+    def _require_editable_owner(owner_ref: str, owner_kind: str) -> models.Page | models.Project:
+        cache_key = (owner_kind, owner_ref)
+        if cache_key in resolved_owners:
+            return resolved_owners[cache_key]
+        owner = _resolve_entity(owner_ref, loaded_by_id=loaded_by_id, report=report)
+        expected_cls = Entities.PROJECT if owner_kind == "project" else Entities.PAGE
+        label = "Project" if owner_kind == "project" else "Page"
+        if not isinstance(owner, expected_cls) or (
+            user is not None and not owner.allowed(Action.EDIT, user=user)
         ):
             raise exceptions.ValidationError(
-                "Editing document images requires an editable Page."
+                f"Editing document images requires an editable {label}."
             )
-        resolved_pages[page_ref] = page
-        return page
+        resolved_owners[cache_key] = owner
+        return owner
 
     for action_type, data, refs in action_images:
-        existing_page_ref = _target_existing_page_ref(action_type, data)
+        existing_owner_ref, owner_kind = _target_existing_document_owner_ref(action_type, data)
         for entry in refs:
             kind = entry["kind"]
             if kind == "invalid":
@@ -193,21 +199,23 @@ def prepare_document_image_actions(
                     raise exceptions.ValidationError(EXTERNAL_IMAGE_URL_ERROR)
                 raise exceptions.ValidationError(
                     f"Invalid document image token {entry['src']!r} in document_markdown. "
-                    "Use an existing page-owned doc-image:image_... token or "
+                    "Use an existing document-owned doc-image:image_... token or "
                     "doc-image:hash:<12-character-hash> for a staged or viewable image File."
                 )
 
             if kind == "owned":
-                if existing_page_ref is None:
+                if existing_owner_ref is None:
+                    new_label = "New projects" if action.get("type") == "create_project" else "New pages"
                     raise exceptions.ValidationError(
-                        f"New pages cannot reference existing page-owned image token "
+                        f"{new_label} cannot reference existing owned image token "
                         f"{entry['src']}; use doc-image:hash:<12-character-hash> for a "
                         "staged or viewable image File."
                     )
-                page = _require_editable_page(existing_page_ref)
-                if entry["target"] not in owned_document_images(page):
+                owner = _require_editable_owner(existing_owner_ref, owner_kind)
+                if entry["target"] not in owned_document_images(owner):
+                    owner_label = "project" if owner_kind is Entities.PROJECT else "page"
                     raise exceptions.ValidationError(
-                        f"Unknown page-owned image token {entry['src']} in document_markdown."
+                        f"Unknown {owner_label}-owned image token {entry['src']} in document_markdown."
                     )
                 continue
 
@@ -216,8 +224,8 @@ def prepare_document_image_actions(
                 raise exceptions.ValidationError(
                     "Inserting inline document images requires a signed-in non-public user."
                 )
-            if existing_page_ref is not None:
-                _require_editable_page(existing_page_ref)
+            if existing_owner_ref is not None:
+                _require_editable_owner(existing_owner_ref, owner_kind)
             if (
                 staged_image_media_types
                 and entry["target"] in staged_image_media_types

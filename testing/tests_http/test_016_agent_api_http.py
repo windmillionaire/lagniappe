@@ -2042,11 +2042,13 @@ def test_user_can_rotate_and_revoke_external_agent_api_key(monkeypatch):
     assert removed.json == {"credential": revoked}
 
 
-def test_api_report_revision_is_provider_blocked(monkeypatch):
+def test_api_report_revision_requires_create_access_and_fences_idle_save(monkeypatch):
     actor = Actor()
+    actor.access = AI.ASK.implies
     report = _report(actor)
     report.origin = "api"
     report.status = "ready"
+    report.pending = False
     report.proposal = {"summary": "Ready", "actions": []}
     monkeypatch.setitem(app.config, "WTF_CSRF_ENABLED", False)
     monkeypatch.setattr(Entities, "REPORT", SimpleNamespace)
@@ -2058,16 +2060,28 @@ def test_api_report_revision_is_provider_blocked(monkeypatch):
     monkeypatch.setattr(
         DeferredJobs,
         "start",
-        lambda *args, **kwargs: pytest.fail("API report revision called the provider"),
+        lambda *args, **kwargs: pytest.fail("Unauthorized or draft API revision called the provider"),
     )
 
     response = _authenticated_client(monkeypatch, actor).post(
         "/tools/reports/report-key/revise",
         data={"feedback": "Change it"},
     )
+    assert response.status_code == 403
 
-    assert response.status_code == 422, response.get_data(as_text=True)
-    assert "Revise an unexecuted external plan through its originating assistant." in response.get_data(as_text=True)
+    actor.access = AI.CREATE.implies
+    draft = _report(actor)
+    draft.origin = "api"
+    draft.status = "draft"
+    draft.pending = False
+    draft.proposal = None
+    monkeypatch.setattr(Entities, "fetch_one", lambda identifier, request: draft)
+    draft_response = _authenticated_client(monkeypatch, actor).post(
+        "/tools/reports/report-key/revise",
+        data={"feedback": "Change it"},
+    )
+    assert draft_response.status_code == 422
+    assert "Only reports with saved responses can be revised." in draft_response.get_data(as_text=True)
 
 
 @pytest.mark.parametrize("tier", [AI.NONE, AI.ASK, AI.CREATE])
