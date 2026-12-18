@@ -173,6 +173,10 @@ const FEATURE_CHUNK_MODULES = {
 		"widgets/tables/sorting.mjs",
 		"widgets/tables/visibility.mjs",
 	],
+	"table-aggregation": [
+		"widgets/tables/aggregationMath.mjs",
+		"widgets/tables/aggregation.mjs",
+	],
 	"page-tools": [
 		"widgets/documentSettings.mjs",
 		"widgets/pagePhoto.mjs",

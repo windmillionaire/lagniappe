@@ -1181,3 +1181,112 @@ def test_plk_001_migration_backfills_page_linked_pages_idempotently():
     second = migrate_page_links(context)
     assert second["failed"] == 0
     assert second["changed"] == 0
+
+
+@pytest.mark.unit
+def test_ths_001_migration_backfills_task_history_timestamps_idempotently():
+    from datetime import UTC, date, datetime
+
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+
+    from lagniappe.core.tools.database.core import KINDS
+    from lagniappe.core.tools.database.migration_steps.v3_0_task_history_timestamps import (
+        migrate_task_history_timestamps,
+    )
+
+    def _history_row(
+        entity_id: str, data: dict[str, object], *, exclude: tuple[str, ...] = ()
+    ) -> DatastoreEntity:
+        parent = Key(KINDS.instances.value, "task-1", project="test-project")
+        key = Key(KINDS.history.value, entity_id, parent=parent, project="test-project")
+        row = DatastoreEntity(key=key, exclude_from_indexes=exclude)
+        row.update(data)
+        return row
+
+    class _FakeMigrationDatastore:
+        def __init__(self, rows=()):
+            self.rows = {row.key: row for row in rows}
+            self.writes = []
+
+        def query_factory(self, kind):
+            kind_name = kind.value if hasattr(kind, "value") else str(kind)
+
+            class _Query:
+                def __init__(self, items):
+                    self._items = items
+
+                def fetch_iter(self):
+                    return iter(self._items)
+
+            return _Query(
+                [row for row in self.rows.values() if row.key.kind == kind_name]
+            )
+
+        def write(self, *entities):
+            for entity in entities:
+                self.rows[entity.key] = entity
+                self.writes.append(entity.key)
+
+    assert any(
+        entry.id == "THS-001" and entry.introduced_in == "3.0"
+        for entry in migrations.MIGRATION_CATALOG
+    )
+
+    t1 = datetime(2025, 5, 10, 14, 30, tzinfo=UTC)
+    t2 = datetime(2025, 6, 1, 9, 0, tzinfo=UTC)
+
+    missing_completed = _history_row(
+        "h-1", {"type": "task_history", "created": t1}
+    )
+    missing_created = _history_row(
+        "h-2",
+        {"type": "task_history", "completed_on": date(2025, 5, 12)},
+        exclude=("completed_on",),
+    )
+    missing_both = _history_row(
+        "h-3", {"type": "task_history", "name": "Legacy"}
+    )
+    already_clean = _history_row(
+        "h-4",
+        {"type": "task_history", "completed_on": t2, "created": t2},
+    )
+    form_history = _history_row(
+        "fh-1", {"type": "form_history", "name": "Form v1"}
+    )
+
+    datastore = _FakeMigrationDatastore(
+        [missing_completed, missing_created, missing_both, already_clean, form_history]
+    )
+    context = migrations.MigrationContext(
+        datastore.query_factory, datastore.write, datastore
+    )
+
+    first = migrate_task_history_timestamps(context)
+    assert first["failed"] == 0
+    assert first["examined"] == 4
+    assert first["changed"] == 3
+    assert datastore.rows[missing_completed.key]["completed_on"] == t1
+    assert datastore.rows[missing_completed.key]["created"] == t1
+    assert datastore.rows[missing_created.key]["completed_on"] == datetime(
+        2025, 5, 12, 0, 0, tzinfo=UTC
+    )
+    assert datastore.rows[missing_created.key]["created"] == datetime(
+        2025, 5, 12, 0, 0, tzinfo=UTC
+    )
+    assert "completed_on" not in datastore.rows[missing_created.key].exclude_from_indexes
+    assert "created" not in datastore.rows[missing_created.key].exclude_from_indexes
+    assert datastore.rows[missing_both.key]["completed_on"] == datetime(
+        1970, 1, 1, tzinfo=UTC
+    )
+    assert datastore.rows[missing_both.key]["created"] == datetime(
+        1970, 1, 1, tzinfo=UTC
+    )
+    # Unrelated form_history untouched
+    assert "completed_on" not in datastore.rows[form_history.key]
+
+    # Idempotent on second run
+    second = migrate_task_history_timestamps(context)
+    assert second["failed"] == 0
+    assert second["changed"] == 0
+

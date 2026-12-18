@@ -155,7 +155,7 @@ export class TableSorting extends Widget<
 		else this._syncActiveSortColumns();
 	}
 
-	init() {
+	async init() {
 		if (this._destroyed || this.initialized) return;
 		this.initialized = true;
 
@@ -168,7 +168,8 @@ export class TableSorting extends Widget<
 
 		if (hasSavedSorts && saved && indexTable?.hasMore) {
 			this._registerColumns(null);
-			void this._restoreSavedAfterLoadAll(saved);
+			await this._restoreSavedAfterLoadAll(saved);
+			if (this._destroyed) return;
 		} else {
 			this._registerColumns(saved);
 			this._restoreLastReorderColumn(saved);
@@ -274,6 +275,7 @@ export class TableSorting extends Widget<
 		this.lastReorderColumn = null;
 		this._setSortingToggles();
 		this._registerColumns(null, { clearIndicators: true });
+		this.component.emitRowsFiltered?.();
 	}
 
 	/**
@@ -742,6 +744,7 @@ export class TableSorting extends Widget<
 		}
 
 		this._saveState();
+		this.component.emitRowsFiltered?.();
 	}
 
 	_createContainer(column: string) {

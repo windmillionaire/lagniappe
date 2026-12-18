@@ -277,6 +277,20 @@ const STYLES = {
       "button": "inline-flex min-h-9 cursor-pointer items-center justify-center rounded-md bg-surface px-4 py-1.5 text-sm font-semibold text-kind-default shadow-xs action-button-secondary disabled:cursor-not-allowed disabled:opacity-60",
       "link": "inline-flex min-h-9 cursor-pointer items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:cursor-not-allowed disabled:opacity-60",
       "error": "w-full text-center text-sm font-medium text-delete-default"
+    },
+    "aggregation": {
+      "tfoot": "table-aggregation-foot",
+      "cell": "table-aggregation-cell px-3 py-2 text-left align-middle whitespace-nowrap",
+      "trigger": "table-aggregation-trigger inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-base-bg hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-kind-default",
+      "label": "text-[11px] font-medium text-base-medium",
+      "value": "font-semibold tabular-nums text-base-dark",
+      "scopeBadge": "table-aggregation-scope inline-block text-[11px] font-medium tabular-nums text-base-medium",
+      "popover": "table-aggregation-popover",
+      "menuHeading": "mb-1.5 px-2 text-xs font-semibold uppercase tracking-wide text-base-medium truncate",
+      "menuList": "table-aggregation-menu flex max-h-72 flex-col gap-0.5 overflow-y-auto",
+      "menuItem": "table-aggregation-item flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-base-dark transition-colors hover:bg-base-bg focus-visible:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-kind-default",
+      "menuSeparator": "my-1 border-0 border-t border-base-light/50",
+      "clearAction": "mt-1 flex w-full cursor-pointer items-center justify-center rounded-md border-t border-base-light/50 px-2 pt-2 pb-1 text-xs font-medium text-base-medium transition-colors hover:text-delete-default focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-kind-default"
     }
   },
   "task": {

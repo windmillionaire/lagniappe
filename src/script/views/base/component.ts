@@ -18,6 +18,7 @@ export interface RowsCommittedDetail {
 export type BeforeRowsDetachListener = (rows: readonly HTMLElement[]) => void;
 export type RowsCommittedListener = (detail: RowsCommittedDetail) => void;
 export type CellUpdatedListener = (cell: HTMLTableCellElement) => void;
+export type RowsFilteredListener = () => void;
 export type ProtectionGuard = () => boolean;
 
 export type SubcomponentEvent = CustomEvent<{ subcomponent: ViewComponent }>;
@@ -51,6 +52,7 @@ export default class ViewComponent {
 	declare _beforeRowsDetachListeners?: Set<BeforeRowsDetachListener>;
 	declare _rowsCommittedListeners?: Set<RowsCommittedListener>;
 	declare _cellUpdatedListeners?: Set<CellUpdatedListener>;
+	declare _rowsFilteredListeners?: Set<RowsFilteredListener>;
 	declare _protectionGuards?: Set<ProtectionGuard>;
 	declare reconcile: (() => void) | null;
 
@@ -73,6 +75,7 @@ export default class ViewComponent {
 		this._beforeRowsDetachListeners = new Set();
 		this._rowsCommittedListeners = new Set();
 		this._cellUpdatedListeners = new Set();
+		this._rowsFilteredListeners = new Set();
 		this._protectionGuards = new Set();
 
 		this._creating = false;
@@ -240,6 +243,26 @@ export default class ViewComponent {
 		for (const listener of [...this._cellUpdatedListeners]) {
 			try {
 				listener(cell);
+			} catch (error) {
+				captureError(error);
+			}
+		}
+	}
+
+	onRowsFiltered(listener: RowsFilteredListener): () => void {
+		this._rowsFilteredListeners ??= new Set();
+		const listeners = this._rowsFilteredListeners;
+		listeners.add(listener);
+		return () => {
+			listeners.delete(listener);
+		};
+	}
+
+	emitRowsFiltered() {
+		if (!this._rowsFilteredListeners?.size) return;
+		for (const listener of [...this._rowsFilteredListeners]) {
+			try {
+				listener();
 			} catch (error) {
 				captureError(error);
 			}
@@ -911,6 +934,7 @@ export default class ViewComponent {
 		this._beforeRowsDetachListeners?.clear();
 		this._rowsCommittedListeners?.clear();
 		this._cellUpdatedListeners?.clear();
+		this._rowsFilteredListeners?.clear();
 		this._protectionGuards?.clear();
 
 		for (const widget of widgets) {

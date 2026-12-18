@@ -49,7 +49,7 @@
       </span>
     </div>
     <div data-role="actions">
-      {{ table_controls_buttons() }}
+      {{ table_controls_buttons(aggregatable=True) }}
       {% if can_edit %}
         <button type="button"
                 class="{{ styles.nav.button }}"
@@ -114,11 +114,11 @@
              {% if form_preload %}data-preload='{{ form_preload|tojson }}'{% endif %}
              hidden></div>
       {% endif %}
-      {{ mobile_toggles(index.table.columns, kind=index.table.kind) }}
+      {{ mobile_toggles(index.table.columns, kind=index.table.kind, aggregatable=True) }}
     </div>
     {% if can_edit %}{{ tools_section(category) }}{% endif %}
     {{ filter_bar(category) }}
-    {{ table(pages, index) }}
+    {{ table(pages, index, aggregatable=True) }}
   </div>
 {% endmacro %}
 

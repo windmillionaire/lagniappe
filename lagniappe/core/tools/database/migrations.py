@@ -53,6 +53,9 @@ from .migration_steps.v2_0_permissions import (
     migrate_local_restrictions,
 )
 from .migration_steps.v3_0_page_links import migrate_page_links
+from .migration_steps.v3_0_task_history_timestamps import (
+    migrate_task_history_timestamps,
+)
 
 
 MIGRATION_LEASE_SECONDS = 600
@@ -292,6 +295,11 @@ MIGRATION_CATALOG = (
     MigrationDefinition(
         sequence=8, id="PLK-001", introduced_in="3.0",
         label="Backfill page linked_pages", runner=migrate_page_links,
+    ),
+    MigrationDefinition(
+        sequence=9, id="THS-001", introduced_in="3.0",
+        label="Backfill task history timestamps",
+        runner=migrate_task_history_timestamps,
     ),
 )
 

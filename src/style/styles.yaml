@@ -1741,6 +1741,81 @@ table:
       classes: w-full text-center text-sm font-medium text-delete-default
       intent: inline retryable error feedback in the table continuation footer
       surfaces: [frontend]
+  aggregation:
+    tfoot:
+      classes: table-aggregation-foot
+      intent: summary aggregation footer row aligned to table columns on desktop and rendered as a summary card on mobile
+      surfaces: [frontend]
+      hooks: [table-aggregation-foot]
+      css: [src/style/tables.css]
+    cell:
+      classes: table-aggregation-cell px-3 py-2 text-left align-middle whitespace-nowrap
+      intent: per-column aggregation footer cell matching header column alignment
+      surfaces: [frontend]
+      hooks: [table-aggregation-cell]
+      css: [src/style/tables.css]
+    trigger:
+      classes: table-aggregation-trigger inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-base-bg hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-kind-default
+      intent: interactive button inside a footer cell that opens the column calculation menu
+      surfaces: [frontend]
+      hooks: [table-aggregation-trigger]
+      css: [src/style/tables.css]
+    label:
+      classes: text-[11px] font-medium text-base-medium
+      intent: compact operation prefix beside an active column aggregation value
+      surfaces: [frontend]
+    value:
+      classes: font-semibold tabular-nums text-base-dark
+      intent: calculated tabular value shown inside an active column aggregation trigger
+      surfaces: [frontend]
+    scopeBadge:
+      classes: table-aggregation-scope inline-block text-[11px] font-medium tabular-nums text-base-medium
+      intent: quiet right-aligned loaded-row scope indicator shown when aggregating a partially loaded table
+      surfaces: [frontend]
+      hooks: [table-aggregation-scope]
+      css: [src/style/tables.css]
+    popover:
+      classes: table-aggregation-popover
+      intent: top-layer calculation picker menu anchored to an aggregation footer trigger
+      surfaces: [frontend]
+      hooks: [table-aggregation-popover]
+      css: [src/style/tables.css]
+    menuHeading:
+      classes: mb-1.5 px-2 text-xs font-semibold uppercase tracking-wide text-base-medium truncate
+      intent: column title header inside the aggregation picker popover
+      surfaces: [frontend]
+    menuList:
+      classes: table-aggregation-menu flex max-h-72 flex-col gap-0.5 overflow-y-auto
+      intent: focusgroup menu list of available aggregation operations
+      surfaces: [frontend]
+      hooks: [table-aggregation-menu]
+      css: [src/style/tables.css]
+    menuItem:
+      classes: table-aggregation-item flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-base-dark transition-colors hover:bg-base-bg focus-visible:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-kind-default
+      intent: selectable aggregation operation menuitemradio row with leading checkmark slot
+      surfaces: [frontend]
+      hooks: [table-aggregation-item]
+      css: [src/style/tables.css]
+    menuSeparator:
+      classes: my-1 border-0 border-t border-base-light/50
+      intent: visual separator between aggregation operation groups inside the picker menu
+      surfaces: [frontend]
+    clearAction:
+      classes: mt-1 flex w-full cursor-pointer items-center justify-center rounded-md border-t border-base-light/50 px-2 pt-2 pb-1 text-xs font-medium text-base-medium transition-colors hover:text-delete-default focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-kind-default
+      intent: secondary footer action inside the picker menu to clear all active column aggregations
+      surfaces: [frontend]
+    toggle:
+      classes: table-summary-toggle
+      intent: active-state styling hook for desktop and toolbar summary row toggle buttons
+      surfaces: [server]
+      hooks: [table-summary-toggle]
+      css: [src/style/tables.css]
+    mobileToggle:
+      classes: table-summary-toggle inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-surface px-2.5 text-xs font-semibold text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default
+      intent: mobile controls drawer toggle button for showing or hiding the table summary card
+      surfaces: [server]
+      hooks: [table-summary-toggle]
+      css: [src/style/tables.css]
 
 task:
   actionIconContext:

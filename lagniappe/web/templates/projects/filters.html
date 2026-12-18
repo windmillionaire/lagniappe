@@ -32,6 +32,18 @@
               </button>
             {% endif %}
             <button type="button"
+                    data-role="table-summary-toggle"
+                    data-for="project-tasks-table"
+                    data-kind="task"
+                    data-active="false"
+                    aria-pressed="false"
+                    aria-label="Toggle summary row"
+                    title="Summary row"
+                    class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-surface px-2.5 text-xs font-medium text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default {{ styles.table.aggregation.toggle }}">
+              <span aria-hidden="true" class="font-semibold leading-none">Σ</span>
+              <span>Summary</span>
+            </button>
+            <button type="button"
                     lp-show="project-tasks-table:TableVisibility"
                     data-toggle="true"
                     data-kind="task"
@@ -48,7 +60,7 @@
              data-kind="task"
              data-role="table-scroll"
              data-overflow-x="false">
-          {{ table(none, tasks_index, table_id="project-tasks-table", card=True) }}
+          {{ table(none, tasks_index, table_id="project-tasks-table", card=True, aggregatable=True) }}
         </div>
       </div>
     {% endif %}
