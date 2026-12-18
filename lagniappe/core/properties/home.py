@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from datetime import datetime
 from typing import TYPE_CHECKING, Self
 
 if TYPE_CHECKING:
@@ -127,9 +128,36 @@ class PageList(HomeProperty):
         return self._list
 
 
+TASK_SCOPES = frozenset({"due", "all", "unscheduled"})
+
+
+def normalize_task_scope(value: str | None) -> str:
+    normalized = (value or "").strip().casefold()
+    return normalized if normalized in TASK_SCOPES else "due"
+
+
+def _datetime_timestamp(value: object) -> float:
+    return value.timestamp() if isinstance(value, datetime) else 0.0
+
+
 class TaskList(HomeProperty):
     _id = "tasks"
     _label = "Tasks"
+
+    def __init__(
+        self,
+        *args: object,
+        user: User,
+        cursor: str | None = None,
+        scope: str | None = None,
+        **kwargs: object,
+    ) -> None:
+        super().__init__(*args, user=user, cursor=cursor, **kwargs)
+        self._scope = normalize_task_scope(scope)
+
+    @property
+    def scope(self) -> str:
+        return self._scope
 
     @property
     def list(self) -> _List[Entity]:
@@ -138,16 +166,29 @@ class TaskList(HomeProperty):
 
         hashes = self._user.properties.restrictions.task
         viewer_page = self._user.page
-        tasks = database_get.due_tasks(
-            hashes=hashes,
-            assigned_to=viewer_page,
-        )
+        if self._scope == "due":
+            tasks = database_get.due_tasks(
+                hashes=hashes,
+                assigned_to=viewer_page,
+            )
+        else:
+            tasks = database_get.open_assigned_tasks(
+                hashes=hashes,
+                assigned_to=viewer_page,
+            )
+            if self._scope == "unscheduled":
+                tasks = [
+                    task
+                    for task in tasks
+                    if getattr(task, "db", task).get("due_date") is None
+                ]
+
         task_pages = [
             viewer_page if viewer_page and page_key == viewer_page.key else page_key
             for task in tasks
             if (page_key := getattr(task, "db", task).get("page"))
         ]
-        self._list = [
+        loaded = [
             t
             # Task permission checks inherit restrictions from both the Task's
             # Form and its parent Page's Form. Treat the Pages as direct roots
@@ -157,6 +198,27 @@ class TaskList(HomeProperty):
             if t.allowed(Action.VIEW, user=self._user)
         ]
 
+        if self._scope == "all":
+            loaded.sort(
+                key=lambda t: (
+                    0 if t.db.get("due_date") is not None else 1,
+                    (
+                        _datetime_timestamp(t.db.get("due_date"))
+                        if t.db.get("due_date") is not None
+                        else -_datetime_timestamp(t.db.get("created"))
+                    ),
+                    (t.name or "").casefold(),
+                )
+            )
+        elif self._scope == "unscheduled":
+            loaded.sort(
+                key=lambda t: (
+                    -_datetime_timestamp(t.db.get("created")),
+                    (t.name or "").casefold(),
+                )
+            )
+
+        self._list = loaded
         return self._list
 
     @property

@@ -11,7 +11,9 @@ from flask import g, request
 
 from lagniappe.core.exceptions import ValidationError
 from lagniappe.core.definitions import MessageConflict, MessageRevisionConflict
+from lagniappe.core.properties.notification_aggregate import counts as aggregate_counts
 from lagniappe.core.tools import collaboration
+from lagniappe.core.tools.database import notifications as database_notifications
 from lagniappe.core.tools.messaging import service as message_service
 from lagniappe.core.tools.messaging import views as message_views
 from lagniappe.web import responses
@@ -33,6 +35,23 @@ def index() -> ResponseReturnValue:
     return responses.message_page(
         initial_conversation=request.args.get("with"),
         can_message=collaboration.can_initiate_messages(authenticated_user()),
+    )
+
+
+@message_internal.route("/unread", methods=["GET"])
+@logged_in
+def unread() -> ResponseReturnValue:
+    _managed_only()
+    g.NO_CACHE = True
+    aggregate = database_notifications.get_notification_aggregate(
+        authenticated_user()
+    )
+    unread_count = aggregate_counts(aggregate)["unread_message_count"]
+    return responses.json_response(
+        {
+            "has_unread": unread_count > 0,
+            "unread": unread_count,
+        }
     )
 
 

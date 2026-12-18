@@ -318,6 +318,16 @@ export default class Messages extends Core {
 			"submit",
 			(event) => void this.sendReply(event),
 		);
+		this.replyTextarea.addEventListener("keydown", (event: KeyboardEvent) => {
+			if (
+				(event.metaKey || event.ctrlKey) &&
+				!event.altKey &&
+				event.key === "Enter"
+			) {
+				event.preventDefault();
+				this.replyForm.requestSubmit();
+			}
+		});
 		const preferredTarget = initialConversation || storedConversation || null;
 		const [, prefetchedHistory] = await Promise.all([
 			this.loadConversations(),
@@ -713,12 +723,29 @@ export default class Messages extends Core {
 
 	renderHeader() {
 		if (!this.current) return;
-		const title = document.createElement("span");
-		title.className = "font-semibold";
-		title.textContent = this.current.peer.deleted
-			? `${this.current.peer.name} (deleted)`
-			: this.current.peer.name;
-		this.header.replaceChildren(title);
+		const peer = this.current.peer;
+		const label = peer.deleted ? `${peer.name} (deleted)` : peer.name;
+		const pageUrl =
+			!peer.deleted &&
+			typeof peer.page_url === "string" &&
+			peer.page_url.startsWith("/pages/")
+				? peer.page_url
+				: null;
+		if (pageUrl) {
+			const link = document.createElement("a");
+			link.href = pageUrl;
+			link.dataset.kind = "user";
+			link.dataset.role = "message-peer-link";
+			link.className =
+				"font-semibold text-user-default hover:underline focus-visible:outline-none focus-visible:underline";
+			link.textContent = label;
+			this.header.replaceChildren(link);
+		} else {
+			const title = document.createElement("span");
+			title.className = "font-semibold";
+			title.textContent = label;
+			this.header.replaceChildren(title);
+		}
 		this.renderReply();
 	}
 

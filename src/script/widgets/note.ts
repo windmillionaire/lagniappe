@@ -13,6 +13,7 @@ export class CreateNote extends FormWidget {
 		};
 		this.photoUrl = null;
 		this._click = this._click.bind(this);
+		this._keydown = this._keydown.bind(this);
 		this._photoChanged = this._photoChanged.bind(this);
 		this._reset = this._reset.bind(this);
 	}
@@ -30,6 +31,7 @@ export class CreateNote extends FormWidget {
 	async init() {
 		await super.init();
 		this.target.addEventListener("click", this._click);
+		this.target.addEventListener("keydown", this._keydown);
 		this.target.addEventListener("reset", this._reset);
 		this.photoInput?.addEventListener("change", this._photoChanged);
 		this._showPhoto(this.photoInput?.files?.[0]);
@@ -42,6 +44,19 @@ export class CreateNote extends FormWidget {
 			this.photoInput?.click();
 		} else if (target.closest("[data-action='remove-photo']")) {
 			this._clearPhoto();
+		}
+	}
+
+	_keydown(event: KeyboardEvent) {
+		if (
+			event.target instanceof Element &&
+			event.target.tagName === "TEXTAREA" &&
+			(event.metaKey || event.ctrlKey) &&
+			!event.altKey &&
+			event.key === "Enter"
+		) {
+			event.preventDefault();
+			this.target.requestSubmit();
 		}
 	}
 
@@ -99,6 +114,7 @@ export class CreateNote extends FormWidget {
 
 	destroy() {
 		this.target.removeEventListener("click", this._click);
+		this.target.removeEventListener("keydown", this._keydown);
 		this.target.removeEventListener("reset", this._reset);
 		this.photoInput?.removeEventListener("change", this._photoChanged);
 		this._revokePhotoUrl();

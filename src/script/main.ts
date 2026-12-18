@@ -440,7 +440,7 @@ async function startAuthenticatedLifecycle() {
 	updateUserData();
 }
 
-function installNavMenu() {
+export function installNavMenu() {
 	const MENU = "[data-role='nav-menu']";
 	const PANEL = "[data-role='nav-menu-panel']";
 	const TRIGGER = "[data-role='nav-menu-trigger']";
@@ -548,6 +548,61 @@ function installNavMenu() {
 		true,
 	);
 
+	let unreadMessagesCheckedAt = 0;
+	let unreadMessagesInflight = false;
+	const UNREAD_MESSAGES_TTL_MS = 15_000;
+
+	const syncNavMessagesUnread = (panel: HTMLElement) => {
+		const link = panel.querySelector<HTMLAnchorElement>(
+			"[data-role='nav-messages-link'][data-unread-route]",
+		);
+		const dot = link?.querySelector<HTMLElement>(
+			"[data-role='messages-unread-dot']",
+		);
+		const route = link?.dataset.unreadRoute;
+		if (!link || !dot || !route) return;
+		if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+		const now = Date.now();
+		if (
+			unreadMessagesInflight ||
+			(unreadMessagesCheckedAt > 0 &&
+				now - unreadMessagesCheckedAt < UNREAD_MESSAGES_TTL_MS)
+		) {
+			return;
+		}
+		unreadMessagesInflight = true;
+		void fetch(route, {
+			credentials: "same-origin",
+			headers: { Accept: "application/json" },
+		})
+			.then(async (response) => {
+				if (!response.ok) return;
+				const data = (await response.json()) as { has_unread?: unknown };
+				unreadMessagesCheckedAt = Date.now();
+				const hasUnread = Boolean(data?.has_unread);
+				dot.dataset.visible = hasUnread ? "true" : "false";
+				if (hasUnread) {
+					link.setAttribute("aria-label", "Messages (unread)");
+				} else {
+					link.removeAttribute("aria-label");
+				}
+			})
+			.catch(() => {
+				// Best-effort nav indicator; ignore transient network errors.
+			})
+			.finally(() => {
+				unreadMessagesInflight = false;
+			});
+	};
+
+	if (
+		document.querySelector("[data-role='nav-messages-link'][data-unread-route]")
+	) {
+		window.addEventListener("notification-state", () => {
+			unreadMessagesCheckedAt = 0;
+		});
+	}
+
 	document.addEventListener(
 		"toggle",
 		(event) => {
@@ -558,9 +613,12 @@ function installNavMenu() {
 				.closest<HTMLElement>(MENU)
 				?.querySelector<HTMLButtonElement>(TRIGGER);
 			trigger?.setAttribute("aria-expanded", String(open));
-			if (open && trigger && !supportsCssAnchorPositioning()) {
-				positionPanel(trigger, panel);
-			} else if (!open) {
+			if (open) {
+				if (trigger && !supportsCssAnchorPositioning()) {
+					positionPanel(trigger, panel);
+				}
+				syncNavMessagesUnread(panel);
+			} else {
 				clearNavigationState(panel);
 			}
 			syncResizeListener();

@@ -102,10 +102,10 @@
           <button type="button"
                   class="{{ styles.home.pagination.button }}"
                   lp-control="previous"
-                  aria-label="First page of reports"
-                  title="First page of reports"
+                  aria-label="Previous page of reports"
+                  title="Previous page of reports"
                   data-route='{{ url_for("internal.get", kind="tools", cursor=None, filters=report_filters_param) }}'>
-            {{ render_icon("start") }}
+            {{ render_icon("back") }}
           </button>
         {% endif %}
         {% if reports.cursor %}

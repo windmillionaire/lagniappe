@@ -204,6 +204,18 @@ export default class Report extends Entity {
 			icon: target.dataset.icon || "generate",
 		});
 		await this.ReviseReportForm.init();
+		target.addEventListener("keydown", (event: KeyboardEvent) => {
+			if (
+				event.target instanceof Element &&
+				event.target.tagName === "TEXTAREA" &&
+				(event.metaKey || event.ctrlKey) &&
+				!event.altKey &&
+				event.key === "Enter"
+			) {
+				event.preventDefault();
+				target.requestSubmit();
+			}
+		});
 		target.addEventListener("submit", this._reviseReport.bind(this));
 	}
 

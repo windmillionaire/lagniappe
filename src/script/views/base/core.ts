@@ -763,11 +763,29 @@ export default class Core extends ShellView {
 			const route = button.dataset.route;
 			if (!widgetName || !route) return;
 			const component = this.getComponent(widgetElt);
+			if (!component) return;
 			void (async () => {
-				const response = await request.get(route);
-				if (this._destroyed || !response || component?._destroyed) return;
-				const loaded = component?.widgets[widgetName];
+				const loaded = component.widgets[widgetName] as
+					| ((typeof component.widgets)[string] & {
+							paginate?(
+								direction: "previous" | "next",
+								route: string,
+								load: (url: string) => Promise<unknown>,
+							): Promise<boolean>;
+					  })
+					| undefined;
 				if (!loaded) return;
+				if (typeof loaded.paginate === "function") {
+					button.disabled = true;
+					try {
+						await loaded.paginate(control, route, (url) => request.get(url));
+					} finally {
+						if (button.isConnected) button.disabled = false;
+					}
+					return;
+				}
+				const response = await request.get(route);
+				if (this._destroyed || !response || component._destroyed) return;
 				if (loaded.prepareRefresh) {
 					const commit = await loaded.prepareRefresh(response);
 					if (!commit || this._destroyed || component._destroyed) return;

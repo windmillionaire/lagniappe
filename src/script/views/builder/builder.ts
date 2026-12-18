@@ -193,8 +193,32 @@ class FormBuilder {
 			captureError(error, this.elt, { context: "builder-search-startup" });
 			return null;
 		});
+		this._recordRecentVisit();
 		this.elt.setAttribute("initialized", "");
 		return this;
+	}
+
+	_recordRecentVisit() {
+		const mode = document
+			.querySelector("meta[name='mode']")
+			?.getAttribute("content");
+		if (mode === "public" || !this.key) return;
+		const url = window.location.pathname;
+		if (!url || url === "/") return;
+		const name =
+			this.header?.nameDisplay?.textContent?.trim() ||
+			this.elt.dataset.name?.trim() ||
+			document.getElementById("form-name-display")?.textContent?.trim() ||
+			document.title?.split(" - ")[0]?.trim() ||
+			"";
+		if (!name) return;
+		SearchBox.recordVisit?.({
+			id: this.key,
+			url,
+			name,
+			kind: "form",
+			parent: null,
+		});
 	}
 
 	async _initSearch() {
@@ -647,6 +671,7 @@ class FormBuilder {
 	}
 
 	_keydown(event: KeyboardEvent) {
+		if (this._handleQuickJumpKeydown(event)) return;
 		if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
 		if (
 			(event.target as Element | null)?.closest(
@@ -658,6 +683,47 @@ class FormBuilder {
 			event.preventDefault();
 			this.undoDraft(event.shiftKey || event.key.toLowerCase() === "y");
 		}
+	}
+
+	_handleQuickJumpKeydown(event: KeyboardEvent): boolean {
+		if (event.defaultPrevented || event.altKey) return false;
+		if (document.querySelector("dialog[open]")) return false;
+		const search = document.querySelector<HTMLElement>("[lp-search]");
+		if (!search) return false;
+		const target = event.target instanceof Element ? event.target : null;
+		const isModK =
+			(event.metaKey || event.ctrlKey) &&
+			!event.shiftKey &&
+			event.key.toLowerCase() === "k";
+		const isSlash =
+			!event.metaKey && !event.ctrlKey && !event.shiftKey && event.key === "/";
+		if (!isModK && !isSlash) return false;
+		if (
+			isModK &&
+			target?.closest(
+				".ProseMirror, [contenteditable='true'], [contenteditable='']",
+			)
+		) {
+			return false;
+		}
+		if (
+			isSlash &&
+			target?.closest(
+				"input, textarea, select, [contenteditable='true'], [contenteditable=''], .ProseMirror",
+			)
+		) {
+			return false;
+		}
+		event.preventDefault();
+		const input = search.querySelector<HTMLInputElement>("input[name='q']");
+		input?.focus();
+		input?.select();
+		if (this.SearchBox) {
+			void this.SearchBox.focusAndOpen?.();
+		} else if (this._searchPromise) {
+			void this._searchPromise.then((box) => box?.focusAndOpen?.());
+		}
+		return true;
 	}
 
 	savedField(id: string) {

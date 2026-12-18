@@ -375,9 +375,11 @@ button.tab-icon .icon {
 }
 
 /* @style note.metaIcon */
-.note-meta-icon {
-	--icon-box-size: 1rem;
+.note-meta-icon,
+.icon.note-meta-icon[data-icon] {
+	--icon-box-size: 0.9375rem;
 	--icon-size: 0.875rem;
+	--icon-offset-y: -1px;
 }
 
 /* @style checkbox.icon */

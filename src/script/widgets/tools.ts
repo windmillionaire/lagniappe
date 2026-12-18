@@ -66,6 +66,18 @@ export class CreateToolReport extends BaseUpload {
 		this.context.description?.addEventListener("input", () => {
 			this._showStartButton();
 		});
+		this.context.description?.addEventListener("keydown", (event) => {
+			if (
+				(event.metaKey || event.ctrlKey) &&
+				!event.altKey &&
+				event.key === "Enter"
+			) {
+				event.preventDefault();
+				if (this.target instanceof HTMLFormElement) {
+					this.target.requestSubmit();
+				}
+			}
+		});
 		this.dropzone?.show();
 	}
 

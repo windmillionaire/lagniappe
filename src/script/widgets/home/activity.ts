@@ -2,6 +2,7 @@ import { BaseList, type ListAttributes } from "../../elements/base/baseList.ts";
 import { STYLES } from "../../generated/styles.mjs";
 import { setIcon } from "../../shared/icons.ts";
 import { request } from "../../shared/index.ts";
+import type { NotePromoteKind } from "../../shared/noteEditor.ts";
 import type {
 	OfflineMutationRecord,
 	OfflineQueue,
@@ -20,6 +21,7 @@ type ActivityListAttributes = ListAttributes & {
 		online: boolean;
 		syncHomeSectionState?(component: ActivityListAttributes["component"]): void;
 		syncNotesIndicator?(options?: { markSeen?: boolean }): void;
+		promoteNote?(kind: NotePromoteKind, body: string): Promise<void> | void;
 	};
 };
 
@@ -48,6 +50,40 @@ export class HomeActivityList extends BaseList {
 
 	async _click(e: Event) {
 		if (!(e.target instanceof Element)) return;
+		const editButton = e.target.closest<HTMLButtonElement>(
+			"[data-action='edit-note']",
+		);
+		if (editButton) {
+			const item = editButton.closest<HTMLLIElement>("li[data-kind='note']");
+			if (!item) return;
+			e.preventDefault();
+			const { openInlineNoteEditor } = await import(
+				"../../shared/noteEditor.ts"
+			);
+			openInlineNoteEditor(item, {
+				online: this.view.online,
+				onSaved: (nextItem) => {
+					this.view.addFlash(nextItem);
+					this.view.syncNotesIndicator?.({ markSeen: true });
+				},
+			});
+			return;
+		}
+		const promoteButton = e.target.closest<HTMLButtonElement>(
+			"[data-action='promote-note']",
+		);
+		if (promoteButton) {
+			const kind = promoteButton.dataset.promote;
+			if (kind !== "task" && kind !== "page" && kind !== "ai") return;
+			const item = promoteButton.closest<HTMLElement>("li[data-kind='note']");
+			const body =
+				item?.querySelector<HTMLElement>("[data-role='note-body']")
+					?.textContent ?? "";
+			if (!body.trim()) return;
+			e.preventDefault();
+			await this.view.promoteNote?.(kind, body);
+			return;
+		}
 		const button = e.target.closest<HTMLButtonElement>(
 			"[data-action='delete-activity']",
 		);

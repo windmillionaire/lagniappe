@@ -21,6 +21,7 @@ from lagniappe.core.definitions import (
     FetchReason,
     Resource,
 )
+from lagniappe.core.properties.home import normalize_task_scope
 from lagniappe.core.properties.task_scheduling import ScheduleType
 from lagniappe.core.properties.base_property import Property
 from lagniappe.core.entities import Entities, index
@@ -657,7 +658,7 @@ def personal(
     except exceptions.ValidationError as e:
         return responses.error(str(e))
 
-    return _home_task_response(task)
+    return _home_task_response(task, scope=request.form.get("scope"))
 
 
 @tasks.route("<key>/archived-submission", methods=["GET"])
@@ -736,10 +737,16 @@ def completion_details(
     return responses.form_submission(entity, original=isinstance(entity, Entities.TASK))
 
 
-def _home_task_response(task):
+def _home_task_response(task, scope: str | None = None):
+    normalized = normalize_task_scope(scope)
     due = task.properties.due_date.value
-    if not task.completed and scheduling.due_in_home_task_window(due):
-        return responses.home_task(task)
+    if not task.completed:
+        if normalized == "all":
+            return responses.home_task(task)
+        if normalized == "unscheduled" and due is None:
+            return responses.home_task(task)
+        if normalized == "due" and scheduling.due_in_home_task_window(due):
+            return responses.home_task(task)
 
     return responses.home_task_removed(task)
 
@@ -872,7 +879,7 @@ def complete(
                 actor=authenticated_user(), operation_id=operation_id, expected_occurrence=expected
             )
             if state == "replay":
-                return _home_task_response(task)
+                return _home_task_response(task, scope=request.form.get("scope"))
             if state == "stale":
                 return _stale_occurrence()
             if task.form:
@@ -894,14 +901,14 @@ def complete(
             if not isinstance(current, Entities.TASK) or not current.allowed(Action.EDIT):
                 abort(404)
             if current.completion_receipt == task.completion_receipt:
-                return _home_task_response(current)
+                return _home_task_response(current, scope=request.form.get("scope"))
             if current.fingerprint != expected:
                 return _stale_occurrence()
         return responses.error(str(e))
     except (exceptions.TaskCompletionError, exceptions.ValidationError) as e:
         return responses.error(str(e))
 
-    return _home_task_response(task)
+    return _home_task_response(task, scope=request.form.get("scope"))
 
 
 @tasks.route("/<key>/change-due-date", methods=["PUT"])
@@ -922,4 +929,4 @@ def change_due_date(
 
     task.save()
 
-    return _home_task_response(task)
+    return _home_task_response(task, scope=request.form.get("scope"))

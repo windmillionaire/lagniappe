@@ -6,7 +6,7 @@ if TYPE_CHECKING:
     from lagniappe.core.entities.user import User
     from google.cloud.datastore import Entity as DatastoreRow, Key
 
-from ...definitions import Fetch
+from ...definitions import Action, Fetch, FetchReason
 from ...entities import Entities
 from ...properties import message as message_values
 from ...properties import message_conversation as conversation_values
@@ -21,6 +21,7 @@ class ConversationPeer(TypedDict):
     available: bool
     replyable: bool
     deleted: bool
+    page_url: str | None
 
 
 class ConversationProjection(TypedDict):
@@ -37,6 +38,29 @@ CONVERSATION_PAGE_SIZE = 25
 HISTORY_PAGE_SIZE = 50
 
 
+def _peer_page_key(peer: object) -> Key | None:
+    props = getattr(peer, "properties", None)
+    page_prop = getattr(props, "page", None)
+    return getattr(page_prop, "key", None)
+
+
+def peer_page_url(peer: User | None, viewer: User) -> str | None:
+    if peer is None:
+        return None
+    page_key = _peer_page_key(peer)
+    if page_key is None:
+        return None
+    loaded = Entities.fetch_one(
+        page_key,
+        request=Fetch.nested(
+            because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+        ),
+    )
+    if isinstance(loaded, Entities.PAGE) and loaded.allowed(Action.VIEW, user=viewer):
+        return f"/pages/{loaded.urlsafe_key}"
+    return None
+
+
 def _peer_status(rows, user):
     peers = {
         conversation_values.peer_key(row, user)
@@ -48,21 +72,48 @@ def _peer_status(rows, user):
         for entity in Entities.fetch(*peers, request=Fetch.direct())
         if isinstance(entity, Entities.USER)
     }
-    return {
-        key: {
+    page_keys = [
+        page_key
+        for peer in loaded.values()
+        if (page_key := _peer_page_key(peer)) is not None
+    ]
+    loaded_pages = (
+        {
+            entity.key: entity
+            for entity in Entities.fetch(
+                *page_keys,
+                request=Fetch.nested(
+                    because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+                ),
+            )
+            if isinstance(entity, Entities.PAGE)
+        }
+        if page_keys
+        else {}
+    )
+    status = {}
+    for key in peers:
+        peer = loaded.get(key)
+        page_key = _peer_page_key(peer) if peer is not None else None
+        peer_page = loaded_pages.get(page_key) if page_key is not None else None
+        status[key] = {
             "peer_available": bool(
-                loaded.get(key)
+                peer
                 and collaboration.recipient_allowed(
-                    user, loaded[key], channel="message"
+                    user, peer, channel="message"
                 )
             ),
             "peer_replyable": bool(
-                loaded.get(key) and collaboration.managed_user(loaded[key])
+                peer and collaboration.managed_user(peer)
             ),
-            "peer_deleted": key not in loaded,
+            "peer_deleted": peer is None,
+            "peer_page_url": (
+                f"/pages/{peer_page.urlsafe_key}"
+                if peer_page is not None and peer_page.allowed(Action.VIEW, user=user)
+                else None
+            ),
         }
-        for key in peers
-    }
+    return status
 
 
 def serialize_conversation(
@@ -72,6 +123,7 @@ def serialize_conversation(
     peer_available: bool = True,
     peer_replyable: bool = True,
     peer_deleted: bool = False,
+    peer_page_url: str | None = None,
 ) -> ConversationProjection:
     user_id = conversation_values.participant_id(user)
     peer_key = conversation_values.peer_key(conversation, user)
@@ -85,6 +137,7 @@ def serialize_conversation(
             "available": bool(peer_available),
             "replyable": bool(peer_replyable),
             "deleted": bool(peer_deleted),
+            "page_url": None if peer_deleted else peer_page_url,
         },
         "last_activity": (
             last_activity.isoformat()

@@ -2,11 +2,25 @@ import type { SearchBox } from "../../elements/combobox/search.ts";
 import type { Notifications } from "../../elements/notifications.ts";
 import { connectivity } from "../../shared/connectivity.ts";
 import type { PollingCoordinator } from "../../shared/polling.ts";
+import { recordRecentVisit } from "../../shared/storage.ts";
 import type Builder from "../builder/builder.ts";
 import type ViewComponent from "./component.ts";
 import type { SubmissionManager, ViewSubmitEvent } from "./submission.ts";
 
 const MOBILE_QUERY = "(max-width: 640px)";
+const RECENT_VISIT_KINDS: Readonly<Record<string, string>> = {
+	page: "page",
+	project: "project",
+	category: "category",
+	file: "file",
+	task: "task",
+	form: "form",
+	builder: "form",
+};
+const EDITABLE_TARGET_SELECTOR =
+	"input, textarea, select, [contenteditable='true'], [contenteditable=''], .ProseMirror";
+const RICH_EDITOR_SELECTOR =
+	"[contenteditable='true'], [contenteditable=''], .ProseMirror";
 
 export interface ViewRoot extends HTMLElement {
 	_lp_view?: ShellView | Builder;
@@ -112,6 +126,9 @@ export default class ShellView {
 	declare private _mobileQuery?: MediaQueryList;
 	declare private _resolvePublished?: (view: this) => void;
 	declare private _shellColdControl?: EventListener | null;
+	declare private _shellShortcutKeydown?:
+		| ((event: KeyboardEvent) => void)
+		| null;
 
 	constructor(node: ViewRoot) {
 		this.elt = node;
@@ -314,6 +331,100 @@ export default class ShellView {
 		for (const type of ["input", "click"]) {
 			document.addEventListener(type, this._shellColdControl, true);
 		}
+		this._shellShortcutKeydown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented || event.altKey) return;
+			if (document.querySelector("dialog[open]")) return;
+			const search = document.querySelector<HTMLElement>("[lp-search]");
+			if (!search) return;
+			const target = event.target instanceof Element ? event.target : null;
+			const isModK =
+				(event.metaKey || event.ctrlKey) &&
+				!event.shiftKey &&
+				event.key.toLowerCase() === "k";
+			const isSlash =
+				!event.metaKey &&
+				!event.ctrlKey &&
+				!event.shiftKey &&
+				event.key === "/";
+			if (!isModK && !isSlash) return;
+			if (isModK && target?.closest(RICH_EDITOR_SELECTOR)) return;
+			if (isSlash && target?.closest(EDITABLE_TARGET_SELECTOR)) return;
+
+			event.preventDefault();
+			const input = search.querySelector<HTMLInputElement>("input[name='q']");
+			input?.focus();
+			input?.select();
+			if (this.SearchBox) {
+				void this.SearchBox.focusAndOpen();
+			} else {
+				void this.runColdAction(
+					search,
+					() => this.ensureSearchBox(),
+					(box) => box?.focusAndOpen(),
+					search,
+				);
+			}
+		};
+		document.addEventListener("keydown", this._shellShortcutKeydown);
+	}
+
+	_recordRecentVisit() {
+		const mode = document
+			.querySelector("meta[name='mode']")
+			?.getAttribute("content");
+		if (mode === "public" || !this.key || !this.kind) return;
+		const mappedKind = RECENT_VISIT_KINDS[this.kind];
+		if (!mappedKind) return;
+		const titleEl =
+			this.elt.querySelector<HTMLElement>(
+				"nav[data-nav='view'] [data-role='title'], [data-role='page-header'] [data-role='title'], #form-name-display, [data-role='title']",
+			) ?? null;
+		const name =
+			titleEl?.textContent?.trim() ||
+			this.elt.dataset.name?.trim() ||
+			document.title?.split(" - ")[0]?.trim() ||
+			"";
+		if (!name) return;
+		const url = window.location.pathname;
+		if (!url || url === "/") return;
+
+		const parent = this._extractRecentParent(mappedKind, name);
+
+		recordRecentVisit({
+			id: this.key,
+			url,
+			name,
+			kind: mappedKind,
+			parent,
+		});
+	}
+
+	_extractRecentParent(
+		mappedKind: string,
+		name: string,
+	): { name: string; kind: string } | null {
+		if (mappedKind !== "page" && mappedKind !== "task") return null;
+		const anchors = this.elt.querySelectorAll<HTMLAnchorElement>(
+			"nav[data-nav='view'] a[data-kind], [data-role='page-header'] a[data-kind]",
+		);
+		for (const anchor of anchors) {
+			if (
+				anchor.hasAttribute("data-menu-item") ||
+				anchor.closest(
+					"[data-menu-anchor], [lp-menu], [role='menu'], [popover], [data-role='actions']",
+				)
+			) {
+				continue;
+			}
+			const clone = anchor.cloneNode(true) as HTMLElement;
+			for (const icon of clone.querySelectorAll(".icon")) icon.remove();
+			const parentName = clone.textContent?.trim() || "";
+			const parentKind = anchor.dataset.kind || "";
+			if (parentName && parentKind && parentName !== name) {
+				return { name: parentName, kind: parentKind };
+			}
+		}
+		return null;
 	}
 
 	_activateSearchBox(box: SearchBox | null) {
@@ -324,11 +435,16 @@ export default class ShellView {
 	}
 
 	_removeColdControlListeners() {
-		if (!this._shellColdControl) return;
-		for (const type of ["input", "click"]) {
-			document.removeEventListener(type, this._shellColdControl, true);
+		if (this._shellColdControl) {
+			for (const type of ["input", "click"]) {
+				document.removeEventListener(type, this._shellColdControl, true);
+			}
+			this._shellColdControl = null;
 		}
-		this._shellColdControl = null;
+		if (this._shellShortcutKeydown) {
+			document.removeEventListener("keydown", this._shellShortcutKeydown);
+			this._shellShortcutKeydown = null;
+		}
 	}
 
 	async sync({ hidden = document.hidden }: ViewSyncOptions = {}) {
@@ -343,6 +459,7 @@ export default class ShellView {
 		this._published = true;
 		this.elt.setAttribute("initialized", "");
 		this.elt._lp_view = this;
+		this._recordRecentVisit();
 		markPerformance("lagniappe:view-ready");
 		this._resolvePublished?.(this);
 		if (!this.hasDeferredServices) {

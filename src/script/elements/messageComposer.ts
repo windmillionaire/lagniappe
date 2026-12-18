@@ -192,6 +192,7 @@ export class MessageComposer {
 		this.linkErrorMessage = null;
 		this._linkCheckLifecycle = null;
 		this._submit = this._submit.bind(this);
+		this._bodyKeydown = this._bodyKeydown.bind(this);
 		this._recipientUpdated = this._recipientUpdated.bind(this);
 		this._linkToggleChanged = this._linkToggleChanged.bind(this);
 	}
@@ -309,6 +310,7 @@ export class MessageComposer {
 		this.recipient.init();
 		this.input.addEventListener("updated", this._recipientUpdated);
 		this.includePageLink?.addEventListener("change", this._linkToggleChanged);
+		this.body?.addEventListener("keydown", this._bodyKeydown);
 		this.form.addEventListener("submit", this._submit);
 		this._activate(recipient);
 	}
@@ -488,9 +490,21 @@ export class MessageComposer {
 		await this.modalController?.remove();
 	}
 
+	_bodyKeydown(event: KeyboardEvent) {
+		if (
+			(event.metaKey || event.ctrlKey) &&
+			!event.altKey &&
+			event.key === "Enter"
+		) {
+			event.preventDefault();
+			this.form?.requestSubmit();
+		}
+	}
+
 	_releaseModal(controller: ComposerModal) {
 		this._linkCheckLifecycle?.invalidate?.();
 		this.form?.removeEventListener("submit", this._submit);
+		this.body?.removeEventListener("keydown", this._bodyKeydown);
 		this.input?.removeEventListener("updated", this._recipientUpdated);
 		this.includePageLink?.removeEventListener(
 			"change",

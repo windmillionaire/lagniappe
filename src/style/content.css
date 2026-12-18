@@ -308,6 +308,10 @@
 		background-color: var(--color-note-bg);
 		color: var(--color-note-dark);
 	}
+	&[data-due="none"] {
+		background-color: var(--color-base-bg);
+		color: var(--color-base-medium);
+	}
 }
 
 /* @style badge.default */

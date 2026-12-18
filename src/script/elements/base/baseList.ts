@@ -55,6 +55,10 @@ export class BaseList extends Widget<
 	declare _itemCount: number;
 	declare _isEmpty: boolean;
 	declare _offlineClick: (e: Event) => Promise<void>;
+	declare _paginationStack: string[];
+	declare _activePageRoute: string | null;
+	declare _paginating: boolean;
+	declare _inPaginationCommit: boolean;
 
 	onAfterSwap?(nextTarget: HTMLElement, prevTarget: HTMLElement): void;
 	onAfterCommitRefresh?(html: ListHtml): void;
@@ -67,6 +71,79 @@ export class BaseList extends Widget<
 		this._itemCount = 0;
 		this._isEmpty = false;
 		this._offlineClick = this._handleOfflineClick.bind(this);
+		this._paginationStack = [];
+		this._activePageRoute = null;
+		this._paginating = false;
+		this._inPaginationCommit = false;
+	}
+
+	resetPagination() {
+		this._paginationStack = [];
+		this._activePageRoute = null;
+	}
+
+	_syncPaginationControls() {
+		const prev = this.target.querySelector<HTMLButtonElement>(
+			"[lp-control='previous']",
+		);
+		if (!prev) return;
+		const previousRoute =
+			this._paginationStack[this._paginationStack.length - 1];
+		if (previousRoute) {
+			prev.dataset.route = previousRoute;
+		}
+	}
+
+	async paginate(
+		direction: "previous" | "next",
+		route: string,
+		load: (url: string) => Promise<unknown>,
+	): Promise<boolean> {
+		if (this._paginating || this._destroyed) return false;
+		const targetRoute =
+			direction === "previous" && this._paginationStack.length > 0
+				? this._paginationStack[this._paginationStack.length - 1]
+				: route;
+		if (!targetRoute) return false;
+
+		this._paginating = true;
+		try {
+			const response = await load(targetRoute);
+			if (this._destroyed || !response) return false;
+			const commit = this.prepareRefresh
+				? await this.prepareRefresh(response)
+				: () => this.refresh?.(response);
+			if (!commit || this._destroyed) return false;
+			const currentRoute =
+				this._activePageRoute ??
+				(this as { route?: string }).route ??
+				this.target?.dataset.route ??
+				null;
+			await withTransition(
+				() => {
+					if (this._destroyed) return;
+					if (direction === "next") {
+						if (currentRoute) this._paginationStack.push(currentRoute);
+						this._activePageRoute = targetRoute;
+					} else {
+						this._paginationStack.pop();
+						this._activePageRoute =
+							this._paginationStack.length > 0 ? targetRoute : null;
+					}
+					this._inPaginationCommit = true;
+					try {
+						commit();
+					} finally {
+						this._inPaginationCommit = false;
+					}
+					this._syncPaginationControls();
+				},
+				{ label: `${this.name}:paginate` },
+			);
+			return true;
+		} finally {
+			this._paginating = false;
+		}
 	}
 
 	init() {
@@ -82,6 +159,26 @@ export class BaseList extends Widget<
 
 	async _handleOfflineClick(e: Event) {
 		if (!(e.target instanceof Element)) return;
+		const editButton = e.target.closest<HTMLButtonElement>(
+			"[data-action='edit-note']",
+		);
+		if (editButton) {
+			const item = editButton.closest<HTMLLIElement>("li[data-kind='note']");
+			if (!item) return;
+			e.preventDefault();
+			const { openInlineNoteEditor } = await import(
+				"../../shared/noteEditor.ts"
+			);
+			const online =
+				"online" in this.view
+					? Boolean((this.view as { online?: boolean }).online)
+					: true;
+			openInlineNoteEditor(item, {
+				online,
+				onSaved: (nextItem) => this.view.addFlash?.(nextItem),
+			});
+			return;
+		}
 		const button = e.target.closest<HTMLButtonElement>(
 			"[data-action='discard-offline-note']",
 		);
@@ -93,6 +190,13 @@ export class BaseList extends Widget<
 			action: "create",
 			client_key: key,
 		});
+	}
+
+	override protectionState() {
+		if (this.target?.querySelector("[data-role='note-edit-form']")) {
+			return "dirty" as const;
+		}
+		return super.protectionState();
 	}
 
 	handleOfflineQueue({ phase, queue, record }: QueueContext) {
@@ -257,6 +361,9 @@ export class BaseList extends Widget<
 	}
 
 	_commitTargetSwap(nextTarget: HTMLElement, html: ListHtml) {
+		if (!this._inPaginationCommit) {
+			this.resetPagination();
+		}
 		this._itemCount = 0;
 		this._isEmpty = nextTarget.children?.length === 0;
 		this._swapTarget(nextTarget);

@@ -84,3 +84,93 @@ export const clearRecentSearchResults = () => {
 		localStorage.removeItem(key);
 	});
 };
+
+export interface RecentVisitRecord {
+	id: string;
+	url: string;
+	name: string;
+	kind: string;
+	parent?: { id?: string; kind?: string; name?: string } | null;
+}
+
+const RECENT_SEARCH_KEY = "recent-search";
+const RECENT_SEARCH_LIMIT = 10;
+const TOP_LEVEL_RECENT_KINDS = new Set(["category", "project", "form"]);
+
+interface StoredRecentEntry {
+	id?: string;
+	url?: string;
+	details?: {
+		id?: string;
+		kind?: string;
+		name?: string;
+		parent?: { id?: string; kind?: string; name?: string } | null;
+	};
+}
+
+export function sanitizeRecentSearchEntries<T>(entries: T[]): {
+	entries: T[];
+	changed: boolean;
+} {
+	let changed = false;
+	const cleaned = entries.map((raw) => {
+		if (!raw || typeof raw !== "object") return raw;
+		const entry = raw as StoredRecentEntry;
+		const details = entry.details;
+		if (!details?.parent) return raw;
+		const kind = String(details.kind || "");
+		const parentName = String(details.parent.name || "");
+		if (
+			TOP_LEVEL_RECENT_KINDS.has(kind) ||
+			parentName.startsWith("cloud_download")
+		) {
+			changed = true;
+			const { parent: _dropped, ...restDetails } = details;
+			return { ...entry, details: restDetails } as T;
+		}
+		return raw;
+	});
+	return { entries: cleaned, changed };
+}
+
+export const recordRecentVisit = (visit: RecentVisitRecord) => {
+	const url = visit.url.trim();
+	const name = visit.name.trim();
+	const rawKind = visit.kind.trim();
+	const kind = rawKind === "builder" ? "form" : rawKind;
+	const id = visit.id.trim();
+	if (!url || !name || !kind || !id) return;
+
+	const raw = localStore.getJSON(RECENT_SEARCH_KEY, []);
+	const existing = Array.isArray(raw)
+		? sanitizeRecentSearchEntries(raw as StoredRecentEntry[]).entries
+		: [];
+	const filtered = existing.filter((entry) => {
+		if (!entry || typeof entry !== "object") return false;
+		if (entry.url && entry.url === url) return false;
+		const entryId = entry.id || entry.details?.id;
+		const entryKind = entry.details?.kind;
+		if (entryId && entryId === id && (!entryKind || entryKind === kind)) {
+			return false;
+		}
+		return true;
+	});
+	const parent =
+		!TOP_LEVEL_RECENT_KINDS.has(kind) && visit.parent?.name
+			? visit.parent
+			: null;
+	const nextEntry = {
+		id,
+		url,
+		details: {
+			id,
+			name,
+			kind,
+			...(parent ? { parent } : {}),
+		},
+	};
+	localStore.setJSON(
+		RECENT_SEARCH_KEY,
+		[nextEntry, ...filtered].slice(0, RECENT_SEARCH_LIMIT),
+	);
+};

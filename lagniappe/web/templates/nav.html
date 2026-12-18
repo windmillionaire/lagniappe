@@ -151,9 +151,15 @@
         <a href="{{ url_for('messages.index') }}"
            role="menuitem"
            data-kind="user"
+           data-role="nav-messages-link"
+           data-unread-route="{{ url_for('message_internal.unread') }}"
            class="{{ styles.nav.menu.item }}">
           {{ render_icon("email", styles.icon.default) }}
           <span>Messages</span>
+          <span data-role="messages-unread-dot"
+                data-visible="false"
+                aria-hidden="true"
+                class="ml-auto hidden size-2 shrink-0 rounded-full bg-user-default data-[visible=true]:inline-block"></span>
         </a>
       {% endif %}
       <a href="{{ url_for('tasks.task_index') }}"
@@ -259,6 +265,8 @@
                      value="{{ active_search_query }}"
                      class="{{ styles.nav.search.input }}"
                      placeholder="Search..."
+                     title="Search (Ctrl+K or /)"
+                     aria-keyshortcuts="Control+K Meta+K /"
                      autocomplete="off"
                      inputmode="search"
                      enterkeyhint="search"

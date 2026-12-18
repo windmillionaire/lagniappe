@@ -377,6 +377,7 @@ export class ToolReportList extends BaseList {
 	_selectFilter(value: ReportFilter) {
 		if (value === this.filter) return;
 		this._watchedPendingKeys.clear();
+		this.resetPagination();
 		this.filter = value;
 		localStore.setJSON(this.storageKey, this.filter);
 		if (this.serverFiltered && this.view.online) {
