@@ -1752,3 +1752,55 @@ def test_generate_site_images_produces_expected_icons_ico_and_splash_screens():
             assert image.size == expected_size
             if not filename.startswith("splash-"):
                 assert image.mode == "RGBA"
+
+
+@pytest.mark.unit
+def test_cache_rebuild_record_error_uses_user_page_url():
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.tools.site import cache_rebuild
+
+    page_key = Key("instances", 42, project="test-project")
+    user_row = DatastoreEntity(key=Key("users", 7, project="test-project"))
+    user_row.update(type="user", name="Sam", page=page_key)
+    entry = cache_rebuild._record_error(user_row, RuntimeError("broken"))
+    assert entry["url"] == f"/pages/{cache_rebuild.encode_urlsafe_key(page_key)}"
+
+
+@pytest.mark.unit
+def test_email_configuration_status_redacts_secrets(monkeypatch):
+    from lagniappe import CONFIG
+    from lagniappe.core.tools.site import health as site_health
+
+    monkeypatch.setattr(
+        CONFIG,
+        "AUTH_EMAIL_CONFIG",
+        {
+            "provider": "smtp",
+            "service": "Postmark",
+            "host": "smtp.postmarkapp.com",
+            "port": 587,
+            "security": "starttls",
+            "username": "secret-user",
+            "password": "super-secret-password",
+            "senderEmail": "noreply@example.com",
+            "senderName": "Lagniappe",
+        },
+        raising=False,
+    )
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True, raising=False)
+    monkeypatch.setattr(
+        CONFIG,
+        "AI_EMAIL_PUBLIC",
+        {"enabled": True, "addresses": {"ai": "ai@mail.example.com"}},
+        raising=False,
+    )
+
+    status = site_health.email_configuration_status()
+    assert status["smtp_configured"] is True
+    assert status["smtp_host"] == "smtp.postmarkapp.com"
+    assert status["smtp_sender"] == "noreply@example.com"
+    assert status["ai_email_enabled"] is True
+    assert status["ai_email_address"] == "ai@mail.example.com"
+    assert "super-secret-password" not in repr(status)
+    assert "secret-user" not in repr(status)

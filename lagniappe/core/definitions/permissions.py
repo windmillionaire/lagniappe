@@ -199,7 +199,7 @@ class Specific(Enum):
             return cls.CATEGORIES
         elif kind == "project":
             return cls.PROJECTS
-        elif kind == "page":
+        elif kind in ("page", "user"):
             return cls.PAGES
         elif kind == "group":
             return cls.GROUPS

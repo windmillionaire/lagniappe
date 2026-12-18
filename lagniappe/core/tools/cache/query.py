@@ -461,6 +461,83 @@ def kind_search(
     return _current_search_results(formatted_results)[0]
 
 
+def _extract_field_tokens(query_string: str) -> list[str]:
+    """Extract searchable RediSearch tokens from a form-field lookup string."""
+    normalized = SUBSTITUTE.sub(" ", str(query_string or ""))
+    return [
+        token
+        for token in normalized.split()
+        if token and token.lower() not in STOPWORDS
+    ]
+
+
+def _extract_field_values(doc: object, field_label: str) -> list[str]:
+    """Return unescaped raw form values matching ``field_label`` on a search doc."""
+    raw_keys = getattr(doc, "keys", None)
+    raw_values = getattr(doc, "values", None)
+    if isinstance(raw_keys, bytes):
+        raw_keys = raw_keys.decode("utf-8")
+    if isinstance(raw_values, bytes):
+        raw_values = raw_values.decode("utf-8")
+    if not isinstance(raw_keys, str) or not isinstance(raw_values, str):
+        return []
+    keys = [_unescape_pipe(key) for key in PIPE.split(raw_keys)]
+    values = [_unescape_pipe(value) for value in PIPE.split(raw_values)]
+    return [
+        value
+        for key, value in zip(keys, values, strict=False)
+        if key == field_label and value != ""
+    ]
+
+
+def page_field_search(
+    query_string: str,
+    field_label: str,
+    restrictions: QueryHashes,
+    belongs_to: GroupScope,
+    *,
+    limit: int = EXACT_LOOKUP_CANDIDATE_LIMIT,
+) -> list[SearchRecord]:
+    """Search cached pages by a specific indexed form field value."""
+    if Restriction.is_denied(restrictions) or not field_label:
+        return []
+
+    tokens = _extract_field_tokens(query_string)
+    if not tokens:
+        return []
+
+    term_list = [
+        f"(@values:{token}*)" if len(token) > 1 else f"(@values:{token})"
+        for token in tokens
+    ]
+    term_list.append("(@kind:{ page })")
+    term_list.append(_add_restricted_to(belongs_to))
+    if not Restriction.is_unrestricted(restrictions):
+        term_list.append(_add_required(restrictions))
+
+    bounded_limit = max(1, min(int(limit or 1), EXACT_LOOKUP_CANDIDATE_LIMIT))
+    redis_query = (
+        Query(" ".join(filter(None, term_list)))
+        .dialect(SEARCH_QUERY_DIALECT)
+        .return_fields("name", "kind", "details_key", "hash", "parent_key", "keys", "values")
+        .paging(0, bounded_limit)
+    )
+    results = cache.search(redis_query)
+
+    formatted: list[SearchRecord] = []
+    for doc in results.docs:
+        matched_values = _extract_field_values(doc, field_label)
+        if not matched_values:
+            continue
+        base = _format_result(doc, snippets=False)
+        for value in matched_values:
+            record: SearchRecord = dict(base)
+            record["form_field"] = field_label
+            record["form_value"] = value
+            formatted.append(record)
+    return _current_search_results(formatted)[0]
+
+
 def _build_search_query_string(
     user_query: str,
     required: QueryHashes,

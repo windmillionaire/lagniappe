@@ -663,3 +663,64 @@ def test_stage_filter_reuses_catalogued_model_without_fetching_it_again(monkeypa
     assert not lookups
     assert compiled.contract == payload
     assert compiled.related == (project, model)
+
+
+@pytest.mark.unit
+def test_saved_filter_condition_description_uses_details_and_readable_comparator():
+    from lagniappe.core.definitions import Comparator
+    from lagniappe.core.tools.filters.ai_query import (
+        _describe_saved_filter_conditions,
+        _saved_filter_fallback_name,
+    )
+
+    text_field = SimpleNamespace(filter_label="Short Text")
+    bool_field = SimpleNamespace(filter_label="Checkbox")
+    cond_text = SimpleNamespace(
+        field=text_field,
+        comparator=Comparator.SUBSTRING,
+        details={
+            "field": text_field,
+            "type": "string",
+            "text": "contains",
+            "status": "SUBSTRING",
+            "value": "old",
+        },
+    )
+    cond_bool = SimpleNamespace(
+        field=bool_field,
+        comparator=Comparator.IS_TRUE,
+        details={
+            "field": bool_field,
+            "type": "boolean",
+            "text": "is true",
+            "status": "IS_TRUE",
+            "value": None,
+        },
+    )
+    saved = SimpleNamespace(conditions=[cond_text, cond_bool])
+
+    described = _describe_saved_filter_conditions(saved)  # type: ignore[arg-type]
+    assert described == [
+        {"field": "Short Text", "comparator": "contains", "display": "old"},
+        {"field": "Checkbox", "comparator": "is", "display": "True"},
+    ]
+    assert (
+        _saved_filter_fallback_name(described, "Wave 1")
+        == "Short Text contains old & Checkbox is True"
+    )
+
+    form_field = SimpleNamespace(filter_label="Form")
+    cond_dict_or = SimpleNamespace(
+        field=form_field,
+        comparator=Comparator.EQUALS,
+        details={
+            "field": form_field,
+            "type": "entity",
+            "text": "is",
+            "status": "EQUALS",
+            "or": [{"name": "All Field Types (Page)", "kind": "form"}],
+        },
+    )
+    assert _describe_saved_filter_conditions(
+        SimpleNamespace(conditions=[cond_dict_or])  # type: ignore[arg-type]
+    ) == [{"field": "Form", "comparator": "is", "display": "All Field Types (Page)"}]

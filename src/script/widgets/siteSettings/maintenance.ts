@@ -55,8 +55,50 @@ interface MigrationStatus {
 	migrations: Migration[];
 }
 
+const SITE_HEALTH_ENDPOINT = "/l/site-health";
+const SITE_HEALTH_REPAIR_ENDPOINT = "/l/site-health/repair-groups";
+const SITE_EMAIL_TEST_ENDPOINT = "/l/site-email-test";
+
+interface EmailStatus {
+	smtp_configured: boolean;
+	smtp_service: string;
+	smtp_host: string;
+	smtp_sender: string;
+	ai_email_enabled: boolean;
+	ai_email_address: string;
+}
+
+interface WorkspaceHealth {
+	orphaned_group_refs: Array<{
+		kind: string;
+		key: string;
+		name: string;
+		url: string;
+		dead_count: number;
+	}>;
+	never_logged_in_users: Array<{ name: string; email: string; url: string }>;
+	unused_forms: Array<{ name: string; url: string }>;
+	paused_automations: Array<{ name: string; failures: number; url: string }>;
+	email_status?: EmailStatus;
+}
+
 interface MigrationResponse {
 	migration_status?: MigrationStatus | null;
+	email_status?: EmailStatus | null;
+}
+
+interface HealthResponse {
+	health?: WorkspaceHealth;
+	repair?: {
+		repaired_entities: number;
+		repaired_users: number;
+		repaired_groups: number;
+	};
+}
+
+interface EmailTestResponse {
+	sent?: boolean;
+	recipient?: string;
 }
 
 interface CacheResponse extends MigrationResponse {
@@ -66,25 +108,249 @@ interface CacheResponse extends MigrationResponse {
 export class SiteMaintenance extends SiteSetting<MaintenanceEndpoints> {
 	declare _migrationStatus: MigrationStatus | null;
 	declare _cacheStatus: CacheStatus | null;
+	declare _emailStatus: EmailStatus | null;
 
 	constructor(attributes: SiteSettingAttributes<MaintenanceEndpoints>) {
 		super(attributes);
 		this._migrationStatus = null;
 		this._cacheStatus = null;
+		this._emailStatus = null;
 	}
 
 	init() {
 		this._initActions();
 		this._initConfiguration();
+		this._initHealthAndEmail();
 	}
 
 	updated(response: MigrationResponse) {
 		this._migrationStatus = response.migration_status || null;
+		if (response.email_status) this._emailStatus = response.email_status;
 	}
 
 	postreconcile() {
 		this._renderMigrationStatus(this._migrationStatus);
 		this._renderCacheStatus(this._cacheStatus);
+		this._renderEmailStatus(this._emailStatus);
+	}
+
+	_initHealthAndEmail() {
+		const healthButton = this.target.querySelector<HTMLButtonElement>(
+			"[data-role='run-health-check']",
+		);
+		healthButton?.addEventListener("click", () => {
+			void this._runHealthCheck(healthButton);
+		});
+
+		const testEmailButton = this.target.querySelector<HTMLButtonElement>(
+			"[data-role='send-test-email']",
+		);
+		testEmailButton?.addEventListener("click", () => {
+			void this._sendTestEmail(testEmailButton);
+		});
+	}
+
+	_renderEmailStatus(status: EmailStatus | null) {
+		const summary = this.target.querySelector<HTMLElement>(
+			"[data-role='email-status-summary']",
+		);
+		const testBtn = this.target.querySelector<HTMLButtonElement>(
+			"[data-role='send-test-email']",
+		);
+		if (!summary || !status) return;
+		const smtpText = status.smtp_configured
+			? `SMTP configured (${status.smtp_service}${status.smtp_host ? ` · ${status.smtp_host}` : ""}${status.smtp_sender ? ` · ${status.smtp_sender}` : ""})`
+			: "Outbound SMTP not configured";
+		const inboundText = status.ai_email_enabled
+			? `Inbound AI Email on${status.ai_email_address ? ` (${status.ai_email_address})` : ""}`
+			: "Inbound AI Email off";
+		summary.textContent = `${smtpText} · ${inboundText}`;
+		if (testBtn) testBtn.disabled = !status.smtp_configured;
+	}
+
+	async _sendTestEmail(button: HTMLButtonElement) {
+		const feedback = this.target.querySelector<HTMLElement>(
+			"[data-role='email-test-feedback']",
+		);
+		button.disabled = true;
+		const original = button.textContent || "Send test email to me";
+		button.textContent = "Sending…";
+		if (feedback) {
+			feedback.textContent = "";
+			feedback.dataset.visible = "false";
+		}
+		try {
+			const response = await request.post<EmailTestResponse>(
+				SITE_EMAIL_TEST_ENDPOINT,
+				{},
+				{ replaceErrorPage: false },
+			);
+			if (feedback) {
+				feedback.dataset.visible = "true";
+				if (response?.ok) {
+					feedback.className = "text-xs font-semibold text-success-dark";
+					feedback.textContent = `Test email sent to ${response.recipient || "your account email"}.`;
+				} else {
+					feedback.className = "text-xs font-semibold text-delete-default";
+					feedback.textContent =
+						response?.error || "Unable to send test email.";
+				}
+			}
+		} finally {
+			button.disabled = !this._emailStatus?.smtp_configured;
+			button.textContent = original;
+		}
+	}
+
+	async _runHealthCheck(button: HTMLButtonElement) {
+		const errorEl = this.target.querySelector<HTMLElement>(
+			"[data-role='health-check-error']",
+		);
+		const container = this.target.querySelector<HTMLElement>(
+			"[data-role='health-check-results']",
+		);
+		button.disabled = true;
+		button.textContent = "Checking…";
+		if (errorEl) {
+			errorEl.textContent = "";
+			errorEl.dataset.visible = "false";
+		}
+		try {
+			const response = await request.get<HealthResponse>(
+				SITE_HEALTH_ENDPOINT,
+				null,
+				{ replaceErrorPage: false },
+			);
+			if (!response?.ok || !response.health) {
+				if (errorEl) {
+					errorEl.textContent =
+						response?.error || "Unable to run workspace health check.";
+					errorEl.dataset.visible = "true";
+				}
+				return;
+			}
+			if (response.health.email_status) {
+				this._emailStatus = response.health.email_status;
+				this._renderEmailStatus(this._emailStatus);
+			}
+			if (container) this._renderHealthResults(container, response.health);
+		} finally {
+			button.disabled = false;
+			button.textContent = "Run health check";
+		}
+	}
+
+	_renderHealthResults(container: HTMLElement, health: WorkspaceHealth) {
+		const blocks: HTMLElement[] = [];
+
+		const buildSection = (
+			title: string,
+			emptyText: string,
+			items: Array<{ label: string; meta?: string; url: string }>,
+			actionButton?: HTMLButtonElement,
+		) => {
+			const section = document.createElement("div");
+			section.className = "flex flex-col gap-1.5";
+			const header = document.createElement("div");
+			header.className = "flex flex-wrap items-center justify-between gap-2";
+			const heading = document.createElement("strong");
+			heading.className = "text-base-dark";
+			heading.textContent = `${title} (${items.length})`;
+			header.append(heading);
+			if (actionButton) header.append(actionButton);
+			section.append(header);
+			if (!items.length) {
+				const ok = document.createElement("p");
+				ok.className = "text-base-medium";
+				ok.textContent = emptyText;
+				section.append(ok);
+				return section;
+			}
+			const ul = document.createElement("ul");
+			ul.className = "flex flex-wrap gap-1.5";
+			for (const item of items) {
+				const li = document.createElement("li");
+				const link = document.createElement("a");
+				link.href = item.url;
+				link.className =
+					"inline-flex items-center gap-1 rounded border border-base-light/70 bg-base-bg/60 px-2 py-0.5 text-page-default hover:underline";
+				link.textContent = item.meta
+					? `${item.label} (${item.meta})`
+					: item.label;
+				li.append(link);
+				ul.append(li);
+			}
+			section.append(ul);
+			return section;
+		};
+
+		let repairBtn: HTMLButtonElement | undefined;
+		if (health.orphaned_group_refs.length > 0) {
+			repairBtn = document.createElement("button");
+			repairBtn.type = "button";
+			repairBtn.dataset.role = "repair-orphaned-groups";
+			repairBtn.className =
+				"inline-flex items-center rounded border border-delete-default/40 bg-surface px-2.5 py-0.5 text-xs font-semibold text-delete-default hover:bg-delete-bg";
+			repairBtn.textContent = "Clean up dead group references";
+			repairBtn.addEventListener("click", async () => {
+				if (!repairBtn) return;
+				repairBtn.disabled = true;
+				repairBtn.textContent = "Cleaning up…";
+				const response = await request.post<HealthResponse>(
+					SITE_HEALTH_REPAIR_ENDPOINT,
+					{},
+					{ replaceErrorPage: false },
+				);
+				if (response?.ok && response.health) {
+					this._renderHealthResults(container, response.health);
+				} else {
+					repairBtn.disabled = false;
+					repairBtn.textContent = "Clean up dead group references";
+				}
+			});
+		}
+
+		blocks.push(
+			buildSection(
+				"Dead group references",
+				"No dead group references found.",
+				health.orphaned_group_refs.map((item) => ({
+					label: item.name,
+					meta: item.kind,
+					url: item.url,
+				})),
+				repairBtn,
+			),
+			buildSection(
+				"Invited users who have never signed in",
+				"All managed users have signed in at least once.",
+				health.never_logged_in_users.map((u) => ({
+					label: u.name,
+					meta: u.email || undefined,
+					url: u.url,
+				})),
+			),
+			buildSection(
+				"Unused forms",
+				"Every form is attached to a category, model task, page, or task.",
+				health.unused_forms.map((f) => ({
+					label: f.name,
+					url: f.url,
+				})),
+			),
+			buildSection(
+				"Auto-paused automations",
+				"No automations are paused from repeated errors.",
+				health.paused_automations.map((a) => ({
+					label: a.name,
+					meta: `${a.failures} errors`,
+					url: a.url,
+				})),
+			),
+		);
+
+		container.replaceChildren(...blocks);
+		container.dataset.visible = "true";
 	}
 
 	_initActions() {

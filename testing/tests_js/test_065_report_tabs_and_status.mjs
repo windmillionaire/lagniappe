@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import esmock from "esmock";
 import { createBrowser } from "../utility/js/environment.mjs";
 
 function reportMarkup({
@@ -375,4 +376,88 @@ test("test_report_inline_rename_posts_and_updates_title_and_handles_escape", asy
 	} finally {
 		view.destroy();
 	}
+});
+
+test("test_open_ask_ai_modal_submits_scope_calls_onSubmitted_and_allows_clearing_scope", async (t) => {
+	createBrowser(t, {
+		formData: "native",
+		html: `<div id="app"></div>`,
+	});
+	if (!HTMLDialogElement.prototype.showModal) {
+		HTMLDialogElement.prototype.showModal = function showModal() {
+			this.open = true;
+		};
+		HTMLDialogElement.prototype.close = function close() {
+			this.open = false;
+			this.dispatchEvent(new Event("close"));
+		};
+	}
+
+	const calls = [];
+	const submittedUrls = [];
+	const { openAskAiModal } = await esmock.strict(
+		"../../src/script/shared/askAiModal.ts",
+		{
+			"../../src/script/shared/request.ts": {
+				request: {
+					post: async (route, body) => {
+						calls.push({ route, entries: Object.fromEntries(body.entries()) });
+						return { ok: true, report_url: "/tools/reports/rep-99" };
+					},
+				},
+			},
+		},
+	);
+
+	// 1. Submit with scope intact -> closes modal, calls onSubmitted, stays in place.
+	const modal1 = openAskAiModal({
+		route: "/tools/ai",
+		scopeKey: "page-key-42",
+		scopeKind: "page",
+		scopeName: "Pump Station",
+		canCreate: true,
+		canAuto: true,
+		autoDefault: true,
+		onSubmitted: (url) => submittedUrls.push(url),
+	});
+	assert.ok(modal1.textContent.includes("Ask AI / Create Plan"));
+	const pill1 = modal1.querySelector("[data-role='ask-ai-scope-pill']");
+	assert.ok(pill1?.classList.contains("lp-filter-chip"));
+	assert.ok(pill1?.textContent.includes("Page: Pump Station"));
+	const textarea1 = modal1.querySelector("[data-role='ask-ai-instructions']");
+	textarea1.value = "Summarize open work";
+	modal1
+		.querySelector("form")
+		.dispatchEvent(new Event("submit", { cancelable: true }));
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].route, "/tools/ai");
+	assert.equal(calls[0].entries.scope_key, "page-key-42");
+	assert.equal(calls[0].entries.response_mode, "json");
+	assert.equal(calls[0].entries.auto_execute, "true");
+	assert.deepEqual(submittedUrls, ["/tools/reports/rep-99"]);
+	assert.equal(modal1.isConnected, false);
+
+	// 2. Clear scope pill before submitting -> omits scope_key.
+	const modal2 = openAskAiModal({
+		route: "/tools/ai",
+		scopeKey: "page-key-42",
+		scopeKind: "page",
+		scopeName: "Pump Station",
+		canCreate: false,
+		canAuto: false,
+		autoDefault: false,
+		onSubmitted: (url) => submittedUrls.push(url),
+	});
+	modal2.querySelector("[data-role='ask-ai-clear-scope']").click();
+	assert.equal(modal2.querySelector("[data-role='ask-ai-scope-pill']"), null);
+	modal2.querySelector("[data-role='ask-ai-instructions']").value =
+		"Global question";
+	modal2
+		.querySelector("form")
+		.dispatchEvent(new Event("submit", { cancelable: true }));
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(calls.length, 2);
+	assert.equal("scope_key" in calls[1].entries, false);
+	assert.equal(submittedUrls.length, 2);
 });

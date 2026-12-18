@@ -160,6 +160,21 @@ class CategoricalElement(ColumnMixin, AIMixin, FilterMixin, SchemaProperty[str |
         match_value = next((k for k, v in self.choices.items() if v == matched), None)
         return match_value
 
+    def _split_import_value(self, value: str) -> list[str]:
+        if self.separator == "__none__":
+            return [value]
+        if self.separator:
+            return [v for v in value.split(self.separator)]
+        if not self.multiple:
+            return [value]
+        stripped = value.strip()
+        if stripped in self.choices.values():
+            return [stripped]
+        for delimiter in (";", "|", ","):
+            if delimiter in value:
+                return [v for v in value.split(delimiter)]
+        return [value]
+
     def validate_import(self, values: object) -> None:  # ty: ignore[lost-keyword-for-regular-parameter] -- existing CSV keyword is plural.
         if not values:
             self.value = None
@@ -168,10 +183,7 @@ class CategoricalElement(ColumnMixin, AIMixin, FilterMixin, SchemaProperty[str |
         matched = []
 
         for value in cast(Iterable[str], values):
-            imported = (
-                [v for v in value.split(self.separator)] if self.separator else [value]
-            )
-            for v in imported:
+            for v in self._split_import_value(value):
                 matched.append(self._match_value(v.strip()))
 
         if self.multiple:

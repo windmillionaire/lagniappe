@@ -432,11 +432,11 @@ def test_offline_modal_opens_from_button_and_dismisses_with_focus_return(
             modal = Modal(user.page)
             modal.open(indicator)
             expect(
-                user.page.get_by_role("dialog", name="Offline")
+                user.page.get_by_role("dialog", name="Offline & Sync")
             ).to_be_visible()
             assert modal.element.evaluate("el => el.matches('dialog:modal')") is True
             expect(
-                modal.element.get_by_role("heading", name="Offline", exact=True)
+                modal.element.get_by_role("heading", name="Offline & Sync", exact=True)
             ).to_be_visible()
             expect(modal.element).to_contain_text("Cached pages remain available")
             expect(modal.element).to_contain_text(

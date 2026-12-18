@@ -619,3 +619,121 @@ test("test_offline_replay_routes_409_conflict_and_lock_conflict_distinctly", asy
 		await remaining(env, lockQueue, ["first", "second"]);
 	}
 });
+
+test("test_offline_queue_isolates_conflicts_and_permanent_4xx_while_preserving_retry_and_metadata", async (t) => {
+	const dom = createBrowser(t, {
+		formData: "native",
+		url: "https://lagniappe.test/pages/page-a",
+		html: `<nav data-nav="view"><span data-role="title">Pump Station A</span></nav>`,
+	});
+	installIndexedDB(t, dom.window);
+	const owner = document.createElement("meta");
+	owner.name = "offline-owner";
+	owner.content = "b2-owner";
+	document.head.append(owner);
+
+	const storage = await import("../../src/script/shared/offline.ts");
+	const sent = [];
+	let mode = "initial";
+	const send = async (route) => {
+		sent.push(route);
+		if (route === "/pages/page-a/form" && mode === "initial") {
+			return { ok: true, conflict: true, message: "Edited by another user." };
+		}
+		if (route === "/pages/page-gone/form") {
+			return { ok: false, status: 404, error: "Page was deleted." };
+		}
+		return { ok: true };
+	};
+
+	const { OfflineQueue } = await esmock.strict(
+		"../../src/script/shared/offlineQueue.ts",
+		{
+			"../../src/script/shared/request.ts": {
+				request: { post: send, put: send, delete: send },
+			},
+		},
+	);
+
+	const workEvents = [];
+	window.addEventListener("offline-work-changed", () => {
+		workEvents.push("changed");
+	});
+
+	const queue = new OfflineQueue({ online: true, components: {} });
+	await queue.init();
+
+	const formData = new FormData();
+	formData.set("body", "Check pressure gauge");
+	await queue.queue({
+		id: "mut-conflict",
+		kind: "page",
+		action: "update",
+		method: "PUT",
+		route: "/pages/page-a/form",
+		target_key: "page-a",
+		created_at: 1,
+		data: formData,
+	});
+	await queue.queue({
+		id: "mut-same-entity-blocked",
+		kind: "page",
+		action: "update",
+		method: "PUT",
+		route: "/pages/page-a/form-2",
+		target_key: "page-a",
+		created_at: 2,
+		fields: [],
+	});
+	await queue.queue({
+		id: "mut-404",
+		kind: "page",
+		action: "update",
+		method: "PUT",
+		route: "/pages/page-gone/form",
+		target_key: "page-gone",
+		created_at: 3,
+		fields: [],
+	});
+	await queue.queue({
+		id: "mut-note",
+		kind: "note",
+		action: "create",
+		method: "POST",
+		route: "/l/notes",
+		client_key: "offline:mut-note",
+		created_at: 4,
+		fields: [["body", "Independent Home note"]],
+	});
+
+	assert.equal(queue.records[0].source_url, "/pages/page-a");
+	assert.equal(queue.records[0].label, "Pump Station A (update)");
+	assert.equal(queue.records[3].label, "Note: Independent Home note");
+
+	// Conflict on page-a blocks page-a's 2nd edit, flags 404 on page-gone,
+	// and STILL replays the independent Home note cleanly.
+	assert.equal(await queue.replay(), 1);
+	assert.deepEqual(sent, [
+		"/pages/page-a/form",
+		"/pages/page-gone/form",
+		"/l/notes",
+	]);
+	assert.equal(queue.conflicts.length, 2);
+
+	const persisted = await storage.getOfflineMutations();
+	const persistedConflict = persisted.find((r) => r.id === "mut-conflict");
+	assert.equal(persistedConflict.conflict_state, "conflict");
+	assert.equal(persistedConflict.conflict_message, "Edited by another user.");
+	assert.equal(persistedConflict.conflictResponse, undefined);
+	assert.ok(workEvents.length > 0);
+
+	// retryOne clears conflict_state and replays page-a + its queued follow-up.
+	mode = "resolved";
+	const retried = await queue.retryOne("mut-conflict");
+	assert.equal(retried, 2);
+	assert.deepEqual(
+		queue.records.map((r) => r.id),
+		["mut-404"],
+	);
+	queue.destroy();
+});

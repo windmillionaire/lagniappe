@@ -79,14 +79,21 @@ class PermissionsMixin[Owner: User | UserGroup]:
         self, permissions: dict[str, Action], required: Mapping[str, Iterable[str]]
     ) -> None:
         """Prune redundant child permissions and mark parent restrictions."""
+        general_values = {g.value for g in General}
         for hash, parents in required.items():
-            general_values = {g.value for g in General}
+            action = permissions.get(hash, Action.NONE)
+            if action != Action.NONE and any(
+                permissions.get(parent, Action.NONE).implies(action)
+                for parent in parents
+                if parent != hash and parent in general_values
+            ):
+                permissions.pop(hash, None)
+                continue
             parent_actions = {
                 p: permissions.get(p, Action.RESTRICTED)
                 for p in parents
                 if p != hash and p not in general_values
             }
-            action = permissions.get(hash, Action.NONE)
             for parent, parent_action in parent_actions.items():
                 if parent_action.implies(action):
                     permissions.pop(hash, None)

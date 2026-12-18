@@ -416,3 +416,115 @@ def test_postpone_task_due_date_to_no_due_date(get_admin, get_user):
     home = user.go(SitePages.HOME)
     task_item = home.task_list.get_item(task)
     expect(task_item).to_have_attribute("data-due-date", local_date_iso())
+
+
+# @template home/tasks.html::create
+# @template home/tasks.html::list
+@pytest.mark.e2e
+def test_home_task_scope_tabs_recurring_create_and_undo_toast(get_user):
+    """Verify Home task scope tabs, recurring creation, and snooze/complete Undo toasts."""
+    identity = f"home-scopes-{uuid4().hex[:8]}"
+    user = get_user(
+        UserDefinition(
+            name=identity,
+            email=f"{identity}@example.test",
+            admin=True,
+        )
+    )
+    due_task_name = f"Due Soon Task {uuid4().hex[:8]}"
+    undated_task_name = f"Undated Task {uuid4().hex[:8]}"
+    recurring_task_name = f"Recurring Create Task {uuid4().hex[:8]}"
+
+    home = user.go(SitePages.HOME)
+
+    # 1. Create a recurring task due today from Home CreateUserTask and verify persistence.
+    create_form = home.create_task_form()
+    create_form.locator(FormElements.NAME).fill(recurring_task_name)
+    create_form.locator("button[data-action='schedule']").click()
+    expect(create_form.locator("input[name='due-date']")).to_be_visible()
+    DueDates.personal_task_due_today.set(create_form)
+    create_form.locator("input[name='recurring']").check()
+    expect(create_form.locator("[data-role='recurring']")).to_be_visible()
+    with user.page.expect_response("**/personal"):
+        SpinnerButtons.CREATE.click(create_form)
+    expect(create_form).to_be_hidden()
+
+    recurring_item = home.task_list.new_item(recurring_task_name, flash=False)
+    recurring_key = recurring_item.get_attribute("data-key")
+    assert recurring_key
+    saved_recurring = Entities.fetch_one(
+        recurring_key,
+        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+    )
+    assert saved_recurring.properties.recurring.section.get("interval") == 1
+    assert saved_recurring.properties.recurring.section.get("unit") == "day"
+
+    # 2. Seed one non-recurring task due today and one undated task.
+    due_task = Task(
+        user=user,
+        definition=TaskDefinition(
+            name=due_task_name,
+            origin=SitePages.HOME,
+            due_date=DueDates.personal_task_due_today,
+        ),
+    ).create()
+    undated_task = Task(
+        user=user,
+        definition=TaskDefinition(
+            name=undated_task_name,
+            origin=SitePages.HOME,
+        ),
+    ).create()
+
+    home = user.go(SitePages.HOME)
+    task_list_el = home.task_list.list
+    expect(home.task_list.get_item(due_task)).to_be_visible()
+    expect(home.task_list.get_item(undated_task)).to_have_count(0)
+
+    # 3. Switch scope tabs: No Due Date shows only undated; All shows both.
+    with user.page.expect_response("**/l/get/tasks?scope=unscheduled"):
+        task_list_el.locator(
+            "[data-role='task-scope'][data-scope='unscheduled']"
+        ).click()
+    expect(home.task_list.get_item(undated_task)).to_be_visible()
+    expect(home.task_list.get_item(due_task)).to_have_count(0)
+
+    with user.page.expect_response("**/l/get/tasks?scope=all"):
+        task_list_el.locator("[data-role='task-scope'][data-scope='all']").click()
+    expect(home.task_list.get_item(undated_task)).to_be_visible()
+    expect(home.task_list.get_item(due_task)).to_be_visible()
+
+    with user.page.expect_response("**/l/get/tasks?scope=due"):
+        task_list_el.locator("[data-role='task-scope'][data-scope='due']").click()
+    due_item = home.task_list.get_item(due_task)
+    expect(due_item).to_be_visible()
+
+    # 4. Snooze to Tomorrow shows Undo toast; clicking Undo restores today's due date.
+    PostponeDropdown.TOMORROW.select(due_item)
+    expect(home.task_list.get_item(due_task)).to_have_attribute(
+        "data-due-date", local_date_plus_days_iso(1)
+    )
+    toast_region = user.locate("#lp-toast-region")
+    undo_snooze = toast_region.locator("[data-role='toast-action']").filter(
+        has_text="Undo"
+    ).last
+    expect(undo_snooze).to_be_visible()
+    with user.page.expect_response("**/change-due-date"):
+        undo_snooze.click()
+    expect(home.task_list.get_item(due_task)).to_have_attribute(
+        "data-due-date", local_date_iso()
+    )
+
+    # 5. Completing a non-recurring task shows Undo toast; clicking Undo reopens it.
+    with user.page.expect_response("**/complete"):
+        home.task_list.get_item(due_task).locator(home.COMPLETE_TASK_CHECKBOX).click()
+    expect(home.task_list.get_item(due_task)).to_have_count(0)
+    undo_complete = toast_region.locator("[data-role='toast-action']").filter(
+        has_text="Undo"
+    ).last
+    expect(undo_complete).to_be_visible()
+    with user.page.expect_response("**/complete"):
+        undo_complete.click()
+    restored_item = home.task_list.get_item(due_task)
+    expect(restored_item).to_be_visible()
+    expect(restored_item).to_have_attribute("data-due-date", local_date_iso())

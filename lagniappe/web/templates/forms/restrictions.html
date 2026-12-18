@@ -1,23 +1,25 @@
 {% import 'forms/access_restrictions.html' as access %}
+{% import 'pages/restrictions.html' as restrictions %}
 
 {% macro restrict_access(form) %}
   <form data-role="restrict-access" data-form-control="access-restrictions"
-       class="{{ styles.form.tools }} w-full box-border rounded-md bg-kind-bg p-4 border border-kind-default"
+       class="{{ styles.form.tools }} w-full box-border rounded-lg border border-base-light/50 bg-surface p-4 shadow-2xs"
        data-kind="user"
        data-route="{{ url_for('forms.restrictions', key=form.urlsafe_key) }}"
        method="post">
     <div class="flex flex-col gap-3">
-      <div class="flex flex-col gap-2">
+      <div class="flex flex-col gap-1.5">
         <h3 class="{{ styles.form.header.title }}">
-          {{ render_icon("group") }}
+          {{ render_icon("group", "text-user-default") }}
           <span>Access Restrictions</span>
         </h3>
-        <p class="text-sm text-base-dark italic"
+        <p class="text-xs leading-snug text-base-medium"
            data-role="restricted-description">
           Administrators can always view restricted content. When groups are listed, other users must belong
           to at least one to view this form and the pages or tasks that use it. Page restrictions also apply.
         </p>
       </div>
+      {{ restrictions.access_summary_card(form, "Who has access") }}
       {{ access.fields(form) }}
     </div>
     <div class="{{ styles.button.group }}" data-role="submit-group">

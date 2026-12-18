@@ -282,6 +282,27 @@ def test_field_visibility(get_admin, get_user):
     builder.open_condition("visibility")
     _condition_select(builder, checkbox.title)
     expect(builder.condition).to_contain_text("is checked")
+    # Confirm "is unchecked" option is offered and evaluates inverted before restoring "is checked".
+    state_select = Select(builder.condition.locator("[data-combobox-id]").last)
+    state_select.select_by_name("is unchecked")
+    builder.save_condition()
+    _close_condition(builder)
+    assert builder.schema_field(notes.id)["visibility"][0]["checked"] is False
+    preview = builder.toggle_preview()
+    target = preview.locator(f"[id^='{notes.id}-']")
+    expect(target).to_have_attribute("data-visible", "true")
+    preview.locator(f"[id^='{checkbox.id}-'] input[type='checkbox']").check()
+    expect(target).to_have_attribute("data-visible", "false")
+    user.page.locator(builder.PREVIEW_TOGGLE).click()
+    expect(builder.preview).to_be_hidden()
+    builder.select_field(notes)
+    builder.settings.get_by_role(
+        "button", name=f"{checkbox.title} is unchecked"
+    ).click()
+    expect(builder.condition).to_be_visible()
+    Select(builder.condition.locator("[data-combobox-id]").last).select_by_name(
+        "is checked"
+    )
     builder.save_condition()
     _close_condition(builder)
 

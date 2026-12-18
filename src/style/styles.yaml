@@ -200,10 +200,6 @@ button:
     classes: flex flex-col sm:flex-row gap-3
     intent: group presentation within button
     surfaces: [server, frontend]
-  cancel:
-    classes: ml-auto grid size-6 translate-x-1 place-items-center rounded-md text-delete-default hover:outline-2 hover:outline-delete-default focus-visible:outline-2 focus-visible:outline-delete-default hover:bg-delete-bg focus-visible:bg-delete-bg transition-colors duration-100
-    intent: cancel presentation within button
-    surfaces: [frontend]
 card:
   secondary:
     classes: group w-full border-base-light/50 bg-surface sm:block sm:basis-1/3 sm:rounded-lg sm:border sm:shadow-sm shrink-0
@@ -271,6 +267,10 @@ disclosure:
     surfaces: [server]
 
 dropdown:
+  divider:
+    classes: my-1 border-0 border-t border-base-light/60
+    intent: horizontal menu group separator between entity dropdown action groups
+    surfaces: [frontend]
   menu:
     classes: lp-popover-panel lp-popover-menu min-w-37.5 flex-col gap-1 rounded-md bg-surface p-1 shadow-lg outline outline-base-light/50
     intent: top-layer menu popover presentation within dropdown
@@ -337,7 +337,7 @@ dropdown:
     more:
       classes: dropdown-option dropdown-option-flow font-semibold text-base-default italic
       intent: supplemental inline-flow row within dropdown search
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [dropdown-option, dropdown-option-flow]
       css: [src/style/content.css]
 
@@ -555,8 +555,8 @@ form:
     hooks: [form-link-label]
     css: [src/style/forms.css]
   restriction:
-    classes: flex flex-row items-center gap-2 px-3 py-2 justify-between
-    intent: selected restriction group row separated by spacing without dividers
+    classes: flex flex-row items-center justify-between gap-2.5 rounded-md border border-base-light/40 bg-base-bg/50 px-3 py-2
+    intent: selected restriction group row styled as a subtle card matching permission rows
     surfaces: [server]
   table:
     body:
@@ -896,7 +896,6 @@ note:
     classes: lp-badge ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-surface py-0.5 pl-1.5 pr-2.5 text-xs/5 font-semibold whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default
     intent: interactive badge-styled promote chip below Home text notes matching native badge alignment and kind accents
     surfaces: [server]
-    css: [src/style/content.css]
   discard:
     classes: grid size-7 shrink-0 place-items-center rounded-md text-base-medium hover:bg-surface-raised hover:text-delete-default focus-visible:outline-2 focus-visible:outline-delete-default
     intent: local discard control for an unsynced Home note
@@ -984,12 +983,12 @@ index:
         surfaces: [frontend]
     selector:
       container:
-        classes: flex flex-row flex-wrap items-center gap-4
-        intent: container presentation within index tools selector
+        classes: flex flex-col gap-2
+        intent: vertical list container for user group selector rows
         surfaces: [server]
       show:
-        classes: flex flex-row items-center gap-1 rounded-md bg-surface px-3 py-2 font-semibold text-kind-default hover:bg-kind-bg hover:text-kind-dark loader
-        intent: show presentation within index tools selector
+        classes: flex w-full items-center justify-between gap-3 rounded-lg border border-base-light/70 bg-surface px-3.5 py-2.5 text-left font-semibold text-base-dark transition-colors hover:border-user-default/60 hover:bg-user-bg/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-user-default loader
+        intent: row presentation within user group selector list
         surfaces: [server]
         hooks: [loader]
         css: [src/style/interaction.css]
@@ -1420,7 +1419,7 @@ nav:
       hooks: [nav-search-icon]
       css: [src/style/icons.css]
     input:
-      classes: nav-search-input sm:text-sm rounded-md pl-8 pr-9 sm:pr-7 min-h-9 sm:min-h-0 sm:h-8 w-48 sm:w-64 bg-surface text-base-dark placeholder:text-base-medium ring-1 ring-inset ring-nav-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white
+      classes: nav-search-input sm:text-sm rounded-md pl-8 pr-9 sm:pr-7 min-h-9 sm:min-h-0 sm:h-8 w-48 sm:w-64 bg-surface text-base-dark placeholder:text-base-medium ring-1 ring-inset ring-nav-border focus:outline-none
       intent: input presentation within nav search
       surfaces: [server]
       hooks: [nav-search-input]
@@ -2065,10 +2064,6 @@ category:
       classes: mt-4 flex w-full max-w-md flex-col gap-2
       intent: compact borderless inline editor wrapper for changing a category default form
       surfaces: [frontend]
-    label:
-      classes: text-xs font-semibold text-base-medium
-      intent: compact label shown above the inline default form selector
-      surfaces: [frontend]
 
 filterBar:
   container:
@@ -2142,13 +2137,13 @@ filterBar:
   chip:
     classes: lp-filter-chip
     intent: modifier making an active filter badge flush on the right for its divided remove button
-    surfaces: [server, frontend]
+    surfaces: [frontend]
     hooks: [lp-filter-chip]
     css: [src/style/content.css]
   chipRemove:
     classes: ml-1.5 -my-1 inline-grid w-7 self-stretch cursor-pointer place-items-center border-l border-kind-light text-base-medium transition-colors hover:bg-delete-bg hover:text-delete-default focus-visible:bg-delete-bg focus-visible:text-delete-default focus-visible:outline-none
     intent: divided right-hand remove segment inside an active filter condition chip
-    surfaces: [server, frontend]
+    surfaces: [frontend]
   searchInput:
     classes: form-input w-full rounded-md px-2.5 py-1.5 text-sm
     intent: search input filtering available fields inside the add-filter popover

@@ -205,6 +205,13 @@
           <span>Admin</span>
         </a>
       {% endif %}
+      <a href="{{ url_for('help.index') }}"
+         role="menuitem"
+         data-kind="help"
+         class="{{ styles.nav.menu.item }}">
+        {{ render_icon("help", styles.icon.default) }}
+        <span>Help</span>
+      </a>
       <a href="{{ url_for('manual.index') }}"
          role="menuitem"
          data-kind="page"

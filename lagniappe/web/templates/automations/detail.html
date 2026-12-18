@@ -107,6 +107,7 @@
               {% if automation.is_scheduled %}
                 {{ menus.automation_action("Pause schedule" if automation.enabled else "Resume schedule", "snooze" if automation.enabled else "run.active", "toggle-enabled", "default") }}
               {% endif %}
+              {{ menus.divider() }}
               {% if automation.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
             {% endcall %}
           </span>

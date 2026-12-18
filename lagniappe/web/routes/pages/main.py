@@ -319,6 +319,12 @@ def _page_data(
         page_data["ai_access"] = form.get("ai_access")
     if "notification_email_mode" in form:
         page_data["notification_email_mode"] = form.get("notification_email_mode")
+    category_keys = ("collaboration", "tasks", "ai")
+    if any(f"notification_email_cat_{cat}" in form for cat in category_keys):
+        page_data["notification_email_categories"] = {
+            cat: form.get(f"notification_email_cat_{cat}") == "true"
+            for cat in category_keys
+        }
     if "allow_site_email" in form:
         page_data["allow_site_email"] = form.get("allow_site_email") == "true"
     if "allow_auto_execute" in form:

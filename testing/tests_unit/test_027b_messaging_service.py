@@ -379,3 +379,108 @@ def test_conversation_history_does_not_skip_messages_after_hidden_rows(monkeypat
     )
     assert [m["sequence"] for m in page2["messages"]] == [1, 2]
     assert page2["cursor"] is None
+
+
+@pytest.mark.unit
+def test_messaging_peer_page_url_respects_view_permissions(monkeypatch):
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.messaging import views as messaging_views
+
+    def _ds_row(kind: str, entity_id: str, data: dict[str, object]) -> DatastoreEntity:
+        row = DatastoreEntity(key=Key(kind, entity_id, project="test-project"))
+        row.update(data)
+        return row
+
+    viewer = Entities.USER(
+        _ds_row(
+            "users",
+            "viewer-1",
+            {"type": "user", "name": "Viewer", "email": "v@example.invalid"},
+        )
+    )
+    peer_page_key = Key("instances", "peer-page-1", project="test-project")
+    peer_page = Entities.PAGE(
+        _ds_row(
+            "instances",
+            "peer-page-1",
+            {"type": "page", "name": "Peer User", "active": True},
+        )
+    )
+    peer = Entities.USER(
+        _ds_row(
+            "users",
+            "peer-1",
+            {
+                "type": "user",
+                "name": "Peer User",
+                "email": "p@example.invalid",
+                "page": peer_page_key,
+            },
+        )
+    )
+    conversation = _ds_row(
+        "message_conversation",
+        "conv-1",
+        {
+            "participants": [viewer.key, peer.key],
+            "participant_names": {},
+            "unread_counts": {},
+            "revision": 1,
+            "sequence": 1,
+        },
+    )
+
+    by_key = {peer.key: peer, peer_page.key: peer_page}
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        staticmethod(
+            lambda *keys, **_kwargs: [by_key[k] for k in keys if k in by_key]
+        ),
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        staticmethod(lambda key, **_kwargs: by_key.get(key)),
+    )
+    monkeypatch.setattr(
+        messaging_views.collaboration,
+        "recipient_allowed",
+        lambda *_a, **_kw: True,
+    )
+    monkeypatch.setattr(
+        messaging_views.collaboration,
+        "managed_user",
+        lambda *_a, **_kw: True,
+    )
+
+    # 1. When viewer has Action.VIEW on peer's page, page_url is emitted.
+    monkeypatch.setattr(peer_page, "allowed", lambda action, user=None: True)
+    status = messaging_views._peer_status([conversation], viewer)[peer.key]
+    serialized = messaging_views.serialize_conversation(conversation, viewer, **status)
+    assert serialized["peer"]["page_url"] == f"/pages/{peer_page.urlsafe_key}"
+    assert (
+        messaging_views.peer_page_url(peer, viewer) == f"/pages/{peer_page.urlsafe_key}"
+    )
+
+    # 2. When viewer is denied Action.VIEW on peer's page, page_url is None.
+    monkeypatch.setattr(peer_page, "allowed", lambda action, user=None: False)
+    status_denied = messaging_views._peer_status([conversation], viewer)[peer.key]
+    serialized_denied = messaging_views.serialize_conversation(
+        conversation, viewer, **status_denied
+    )
+    assert serialized_denied["peer"]["page_url"] is None
+    assert messaging_views.peer_page_url(peer, viewer) is None
+
+    # 3. Deleted peer never emits a page_url.
+    deleted = messaging_views.serialize_conversation(
+        conversation,
+        viewer,
+        peer_available=False,
+        peer_replyable=False,
+        peer_deleted=True,
+        peer_page_url="/pages/should-not-leak",
+    )
+    assert deleted["peer"]["page_url"] is None

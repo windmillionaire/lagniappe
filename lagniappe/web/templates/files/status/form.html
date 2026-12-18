@@ -60,16 +60,33 @@
     </div>
     <div data-option="existing-form"
          data-visible="{{ (choose_form.form_choice == 'existing-form' or file.form)|yesno }}"
-         class="{{ styles.select.container }}">
-      <h3 class="{{ styles.label.sectionHeading }}">Existing Form</h3>
-      <input data-action="select-form"
-             {% if file.form %}data-preload='{{ file.form.details|tojson }}'{% endif %}
-             data-placeholder="choose a form..."
-             data-index="form"
-             name="form-id"
-             data-kind="form"
-             data-form-type="{{ entity_type }}"
-             class="{{ styles.input }}">
+         class="flex flex-col gap-4">
+      <div class="{{ styles.select.container }}">
+        <h3 class="{{ styles.label.sectionHeading }}">Existing Form</h3>
+        <input data-action="select-form"
+               {% if file.form %}data-preload='{{ file.form.details|tojson }}'{% endif %}
+               data-placeholder="choose a form..."
+               data-index="form"
+               name="form-id"
+               data-kind="form"
+               data-form-type="{{ entity_type }}"
+               class="{{ styles.input }}">
+      </div>
+      <label class="{{ styles.label.column }}">
+        <span>Multi-value separator</span>
+        <div class="{{ styles.select.wrapper }}">
+          <select name="separator" class="{{ styles.select.default }}">
+            {% set current_sep = choose_form.separator or '' %}
+            <option value="" {{ 'selected' if current_sep == '' else '' }}>Auto-detect (; | ,)</option>
+            <option value=";" {{ 'selected' if current_sep == ';' else '' }}>Semicolon (;)</option>
+            <option value="|" {{ 'selected' if current_sep == '|' else '' }}>Pipe (|)</option>
+            <option value="," {{ 'selected' if current_sep == ',' else '' }}>Comma (,)</option>
+            <option value="__none__" {{ 'selected' if current_sep == '__none__' else '' }}>None (do not split)</option>
+          </select>
+          {{ render_icon("dropdown", styles.select.icon) }}
+        </div>
+        <span class="text-xs font-normal text-base-medium">Used when splitting multi-select columns into individual options.</span>
+      </label>
     </div>
     {% if file.parent.kind in ['category', 'model'] and not file.parent.form %}{{ default_form_choice(file) }}{% endif %}
   </form>

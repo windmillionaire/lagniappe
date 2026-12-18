@@ -348,3 +348,61 @@ def test_submission_number_form_accepts_zero(
     for entity in get_test_entities():
         entity.form.schema = get_schema(entity.test_spec["form"]["schema"])
         test_submission_values(entity)
+
+
+@pytest.mark.unit
+def test_form_submission_transitive_visibility_hides_nested_status_trigger():
+    import json
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities import Entities
+
+    form_row = DatastoreEntity(Key("models", "frm-cascade", project="test-project"))
+    form_row.update(
+        type="form",
+        hash="frmcasc1",
+        name="Cascade Form",
+        form_type="task",
+        schema=[
+            {"id": "a", "type": "checkbox", "title": "Gate A"},
+            {
+                "id": "b",
+                "type": "checkbox",
+                "title": "Gate B",
+                "visibility": [{"id": "a", "type": "checkbox", "checked": True}],
+            },
+            {
+                "id": "c",
+                "type": "checkbox",
+                "title": "Gate C",
+                "visibility": [{"id": "b", "type": "checkbox", "checked": True}],
+            },
+            {
+                "id": "st",
+                "type": "status",
+                "status": [
+                    {"id": "c", "type": "checkbox", "checked": True, "text": "Escalated"}
+                ],
+            },
+        ],
+    )
+    form = Entities.FORM(form_row)
+    task_row = DatastoreEntity(Key("instances", "tsk-cascade", project="test-project"))
+    task_row.update(
+        type="task",
+        hash="tskcasc1",
+        name="Cascade Task",
+        submission=json.dumps({"a": False, "b": True, "c": True}),
+    )
+    task = Entities.TASK(task_row)
+    task.properties.form._value = form
+
+    assert task.properties.submission.is_visible("a") is True
+    assert task.properties.submission.is_visible("b") is False
+    assert task.properties.submission.is_visible("c") is False
+    assert task.properties.submission.fields["st"].value == []
+
+    task.properties.submission.value = {"a": True, "b": True, "c": True}
+    task.properties.submission._fields = None
+    assert task.properties.submission.is_visible("c") is True
+    assert task.properties.submission.fields["st"].value == ["Escalated"]

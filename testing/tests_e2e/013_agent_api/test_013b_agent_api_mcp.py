@@ -675,6 +675,11 @@ def _assert_catalog_matches_live_rest(tools: list[dict], catalog: dict) -> None:
         "mimetype",
         "large",
         "summary",
+        "is_public",
+        "public_url",
+        "is_artifact",
+        "created",
+        "modified",
         "permissions",
         "url",
         "content",
@@ -754,8 +759,8 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
             "/api/v1": {"get"},
             "/api/v1/client-skill.md": {"get"},
             "/api/v1/me": {"get"},
-            "/api/v1/plans": {"post"},
-            "/api/v1/plans/{plan_id}": {"get"},
+            "/api/v1/plans": {"get", "post"},
+            "/api/v1/plans/{plan_id}": {"get", "delete"},
             "/api/v1/plans/{plan_id}/artifacts": {"post", "patch"},
             "/api/v1/plans/{plan_id}/contract": {"get"},
             "/api/v1/plans/{plan_id}/page-image": {"post"},
@@ -866,6 +871,32 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
         }
         assert set(submission) == {"method", "url", "contract_version", "body", "rule"}
         assert "credential-thief.invalid" not in json.dumps(forwarded)
+
+        listed_plans = _json_response(
+            _request("GET", "/api/v1/plans?status=draft", token=owner_token),
+            200,
+        )
+        assert any(
+            item["id"] == invalid_plan["id"] and "proposal" not in item
+            for item in listed_plans["plans"]
+        )
+        deleted_plan = _json_response(
+            _request(
+                "DELETE",
+                f"/api/v1/plans/{invalid_plan['id']}",
+                token=owner_token,
+            ),
+            200,
+        )
+        assert deleted_plan == {"deleted": True, "id": invalid_plan["id"]}
+        _json_response(
+            _request(
+                "GET",
+                f"/api/v1/plans/{invalid_plan['id']}",
+                token=owner_token,
+            ),
+            404,
+        )
 
         browser_state = {
             cookie["name"]: cookie["value"] for cookie in owner.page.context.cookies()
@@ -1193,6 +1224,7 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
 
 def test_page_image_api_and_browser_review_flow(
     get_admin,
+    get_user,
     monkeypatch: pytest.MonkeyPatch,
     setup_test_server,
 ) -> None:
@@ -1201,7 +1233,15 @@ def test_page_image_api_and_browser_review_flow(
     for cookie in setup_test_server.browser_cookies:
         if cookie["name"] == "__Host-lagniappe-e2e":
             monkeypatch.setenv("LAGNIAPPE_HOSTED_E2E_TEST_COOKIE", cookie["value"])
-    owner = get_admin()
+    suffix = uuid4().hex
+    owner = get_user(
+        UserDefinition(
+            name=f"Page Image Reviewer {suffix[:8]}",
+            email=f"page-image-reviewer-{suffix}@example.test",
+            admin=True,
+        ),
+        creator=get_admin(),
+    )
     owner.go(SitePages.HOME)
     target_page = Pages.test_create_page.get(owner)
     page_ref = f"hash:{target_page.entity.hash}"
@@ -1354,6 +1394,7 @@ def test_page_image_api_and_browser_review_flow(
 
 def test_document_image_api_and_browser_review_flow(
     get_admin,
+    get_user,
     monkeypatch: pytest.MonkeyPatch,
     setup_test_server,
 ) -> None:
@@ -1362,7 +1403,15 @@ def test_document_image_api_and_browser_review_flow(
     for cookie in setup_test_server.browser_cookies:
         if cookie["name"] == "__Host-lagniappe-e2e":
             monkeypatch.setenv("LAGNIAPPE_HOSTED_E2E_TEST_COOKIE", cookie["value"])
-    owner = get_admin()
+    suffix = uuid4().hex
+    owner = get_user(
+        UserDefinition(
+            name=f"Doc Image Reviewer {suffix[:8]}",
+            email=f"doc-image-reviewer-{suffix}@example.test",
+            admin=True,
+        ),
+        creator=get_admin(),
+    )
     owner.go(SitePages.HOME)
     target_page = Pages.test_create_page.get(owner)
     page_ref = f"hash:{target_page.entity.hash}"

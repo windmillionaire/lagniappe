@@ -303,7 +303,12 @@ def test_direct_message_lifecycle_is_private_and_restores_after_clear(
     expect(initial_menu).to_be_visible()
     message_user = initial_menu.locator("[data-action='message-user']")
     expect(message_user).to_be_visible()
-    expect(initial_menu.locator("[role='group']")).to_have_count(1)
+    expect(
+        initial_menu.locator("[role='group']:not([data-key^='__'])")
+    ).to_have_count(0)
+    expect(
+        initial_menu.locator("[data-action='notification-settings']")
+    ).to_be_visible()
     message_user.click()
     composer = recipient.locate("[data-role='message-composer']")
     expect(composer).to_be_visible()
@@ -325,6 +330,13 @@ def test_direct_message_lifecycle_is_private_and_restores_after_clear(
     expect(notifications).to_have_attribute(
         "aria-label", f"Notifications: {starting_count + 1}", timeout=15000
     )
+    # Unread messages indicator dot activates inside the navigation menu.
+    nav_trigger = recipient.locate("button[data-role='nav-menu-trigger']")
+    nav_trigger.click()
+    expect(recipient.locate("[data-role='messages-unread-dot']")).to_have_attribute(
+        "data-visible", "true", timeout=15000
+    )
+    nav_trigger.click()
     notifications.click()
     menu = notifications_panel(recipient.page)
     expect(menu).to_be_visible()
@@ -338,16 +350,26 @@ def test_direct_message_lifecycle_is_private_and_restores_after_clear(
     _initialized_messages_view(recipient)
     history = recipient.locate("[data-role='message-history']")
     expect(history).to_contain_text(first_body)
+    header = recipient.locate("[data-role='message-header']")
+    expect(header).to_have_text(sender.name)
+    expect(header.locator("a[data-role='message-peer-link']")).to_have_count(0)
     expect(recipient.locate("[data-role='notifications']")).to_have_attribute(
         "aria-label", f"Notifications: {starting_count}", timeout=15000
     )
 
     live_body = f"Live message {uuid4().hex}"
-    with expect_poll_result(
-        recipient.page,
-        subscription_id="view:channel:messages",
-        status="changed",
-        timeout=25000,
+    with (
+        expect_poll_result(
+            recipient.page,
+            subscription_id="view:channel:messages",
+            status="changed",
+            timeout=25000,
+        ),
+        expect_successful_response(
+            recipient.page,
+            method="POST",
+            path=f"/l/messages/conversations/{conversation_id}/read",
+        ),
     ):
         _send_from_modal(sender, recipient, live_body)
     expect(history).to_contain_text(live_body)
@@ -366,9 +388,20 @@ def test_direct_message_lifecycle_is_private_and_restores_after_clear(
     expect(message).not_to_be_attached()
 
     _go_messages(sender)
-    expect(sender.locate("[data-role='message-history']")).to_contain_text(
-        first_body
-    )
+    sender_history = sender.locate("[data-role='message-history']")
+    expect(sender_history).to_contain_text(first_body)
+
+    # Inline reply submits via Ctrl+Enter shortcut.
+    shortcut_body = f"Shortcut reply {uuid4().hex[:8]}"
+    reply_box = sender.locate("[data-role='message-reply'] textarea[name='body']")
+    reply_box.fill(shortcut_body)
+    with expect_successful_response(
+        sender.page,
+        method="POST",
+        path="/l/messages",
+    ):
+        reply_box.press("Control+Enter")
+    expect(sender_history).to_contain_text(shortcut_body)
 
     _go_messages(recipient, conversation_id)
     conversation_row = recipient.locate(
@@ -423,6 +456,18 @@ def test_direct_message_lifecycle_is_private_and_restores_after_clear(
     ):
         denied = _fetch(owner, denied_path)
     assert denied["status"] == 404
+
+    # A viewer permitted to view the peer's user page gets a clickable peer link.
+    _go_messages(owner)
+    _send_from_modal(owner, recipient, f"Admin peer link check {uuid4().hex[:8]}")
+    owner_peer_link = owner.locate(
+        "[data-role='message-header'] a[data-role='message-peer-link']"
+    )
+    expect(owner_peer_link).to_be_visible()
+    expect(owner_peer_link).to_have_text(recipient.name)
+    expect(owner_peer_link).to_have_attribute(
+        "href", f"/pages/{recipient.entity.page.urlsafe_key}"
+    )
 
 
 @pytest.mark.e2e_group("owner")
@@ -734,6 +779,19 @@ def test_message_composer_shares_current_page_tab_link_with_recipient_permission
     # Open the Project's Document tab so the composer captures ?tab=document.
     owner.go(project)
     _ = project.editor
+
+    # Entity title menu renders dividers and Share via Message pre-checks the page link.
+    project_trigger = owner.page.get_by_role("button", name="Project actions")
+    project_trigger.click()
+    project_menu = owner.page.get_by_role("menu", name="Project actions")
+    expect(project_menu).to_be_visible()
+    expect(project_menu.locator("hr")).not_to_have_count(0)
+    project_menu.get_by_role("menuitem", name="Share via Message", exact=True).click()
+    share_dialog = owner.locate("[data-role='message-composer']")
+    expect(share_dialog).to_be_visible()
+    expect(share_dialog.get_by_label("Include a link to this page")).to_be_checked()
+    share_dialog.get_by_role("button", name="Close", exact=True).click()
+    expect(share_dialog).to_be_hidden()
 
     owner.locate("[data-role='notifications']").click()
     panel = notifications_panel(owner.page)

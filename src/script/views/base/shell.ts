@@ -339,6 +339,62 @@ export default class ShellView {
 					);
 					return;
 				}
+				const shareMsgBtn = target.closest<HTMLElement>(
+					"[data-role='share-via-message']",
+				);
+				if (shareMsgBtn) {
+					event.preventDefault();
+					event.stopPropagation();
+					const popover = shareMsgBtn.closest<HTMLElement>("[popover]");
+					if (popover && typeof popover.hidePopover === "function") {
+						try {
+							popover.hidePopover();
+						} catch {
+							// Ignore if popover is already closed.
+						}
+					}
+					void import("../../elements/messageComposer.ts").then(
+						({ ensureMessageComposer }) => {
+							if (this._destroyed) return;
+							void ensureMessageComposer(this).open(null, shareMsgBtn, {
+								includePageLinkOption: true,
+								defaultIncludePageLink: true,
+								pageLinkOverride: shareMsgBtn.dataset.shareLink || null,
+							});
+						},
+					);
+					return;
+				}
+				const messageUserBtn = target.closest<HTMLElement>(
+					"[data-role='message-user-action']",
+				);
+				if (messageUserBtn) {
+					event.preventDefault();
+					event.stopPropagation();
+					const popover = messageUserBtn.closest<HTMLElement>("[popover]");
+					if (popover && typeof popover.hidePopover === "function") {
+						try {
+							popover.hidePopover();
+						} catch {
+							// Ignore if popover is already closed.
+						}
+					}
+					const recipientId = messageUserBtn.dataset.recipientId || "";
+					const recipientName = messageUserBtn.dataset.recipientName || "";
+					void import("../../elements/messageComposer.ts").then(
+						({ ensureMessageComposer }) => {
+							if (this._destroyed) return;
+							void ensureMessageComposer(this).open(
+								recipientId
+									? { id: recipientId, name: recipientName, available: true }
+									: null,
+								messageUserBtn,
+								{ includePageLinkOption: false },
+							);
+						},
+					);
+					return;
+				}
 			}
 			const search = target.closest("[lp-search]");
 			if (search && !this.SearchBox) {

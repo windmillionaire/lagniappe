@@ -45,6 +45,7 @@ class UserCreationData(TypedDict, total=False):
 class User(AssetMixin, UserMixin, Entity):
     if TYPE_CHECKING:
         notification_email_mode: str
+        notification_email_categories: dict[str, bool]
         email: str | None
         groups: list[UserGroup]
         permissions: dict[str, str]
@@ -83,6 +84,7 @@ class User(AssetMixin, UserMixin, Entity):
                 "allow_task_assignments",
                 "allow_auto_execute",
                 "notification_email_mode",
+                "notification_email_categories",
                 "notification_email_opt_out_epoch",
                 "cache_invalidation_revision",
             }
@@ -135,6 +137,7 @@ class User(AssetMixin, UserMixin, Entity):
                 "allow_site_email": user_entity.AllowSiteEmail,
                 "allow_auto_execute": user_entity.AllowAutoExecute,
                 "notification_email_mode": user_entity.NotificationEmailPreference,
+                "notification_email_categories": user_entity.NotificationEmailCategories,
             }
         )
         return properties

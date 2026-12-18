@@ -493,6 +493,8 @@ class IngressService:
             status.page_form_id = None
             status.index_to = "name"
         else:
+            if value:
+                status.index_field_choice = "page-form"
             status.page_form_id = value
         status.complete = None
         self.workflow["configuration_revision"] = (

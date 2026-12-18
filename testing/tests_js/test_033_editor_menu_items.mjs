@@ -793,3 +793,47 @@ test("test_editor_toggle_pickers_preserve_open_classes_and_toggle_commands", asy
 	assert.equal(fontPicker.toggles.get(firstFont).button.dataset.active, "true");
 	assert.deepEqual(calls, ["focus", ["setFontFamily", firstFont], "run"]);
 });
+
+test("test_add_link_search_result_extracts_clean_name_without_icon_glyph", async (t) => {
+	createBrowser(t, {
+		url: "https://lagniappe.test/pages/pg-1",
+		html: `<div id="toolbar"><div data-option="addLink"></div></div>`,
+	});
+
+	const { addLink: AddLink } = await import(
+		"../../src/script/elements/editor/options/addLink.ts"
+	);
+	const applied = [];
+	const toolbar = {
+		element: document.getElementById("toolbar"),
+		editor: {
+			state: {
+				selection: { from: 0, to: 0, empty: true },
+				schema: { marks: {} },
+				doc: { content: { size: 0 } },
+			},
+			commands: {},
+			on: () => {},
+			off: () => {},
+		},
+		closeForm: async () => {},
+	};
+	const addLink = new AddLink(toolbar);
+	addLink.init();
+	addLink.applySearchResult = (url, title) => {
+		applied.push({ url, title });
+	};
+
+	// Simulates a cached nav.html search option (no data-name, contains icon glyph + parent category)
+	const option = document.createElement("div");
+	option.dataset.url = "/pages/old-dock";
+	option.dataset.result = JSON.stringify({ name: "Old Dock Meter House" });
+	option.innerHTML = `<p><span class="text-kind-default"><span class="icon" aria-hidden="true"><span class="icon-glyph">draft</span></span></span><span><span>Wave 1 testing/</span><span>Old Dock Meter House</span></span></p>`;
+
+	addLink.combobox.selectOption(option);
+	assert.deepEqual(applied, [
+		{ url: "/pages/old-dock", title: "Old Dock Meter House" },
+	]);
+
+	addLink.destroy();
+});

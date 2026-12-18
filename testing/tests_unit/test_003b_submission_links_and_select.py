@@ -267,3 +267,46 @@ def test_link_internal_validate_import_ignores_blank_whitespace():
             assert field.errors == []
 
         find_page.assert_not_called()
+
+
+@pytest.mark.unit
+def test_categorical_validate_import_handles_semicolon_pipe_comma_and_none():
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities.page import Page
+    from lagniappe.core.properties.form_select import Select
+
+    schema = {
+        "id": "select-tags",
+        "type": "select",
+        "title": "Tags",
+        "multiple": True,
+        "options": [
+            {"value": "c1", "label": "Classic"},
+            {"value": "c2", "label": "Award Winner"},
+            {"value": "c3", "label": "Smith, Jane"},
+        ],
+    }
+
+    # Auto-detect splits exported '; ', external ', ', and '|', while preserving exact comma labels.
+    page_row = DatastoreEntity(Key("instances", "pg-sel-1", project="test-project"))
+    page_row.update({"type": "page", "name": "Test"})
+    field = Select(schema, entity=Page(page_row))
+    field.validate_import(["Classic; Award Winner"])
+    assert field.value == ["c1", "c2"]
+
+    field.validate_import(["Classic, Award Winner"])
+    assert field.value == ["c1", "c2"]
+
+    field.validate_import(["Classic | Award Winner"])
+    assert field.value == ["c1", "c2"]
+
+    field.validate_import(["Smith, Jane"])
+    assert field.value == ["c3"]
+
+    # Explicit '__none__' disables splitting altogether.
+    field.separator = "__none__"
+    field.validate_import(["Classic; Award Winner"])
+    assert field.value == []
+    field.validate_import(["Smith, Jane"])
+    assert field.value == ["c3"]

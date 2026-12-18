@@ -29,9 +29,11 @@ from .operations import (
 )
 from .owner import (
     clear_request_owner_projection,
+    get_admin_projections,
     get_owner_projection,
     normalize_owner_name,
     owner_search_result,
+    remove_admin_projections,
     update_owner_projection,
 )
 from .query import (
@@ -40,6 +42,7 @@ from .query import (
     exact_name_search,
     help_search,
     kind_search,
+    page_field_search,
     search,
     search_with_facets,
 )
@@ -67,6 +70,7 @@ __all__ = [
     "exact_name_search",
     "help_search",
     "kind_search",
+    "page_field_search",
     "search",
     "search_with_facets",
     "check_hash",
@@ -93,9 +97,11 @@ __all__ = [
     "peek_poll_states",
     "update_operation_projection",
     "clear_request_owner_projection",
+    "get_admin_projections",
     "get_owner_projection",
     "normalize_owner_name",
     "owner_search_result",
+    "remove_admin_projections",
     "update_owner_projection",
     "cached_public_directory",
     "cached_public_feed",

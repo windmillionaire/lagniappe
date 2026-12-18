@@ -51,7 +51,10 @@
       {% set ai_email_addr = ai_email_cfg.get("addresses").get("ai") %}
       <div data-role="home-ai-email-hint"
            class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-base-light/50 bg-base-bg px-3 py-2 text-xs text-base-medium">
-        <span>Or email <code class="font-mono text-base-dark">{{ ai_email_addr }}</code></span>
+        <span class="inline-flex items-center gap-1.5">
+          <span>Or email <code class="font-mono text-base-dark">{{ ai_email_addr }}</code></span>
+          {{ controls.help("ai_email") }}
+        </span>
         <button type="button"
                 data-copy-text="{{ ai_email_addr }}"
                 class="inline-flex items-center rounded border border-base-light/70 bg-white px-2 py-0.5 text-xs font-semibold text-base-dark hover:bg-base-bg dark:bg-transparent">

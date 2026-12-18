@@ -51,6 +51,12 @@
         <span class="mt-0.5 block line-clamp-2 text-base-medium"
               data-role="report-summary">{{ report_summary }}</span>
       {% endif %}
+      {% if notification.created %}
+        <time data-role="notification-time"
+              datetime="{{ notification.created.isoformat() }}"
+              title="{{ notification.created|format_datetime }}"
+              class="mt-0.5 block text-xs text-base-medium">{{ notification.created|format_datetime }}</time>
+      {% endif %}
     </div>
   </div>
 {% endmacro %}
@@ -93,6 +99,18 @@
         {{ render_icon("next", styles.dropdown.icon) }}
         <span>Load older notifications</span>
       </button>
+    </div>
+  {% endif %}
+  {% if current_user.is_authenticated and not current_user.is_public and not current_user.is_demo_guest and current_user.page %}
+    <div role="group"
+         data-key="__notification_settings__"
+         data-action="notification-settings"
+         class="border-t border-base-light/50 mt-1 pt-1">
+      <a href="{{ url_for('pages.view', key=current_user.page.urlsafe_key, tab='user-settings') }}"
+         class="{{ styles.dropdown.option.action }} text-xs text-base-medium">
+        {{ render_icon("settings.page", styles.dropdown.icon) }}
+        <span>Notification email settings</span>
+      </a>
     </div>
   {% endif %}
 {% endmacro %}

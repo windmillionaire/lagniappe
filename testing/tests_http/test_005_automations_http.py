@@ -364,3 +364,279 @@ def test_automation_run_route_validates_image_and_voice_manifests(monkeypatch):
             automation_runner.VOICE_UPLOAD_INPUT_NAME,
             automation_runner.IMAGE_UPLOAD_INPUT_NAME,
         ]
+
+
+@pytest.mark.http
+def test_automation_endpoints_expose_deferred_operation_key_and_revision(
+    monkeypatch, authenticated_http_client
+):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from bs4 import BeautifulSoup
+    from flask import session as flask_session
+    from flask_wtf.csrf import generate_csrf
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe import CONFIG
+    from lagniappe.core.definitions import Action
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.automations import runner as automation_runner
+    from lagniappe.core.tools.database import automations as database_automations
+    from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
+    from lagniappe.web import app as flask_app
+    from lagniappe.web import auth as web_auth
+
+    def _make_key(kind: str, entity_id: str, *, parent: Key | None = None) -> Key:
+        if parent is not None:
+            return Key(*parent.flat_path, kind, entity_id, project="test-auto-http")
+        return Key(kind, entity_id, project="test-auto-http")
+
+    def _ds_row(
+        kind: str,
+        entity_id: str,
+        data: dict[str, object],
+        *,
+        parent: Key | None = None,
+    ) -> DatastoreEntity:
+        row = DatastoreEntity(key=_make_key(kind, entity_id, parent=parent))
+        row.update(data)
+        return row
+
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    page_row = _ds_row(
+        "instances",
+        "page-admin-auto-op",
+        {
+            "type": "page",
+            "name": "Admin",
+            "hash": "page-hash-admin-auto-op",
+            "active": True,
+            "created": now,
+            "modified": now,
+        },
+    )
+    admin = Entities.USER(
+        _ds_row(
+            "users",
+            "admin-auto-op",
+            {
+                "type": "user",
+                "email": "admin-auto-op@example.invalid",
+                "name": "Admin",
+                "hash": "hash-admin-auto-op",
+                "admin": True,
+                "public": False,
+                "demo_guest": False,
+                "page": page_row.key,
+                "created": now,
+                "modified": now,
+            },
+        )
+    )
+    admin_page = Entities.PAGE(page_row)
+    admin.attach({admin_page.key: admin_page}, resolved_keys={admin_page.key})
+
+    report = Entities.REPORT(
+        _ds_row(
+            "instances",
+            "report-auto-1",
+            {
+                "type": "report",
+                "name": "Run report",
+                "user": admin.key,
+                "parent": admin.key,
+                "status": "pending",
+                "note": "Gathering tasks…",
+                "created": now,
+                "modified": now,
+            },
+        )
+    )
+    report.deferred_job = {"key": "op-key-42", "revision": 3}
+    automation = Entities.AUTOMATION(
+        _ds_row(
+            "automations",
+            "auto-op-1",
+            {
+                "type": "automation",
+                "name": "Morning Digest",
+                "hash": "auto-hash-1",
+                "prompt": "Summarize tasks",
+                "user": admin.key,
+                "parent": admin.key,
+                "trigger": "manual",
+                "execution_mode": "answer_only",
+                "enabled": True,
+                "last_status": "running",
+                "active_report_key": report.urlsafe_key,
+                "created": now,
+                "modified": now,
+            },
+            parent=admin.key,
+        )
+    )
+    automation.properties.user._value = admin
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(admin, "access", lambda *_a, **_kw: True)
+    monkeypatch.setattr(
+        automation,
+        "allowed",
+        lambda action, user=None: action in {Action.VIEW, Action.EDIT, Action.DELETE},
+    )
+
+    by_key = {
+        automation.urlsafe_key: automation,
+        report.urlsafe_key: report,
+    }
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        staticmethod(lambda key, **_kw: by_key.get(key)),
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        staticmethod(lambda *items, **_kw: list(items)),
+    )
+    monkeypatch.setattr(
+        DeferredJobs,
+        "statuses",
+        staticmethod(
+            lambda keys, _user: [
+                {
+                    "key": keys[0],
+                    "revision": 5,
+                    "phase_label": "Analyzing workspace",
+                    "elapsed_seconds": 14,
+                    "recovering": False,
+                    "error": None,
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        automation_runner,
+        "start_automation_run",
+        lambda *_a, **_kw: (report, True),
+    )
+    monkeypatch.setattr(
+        database_automations,
+        "automation_reports",
+        lambda *_a, **_kw: SimpleNamespace(results=[], next_cursor=None),
+    )
+    monkeypatch.setattr(
+        web_auth, "_load_request_context", lambda *_a, **_kw: (admin, None)
+    )
+    with flask_app.test_request_context():
+        csrf_token = generate_csrf()
+        raw = flask_session["csrf_token"]
+    client = authenticated_http_client(admin, session_values={"csrf_token": raw})
+    headers = {"X-CSRFToken": csrf_token}
+
+    # 1. POST /automations/<key>/run returns operation_key and operation_revision.
+    res_run = client.post(
+        f"/automations/{automation.urlsafe_key}/run",
+        json={},
+        headers=headers,
+    )
+    assert res_run.status_code == 200
+    run_data = res_run.get_json()
+    assert run_data["operation_key"] == "op-key-42"
+    assert run_data["operation_revision"] == 3
+
+    # 2. GET /automations/<key>/status includes operation.key and operation.revision.
+    res_status = client.get(f"/automations/{automation.urlsafe_key}/status")
+    assert res_status.status_code == 200
+    status_data = res_status.get_json()
+    assert status_data["operation"]["key"] == "op-key-42"
+    assert status_data["operation"]["revision"] == 5
+
+    # 3. GET /automations/<key> stamps data-operation-key and data-operation-revision on [lp-view].
+    res_view = client.get(f"/automations/{automation.urlsafe_key}")
+    assert res_view.status_code == 200
+    soup = BeautifulSoup(res_view.get_data(as_text=True), "html.parser")
+    view_el = soup.select_one("[lp-view]")
+    assert view_el is not None
+    assert view_el["data-operation-key"] == "op-key-42"
+    assert view_el["data-operation-revision"] == "5"
+
+
+@pytest.mark.http
+def test_automations_targets_endpoint_passes_search_query(
+    monkeypatch, authenticated_http_client
+):
+    from datetime import UTC, datetime
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.definitions import AI
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.automations import targets as automation_targets
+    from lagniappe.web import auth as web_auth
+
+    now = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
+    page_row = DatastoreEntity(Key("instances", "page-t-1", project="test-auto-http"))
+    page_row.update(
+        {
+            "type": "page",
+            "name": "Casey",
+            "hash": "pagehasht001",
+            "active": True,
+            "created": now,
+            "modified": now,
+        }
+    )
+    user_row = DatastoreEntity(Key("users", 1001, project="test-auto-http"))
+    user_row.update(
+        {
+            "type": "user",
+            "name": "Casey",
+            "email": "casey@example.test",
+            "hash": "userhasht001",
+            "admin": True,
+            "owner": True,
+            "public": False,
+            "demo_guest": False,
+            "active": True,
+            "ai_access": AI.CREATE.value,
+            "page": page_row.key,
+            "created": now,
+            "modified": now,
+        }
+    )
+    user = Entities.USER(user_row)
+    page = Entities.PAGE(page_row)
+    user.attach({page.key: page}, resolved_keys={page.key})
+    user.access = AI.CREATE.implies  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        web_auth, "_load_request_context", lambda *_a, **_kw: (user, None)
+    )
+    client = authenticated_http_client(user)
+
+    queries = []
+
+    def fake_search(_user, *, query="", limit=15):
+        queries.append((query, limit))
+        return [
+            {
+                "key": "flt-1",
+                "kind": "filter",
+                "name": "name has old",
+                "group": "Saved Filters",
+            }
+        ]
+
+    monkeypatch.setattr(automation_targets, "search_bindable_targets", fake_search)
+    resp = client.get("/automations/targets?q=old")
+    assert resp.status_code == 200
+    assert resp.get_json() == {
+        "ok": True,
+        "targets": [
+            {
+                "key": "flt-1",
+                "kind": "filter",
+                "name": "name has old",
+                "group": "Saved Filters",
+            }
+        ],
+    }
+    assert queries == [("old", 15)]

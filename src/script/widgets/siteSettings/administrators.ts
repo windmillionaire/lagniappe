@@ -9,6 +9,7 @@ interface Administrator {
 	key: string | null;
 	name: string;
 	email: string;
+	page_url?: string | null;
 	last_login: string | null;
 	awaiting_first_sign_in: boolean;
 	is_owner: boolean;
@@ -114,9 +115,26 @@ export class SiteAdministrators extends SiteSetting<AdministratorEndpoints> {
 			"flex flex-col gap-2 rounded-md border border-base-light/70 bg-surface/90 p-3 sm:flex-row sm:items-center sm:justify-between";
 
 		const details = document.createElement("div");
-		const name = document.createElement("strong");
-		name.className = "block text-sm text-base-dark";
-		name.textContent = `${administrator.name}${administrator.is_owner ? " — Primary Owner" : ""}`;
+		const nameRow = document.createElement("div");
+		nameRow.className =
+			"flex flex-wrap items-center gap-1.5 text-sm font-semibold text-base-dark";
+		if (administrator.page_url) {
+			const link = document.createElement("a");
+			link.href = administrator.page_url;
+			link.className = "text-user-default underline hover:text-user-dark";
+			link.textContent = administrator.name;
+			nameRow.append(link);
+		} else {
+			const name = document.createElement("strong");
+			name.textContent = administrator.name;
+			nameRow.append(name);
+		}
+		if (administrator.is_owner) {
+			const ownerTag = document.createElement("span");
+			ownerTag.className = "font-normal text-base-medium";
+			ownerTag.textContent = "— Primary Owner";
+			nameRow.append(ownerTag);
+		}
 		const email = document.createElement("span");
 		email.className = "block text-xs text-base-medium";
 		email.textContent = administrator.email;
@@ -128,7 +146,7 @@ export class SiteAdministrators extends SiteSetting<AdministratorEndpoints> {
 			: administrator.last_login
 				? `Last signed in ${new Date(administrator.last_login).toLocaleString()}`
 				: "Never signed in";
-		details.append(name, email, status);
+		details.append(nameRow, email, status);
 		item.append(details);
 
 		if (this._canManage && !administrator.is_owner && administrator.key) {

@@ -135,6 +135,12 @@ class IngressWizard:
         with self.page.expect_response("**/update"):
             Select(self.progress.locator(self.EXISTING_FORM)).select_by_name(name)
 
+    def select_separator(self, value):
+        selector = self.progress.locator("select[name='separator']")
+        expect(selector).to_be_visible()
+        with self.page.expect_response("**/update"):
+            selector.select_option(value)
+
     def column_row(self, column_label):
         row = self.progress.get_by_role("row", name=column_label, exact=True)
         expect(row).to_be_visible()

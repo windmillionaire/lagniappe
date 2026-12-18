@@ -40,7 +40,11 @@ def _activity_item(home, text):
 
 
 def _task_item(home, text):
-    return home.user.locate(home.TASK_LIST).locator(":scope > li").filter(has_text=text)
+    return (
+        home.user.locate(home.TASK_LIST)
+        .locator("[data-role='task-items'] > li")
+        .filter(has_text=text)
+    )
 
 
 def _loaded_activity_list(home):
@@ -419,6 +423,12 @@ def test_notification_menu_renders_target_and_preserves_pending_state(get_admin,
     expect(target).to_be_visible()
     expect(target).to_have_attribute("data-kind", "page")
     expect(target).to_contain_text(page.name)
+    time_el = option.locator("time[data-role='notification-time']")
+    expect(time_el).to_be_visible()
+    expect(time_el).to_have_attribute("datetime", re.compile(r"\S+"))
+    expect(
+        panel.locator("[data-action='notification-settings'] a")
+    ).to_be_visible()
 
     report_option = panel.locator("[role='group']").filter(has_text=report_body)
     expect(report_option).to_be_visible()
@@ -519,7 +529,9 @@ def test_notification_menu_deletes_and_clears(
         clear_all.click()
 
     expect(panel).to_be_visible()
-    expect(panel.locator("[role='group']")).to_have_count(0)
+    expect(panel.locator("[role='group']:not([data-key^='__'])")).to_have_count(0)
+    expect(panel.locator("[data-action='clear-notifications']")).to_have_count(0)
+    expect(panel.locator("[data-action='notification-settings']")).to_be_visible()
     expect(panel.locator("[data-role='empty']")).to_have_text(
         "No unread notifications"
     )
@@ -720,3 +732,65 @@ def test_offline_home_mutations_replay_when_online(get_admin, get_user, browser_
     )
     replayed_key = replayed_item.get_attribute("data-key")
     assert Entities.fetch_one(replayed_key, request=Fetch.direct()).body == note_body
+
+
+# @template home/notes.html::note_item
+# @template notes.html::note_item
+def test_home_note_inline_edit_and_non_destructive_promote(get_admin):
+    user = get_admin()
+    home = user.go(SitePages.HOME)
+    initial_body = _unique("Promote source note")
+    updated_body = f"{_unique('Edited home note')}\nSecond line details"
+
+    item = _create_text_note_from_home(user, home, initial_body)
+    note_key = item.get_attribute("data-key")
+    assert note_key
+    try:
+        item.locator("button[data-action='edit-note']").click()
+        edit_form = item.locator("form[data-role='note-edit-form']")
+        expect(edit_form).to_be_visible()
+        edit_form.locator("textarea[name='body']").fill(updated_body)
+        edit_form.locator("input[type='radio'][value='everyone']").check()
+        with user.page.expect_response(f"**/l/notes/{note_key}") as update_response:
+            edit_form.locator("button[data-role='note-edit-save']").click()
+        assert update_response.value.ok
+
+        updated_item = home.user.locate(home.NOTE_LIST).locator(
+            f"li[data-key='{note_key}']"
+        )
+        expect(updated_item.locator("[data-role='note-body']")).to_have_text(
+            updated_body
+        )
+        expect(
+            updated_item.locator("[data-role='note-visibility-badge']")
+        ).to_contain_text("Everyone")
+
+        # Promote to Task prefills CreateUserTask and leaves the original note intact.
+        updated_item.locator(
+            "button[data-action='promote-note'][data-promote='task']"
+        ).click()
+        task_form = user.locate(home.CREATE_TASK_FORM)
+        expect(task_form).to_be_visible()
+        first_line, second_line = updated_body.split("\n", 1)
+        expect(task_form.locator(FormElements.NAME)).to_have_value(first_line)
+        expect(task_form.locator(FormElements.DESCRIPTION)).to_have_value(second_line)
+        task_form.locator(Buttons.LP_CLOSE).click()
+        expect(task_form).to_be_hidden()
+
+        # Reload confirms inline edit persisted and promotion was non-destructive.
+        home = user.reload(home)
+        _ = home.activity_list
+        reloaded_item = home.user.locate(home.NOTE_LIST).locator(
+            f"li[data-key='{note_key}']"
+        )
+        expect(reloaded_item).to_be_visible()
+        expect(reloaded_item.locator("[data-role='note-body']")).to_have_text(
+            updated_body
+        )
+        expect(
+            reloaded_item.locator("[data-role='note-visibility-badge']")
+        ).to_contain_text("Everyone")
+    finally:
+        saved = Entities.fetch_one(note_key, request=Fetch.direct())
+        if saved:
+            Entities.delete(saved)

@@ -200,9 +200,14 @@ def test_set_entity_specific_permissions(get_admin, get_user, browser_failures):
         users_section = permissions_form.form.locator("[data-section='users']")
         groups_section = permissions_form.form.locator("[data-section='groups']")
 
-        # PermissionSections mutual-exclusion rules:
-        # 1) Global MODELS != NONE hides Categories, Projects, and Pages sections.
+        # PermissionSections rules (upgrade overrides allowed below top ceiling):
+        # 1) Global MODELS = VIEW keeps Categories/Projects/Pages visible for overrides;
+        #    Global MODELS = CREATE covers all models and hides them.
         permissions_form.set(General.MODELS, Levels.VIEW)
+        for section in (categories_section, projects_section, pages_section):
+            expect(section).to_have_attribute("data-visible", "true")
+            expect(section).to_be_visible()
+        permissions_form.set(General.MODELS, Levels.CREATE)
         for section in (categories_section, projects_section, pages_section):
             expect(section).to_have_attribute("data-visible", "false")
             expect(section).to_be_hidden()
@@ -211,8 +216,12 @@ def test_set_entity_specific_permissions(get_admin, get_user, browser_failures):
             expect(section).to_have_attribute("data-visible", "true")
             expect(section).to_be_visible()
 
-        # 2) Global USERS above VIEW hides the entity-specific Groups section.
+        # 2) Global USERS = ASSIGN keeps Groups visible for per-group overrides;
+        #    Global USERS = DELETE covers all groups and hides the Groups section.
         permissions_form.set(General.USERS, Levels.ASSIGN)
+        expect(groups_section).to_have_attribute("data-visible", "true")
+        expect(groups_section).to_be_visible()
+        permissions_form.set(General.USERS, Levels.DELETE)
         expect(groups_section).to_have_attribute("data-visible", "false")
         expect(groups_section).to_be_hidden()
         permissions_form.set(General.USERS, Levels.NONE)
@@ -220,13 +229,13 @@ def test_set_entity_specific_permissions(get_admin, get_user, browser_failures):
         expect(groups_section).to_be_visible()
 
         # 3) Add Page, Category, Project, and Group grants via segmented controls;
-        # adding a Group grant hides the global USERS section.
+        # adding a Group grant keeps the global USERS section visible for baseline grants.
         permissions_form.set(granted_category, Levels.EDIT)
         permissions_form.set(granted_project, Levels.PUBLISH)
         permissions_form.set(granted_page, Levels.EDIT)
         permissions_form.set(target_group, Levels.ASSIGN)
-        expect(users_section).to_have_attribute("data-visible", "false")
-        expect(users_section).to_be_hidden()
+        expect(users_section).to_have_attribute("data-visible", "true")
+        expect(users_section).to_be_visible()
 
         permissions_form.submit()
         for resource, level in (
@@ -254,7 +263,7 @@ def test_set_entity_specific_permissions(get_admin, get_user, browser_failures):
             permissions_form.verify(resource, level)
         expect(
             permissions_form.form.locator("[data-section='users']")
-        ).to_have_attribute("data-visible", "false")
+        ).to_have_attribute("data-visible", "true")
 
         # Verify member experiences the granted Page & Category access in browser.
         granted_page_url = (
@@ -431,8 +440,8 @@ def test_permissions_html_preserves_dirty_form_until_explicit_reset(get_admin):
 
 # @template users/tools.html::public_permissions
 @pytest.mark.e2e_group("public_users")
-def test_set_public_permissions(get_admin, get_user):
-    owner = get_admin()
+def test_set_public_permissions(get_user):
+    owner = get_user(Users.OWNER)
     user_index = owner.go(SitePages.USER_INDEX)
     public_form = user_index.public_permissions_form
     permissions_form = PermissionsForm(owner, form=public_form)
@@ -507,3 +516,105 @@ def test_delete_group_refreshes_group_navigation(get_admin):
     expect(selector).to_have_count(0)
     expect(form).to_have_count(0)
     expect(groups.locator("[data-role='title']")).to_have_text("User Groups")
+
+
+# @template users/tools.html::group_nav
+# @template users/tools.html::group_permissions
+def test_group_detail_members_restricted_cards_upgrade_override_and_fail_closed_delete(
+    get_admin,
+    get_user,
+    browser_failures,
+):
+    owner = get_admin()
+    suffix = uuid4().hex[:8]
+    category_entity = Entities.CATEGORY.create(
+        {"name": f"Override Category {suffix}"}
+    )
+    category_entity.save()
+    restricted_page_entity = Entities.PAGE.create(
+        {"name": f"Sole Group Page {suffix}", "model": category_entity}
+    )
+    group = _new_group(owner, "Detail Impact Group")
+    member = None
+    try:
+        user_index = owner.go(SitePages.USER_INDEX)
+        _create_group(owner, user_index, group)
+        created_group = Entities.fetch_one(group.key, request=Fetch.direct())
+        owner.locate(user_index.USER_GROUPS_COMPONENT).locator(
+            "[data-role='controls'] button[lp-control='reset']"
+        ).click()
+        expect(
+            owner.locate("[data-role='public-group-selector'] [data-role='public-status-badge']")
+        ).to_be_visible()
+
+        member = get_user(
+            UserDefinition(
+                name=f"Group Impact Member {suffix}",
+                email=f"group-impact-member-{suffix}@example.test",
+            ),
+            creator=owner,
+        )
+        member_entity = Entities.fetch_one(member.entity.key, request=Fetch.direct())
+        member_entity.groups = [created_group]
+        member_entity.properties.permissions.create()
+        Entities.save(member_entity)
+
+        restricted_page_entity.groups = [created_group]
+        restricted_page_entity.save()
+
+        # Navigate with ?group= so lazy group detail loads Members + Restricted cards.
+        owner.go(SitePages.USER_INDEX, query_params={"group": group.key})
+        permissions_form = PermissionsForm(owner, group)
+        expect(permissions_form.form).to_be_visible()
+
+        members_card = permissions_form.form.locator("[data-role='group-members']")
+        restricted_card = permissions_form.form.locator(
+            "[data-role='group-restricted-items']"
+        )
+        expect(members_card).to_be_visible()
+        expect(members_card).to_contain_text(member.name)
+        expect(restricted_card).to_be_visible()
+        expect(restricted_card).to_contain_text(restricted_page_entity.name)
+
+        # Save MODELS=VIEW + Category=EDIT upgrade override together.
+        category_res = Category(
+            user=owner,
+            definition=SimpleNamespace(name=category_entity.name),
+        )
+        category_res.entity = category_entity
+        permissions_form.set(General.MODELS, Levels.VIEW)
+        permissions_form.set(category_res, Levels.EDIT)
+        permissions_form.submit()
+
+        saved_group = Entities.fetch_one(group.key, request=Fetch.direct())
+        assert saved_group.permissions["models"] == Levels.VIEW.value
+        assert saved_group.permissions[category_entity.hash] == Levels.EDIT.value
+
+        # Deleting the sole restricting group must fail closed to admin-only.
+        groups_comp = owner.locate(user_index.USER_GROUPS_COMPONENT)
+        with owner.page.expect_response("**/delete-group/*"):
+            Modal(owner.page).open(groups_comp.locator(Buttons.LP_DELETE)).delete()
+
+        reloaded_page = Entities.fetch_one(
+            restricted_page_entity.key, request=Fetch.root()
+        )
+        assert reloaded_page.db.get("restricted_to") == ["admin"]
+
+        page_path = f"/pages/{restricted_page_entity.urlsafe_key}"
+        page_url = f"{SETTINGS.test_config['BASE_URL'].rstrip('/')}{page_path}"
+        with browser_failures.expect_http_error(member, status=403, path=page_path):
+            denied = member.page.goto(page_url)
+        assert denied is not None and denied.status == 403
+    finally:
+        if member is not None:
+            saved_member = Entities.fetch_one(member.entity.key, request=Fetch.direct())
+            if saved_member:
+                saved_member.groups = []
+                saved_member.properties.permissions.create()
+                Entities.save(saved_member)
+        for key in (group.key, restricted_page_entity.key, category_entity.key):
+            if not key:
+                continue
+            saved = Entities.fetch_one(key, request=Fetch.direct())
+            if saved:
+                Entities.delete(saved)

@@ -2079,3 +2079,196 @@ def test_page_import_seeds_sanitized_collaborative_document_from_mapped_column(m
     )
     assert not blank_plan.result.get("errors")
     assert len(saved_docs) == 1
+
+
+@pytest.mark.unit
+def test_import_validation_for_checkbox_bookmark_todo_table_and_textarea():
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.properties import form_checkbox, form_links, form_todo
+    from lagniappe.core.tools.ingress import planner as ingress_planner
+
+    page_row = DatastoreEntity(key=Key("instances", "p-import", project="test-project"))
+    page_row.update(type="page", name="Import Page")
+    page = Entities.PAGE(page_row)
+
+    checkbox = form_checkbox.Checkbox({"id": "c1", "label": "Done"}, entity=page)
+    for falsy in ("false", "0", "no"):
+        checkbox.validate_import(falsy)
+        assert checkbox.value is False
+    for truthy in ("true", "yes"):
+        checkbox.validate_import(truthy)
+        assert checkbox.value is True
+
+    bookmark = form_links.Bookmark({"id": "b1", "label": "Site"}, entity=page)
+    bookmark.validate_import("https://example.com/docs")
+    assert bookmark.value == {
+        "url": "https://example.com/docs",
+        "title": "https://example.com/docs",
+    }
+
+    todo = form_todo.TodoList({"id": "td1", "label": "Steps"}, entity=page)
+    todo.validate_import("[x] Draft spec; [ ] Review\n[X] Ship")
+    assert todo.value == {
+        "items": [
+            {"checked": True, "text": "Draft spec"},
+            {"checked": False, "text": "Review"},
+            {"checked": True, "text": "Ship"},
+        ]
+    }
+
+    # Table ingress retains rows when an optional sub-column is unmapped,
+    # and Textarea merges multiple source columns cleanly.
+    form_row = DatastoreEntity(key=Key("models", "form-ing", project="test-project"))
+    form_row.update(
+        type="form",
+        name="Import Form",
+        schema=[
+            {
+                "id": "tbl",
+                "type": "table",
+                "label": "Items",
+                "columns": [
+                    {"id": "col_a", "type": "input", "input": "text", "label": "Item"},
+                    {"id": "col_b", "type": "input", "input": "text", "label": "Note"},
+                ],
+            },
+            {"id": "notes", "type": "textarea", "label": "Notes"},
+        ],
+    )
+    form = Entities.FORM(form_row)
+    ingress_stub = SimpleNamespace(
+        form=form,
+        properties=SimpleNamespace(
+            verify_import=SimpleNamespace(
+                field_map={"col_a": ["c1", "c2"], "col_b": [], "notes": ["n1", "n2"]},
+                column_map={},
+            ),
+            assign_columns=SimpleNamespace(field_map={}, column_map={}),
+            choose_type=SimpleNamespace(entity_type="page"),
+        ),
+    )
+    planner = ingress_planner.IngressMutationPlanner(ingress_stub, row_index=0)
+    result: dict[str, object] = {}
+    values = planner._get_to_validate(
+        {"c1": "Widget", "c2": "Gadget", "n1": "Hello", "n2": "World"},
+        result,
+    )
+    assert values["tbl"] == [[["Widget"], None], [["Gadget"], None]]
+    assert values["notes"] == "Hello World"
+    assert not result.get("warnings")
+
+
+@pytest.mark.unit
+def test_choose_form_existing_form_persists_separator_for_planner_multiselect():
+    from lagniappe.core.definitions import INGRESS_FORMAT_VERSION
+    from lagniappe.core.tools.ingress import IngressMutationPlanner, IngressService
+
+    TestEntities.initialize(Entities)
+    form = TestEntities.get("FORM", {"name": "Tagged Assets"})
+    form.form_type = "page"
+    form.schema = [
+        {"id": "name", "type": "input", "input": "text", "title": "Name"},
+        {
+            "id": "tags",
+            "type": "select",
+            "title": "Tags",
+            "multiple": True,
+            "options": [
+                {"value": "alpha_one", "label": "Alpha, One"},
+                {"value": "beta", "label": "Beta"},
+                {"value": "single_combo", "label": "Alpha, One; Beta"},
+            ],
+        },
+    ]
+
+    def _make_ingress(separator_value: str):
+        ingress = TestEntities.get(
+            "INGRESS",
+            {"hash": f"ing-sep-{separator_value}", "name": "assets.csv", "kind": "ingress"},
+        )
+        ingress.db["ingress_format"] = INGRESS_FORMAT_VERSION
+        ingress.get_process("workflow").update(
+            {
+                "current": IngressStage.CHOOSE_FORM.name,
+                "highest_completed": IngressStage.CHOOSE_PARENT.name,
+                "configuration_revision": 1,
+                "process_csv": {
+                    "columns": {
+                        "c1": {"label": "Name", "type": "string"},
+                        "c2": {"label": "Tags", "type": "string"},
+                    }
+                },
+                "choose_type": {"entity-type": "page"},
+                "choose_parent": {"parent-choice": "existing-parent"},
+            }
+        )
+        ingress.get_process("execution").update(
+            {"status": "idle", "cursor": 0, "total_rows": 1}
+        )
+        ingress.properties.form._value = form
+        service = IngressService(ingress)
+        service.update_stage(
+            IngressStage.CHOOSE_FORM,
+            {
+                "form-choice": "existing-form",
+                "form-id": "existing-form-key",
+                "separator": separator_value,
+            },
+            save=False,
+        )
+        return ingress
+
+    semi_ingress = _make_ingress(";")
+    assert semi_ingress.properties.choose_form.separator == ";"
+    semi_planner = IngressMutationPlanner(semi_ingress, row_index=0)
+    assert semi_planner.separator == ";"
+    page_semi = TestEntities.get("PAGE", {"name": "Pump 1"})
+    page_semi.properties.form._value = form
+    page_semi.import_submission({"tags": ["Alpha, One; Beta"]}, semi_planner)
+    assert page_semi.properties.submission.fields["tags"].value == ["alpha_one", "beta"]
+
+    none_ingress = _make_ingress("__none__")
+    assert none_ingress.properties.choose_form.separator == "__none__"
+    none_planner = IngressMutationPlanner(none_ingress, row_index=0)
+    page_none = TestEntities.get("PAGE", {"name": "Pump 2"})
+    page_none.properties.form._value = form
+    page_none.import_submission({"tags": ["Alpha, One; Beta"]}, none_planner)
+    assert page_none.properties.submission.fields["tags"].value == ["single_combo"]
+
+
+@pytest.mark.unit
+def test_select_page_form_sets_page_form_index_choice(monkeypatch):
+    from lagniappe.core.definitions import INGRESS_FORMAT_VERSION
+    from lagniappe.core.tools.ingress import IngressService
+
+    TestEntities.initialize(Entities)
+    ingress = TestEntities.get(
+        "INGRESS",
+        {"hash": "ing-verify-form", "name": "tasks.csv", "kind": "ingress"},
+    )
+    ingress.db["ingress_format"] = INGRESS_FORMAT_VERSION
+    ingress.get_process("workflow").update(
+        {
+            "current": IngressStage.VERIFY_IMPORT.name,
+            "highest_completed": IngressStage.ASSIGN_COLUMNS.name,
+            "configuration_revision": 1,
+            "process_csv": {"columns": {}},
+            "choose_type": {"entity-type": "task"},
+            "verify_import": {},
+        }
+    )
+    ingress.get_process("execution").update(
+        {"status": "idle", "cursor": 0, "total_rows": 1}
+    )
+    service = IngressService(ingress)
+    monkeypatch.setattr(service, "save", lambda *_args: None)
+
+    service.select_page_form("page-form-123")
+    assert ingress.properties.verify_import.page_form_id == "page-form-123"
+    assert ingress.properties.verify_import.index_field_choice == "page-form"
+
+    service.select_page_form("name")
+    assert ingress.properties.verify_import.page_form_id is None
+    assert ingress.properties.verify_import.index_field_choice == "name"
+    assert ingress.properties.verify_import.index_to == "name"

@@ -104,7 +104,7 @@ class HomePage(SitePage):
     TASK_LIST_TOGGLE = "button[lp-show='tasks:HomeTaskList'][data-toggle]"
     CREATE_TASK_TOGGLE = "button[lp-show='tasks:CreateUserTask'][data-toggle]"
     CREATE_TASK_FORM = "form[data-widget='CreateUserTask']"
-    TASK_LIST = "#tasks ul[data-widget='HomeTaskList']"
+    TASK_LIST = "#tasks [data-widget='HomeTaskList']"
     TASK_COMPLETE_CHECKBOX = "input[data-role='complete']"
     TASK_COUNT = "[data-role='task-count']"
     USER_TASK_COUNT = "[data-role='user-task-count']"

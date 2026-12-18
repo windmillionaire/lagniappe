@@ -1057,3 +1057,127 @@ def test_attempt_history_retains_only_the_latest_five_runs():
         "run-5",
         "run-6",
     ]
+
+
+@pytest.mark.unit
+def test_plk_001_migration_backfills_page_linked_pages_idempotently():
+    import json
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from config.datastore import encode_urlsafe_key
+    from lagniappe.core.tools.database.core import KINDS
+    from lagniappe.core.tools.database.migration_steps.v3_0_page_links import (
+        migrate_page_links,
+    )
+
+    def _make_key(kind: str, entity_id: str) -> Key:
+        return Key(kind, entity_id, project="test-project")
+
+    def _ds_row(kind: str, entity_id: str, data: dict[str, object]) -> DatastoreEntity:
+        row = DatastoreEntity(key=_make_key(kind, entity_id))
+        row.update(data)
+        return row
+
+    class _FakeMigrationDatastore:
+        def __init__(self, rows=()):
+            self.rows = {row.key: row for row in rows}
+            self.writes = []
+
+        def query_factory(self, kind):
+            kind_name = kind.value if hasattr(kind, "value") else str(kind)
+
+            class _Query:
+                def __init__(self, items):
+                    self._items = items
+
+                def fetch_iter(self):
+                    return iter(self._items)
+
+            return _Query(
+                [row for row in self.rows.values() if row.key.kind == kind_name]
+            )
+
+        def write(self, *entities):
+            for entity in entities:
+                self.rows[entity.key] = entity
+                self.writes.append(entity.key)
+
+    assert any(
+        entry.id == "PLK-001" and entry.introduced_in == "3.0"
+        for entry in migrations.MIGRATION_CATALOG
+    )
+
+    target_a = _ds_row(KINDS.instances.value, "pg-a", {"type": "page", "active": True})
+    target_b = _ds_row(KINDS.instances.value, "pg-b", {"type": "page", "active": True})
+    user_page = _ds_row(
+        KINDS.instances.value, "pg-user", {"type": "page", "active": True}
+    )
+    user_row = _ds_row(
+        KINDS.users.value, "u-1", {"type": "user", "page": user_page.key}
+    )
+    deleted_key = _make_key(KINDS.instances.value, "pg-deleted")
+
+    source_key = _make_key(KINDS.instances.value, "pg-src")
+    source_page = _ds_row(
+        KINDS.instances.value,
+        "pg-src",
+        {
+            "type": "page",
+            "active": True,
+            "submission": json.dumps(
+                {
+                    "ref_a": {"id": encode_urlsafe_key(target_a.key), "kind": "page"},
+                    "ref_self": {"id": encode_urlsafe_key(source_key), "kind": "page"},
+                    "ref_gone": {"id": encode_urlsafe_key(deleted_key), "kind": "page"},
+                    "tbl": {
+                        "rows": [
+                            {
+                                "col_b": {
+                                    "id": encode_urlsafe_key(target_b.key),
+                                    "kind": "page",
+                                },
+                                "col_u": {
+                                    "id": encode_urlsafe_key(user_row.key),
+                                    "kind": "user",
+                                },
+                            }
+                        ]
+                    },
+                }
+            ),
+        },
+    )
+    source_page.exclude_from_indexes.add("linked_pages")
+    stale_page = _ds_row(
+        KINDS.instances.value,
+        "pg-stale",
+        {
+            "type": "page",
+            "active": True,
+            "linked_pages": [deleted_key],
+            "submission": json.dumps({}),
+        },
+    )
+
+    datastore = _FakeMigrationDatastore(
+        [target_a, target_b, user_page, user_row, source_page, stale_page]
+    )
+    context = migrations.MigrationContext(
+        datastore.query_factory, datastore.write, datastore
+    )
+
+    first = migrate_page_links(context)
+    assert first["failed"] == 0
+    assert first["changed"] == 2
+    assert datastore.rows[source_page.key]["linked_pages"] == [
+        target_a.key,
+        target_b.key,
+        user_page.key,
+    ]
+    assert "linked_pages" not in datastore.rows[source_page.key].exclude_from_indexes
+    assert "linked_pages" not in datastore.rows[stale_page.key]
+
+    # Idempotent on second run
+    second = migrate_page_links(context)
+    assert second["failed"] == 0
+    assert second["changed"] == 0

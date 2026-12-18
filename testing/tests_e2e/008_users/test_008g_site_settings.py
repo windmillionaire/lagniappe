@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from playwright.sync_api import expect
@@ -7,11 +8,13 @@ import yaml
 
 from config import recovery
 from lagniappe import CONFIG
+from lagniappe.core.definitions import Fetch
+from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import site as site_database
 from lagniappe.core.tools.email.notifications.links import absolute_url
 from testing.definitions import Users
 from testing.elements import FormElements, Modal
-from testing.utility.network import browser_fetch
+from testing.utility.network import browser_fetch, expect_successful_response
 from testing.utility.site_settings import (
     open_owner_site_settings,
     open_site_settings_section,
@@ -485,3 +488,75 @@ def test_site_settings_image_upload_generates_and_persists_site_images(get_admin
 
     persisted_site_image = settings_panel.locator("[data-role='site-image']")
     _assert_site_image_links(persisted_site_image, image_data)
+
+
+# @template home/site_settings.html::site_settings
+@pytest.mark.e2e_group("site_settings")
+def test_site_settings_public_inventory_unpublish_and_workspace_health(get_admin):
+    owner = get_admin()
+    suffix = uuid4().hex[:8]
+    category = Entities.CATEGORY.create({"name": f"Inventory Cat {suffix}"})
+    category.save()
+    public_page = Entities.PAGE.create(
+        {"name": f"Inventory Public Page {suffix}", "model": category}
+    )
+    public_page.is_public = True
+    public_page.save()
+    try:
+        _, settings_panel = open_owner_site_settings(owner)
+
+        # 1. Maintenance: Email status summary loads and Workspace Health runs on demand.
+        maintenance = site_settings_section(settings_panel, "maintenance")
+        expect(maintenance).to_have_attribute("data-open", "true")
+        expect(
+            maintenance.locator("[data-role='email-status-summary']")
+        ).not_to_have_text("Loading email status…")
+        health_button = maintenance.locator("[data-role='run-health-check']")
+        expect(health_button).to_be_visible()
+        with expect_successful_response(
+            owner.page, method="GET", path="/l/site-health"
+        ):
+            health_button.click()
+        health_results = maintenance.locator("[data-role='health-check-results']")
+        expect(health_results).to_be_visible()
+        expect(health_results).to_contain_text("Dead group references")
+
+        # 2. Public Pages inventory lists the published page and confirms Unpublish.
+        public_section = open_site_settings_section(settings_panel, "public-pages")
+        inventory_list = public_section.locator("[data-role='public-inventory-list']")
+        item = inventory_list.locator("[data-role='public-inventory-item']").filter(
+            has_text=public_page.name
+        )
+        expect(item).to_be_visible()
+        unpublish_btn = item.locator("button[data-role='unpublish-inventory-item']")
+        expect(unpublish_btn).to_be_visible()
+
+        # Cancel leaves the item published.
+        unpublish_btn.click()
+        confirm_dialog = owner.locate("dialog[data-role='unpublish-confirmation']")
+        expect(confirm_dialog).to_be_visible()
+        expect(
+            confirm_dialog.locator("[data-role='unpublish-name']")
+        ).to_have_text(public_page.name)
+        confirm_dialog.locator("[lp-control='close']").click()
+        expect(confirm_dialog).to_have_count(0)
+        expect(item).to_be_visible()
+
+        # Confirming Unpublish revokes public access and removes it from the list.
+        unpublish_btn.click()
+        confirm_dialog = owner.locate("dialog[data-role='unpublish-confirmation']")
+        expect(confirm_dialog).to_be_visible()
+        with expect_successful_response(
+            owner.page, method="POST", path="/l/site-public-inventory/unpublish"
+        ):
+            confirm_dialog.locator("button[data-role='confirm-unpublish']").click()
+        expect(confirm_dialog).to_have_count(0)
+        expect(item).to_have_count(0)
+
+        reloaded_page = Entities.fetch_one(public_page.key, request=Fetch.direct())
+        assert reloaded_page.is_public is False
+    finally:
+        for entity in (public_page, category):
+            saved = Entities.fetch_one(entity.key, request=Fetch.direct())
+            if saved is not None:
+                Entities.delete(saved)

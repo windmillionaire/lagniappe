@@ -1132,12 +1132,42 @@ def test_combine_task_form_filters_compatible_tasks(get_admin, get_user):
 
         user.go(linked_page)
         _ = linked_page.task_list
-        combine_form = _open_combine_form(user, linked_source)
+        linked_source.wait_for_load()
+        linked_trigger = linked_source.element.get_by_role(
+            "button", name="Task actions"
+        )
+        linked_trigger.evaluate("el => el.scrollIntoView({ block: 'center' })")
+        linked_trigger.click()
+        linked_menu = user.page.get_by_role("menu", name="Task actions")
+        expect(linked_menu).to_be_visible()
         expect(
-            combine_form.get_by_role("checkbox", name=linked_page_peer.entity.name)
-        ).to_be_visible()
+            linked_menu.get_by_role("menuitem", name="Combine with Task")
+        ).to_have_count(0)
+        expect(
+            linked_source.element.locator("[data-widget='TaskCombine']")
+        ).to_have_count(0)
+        user.page.keyboard.press("Escape")
+
+        combine_form = _open_combine_form(user, linked_page_peer)
+        expect(
+            combine_form.get_by_role("checkbox", name=linked_source.entity.name)
+        ).to_have_count(0)
         expect(
             combine_form.get_by_role("checkbox", name=no_model_peer.entity.name)
+        ).to_have_count(0)
+
+        # A task on a different page with the same form is excluded from combine targets.
+        shared_form = model_two.form
+        same_page_form_source = track_task(
+            user, page, "Combine form source", form=shared_form
+        )
+        other_page_same_form = track_task(
+            user, linked_page.entity, "Combine cross-page same form", form=shared_form
+        )
+        user.go(same_page_form_source)
+        combine_form = _open_combine_form(user, same_page_form_source)
+        expect(
+            combine_form.get_by_role("checkbox", name=other_page_same_form.entity.name)
         ).to_have_count(0)
     finally:
         _delete_entities(*created_tasks)

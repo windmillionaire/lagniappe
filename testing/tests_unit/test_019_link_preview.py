@@ -413,3 +413,72 @@ def test_external_preview_rejects_unsafe_urls(monkeypatch):
         base_url="https://app.test/",
     )
     assert restricted["title"] == "Access Restricted"
+
+
+@pytest.mark.unit
+def test_link_preview_public_slug_and_file_summary_fallback(monkeypatch):
+    from urllib.parse import urlparse
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities import Entities
+
+    def _make_key(kind: str, entity_id: str) -> Key:
+        return Key(kind, entity_id, project="test-project")
+
+    page_key = _make_key("instances", "pub-1")
+    page_row = DatastoreEntity(key=page_key)
+    page_row.update(
+        type="page",
+        name="Public Handbook",
+        description="Team guide",
+        active=True,
+        public=True,
+        public_settings={
+            "slug": "handbook",
+            "title": "Public Handbook",
+            "description": "Team guide",
+        },
+    )
+    public_page = Entities.PAGE(page_row)
+
+    monkeypatch.setattr(
+        link_preview.public_slugs,
+        "get_claim",
+        lambda slug: (
+            {"entity_kind": "page", "entity_key": page_key}
+            if slug == "handbook"
+            else None
+        ),
+    )
+    monkeypatch.setattr(
+        link_preview.Entities,
+        "fetch_one",
+        lambda key, **_kwargs: public_page if key == page_key else None,
+    )
+    preview_public = link_preview._public_slug_route_preview("handbook")
+    assert preview_public["entity"] is public_page
+    assert preview_public["title"] == "Public Handbook"
+    assert preview_public["description"] == "Team guide"
+
+    # Internal file preview falls back to AI summary when description is empty.
+    file_row = DatastoreEntity(key=_make_key("instances", "f-1"))
+    file_row.update(
+        type="file",
+        name="Report.pdf",
+        description="",
+        summary="Quarterly summary",
+        active=True,
+    )
+    file_entity = Entities.FILE(file_row)
+    admin_row = DatastoreEntity(key=_make_key("users", "admin-1"))
+    admin_row.update(type="user", name="Admin", admin=True)
+    admin = Entities.USER(admin_row)
+
+    monkeypatch.setattr(
+        link_preview.Entities,
+        "fetch_one",
+        lambda key, **_kwargs: file_entity if key == "f-key" else None,
+    )
+
+    preview_file = link_preview._internal_preview(urlparse("/files/f-key"), user=admin)
+    assert preview_file["description"] == "Quarterly summary"

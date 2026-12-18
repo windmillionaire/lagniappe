@@ -76,7 +76,8 @@ export class FileInfo extends FormWidget {
 			status,
 			this._buildDescriptionElement(mount),
 			this._buildPagesElement(mount),
-		];
+			mount.target.querySelector<HTMLElement>("[data-role='access-summary']"),
+		].filter((element): element is HTMLElement => element !== null);
 	}
 
 	async init() {

@@ -1152,3 +1152,80 @@ test("test_builder_element_settings_preserves_radio_kinds_empty_columns_and_list
 	assert.equal(schemaUpdates, 2);
 	assert.equal(modelUpdates, 2);
 });
+
+test("test_builder_preserves_default_titles_uses_unchecked_icon_and_centers_checkbox_badge", async (t) => {
+	createBrowser(t, { html: "<div></div>" });
+	const { default: FormBuilder } = await import(
+		"../../src/script/views/builder/builder.ts"
+	);
+	const { ConditionTarget } = await import(
+		"../../src/script/views/builder/conditions/base.ts"
+	);
+	const { ModelElement } = await import(
+		"../../src/script/views/builder/panels/model.ts"
+	);
+
+	// FormBuilder.createElement seeds presentation defaults onto new schemas.
+	const stubBuilder = {
+		elements: new Map(),
+		htmlFields: {},
+		selectedElement: null,
+	};
+	const createdCheckbox = FormBuilder.prototype.createElement.call(
+		stubBuilder,
+		{ type: "checkbox" },
+	);
+	assert.ok(createdCheckbox);
+	const createdEntry = Array.from(stubBuilder.elements.values())[0];
+	assert.equal(createdEntry.schema.title, "Checkbox");
+
+	const createdInput = FormBuilder.prototype.createElement.call(stubBuilder, {
+		type: "input",
+	});
+	assert.ok(createdInput);
+	const inputEntry = Array.from(stubBuilder.elements.values())[1];
+	assert.equal(inputEntry.schema.title, "Input");
+	assert.equal(inputEntry.schema.input, "text");
+
+	// Explicit empty title is respected without re-seeding defaults.
+	FormBuilder.prototype.createElement.call(stubBuilder, {
+		id: "custom-1",
+		type: "input",
+		title: "",
+	});
+	assert.equal(stubBuilder.elements.get("custom-1").schema.title, "");
+
+	// Condition targets reflect the seeded default title instead of blank labels.
+	const targets =
+		FormBuilder.prototype.getEligibleConditionTargets.call(stubBuilder);
+	assert.equal(targets.length, 1);
+	assert.equal(targets[0].label, "Checkbox");
+	assert.equal(targets[0].details.name, "Checkbox");
+
+	// Checkbox condition selector uses distinct unchecked icon ("unselected").
+	const cond = Object.create(ConditionTarget.prototype);
+	cond.setting = {};
+	cond.options = new Map();
+	cond.destroyables = [];
+	cond.showProgress = () => {};
+	cond.addCheckboxTarget();
+	const checkboxSelect = cond.options.get("checkbox");
+	const uncheckedOption = Array.from(
+		checkboxSelect.querySelectorAll("option"),
+	).find((opt) => opt.value === "false");
+	assert.equal(JSON.parse(uncheckedOption.dataset.details).icon, "unselected");
+	for (const d of cond.destroyables) {
+		d.destroy?.();
+	}
+
+	// Builder checkbox conditional badge sits inside a vertically centered label.
+	const modelEl = ModelElement.checkbox({
+		id: "cb-cond",
+		type: "checkbox",
+		title: "Conditional",
+		visibility: [{ id: "other", checked: true }],
+	});
+	const label = modelEl.querySelector("[data-role='label']");
+	assert.ok(label.classList.contains("items-center"));
+	assert.ok(label.querySelector("[data-role='conditional-badge']"));
+});

@@ -1100,3 +1100,71 @@ def test_record_action_result_preserves_entity_delete_artifact_and_image_metadat
     assert record["removed"] is False
     assert "updates" not in record
     assert "due_date_state" not in record
+
+
+@pytest.mark.unit
+def test_automation_source_quote_labels_origin_and_date():
+    from lagniappe.core.tools.ai.reporting.execution.actions.documents import (
+        document_source_quote,
+    )
+
+    report = SimpleNamespace(
+        origin="automation",
+        automation_manifest={"automation_name": "Weekly Digest"},
+    )
+    quote = document_source_quote(report, "2026-12-17")
+    assert "Automation: Weekly Digest" in quote
+    assert "2026-12-17" in quote
+
+
+@pytest.mark.unit
+def test_execution_batch_commit_and_publish_support_project_documents(monkeypatch):
+    from contextlib import nullcontext
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.ai.reporting.execution import batch as execution_batch
+
+    proj_row = DatastoreEntity(Key("models", 901, project="test-project"))
+    proj_row.update({"type": "project", "name": "Test Project", "hash": "projdoc00001"})
+    project = Entities.PROJECT(proj_row)
+
+    rep_row = DatastoreEntity(Key("activity", 902, project="test-project"))
+    rep_row.update({"type": "report", "name": "Plan", "hash": "repproj00001"})
+    report = Entities.REPORT(rep_row)
+
+    workspace = execution_batch.WorkingEntities()
+    workspace.remember(project)
+    result = {"status": "complete", "actions": []}
+    batch = execution_batch.ExecutionBatch(report, result, workspace, lambda: None)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(
+        execution_batch,
+        "document_seed",
+        lambda _entity: {"ydoc": None, "fingerprint": None, "markup": None},
+    )
+    monkeypatch.setattr(
+        execution_batch.documents, "document_write_lock", lambda _sync_id: nullcontext()
+    )
+    monkeypatch.setattr(
+        execution_batch.documents,
+        "current_document_state",
+        lambda _sync_id, **_kw: {"ydoc": None, "updates": []},
+    )
+    published = []
+    monkeypatch.setattr(
+        execution_batch.documents,
+        "publish_document_checkpoint",
+        lambda sync_id, **_kw: published.append(sync_id),
+    )
+    saved_calls = []
+    monkeypatch.setattr(
+        execution_batch.Entities,
+        "save",
+        staticmethod(lambda *items, **_kw: saved_calls.append(items)),
+    )
+
+    batch.add_document(project)
+    batch.commit()
+    assert len(saved_calls) == 2
+    assert published == [project.properties.document.sync_id]

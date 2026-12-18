@@ -16,6 +16,7 @@ export interface DropdownItem extends ComboboxOption {
 	icon?: string;
 	active?: boolean;
 	html?: string;
+	dividerBefore?: boolean;
 	closeOnClick?: boolean | DropdownOptionHandler<boolean>;
 	onClick?: DropdownOptionHandler<void>;
 }
@@ -101,8 +102,15 @@ export class Dropdown extends Combobox<[menu: DropdownMenu]> {
 	}
 
 	_renderOptions() {
+		const dividerClass =
+			STYLES.dropdown.divider || "my-1 border-0 border-t border-base-light/60";
 		const itemsHtml = this.items
-			.map((item) => item.html || this._createDropdownButton(item))
+			.map((item) => {
+				const divider = item.dividerBefore
+					? `<hr aria-hidden="true" class="${dividerClass}">`
+					: "";
+				return `${divider}${item.html || this._createDropdownButton(item)}`;
+			})
 			.join("");
 		const emptyHtml = this._emptyMarkup();
 		const html = `${itemsHtml}${emptyHtml}`;

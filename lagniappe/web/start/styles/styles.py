@@ -57,8 +57,7 @@ STYLES = {
 		"actionRow": "flex flex-row gap-2 sm:gap-3",
 		"compactCancel": "inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-md bg-surface px-0 py-1.5 text-base font-semibold text-kind-default shadow-xs sm:min-h-0 sm:w-10 action-button-secondary",
 		"close": "ml-2 shrink-0 min-h-9 text-center text-sm sm:text-base rounded-md px-3 py-1 font-semibold border border-base-light bg-surface text-base-dark shadow-xs transition-colors hover:bg-base-bg hover:border-base-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-medium",
-		"group": "flex flex-col sm:flex-row gap-3",
-		"cancel": "ml-auto grid size-6 translate-x-1 place-items-center rounded-md text-delete-default hover:outline-2 hover:outline-delete-default focus-visible:outline-2 focus-visible:outline-delete-default hover:bg-delete-bg focus-visible:bg-delete-bg transition-colors duration-100"
+		"group": "flex flex-col sm:flex-row gap-3"
 	},
 	"card": {
 		"secondary": "group w-full border-base-light/50 bg-surface sm:block sm:basis-1/3 sm:rounded-lg sm:border sm:shadow-sm shrink-0",
@@ -81,6 +80,7 @@ STYLES = {
 		"chevron": "shrink-0 text-base-medium transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180"
 	},
 	"dropdown": {
+		"divider": "my-1 border-0 border-t border-base-light/60",
 		"menu": "lp-popover-panel lp-popover-menu min-w-37.5 flex-col gap-1 rounded-md bg-surface p-1 shadow-lg outline outline-base-light/50",
 		"icon": "dropdown-option-icon",
 		"option": {
@@ -158,7 +158,7 @@ STYLES = {
 		},
 		"icon": "form-field-action inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-kind-default transition-colors hover:bg-base-bg hover:text-kind-dark focus-visible:bg-surface-raised/80 focus-visible:text-kind-dark focus-visible:outline-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
 		"linkLabel": "form-link-label",
-		"restriction": "flex flex-row items-center gap-2 px-3 py-2 justify-between",
+		"restriction": "flex flex-row items-center justify-between gap-2.5 rounded-md border border-base-light/40 bg-base-bg/50 px-3 py-2",
 		"table": {
 			"body": "divide-y-kind-bg w-full border-t border-base-light",
 			"container": "max-w-full flex flex-col gap-2 min-w-0",
@@ -295,8 +295,8 @@ STYLES = {
 				"panel": "outline-kind-light absolute z-101 flex min-w-37.5 flex-col gap-1 rounded-md outline-2 bg-kind-bg p-1 shadow-lg"
 			},
 			"selector": {
-				"container": "flex flex-row flex-wrap items-center gap-4",
-				"show": "flex flex-row items-center gap-1 rounded-md bg-surface px-3 py-2 font-semibold text-kind-default hover:bg-kind-bg hover:text-kind-dark loader"
+				"container": "flex flex-col gap-2",
+				"show": "flex w-full items-center justify-between gap-3 rounded-lg border border-base-light/70 bg-surface px-3.5 py-2.5 text-left font-semibold text-base-dark transition-colors hover:border-user-default/60 hover:bg-user-bg/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-user-default loader"
 			}
 		}
 	},
@@ -426,7 +426,7 @@ STYLES = {
 		"user": "size-8 flex rounded-full items-center justify-center",
 		"search": {
 			"icon": "nav-search-icon pointer-events-none text-base-medium absolute left-1.5 mr-1 z-10",
-			"input": "nav-search-input sm:text-sm rounded-md pl-8 pr-9 sm:pr-7 min-h-9 sm:min-h-0 sm:h-8 w-48 sm:w-64 bg-surface text-base-dark placeholder:text-base-medium ring-1 ring-inset ring-nav-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white",
+			"input": "nav-search-input sm:text-sm rounded-md pl-8 pr-9 sm:pr-7 min-h-9 sm:min-h-0 sm:h-8 w-48 sm:w-64 bg-surface text-base-dark placeholder:text-base-medium ring-1 ring-inset ring-nav-border focus:outline-none",
 			"clearButton": "nav-search-clear absolute right-0 sm:right-1 z-10 inline-grid size-9 sm:size-6 cursor-pointer place-items-center rounded-sm text-base-medium transition-colors hover:bg-base-bg hover:text-base-dark focus-visible:outline-2 focus-visible:outline-page-default"
 		},
 		"menu": {
@@ -617,8 +617,7 @@ STYLES = {
 	},
 	"category": {
 		"defaultForm": {
-			"editor": "mt-4 flex w-full max-w-md flex-col gap-2",
-			"label": "text-xs font-semibold text-base-medium"
+			"editor": "mt-4 flex w-full max-w-md flex-col gap-2"
 		}
 	},
 	"filterBar": {

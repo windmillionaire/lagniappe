@@ -277,6 +277,7 @@ def on_report_settled(report: AIReport) -> None:
                 identifier=f"automation-run-{report.urlsafe_key}",
                 body=body,
                 target=report,
+                suppress_email=bool(manifest.get("emailed")),
             )
             manifest["notified"] = True
             report.automation_manifest = manifest

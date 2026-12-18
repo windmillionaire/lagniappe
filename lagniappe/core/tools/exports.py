@@ -287,14 +287,20 @@ def safe_export_filename(
     return f"{slug}.{ext}"
 
 
+_SAFE_NEGATIVE_NUMBER_RE = re.compile(r"^-\d+(?:\.\d+)?$")
+_SAFE_PHONE_RE = re.compile(r"^\+\d{7,15}$|^\+\d{1,3}(?: \d{2,5}){2,4}$")
+
+
 def neutralize_csv_cell(value: object) -> str:
     """Prefix cells starting with spreadsheet formula characters to block CSV injection."""
     if value is None:
         return ""
     text = str(value)
-    if text and text[0] in _FORMULA_PREFIX_CHARS:
-        return f"'{text}"
-    return text
+    if not text or text[0] not in _FORMULA_PREFIX_CHARS:
+        return text
+    if _SAFE_NEGATIVE_NUMBER_RE.match(text) or _SAFE_PHONE_RE.match(text):
+        return text
+    return f"'{text}"
 
 
 def _serialize_csv(headers: Sequence[str], rows: Sequence[Sequence[object]]) -> str:
@@ -363,7 +369,7 @@ def _format_schema_field(field: object, viewer: FieldUser) -> str:
             return ""
         choices = field.choices or {}
         if isinstance(value, list):
-            return ", ".join(choices.get(item, str(item)) for item in value if item)
+            return "; ".join(choices.get(item, str(item)) for item in value if item)
         return choices.get(value, str(value))
 
     if isinstance(field, Location):

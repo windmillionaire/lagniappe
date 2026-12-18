@@ -1800,3 +1800,85 @@ test("test_notifications_opens_composer_with_page_link_option_and_messages_rende
 	assert.equal(secondAnchor.textContent, "Active Clients");
 	assert.deepEqual(iconsUsed, ["page", "filter.list"]);
 });
+
+test("test_messages_header_peer_link_and_cmd_enter_submit", async (t) => {
+	const dom = createBrowser(t, {
+		html: `
+			<div lp-view data-kind="messages">
+				<div data-role="message-header"></div>
+				<form data-role="message-reply">
+					<textarea name="body">Hello!</textarea>
+					<p data-role="message-reply-error" class="hidden"></p>
+					<button type="submit"><span data-role="icon"></span></button>
+				</form>
+			</div>
+		`,
+	});
+	const { default: Messages } = await import(
+		"../../src/script/views/messages.ts"
+	);
+	const view = Object.create(Messages.prototype);
+	view.header = document.querySelector("[data-role='message-header']");
+	view.replyForm = document.querySelector("[data-role='message-reply']");
+	view.replyTextarea = view.replyForm.querySelector("textarea");
+	view.replyError = view.replyForm.querySelector(
+		"[data-role='message-reply-error']",
+	);
+	view.replySubmit = view.replyForm.querySelector("button[type='submit']");
+	view.replySpinner = view.replySubmit.querySelector("[data-role='icon']");
+
+	// 1. Viewable peer renders clickable link.
+	view.current = {
+		id: "conv-1",
+		peer: {
+			id: "u-2",
+			name: "Casey",
+			available: true,
+			replyable: true,
+			deleted: false,
+			page_url: "/pages/casey-key",
+		},
+		unread: 0,
+		revision: 1,
+	};
+	view.renderHeader();
+	const link = view.header.querySelector("a[data-role='message-peer-link']");
+	assert.ok(link);
+	assert.equal(link.getAttribute("href"), "/pages/casey-key");
+	assert.equal(link.textContent, "Casey");
+
+	// 2. Non-viewable peer renders plain text span (no anchor).
+	view.current.peer.page_url = null;
+	view.renderHeader();
+	assert.equal(view.header.querySelector("a"), null);
+	assert.equal(view.header.textContent, "Casey");
+
+	// 3. Deleted peer renders plain text "(deleted)" even if page_url were set.
+	view.current.peer.deleted = true;
+	view.current.peer.page_url = "/pages/casey-key";
+	view.renderHeader();
+	assert.equal(view.header.querySelector("a"), null);
+	assert.equal(view.header.textContent, "Casey (deleted)");
+
+	// 4. CreateNote Cmd/Ctrl+Enter triggers form.requestSubmit().
+	const noteForm = document.createElement("form");
+	noteForm.innerHTML = `<textarea name="body">Quick note</textarea>`;
+	document.body.append(noteForm);
+	let submitted = 0;
+	noteForm.requestSubmit = () => {
+		submitted += 1;
+	};
+	const { CreateNote } = await import("../../src/script/widgets/note.ts");
+	const noteWidget = Object.create(CreateNote.prototype);
+	noteWidget.target = noteForm;
+	noteWidget._keydown = CreateNote.prototype._keydown.bind(noteWidget);
+	noteForm.addEventListener("keydown", noteWidget._keydown);
+	noteForm.querySelector("textarea").dispatchEvent(
+		new dom.window.KeyboardEvent("keydown", {
+			key: "Enter",
+			metaKey: true,
+			bubbles: true,
+		}),
+	);
+	assert.equal(submitted, 1);
+});

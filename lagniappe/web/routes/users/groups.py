@@ -12,6 +12,7 @@ from flask import request
 
 from lagniappe.core.definitions import Action, Fetch, Resource
 from lagniappe.core.entities import Entities
+from lagniappe.core.tools import groups as group_tools
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.web.auth import permission
 from lagniappe.web import responses
@@ -103,7 +104,14 @@ def delete_group(
         )
         repaired_restricted.append(entity)
 
+    scrubbed_groups, scrubbed_users = group_tools.scrub_group_hash_from_other_groups(
+        {group.hash}, exclude_group_key=group.key
+    )
+    users_by_key = {user.key: user for user in users}
+    for user in scrubbed_users:
+        users_by_key.setdefault(user.key, user)
+
     Entities.delete(group)
-    Entities.save(*users, *repaired_restricted)
+    Entities.save(*users_by_key.values(), *repaired_restricted, *scrubbed_groups)
 
     return responses.ok()

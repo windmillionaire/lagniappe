@@ -10,6 +10,7 @@ Verified against:
 """
 
 import re
+from uuid import uuid4
 
 from playwright.sync_api import expect
 import pytest
@@ -273,6 +274,7 @@ def test_import_wizard_selects_existing_parent_and_form(get_admin, get_user):
     expect(wizard.progress).to_contain_text(category.definition.name)
     wizard.choose_form_mode("existing-form")
     wizard.select_existing_form(form.definition.name)
+    expect(wizard.progress.locator("select[name='separator']")).to_be_visible()
 
     wizard.continue_stage("ASSIGN_COLUMNS", "Assign Columns")
     expect(wizard.progress).to_contain_text(form.definition.name)
@@ -333,3 +335,210 @@ def test_import_wizard_ignored_columns_are_not_imported(get_admin, get_user):
         )
         assert "Ready" not in serialized
         assert "Waiting" not in serialized
+
+
+class _CsvPathUpload:
+    def __init__(self, path):
+        self.path = path
+
+    def set(self, form):
+        form.locator("input[type='file']").set_input_files(self.path)
+
+
+# @template files/status/form.html::form_choice
+# @template files/status/verify.html::verify_import
+# @template files/status/results.html::completed
+def test_import_wizard_existing_form_separator_and_task_page_matching(
+    get_admin, tmp_path
+):
+    user = get_admin()
+    token = uuid4().hex[:6]
+    code_1 = f"GEN-{token}"
+    code_2 = f"CHL-{token}"
+    created_keys: list[str] = []
+
+    page_form = Entities.FORM.create(
+        {
+            "name": f"Ingress Asset Form {token}",
+            "form-type": "page",
+            "schema": [
+                {"id": "name", "type": "input", "input": "text", "title": "Name"},
+                {
+                    "id": "asset_code",
+                    "type": "input",
+                    "input": "text",
+                    "title": "Asset Code",
+                },
+                {
+                    "id": "tags",
+                    "type": "select",
+                    "title": "Tags",
+                    "multiple": True,
+                    "options": [
+                        {"value": "pump_primary", "label": "Pump, Primary"},
+                        {"value": "backup", "label": "Backup"},
+                    ],
+                },
+            ],
+        }
+    )
+    page_form.save()
+    created_keys.append(page_form.urlsafe_key)
+
+    task_form = Entities.FORM.create(
+        {
+            "name": f"Ingress Work Order Form {token}",
+            "form-type": "task",
+            "schema": [
+                {"id": "notes", "type": "textarea", "title": "Notes"},
+            ],
+        }
+    )
+    task_form.save()
+    created_keys.append(task_form.urlsafe_key)
+
+    category = Entities.CATEGORY.create({"name": f"Ingress Assets Cat {token}"})
+    category.save()
+    created_keys.append(category.urlsafe_key)
+
+    project = Entities.PROJECT.create({"name": f"Ingress Work Proj {token}"})
+    project.save()
+    created_keys.append(project.urlsafe_key)
+
+    try:
+        # 1. Import Pages using existing form + explicit semicolon multi-value separator.
+        pages_csv = tmp_path / f"assets_{token}.csv"
+        pages_csv.write_text(
+            "Name,Asset Code,Tags\n"
+            f'Generator {token},{code_1},"Pump, Primary; Backup"\n'
+            f"Chiller {token},{code_2},Backup\n",
+            encoding="utf-8",
+        )
+        page_file, wizard = _upload_ingress_file(user, _CsvPathUpload(pages_csv))
+        created_keys.append(page_file.key)
+
+        wizard.expect_stage("PROCESS_CSV", "Row Count")
+        wizard.continue_stage("CHOOSE_TYPE", "Row Type")
+        wizard.continue_stage("CHOOSE_PARENT", "Choose or Create a Category")
+        wizard.choose_parent_mode("existing-parent")
+        wizard.select_existing_parent(category.name)
+
+        wizard.continue_stage("CHOOSE_FORM", "Choose or Create a Form")
+        wizard.choose_form_mode("existing-form")
+        wizard.select_existing_form(page_form.name)
+        wizard.select_separator(";")
+
+        wizard.continue_stage("ASSIGN_COLUMNS", "Assign Columns")
+        wizard.continue_stage("VERIFY_IMPORT", "Verify Page Import")
+        wizard.start_import()
+
+        page_results = wizard.progress.locator(wizard.COMPLETED_RESULTS)
+        expect(page_results).to_be_visible()
+        expect(page_results.locator("p.text-delete-default")).to_have_count(0)
+        page_items = page_results.locator("li[lp-entity][data-key]")
+        expect(page_items).to_have_count(2)
+        imported_page_keys = page_items.evaluate_all(
+            "nodes => nodes.map(node => node.dataset.key)"
+        )
+        created_keys.extend(imported_page_keys)
+        imported_pages = {
+            page.name: page
+            for page in (
+                Entities.fetch_one(key, request=Fetch.direct())
+                for key in imported_page_keys
+            )
+            if page is not None
+        }
+        generator_page = imported_pages[f"Generator {token}"]
+        chiller_page = imported_pages[f"Chiller {token}"]
+
+        gen_sub = generator_page.properties.submission.value or {}
+        assert gen_sub["tags"] == ["pump_primary", "backup"]
+        assert gen_sub["asset_code"] == code_1
+
+        # 2. Import Tasks matching Pages by Name.
+        name_tasks_csv = tmp_path / f"tasks_name_{token}.csv"
+        name_tasks_csv.write_text(
+            "Name,Task Name,Notes\n"
+            f"Generator {token},Inspect Generator {token},Matched via page name\n",
+            encoding="utf-8",
+        )
+        name_file, name_wizard = _upload_ingress_file(
+            user, _CsvPathUpload(name_tasks_csv)
+        )
+        created_keys.append(name_file.key)
+
+        name_wizard.expect_stage("PROCESS_CSV", "Row Count")
+        name_wizard.continue_stage("CHOOSE_TYPE", "Row Type")
+        name_wizard.choose_row_type("task")
+        name_wizard.continue_stage("CHOOSE_PARENT", "Choose or Create a Project")
+        name_wizard.choose_parent_mode("existing-parent")
+        name_wizard.select_existing_parent(project.name)
+        name_wizard.continue_stage("CHOOSE_FORM", "Choose or Create a Form")
+        name_wizard.choose_form_mode("existing-form")
+        name_wizard.select_existing_form(task_form.name)
+        name_wizard.continue_stage("ASSIGN_COLUMNS", "Assign Columns")
+        name_wizard.continue_stage("VERIFY_IMPORT", "Verify Task Import")
+        name_wizard.start_import()
+
+        name_results = name_wizard.progress.locator(name_wizard.COMPLETED_RESULTS)
+        expect(name_results).to_be_visible()
+        expect(name_results.locator("p.text-delete-default")).to_have_count(0)
+        name_task_items = name_results.locator("li[lp-entity][data-key]")
+        expect(name_task_items).to_have_count(1)
+        name_task_key = name_task_items.evaluate_all(
+            "nodes => nodes.map(node => node.dataset.key)"
+        )[0]
+        created_keys.append(name_task_key)
+        name_task = Entities.fetch_one(name_task_key, request=Fetch.direct())
+        assert name_task is not None
+        assert name_task.page.key == generator_page.key
+
+        # 3. Import Tasks matching Pages by an indexed TextInput field on the Page Form.
+        code_tasks_csv = tmp_path / f"tasks_code_{token}.csv"
+        code_tasks_csv.write_text(
+            "Asset Code,Task Name,Notes\n"
+            f"{code_2},Service Chiller {token},Matched via text code\n",
+            encoding="utf-8",
+        )
+        code_file, code_wizard = _upload_ingress_file(
+            user, _CsvPathUpload(code_tasks_csv)
+        )
+        created_keys.append(code_file.key)
+
+        code_wizard.expect_stage("PROCESS_CSV", "Row Count")
+        code_wizard.continue_stage("CHOOSE_TYPE", "Row Type")
+        code_wizard.choose_row_type("task")
+        code_wizard.continue_stage("CHOOSE_PARENT", "Choose or Create a Project")
+        code_wizard.choose_parent_mode("existing-parent")
+        code_wizard.select_existing_parent(project.name)
+        code_wizard.continue_stage("CHOOSE_FORM", "Choose or Create a Form")
+        code_wizard.choose_form_mode("existing-form")
+        code_wizard.select_existing_form(task_form.name)
+        code_wizard.continue_stage("ASSIGN_COLUMNS", "Assign Columns")
+        code_wizard.continue_stage("VERIFY_IMPORT", "Verify Task Import")
+
+        expect(code_wizard.section("page-index-field")).to_be_visible()
+        code_wizard.choose_page_index_mode("page-form")
+        code_wizard.select_page_index_form(page_form.name)
+        code_wizard.select_index_source("Asset Code")
+        code_wizard.select_index_destination("Asset Code")
+        code_wizard.start_import()
+
+        code_results = code_wizard.progress.locator(code_wizard.COMPLETED_RESULTS)
+        expect(code_results).to_be_visible()
+        expect(code_results.locator("p.text-delete-default")).to_have_count(0)
+        code_task_items = code_results.locator("li[lp-entity][data-key]")
+        expect(code_task_items).to_have_count(1)
+        code_task_key = code_task_items.evaluate_all(
+            "nodes => nodes.map(node => node.dataset.key)"
+        )[0]
+        created_keys.append(code_task_key)
+        code_task = Entities.fetch_one(code_task_key, request=Fetch.direct())
+        assert code_task is not None
+        assert code_task.page.key == chiller_page.key
+    finally:
+        for key in reversed(created_keys):
+            entity = Entities.fetch_one(key, request=Fetch.direct())
+            if entity is not None:
+                Entities.delete(entity)

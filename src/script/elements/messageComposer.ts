@@ -26,6 +26,8 @@ export interface ComposerRecipient {
 
 export interface ComposerOpenOptions {
 	includePageLinkOption?: boolean;
+	defaultIncludePageLink?: boolean;
+	pageLinkOverride?: string | null;
 }
 
 interface ComposerOptions {
@@ -267,11 +269,15 @@ export class MessageComposer {
 	async open(
 		recipient: ComposerRecipient | null = null,
 		trigger: HTMLElement | null = null,
-		{ includePageLinkOption = false }: ComposerOpenOptions = {},
+		{
+			includePageLinkOption = false,
+			defaultIncludePageLink = false,
+			pageLinkOverride = null,
+		}: ComposerOpenOptions = {},
 	) {
 		await this.close();
 		const capturedLink = includePageLinkOption
-			? captureCurrentPageLink(this.view)
+			? pageLinkOverride || captureCurrentPageLink(this.view)
 			: null;
 		this.pageLinkUrl = capturedLink;
 		const modal = this._buildModal({
@@ -313,6 +319,10 @@ export class MessageComposer {
 		this.body?.addEventListener("keydown", this._bodyKeydown);
 		this.form.addEventListener("submit", this._submit);
 		this._activate(recipient);
+		if (defaultIncludePageLink && this.includePageLink && capturedLink) {
+			this.includePageLink.checked = true;
+			void this._syncPageLinkCheck();
+		}
 	}
 
 	_linkLifecycle(): QueryLifecycle | null {

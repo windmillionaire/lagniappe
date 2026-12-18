@@ -515,12 +515,15 @@ export class HelpModal extends Modal {
 				!event.altKey
 			) {
 				const link = target.closest<HTMLAnchorElement>("a[href]");
-				if (link && !link.hasAttribute("data-help-index") && !link.target) {
+				if (link && !link.target) {
 					const rawHref = link.getAttribute("href");
-					if (rawHref) {
+					if (rawHref && !rawHref.startsWith("#")) {
 						try {
 							const url = new URL(rawHref, window.location.origin);
-							if (url.origin === window.location.origin) {
+							if (
+								url.origin === window.location.origin &&
+								!link.hasAttribute("data-help-index")
+							) {
 								const match = HELP_TOPIC_PATH_RE.exec(url.pathname);
 								if (match) {
 									event.preventDefault();
@@ -528,6 +531,12 @@ export class HelpModal extends Modal {
 									void this._navigateTopic(match[1], { pushHistory: true });
 									return;
 								}
+							}
+							if (url.protocol === "http:" || url.protocol === "https:") {
+								event.preventDefault();
+								event.stopPropagation();
+								window.open(url.href, "_blank", "noopener,noreferrer");
+								return;
 							}
 						} catch {
 							// Malformed hrefs fall through to default handling.
@@ -785,6 +794,15 @@ export class OfflineModal extends Modal {
 				void this._retryAll(retryAllBtn);
 			});
 		}
+
+		const helpLink = summaryHeader.appendChild(document.createElement("a"));
+		helpLink.href = "/help/offline";
+		helpLink.target = "_blank";
+		helpLink.rel = "noopener noreferrer";
+		helpLink.dataset.help = "offline";
+		helpLink.className =
+			"ml-auto text-xs font-semibold text-page-default underline hover:text-page-dark";
+		helpLink.textContent = "Offline help";
 
 		const summaryCopy = summary.appendChild(document.createElement("p"));
 		summaryCopy.className = "text-sm text-base-medium";

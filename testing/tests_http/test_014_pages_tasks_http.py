@@ -1640,3 +1640,112 @@ def test_task_list_job_boundaries_and_render_race(
         client.get(path, headers={"If-None-Match": settled.headers["ETag"]}).status_code
         == 304
     )
+
+
+@pytest.mark.http
+def test_page_files_renders_permission_filtered_from_tasks_section(
+    monkeypatch, authenticated_http_client
+):
+    from datetime import UTC, datetime
+    from bs4 import BeautifulSoup
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities.file import File
+    from lagniappe.core.entities.page import Page
+    from lagniappe.core.entities.task import Task
+    from lagniappe.core.entities.user import User
+    from lagniappe.web import app as flask_app
+    from lagniappe.web import auth as web_auth
+
+    def _make_key(kind: str, ident: str) -> Key:
+        return Key(kind, ident, project="test-page-files-http")
+
+    viewer_page_row = DatastoreEntity(_make_key("instances", "up-50"))
+    viewer_page_row.update(
+        {"type": "page", "name": "Viewer", "hash": "uphash0050", "active": True}
+    )
+    viewer_row = DatastoreEntity(_make_key("users", "u-50"))
+    viewer_row.update(
+        {
+            "name": "Viewer",
+            "email": "viewer@example.com",
+            "hash": "uhash0050",
+            "active": True,
+            "owner": False,
+            "admin": False,
+            "public": False,
+            "page": viewer_page_row.key,
+            "last_login": datetime(2026, 12, 18, 8, 0, tzinfo=UTC),
+        }
+    )
+    viewer = User(viewer_row)
+    viewer._testing = True
+    viewer.properties.groups._value = []
+    viewer.properties.permissions._value = {}
+    viewer.properties.page._value = Page(viewer_page_row)
+
+    page_row = DatastoreEntity(_make_key("instances", "pg-50"))
+    page_row.update({"type": "page", "name": "Pump House", "hash": "pg50"})
+    page = Page(page_row)
+    page.properties.files._value = []
+    page.properties.form._value = None
+
+    visible_task_row = DatastoreEntity(_make_key("instances", "t-50"))
+    visible_task_row.update({"type": "task", "name": "Inspect Valve", "page": page.key})
+    visible_task = Task(visible_task_row)
+    visible_task.properties.page._value = page
+    visible_task.properties.form._value = None
+    visible_task.allowed = lambda *_a, **_k: True  # type: ignore[method-assign]
+
+    hidden_task_row = DatastoreEntity(_make_key("instances", "t-51"))
+    hidden_task_row.update({"type": "task", "name": "Secret Audit", "page": page.key})
+    hidden_task = Task(hidden_task_row)
+    hidden_task.allowed = lambda *_a, **_k: False  # type: ignore[method-assign]
+
+    file_row = DatastoreEntity(_make_key("files", "f-50"))
+    file_row.update(
+        {"type": "file", "name": "valve-photo.pdf", "task": visible_task.key}
+    )
+    task_file = File(file_row)
+    task_file.properties.task._value = visible_task
+    task_file.allowed = lambda *_a, **_k: True  # type: ignore[method-assign]
+
+    monkeypatch.setattr(
+        database_get, "page_tasks", lambda _p: [visible_task_row, hidden_task_row]
+    )
+    monkeypatch.setattr(
+        database_get,
+        "tasks_files",
+        lambda keys: [file_row] if visible_task.key in keys else [],
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        staticmethod(
+            lambda *items, **_k: [
+                visible_task
+                if i is visible_task_row
+                else hidden_task
+                if i is hidden_task_row
+                else task_file
+                if i is file_row
+                else i
+                for i in items
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        web_auth, "_load_request_context", lambda *_a, **_kw: (viewer, None)
+    )
+    authenticated_http_client(viewer)
+    with flask_app.test_request_context(f"/pages/{page.urlsafe_key}/files"):
+        html, status = responses.page_files(page)
+    assert status == 200
+    soup = BeautifulSoup(html, "html.parser")
+    section = soup.select_one("[data-role='task-files-section']")
+    assert section is not None
+    assert "From tasks" in section.get_text()
+    assert "valve-photo.pdf" in section.get_text()
+    assert "Inspect Valve" in section.get_text()
+    assert "Secret Audit" not in section.get_text()
+    assert soup.select_one("[data-role='empty']") is None

@@ -145,8 +145,9 @@
                class="{{ styles.checkbox.default }} {{ 'outline-none' if t.readonly }}">
         {{ render_icon("check", (styles.checkbox.icon)) }}
       </div>
+      {% set can_share_task = current_user.is_authenticated and not current_user.is_public and not current_user.is_demo_guest and current_user.properties.restrictions.can_initiate_messages %}
       <div data-menu-anchor class="{{ styles.task.title }}">
-        <span class="font-semibold text-base-dark" data-role="title">{{ t.name }}</span>{%- if can_edit_chips or can_move or can_combine or t.allowed(Action.DELETE) -%}{%- call menus.title("Task actions", "ml-1") -%}
+        <span class="font-semibold text-base-dark" data-role="title">{{ t.name }}</span>{%- if can_edit_chips or can_move or can_combine or can_share_task or t.allowed(Action.DELETE) -%}{%- call menus.title("Task actions", "ml-1") -%}
             {% if can_edit_chips %}
               {{ menus.action("Rename", "edit", "rename", "task") }}
             {% endif %}
@@ -159,6 +160,11 @@
             {% if can_combine %}
               {{ menus.show("Combine with Task", "history", t.hash ~ ":TaskCombine", "task") }}
             {% endif %}
+            {{ menus.divider() }}
+            {% if can_share_task %}
+              {{ menus.share_via_message("/tasks/" ~ t.urlsafe_key) }}
+            {% endif %}
+            {{ menus.divider() }}
             {% if t.allowed(Action.DELETE) %}
               {{ menus.delete() }}
             {% endif %}
@@ -207,6 +213,7 @@
   <div data-widget="TaskHistory"
        lp-load
        data-kind="task"
+       data-help="task_history"
        data-visible="false"
        data-nav="false"
        data-controls="true"

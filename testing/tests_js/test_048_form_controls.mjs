@@ -986,3 +986,121 @@ test("test_page_form_detached_mount_builder_isolates_handles_and_disposables", a
 	for (const item of detachedMount.destroyables) item.destroy?.();
 	widget.destroy();
 });
+
+test("test_checkbox_unchecked_condition_and_hidden_status_trigger_guard", async (t) => {
+	createBrowser(t, { html: "<div></div>" });
+	const { CheckboxElement } = await import(
+		"../../src/script/elements/checkbox.ts"
+	);
+	const { StatusElement } = await import("../../src/script/elements/status.ts");
+
+	const elements = new Map();
+	const renderer = {
+		id: "r1",
+		kind: "page",
+		readonly: false,
+		elements,
+	};
+	const checkbox = new CheckboxElement(
+		renderer,
+		{ id: "cb1", type: "checkbox", label: "Verified" },
+		false,
+	);
+	void checkbox.elt;
+	elements.set("cb1-r1", checkbox);
+
+	assert.equal(checkbox.active(true), false);
+	assert.equal(checkbox.active(false), true);
+
+	const status = new StatusElement(renderer, {
+		id: "st1",
+		type: "status",
+		status: [{ id: "cb1", checked: false, text: "Needs verification" }],
+	});
+	void status.elt;
+	status.update();
+	assert.equal(status.elt.dataset.visible, "true");
+	assert.equal(status.messageElement.textContent, "Needs verification");
+
+	// Hiding the trigger element prevents its status badge from firing.
+	checkbox.elt.dataset.visible = "false";
+	status.update();
+	assert.equal(status.elt.dataset.visible, "false");
+	assert.equal(status.messageElement.textContent, "");
+});
+
+test("test_form_renderer_clears_status_when_visibility_hides_trigger", async (t) => {
+	createBrowser(t, { html: `<div id="host"></div>` });
+	const { FormRenderer } = await esmock.strict(
+		"../../src/script/forms/renderer.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (fn) => fn(),
+			},
+		},
+	);
+	const { CheckboxElement } = await import(
+		"../../src/script/elements/checkbox.ts"
+	);
+	const { StatusElement } = await import("../../src/script/elements/status.ts");
+
+	const host = document.getElementById("host");
+	const schema = [
+		{ id: "gate", type: "checkbox", title: "Gate" },
+		{
+			id: "nested",
+			type: "checkbox",
+			title: "Conditional",
+			visibility: [{ id: "gate", type: "checkbox", checked: true }],
+		},
+		{
+			id: "st",
+			type: "status",
+			status: [
+				{
+					id: "nested",
+					type: "checkbox",
+					checked: true,
+					text: "conditional checked",
+				},
+			],
+		},
+	];
+	const renderer = new FormRenderer({
+		id: "f1",
+		kind: "task",
+		readonly: false,
+		schema,
+		submission: { gate: true, nested: true },
+		target: host,
+	});
+	const gate = new CheckboxElement(renderer, schema[0], true);
+	const nested = new CheckboxElement(renderer, schema[1], true);
+	const status = new StatusElement(renderer, schema[2]);
+	host.append(gate.elt, nested.elt, status.elt);
+	renderer.elements.set(gate.id, gate);
+	renderer.elements.set(nested.id, nested);
+	renderer.elements.set(status.id, status);
+	await renderer._initStatusTriggers();
+	await renderer._initVisibilityTriggers();
+	renderer._updateDerivedState();
+
+	assert.equal(nested.elt.dataset.visible, "true");
+	assert.equal(status.elt.dataset.visible, "true");
+	assert.equal(status.messageElement.textContent, "conditional checked");
+
+	// Unchecking Gate hides Conditional and clears the dependent Status badge.
+	const gateInput = gate.elt.querySelector("input[type='checkbox']");
+	gateInput.checked = false;
+	renderer._onChange({ target: gateInput });
+	assert.equal(nested.elt.dataset.visible, "false");
+	assert.equal(status.elt.dataset.visible, "false");
+	assert.equal(status.messageElement.textContent, "");
+
+	// Re-checking Gate restores Conditional and re-triggers the Status badge.
+	gateInput.checked = true;
+	renderer._onChange({ target: gateInput });
+	assert.equal(nested.elt.dataset.visible, "true");
+	assert.equal(status.elt.dataset.visible, "true");
+	assert.equal(status.messageElement.textContent, "conditional checked");
+});

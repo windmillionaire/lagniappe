@@ -1,6 +1,8 @@
 import { buttons } from "../../elements/buttons.ts";
 import { STYLES } from "../../generated/styles.mjs";
+import { createIcon } from "../../shared/icons.ts";
 import { request } from "../../shared/index.ts";
+import { createModalDialog } from "../../shared/modalShell.ts";
 import {
 	type SiteActiveButton,
 	SiteSetting,
@@ -8,6 +10,8 @@ import {
 } from "./base.ts";
 
 const PUBLIC_PAGE_SETTINGS_ENDPOINT = "/l/site-settings/public-pages";
+const PUBLIC_INVENTORY_ENDPOINT = "/l/site-public-inventory";
+const PUBLIC_UNPUBLISH_ENDPOINT = "/l/site-public-inventory/unpublish";
 const MAX_PUBLIC_HOME_LINKS = 4;
 
 type PublicHomeLink = { label: string; url: string };
@@ -18,19 +22,37 @@ type PublicPageSettings = {
 	PUBLIC_HOME_INTRO?: string;
 	PUBLIC_HOME_LINKS?: PublicHomeLink[];
 };
+type PublicInventoryItem = {
+	key: string;
+	kind: "page" | "file";
+	name: string;
+	slug: string | null;
+	public_url: string | null;
+	workspace_url: string;
+	listed: boolean;
+	blocked_by_restriction: boolean;
+};
 type PublicPagesResponse = { public_pages?: PublicPageSettings };
+type PublicInventoryResponse = { items?: PublicInventoryItem[] };
 
 export class SitePublicPages extends SiteSetting {
 	declare _settings: PublicPageSettings | null;
+	declare _inventoryLoaded: boolean;
+	declare _inventoryLoading: boolean;
+	declare _visibilityObserver: MutationObserver | null;
 	declare form?: HTMLFormElement | null;
 	declare button?: SiteActiveButton;
 
 	constructor(attributes: SiteSettingAttributes) {
 		super(attributes);
 		this._settings = null;
+		this._inventoryLoaded = false;
+		this._inventoryLoading = false;
+		this._visibilityObserver = null;
 		this._save = this._save.bind(this);
 		this._syncVisibility = this._syncVisibility.bind(this);
 		this._addLinkRow = this._addLinkRow.bind(this);
+		this._loadInventory = this._loadInventory.bind(this);
 	}
 
 	init() {
@@ -56,6 +78,202 @@ export class SitePublicPages extends SiteSetting {
 		this.form
 			.querySelector<HTMLButtonElement>("[data-role='add-public-link']")
 			?.addEventListener("click", this._addLinkRow);
+		this.target
+			.querySelector<HTMLButtonElement>(
+				"[data-role='refresh-public-inventory']",
+			)
+			?.addEventListener("click", () => void this._loadInventory(true));
+		if (typeof MutationObserver === "function" && this.target instanceof Node) {
+			this._visibilityObserver = new MutationObserver(() => {
+				if (
+					this.target?.dataset?.visible === "true" &&
+					!this._inventoryLoaded &&
+					!this._inventoryLoading
+				) {
+					void this._loadInventory(false);
+				}
+			});
+			this._visibilityObserver.observe(this.target, {
+				attributes: true,
+				attributeFilter: ["data-visible"],
+			});
+		}
+		if (this.target?.dataset?.visible === "true") {
+			void this._loadInventory(false);
+		}
+	}
+
+	async _loadInventory(force = false) {
+		if (this._inventoryLoading || (this._inventoryLoaded && !force)) return;
+		const status = this.target.querySelector<HTMLElement>(
+			"[data-role='public-inventory-status']",
+		);
+		const list = this.target.querySelector<HTMLElement>(
+			"[data-role='public-inventory-list']",
+		);
+		if (!list) return;
+		this._inventoryLoading = true;
+		if (status) status.textContent = "Loading published items…";
+		try {
+			const response = await request.get<PublicInventoryResponse>(
+				PUBLIC_INVENTORY_ENDPOINT,
+				null,
+				{ replaceErrorPage: false },
+			);
+			if (!response?.ok) {
+				if (status) {
+					status.textContent =
+						response?.error || "Unable to load published items.";
+				}
+				return;
+			}
+			this._inventoryLoaded = true;
+			this._renderInventory(response.items || []);
+		} finally {
+			this._inventoryLoading = false;
+		}
+	}
+
+	_renderInventory(items: PublicInventoryItem[]) {
+		const status = this.target.querySelector<HTMLElement>(
+			"[data-role='public-inventory-status']",
+		);
+		const list = this.target.querySelector<HTMLElement>(
+			"[data-role='public-inventory-list']",
+		);
+		if (!list) return;
+		if (!items.length) {
+			if (status)
+				status.textContent = "No pages or files are currently published.";
+			list.replaceChildren();
+			return;
+		}
+		if (status) {
+			status.textContent = `${items.length} published ${items.length === 1 ? "item" : "items"}`;
+		}
+		list.replaceChildren(
+			...items.map((item) => {
+				const li = document.createElement("li");
+				li.dataset.role = "public-inventory-item";
+				li.dataset.kind = item.kind;
+				li.className =
+					"flex flex-col gap-2 rounded-md border border-base-light/70 bg-surface p-3 sm:flex-row sm:items-center sm:justify-between";
+
+				const info = document.createElement("div");
+				info.className = "min-w-0 flex-1 space-y-1";
+
+				const titleRow = document.createElement("div");
+				titleRow.className = "flex flex-wrap items-center gap-2";
+				const icon = createIcon(
+					item.kind,
+					"icon-sm shrink-0 text-kind-default",
+				);
+				const editLink = document.createElement("a");
+				editLink.href = item.workspace_url;
+				editLink.className =
+					"truncate font-semibold text-base-dark underline hover:text-page-default";
+				editLink.textContent = item.name;
+
+				const badge = document.createElement("span");
+				badge.className = item.blocked_by_restriction
+					? "inline-flex items-center rounded-md border border-delete-light bg-delete-bg px-2 py-0.5 text-xs font-semibold leading-4 text-delete-dark"
+					: item.listed
+						? "inline-flex items-center rounded-md border border-project-light bg-project-bg px-2 py-0.5 text-xs font-semibold leading-4 text-project-dark"
+						: "inline-flex items-center rounded-md border border-base-light/70 bg-base-bg px-2 py-0.5 text-xs font-semibold leading-4 text-base-medium";
+				badge.textContent = item.blocked_by_restriction
+					? "Blocked by restriction"
+					: item.listed
+						? "Listed"
+						: "Unlisted";
+				titleRow.append(icon, editLink, badge);
+				info.append(titleRow);
+
+				if (item.public_url) {
+					const publicLink = document.createElement("a");
+					publicLink.href = item.public_url;
+					publicLink.target = "_blank";
+					publicLink.rel = "noopener noreferrer";
+					publicLink.className =
+						"block truncate font-mono text-xs text-page-default underline underline-offset-2 hover:text-page-dark";
+					publicLink.textContent = item.public_url;
+					info.append(publicLink);
+				}
+
+				const unpublishBtn = document.createElement("button");
+				unpublishBtn.type = "button";
+				unpublishBtn.dataset.role = "unpublish-inventory-item";
+				unpublishBtn.dataset.kind = "delete";
+				unpublishBtn.setAttribute("aria-label", `Unpublish ${item.name}`);
+				unpublishBtn.className =
+					"inline-flex min-h-8 shrink-0 items-center justify-center rounded-md border border-delete-default/40 bg-surface px-2.5 py-1 text-xs font-semibold text-delete-default hover:bg-delete-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-delete-default";
+				unpublishBtn.textContent = "Unpublish";
+				unpublishBtn.addEventListener("click", () => {
+					void this._confirmUnpublish(item, unpublishBtn);
+				});
+
+				li.append(info, unpublishBtn);
+				return li;
+			}),
+		);
+	}
+
+	async _confirmUnpublish(
+		item: PublicInventoryItem,
+		trigger: HTMLButtonElement,
+	) {
+		const { modal, body, closeButton } = createModalDialog({
+			title: "Unpublish item",
+			titleId: "unpublish-inventory-title",
+			titleClass: "text-lg font-bold text-base-dark",
+			widthClass: "w-[min(24rem,calc(100vw-2rem))]",
+			bodyClass: "p-6 flex flex-col gap-4",
+			kind: "delete",
+			role: "unpublish-confirmation",
+		});
+		body.innerHTML = `
+			<p class="text-sm leading-relaxed text-base-dark">Remove public access to <strong data-role="unpublish-name"></strong>? Existing public links will stop working until republished.</p>
+			<div class="${STYLES.modal.actions}">
+				<button type="button" data-role="confirm-unpublish" data-kind="delete" class="${STYLES.button.submit}">Unpublish</button>
+			</div>`;
+		const nameEl = modal.querySelector<HTMLElement>(
+			"[data-role='unpublish-name']",
+		);
+		if (nameEl) nameEl.textContent = item.name;
+		document.body.append(modal);
+		const confirmBtn = modal.querySelector<HTMLButtonElement>(
+			"[data-role='confirm-unpublish']",
+		);
+		const close = () => {
+			if (modal.open) modal.close();
+			modal.remove();
+			trigger.focus();
+		};
+		closeButton.addEventListener("click", close, { once: true });
+		modal.addEventListener("cancel", (e) => {
+			e.preventDefault();
+			close();
+		});
+		confirmBtn?.addEventListener(
+			"click",
+			async () => {
+				confirmBtn.disabled = true;
+				confirmBtn.textContent = "Unpublishing…";
+				const response = await request.post<PublicInventoryResponse>(
+					PUBLIC_UNPUBLISH_ENDPOINT,
+					{ key: item.key, kind: item.kind },
+					{ replaceErrorPage: false },
+				);
+				close();
+				if (response?.ok && Array.isArray(response.items)) {
+					this._renderInventory(response.items);
+				} else {
+					this._showError(response?.error || "Unable to unpublish item.");
+				}
+			},
+			{ once: true },
+		);
+		modal.showModal();
+		confirmBtn?.focus();
 	}
 
 	updated(response: PublicPagesResponse) {
@@ -285,6 +503,8 @@ export class SitePublicPages extends SiteSetting {
 	}
 
 	destroy() {
+		this._visibilityObserver?.disconnect();
+		this._visibilityObserver = null;
 		this.form?.removeEventListener("submit", this._save);
 		this.form
 			?.querySelector<HTMLInputElement>("[name='PUBLIC_DIRECTORY_ENABLED']")

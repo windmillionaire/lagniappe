@@ -399,3 +399,4 @@ class UserProperties(StandardProperties):
     allow_site_email: user_entity.AllowSiteEmail
     allow_auto_execute: user_entity.AllowAutoExecute
     notification_email_mode: user_entity.NotificationEmailPreference
+    notification_email_categories: user_entity.NotificationEmailCategories

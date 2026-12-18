@@ -22,7 +22,7 @@ from werkzeug.datastructures import FileStorage
 from lagniappe.core.definitions import Fetch
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import get as database_get
-from testing.definitions import Pages, Uploads
+from testing.definitions import Pages, Uploads, Users
 from testing.definitions.page_definitions import PageDefinition
 from testing.elements import MobileNav, Modal, Select, SpinnerButtons, Tabs
 from testing.resources import File, Page
@@ -585,3 +585,107 @@ def test_file_info_update_persists_name_and_summary(get_admin, get_user):
     expect(reloaded_info.locator(file.INFO_DESCRIPTION)).to_have_value(
         updated_summary
     )
+
+
+# @template pages/files.html::file_list
+# @template pages/files.html::file_list_item
+def test_page_files_shows_permission_filtered_from_tasks_section(
+    get_admin,
+    get_user,
+):
+    owner = get_admin()
+    suffix = uuid4().hex[:8]
+    category = Entities.CATEGORY.create({"name": f"Task Files Cat {suffix}"})
+    category.save()
+    page_entity = Entities.PAGE.create(
+        {"name": f"Task Files Page {suffix}", "model": category}
+    )
+    page_entity.save()
+    restricted_form = Entities.FORM.create(
+        {
+            "name": f"Admin Task Form {suffix}",
+            "form-type": "task",
+            "schema": [{"id": "note", "type": "input", "title": "Note"}],
+        }
+    )
+    restricted_form.properties.restricted_to.materialize(admin_only=True)
+    restricted_form.save()
+    visible_task = Entities.TASK.create(
+        {"name": f"Visible Attachment Task {suffix}", "page": page_entity}
+    )
+    visible_task.save()
+    hidden_task = Entities.TASK.create(
+        {
+            "name": f"Restricted Attachment Task {suffix}",
+            "page": page_entity,
+            "form": restricted_form,
+        }
+    )
+    hidden_task.save()
+
+    def _attach_text(task_entity, filename, text):
+        storage = FileStorage(
+            stream=BytesIO(text.encode()),
+            filename=filename,
+            content_type="text/plain",
+        )
+        file_entity = Entities.FILE.create(
+            upload=storage,
+            data={"name": filename, "filename": filename, "mimetype": "text/plain"},
+        )
+        file_entity.save()
+        task_entity.properties.files.add(file_entity)
+        task_entity.save()
+        return file_entity
+
+    visible_file = _attach_text(visible_task, f"visible-{suffix}.txt", "public task file")
+    hidden_file = _attach_text(hidden_task, f"restricted-{suffix}.txt", "admin task file")
+    page = Page(
+        user=owner,
+        definition=PageDefinition(
+            name=page_entity.name,
+            category=Pages.test_file_upload_page.value.definition.category,
+        ),
+    )
+    page.entity = page_entity
+    try:
+        owner.go(page, query_params={"tab": "files"})
+        files_tab = Tabs(owner).files
+        section = files_tab.locator("[data-role='task-files-section']")
+        expect(section).to_be_visible()
+        expect(section.locator("summary")).to_contain_text("From tasks")
+        expect(section.locator("summary")).to_contain_text("2")
+        section.locator("summary").click()
+        task_files_list = section.locator("[data-role='task-files-list']")
+        expect(task_files_list).to_be_visible()
+        expect(task_files_list).to_contain_text(visible_file.name)
+        expect(task_files_list).to_contain_text(hidden_file.name)
+        task_link = task_files_list.locator(
+            f"a[href*='task={visible_task.urlsafe_key}']"
+        )
+        expect(task_link).to_be_visible()
+
+        viewer = get_user(Users.general_models_view_only)
+        viewer_page = Page(user=viewer, definition=page.definition)
+        viewer_page.entity = page_entity
+        viewer.go(viewer_page, query_params={"tab": "files"})
+        viewer_section = Tabs(viewer).files.locator("[data-role='task-files-section']")
+        expect(viewer_section).to_be_visible()
+        expect(viewer_section.locator("summary")).to_contain_text("1")
+        viewer_section.locator("summary").click()
+        viewer_list = viewer_section.locator("[data-role='task-files-list']")
+        expect(viewer_list).to_contain_text(visible_file.name)
+        expect(viewer_list).not_to_contain_text(hidden_file.name)
+    finally:
+        for entity in (
+            visible_file,
+            hidden_file,
+            visible_task,
+            hidden_task,
+            restricted_form,
+            page_entity,
+            category,
+        ):
+            saved = Entities.fetch_one(entity.key, request=Fetch.direct())
+            if saved is not None:
+                Entities.delete(saved)

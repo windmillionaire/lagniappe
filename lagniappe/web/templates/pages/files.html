@@ -34,7 +34,8 @@
   </li>
 {% endmacro %}
 
-{% macro file_list_item(file, page) %}
+{% macro file_list_item(file, page, owner_task=None) %}
+  {% set can_delete_file = (owner_task.allowed(Action.EDIT) if owner_task else page.allowed(Action.EDIT)) and not current_user.is_public %}
   <li data-key="{{ file.urlsafe_key }}"
       lp-entity
       lp-link
@@ -65,17 +66,25 @@
              data-kind="file"
              href="{{ url_for('files.view', key=file.urlsafe_key) }}"
              class="{{ styles.link.title }}">{{- file.name -}}</a>
+          {% if owner_task %}
+            <p class="flex items-center gap-1.5 text-xs text-base-medium">
+              {{ render_icon("task", "icon-xs shrink-0 text-task-default") }}
+              <a href="{{ url_for('pages.view', key=page.urlsafe_key, task=owner_task.urlsafe_key) }}"
+                 data-kind="task"
+                 class="truncate font-medium text-task-default underline underline-offset-2 hover:text-task-dark">{{ owner_task.name }}</a>
+            </p>
+          {% endif %}
           {% if file.summary %}
             <p class="line-clamp-3 text-sm font-normal leading-snug text-base-medium">{{ file.summary }}</p>
           {% endif %}
         </div>
       </div>
-      {% if page.allowed(Action.EDIT) and not current_user.is_public %}{{ controls.delete() }}{% endif %}
+      {% if can_delete_file %}{{ controls.delete() }}{% endif %}
     </div>
   </li>
 {% endmacro %}
 
-{% macro file_list(page, files=None) %}
+{% macro file_list(page, files=None, task_files=None) %}
   {% set can_upload = page.allowed(Action.EDIT) and not current_user.is_public %}
   <ul data-widget="BaseList"
       lp-load
@@ -85,8 +94,27 @@
       class="{{ styles.list.container }}">
     {%- if files -%}
       {% for file in files %}{{ file_list_item(file, page) }}{% endfor %}
-    {%- elif files is not none -%}
+    {%- elif files is not none and not task_files -%}
       {{ empty_file_list_item(can_upload) }}
+    {%- endif -%}
+    {%- if task_files -%}
+      <li data-role="task-files-section" class="list-none">
+        <details class="group">
+          <summary class="flex cursor-pointer list-none items-center justify-between gap-2 bg-base-bg px-4 py-3 font-semibold text-base-dark select-none [&::-webkit-details-marker]:hidden">
+            <span class="flex items-center gap-2">
+              <span>From tasks</span>
+              <span class="inline-flex items-center rounded-md border border-base-light/60 bg-surface px-1.5 py-0.5 text-xs font-semibold leading-4 text-base-medium">{{ task_files|length }}</span>
+            </span>
+            {{ render_icon("down", styles.disclosure.chevron) }}
+          </summary>
+          <ul data-role="task-files-list"
+              class="border-t border-base-light/50 divide-y divide-base-light/50">
+            {% for task_file, owner_task in task_files %}
+              {{ file_list_item(task_file, page, owner_task=owner_task) }}
+            {% endfor %}
+          </ul>
+        </details>
+      </li>
     {%- endif -%}
   </ul>
 {% endmacro %}

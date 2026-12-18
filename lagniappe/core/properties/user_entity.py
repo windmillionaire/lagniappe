@@ -177,6 +177,31 @@ class NotificationEmailPreference(DBProperty[str, "User", object]):
             )
 
 
+class NotificationEmailCategories(DBProperty[dict[str, bool], "User", object]):
+    """Per-category opt-out preferences for notification emails."""
+
+    _id = "notification_email_categories"
+
+    @property
+    def value(self) -> dict[str, bool]:
+        from ..definitions.notification_email import (
+            normalize_notification_email_categories,
+        )
+
+        return normalize_notification_email_categories(self._read_db_value())
+
+    @value.setter
+    def value(self, value: object) -> None:
+        from ..definitions.notification_email import (
+            normalize_notification_email_categories,
+        )
+
+        normalized = normalize_notification_email_categories(value)
+        if getattr(self.entity, "is_public", False):
+            return
+        self._write_db_value(normalized)
+
+
 class IsOwner(DBProperty[bool, "User", object]):
     """Whether this row is the configured singleton primary Owner."""
 

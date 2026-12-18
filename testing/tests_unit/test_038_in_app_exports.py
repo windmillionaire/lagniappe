@@ -71,8 +71,12 @@ def test_neutralize_csv_cell_guards_formula_prefixes_and_preserves_safe_values()
     assert neutralize_csv_cell("Hello, world") == "Hello, world"
     assert neutralize_csv_cell("2026-06-15") == "2026-06-15"
     assert neutralize_csv_cell("42") == "42"
+    assert neutralize_csv_cell("-42") == "-42"
+    assert neutralize_csv_cell("-3.14") == "-3.14"
+    assert neutralize_csv_cell("+15045550199") == "+15045550199"
+    assert neutralize_csv_cell("+1 504 555 0199") == "+1 504 555 0199"
 
-    for dangerous in ("=CMD()", "+1+2", "-3+4", "@SUM(A1:A2)", "\t=1", "\r=1"):
+    for dangerous in ("=CMD()", "+1+2", "-3+4", "+1-2", "@SUM(A1:A2)", "\t=1", "\r=1"):
         assert neutralize_csv_cell(dangerous) == f"'{dangerous}"
 
 
@@ -245,7 +249,7 @@ def test_export_pages_csv_formats_fields_quotes_utf8_and_filters_permissions():
     assert first["Start Time"] == "08:45"
     assert first["Favorite"] == "Yes"
     assert first["Genre"] == "Sci-Fi"
-    assert first["Tags"] == "Classic, Award Winner"
+    assert first["Tags"] == "Classic; Award Winner"
     assert first["Website"] == "https://example.com/solaris"
     assert first["Related Page"] == "Stanisław Lem"
     assert first["Bookshop"] == "City Lights, 261 Columbus Ave"
@@ -267,12 +271,25 @@ def test_export_pages_csv_round_trips_with_csv_ingress_mapping():
         [
             {"id": "sku", "type": "input", "input": "text", "title": "SKU"},
             {"id": "qty", "type": "input", "input": "number", "title": "Quantity"},
+            {"id": "delta", "type": "input", "input": "number", "title": "Offset"},
+            {"id": "phone", "type": "input", "input": "tel", "title": "Support Phone"},
+            {"id": "formula_note", "type": "input", "input": "text", "title": "Formula Note"},
             {"id": "active_flag", "type": "checkbox", "title": "In Stock"},
             {
                 "id": "tier",
                 "type": "select",
                 "title": "Tier",
                 "options": [{"value": "gold", "label": "Gold"}],
+            },
+            {
+                "id": "tags",
+                "type": "select",
+                "title": "Tags",
+                "multiple": True,
+                "options": [
+                    {"value": "pump_primary", "label": "Pump, Primary"},
+                    {"value": "backup", "label": "Backup"},
+                ],
             },
         ],
     )
@@ -288,12 +305,23 @@ def test_export_pages_csv_round_trips_with_csv_ingress_mapping():
     page.db["submission"] = {
         "sku": "WID-100",
         "qty": 12.0,
+        "delta": -12.5,
+        "phone": "+15045550199",
+        "formula_note": "=CMD()",
         "active_flag": True,
         "tier": "gold",
+        "tags": ["pump_primary", "backup"],
     }
     page.allowed = lambda action, user=None: True  # type: ignore[method-assign]
 
     exported = export_pages_csv([page], viewer, category=category)
+    rows = _parse_csv(exported.content)
+    exported_row = dict(zip(rows[0], rows[1], strict=True))
+    assert exported_row["Offset"] == "-12.5"
+    assert exported_row["Support Phone"] == "+15045550199"
+    assert exported_row["Formula Note"] == "'=CMD()"
+    assert exported_row["Tags"] == "Pump, Primary; Backup"
+
     parsed = process_csv(exported.content)
     assert parsed["delimiter"] == ","
     assert parsed["row_count"] == 1
@@ -315,8 +343,34 @@ def test_export_pages_csv_round_trips_with_csv_ingress_mapping():
     assert guessed["Description"] == "description"
     assert guessed["SKU"] == "sku"
     assert guessed["Quantity"] == "qty"
+    assert guessed["Offset"] == "delta"
+    assert guessed["Support Phone"] == "phone"
     assert guessed["In Stock"] == "active_flag"
     assert guessed["Tier"] == "tier"
+    assert guessed["Tags"] == "tags"
+
+    # Re-importing the exported cells with separator=";" preserves comma-bearing multi-select options,
+    # negative numbers, and E.164 phones cleanly.
+    reimported = TestEntities.get("PAGE", {"name": "Reimported Widget"})
+    reimported.properties.form._value = form
+    reimported.import_submission(
+        {
+            "sku": exported_row["SKU"],
+            "qty": exported_row["Quantity"],
+            "delta": exported_row["Offset"],
+            "phone": exported_row["Support Phone"],
+            "active_flag": exported_row["In Stock"],
+            "tier": exported_row["Tier"],
+            "tags": [exported_row["Tags"]],
+        },
+        SimpleNamespace(fuzzy_match=lambda _fid: False, separator=";"),
+    )
+    assert reimported.properties.submission.fields["delta"].value == -12.5
+    assert reimported.properties.submission.fields["phone"].value == "+15045550199"
+    assert reimported.properties.submission.fields["tags"].value == [
+        "pump_primary",
+        "backup",
+    ]
 
 
 def test_export_pages_csv_enforces_bounded_row_cap():
@@ -528,3 +582,87 @@ def test_export_document_returns_none_when_absent_and_avoids_duplicate_h1():
     md = export_document_markdown(titled_page)
     assert md is not None
     assert md.count("# Handbook") == 1
+
+
+@pytest.mark.unit
+def test_document_export_preserves_images_and_sanitizes_mentions():
+    raw_html = (
+        '<p>Ping <span data-type="mention" data-label="Ada" data-href="/pages/u1">@Ada</span></p>'
+        '<figure data-type="image"><img src="/assets/doc-1/image_hero.png" alt="Hero"/>'
+        "<figcaption>System diagram</figcaption></figure>"
+    )
+    fake_doc_asset = SimpleNamespace(url="/assets/doc-1/document.html")
+    fake_image = SimpleNamespace(url="/assets/doc-1/image_hero.png")
+    fake_entity = SimpleNamespace(
+        name="Architecture",
+        assets={"image_hero": {"type": "image"}, "document": {"type": "html"}},
+        get_asset=lambda name: (
+            fake_doc_asset
+            if name == "document"
+            else (fake_image if name == "image_hero" else None)
+        ),
+        properties=SimpleNamespace(
+            document=SimpleNamespace(source_html=raw_html, html=raw_html),
+        ),
+    )
+
+    md_export = export_document_markdown(fake_entity)
+    assert md_export is not None
+    assert "![Hero](/assets/doc-1/image_hero.png" in md_export
+    assert "System diagram" in md_export
+    assert "/pages/u1" not in md_export
+
+    html_export = export_document_html(fake_entity)
+    assert html_export is not None
+    assert "/assets/doc-1/image_hero.png" in html_export
+    assert "<figcaption>System diagram</figcaption>" in html_export
+    assert "/pages/u1" not in html_export
+
+
+@pytest.mark.unit
+def test_export_document_html_inlines_owned_images_as_data_uris():
+    import json
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+
+    png_bytes = b"\x89PNG\r\n\x1a\nfake-png-payload"
+    page_row = DatastoreEntity(
+        key=Key("instances", "pg-inline-img", project="test-project")
+    )
+    page_row.update(
+        type="page",
+        hash="pginlimg",
+        name="Pump Schematic",
+        assets=json.dumps(
+            {"image_demo": {"type": "image", "path": "demo/image_demo.png"}}
+        ),
+    )
+    page = Entities.PAGE(page_row)
+    img_url = "/assets/pg-inline-img/image_demo.png"
+    img_asset = SimpleNamespace(
+        name="image_demo",
+        url=img_url,
+        path="demo/image_demo.png",
+        get=lambda: png_bytes,
+    )
+    doc_asset = SimpleNamespace(name="document")
+    page.get_asset = lambda name: (  # type: ignore[method-assign]
+        doc_asset
+        if name == "document"
+        else (img_asset if name == "image_demo" else None)
+    )
+    page.properties.document._source_html = (
+        f'<figure data-type="image"><img src="{img_url}" alt="Schematic">'
+        "<figcaption>Pump A</figcaption></figure>"
+    )
+
+    html_doc = export_document_html(page)
+    assert html_doc is not None
+    assert "data:image/png;base64," in html_doc
+    assert f'src="{img_url}"' not in html_doc
+    assert "<figcaption>Pump A</figcaption>" in html_doc
+
+    # Markdown remains lightweight text with clean asset paths.
+    md = export_document_markdown(page)
+    assert md is not None
+    assert f'![Schematic]({img_url} "Pump A")' in md

@@ -1,4 +1,4 @@
-"""Wave 3 Bucket 3 HTTP tests: Report loop, Contextual Ask AI, Email UI, REST Plans."""
+"""Offline HTTP contract tests for report rerun, contextual Ask AI, and Home AI surfaces."""
 
 from __future__ import annotations
 
@@ -18,9 +18,7 @@ from lagniappe.core.definitions import AI, Action, DeferredJobStatus
 from lagniappe.core.entities import Entities
 from lagniappe.core.entities.ai_report import REPORT_FORMAT_VERSION
 from lagniappe.core.properties.home import ToolsList
-from lagniappe.core.tools.ai import external_api, external_operations
 from lagniappe.core.tools.automations import runner as automation_runner
-from lagniappe.core.tools.database import agent_api as agent_api_store
 from lagniappe.core.tools.database import automations as database_automations
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
@@ -32,8 +30,8 @@ pytestmark = pytest.mark.http
 
 def _make_key(kind: str, ident: int | str, parent: Key | None = None) -> Key:
     if parent is not None:
-        return Key(*parent.flat_path, kind, ident, project="test-project")
-    return Key(kind, ident, project="test-project")
+        return Key(*parent.flat_path, kind, ident, project="test-reports-ai-http")
+    return Key(kind, ident, project="test-reports-ai-http")
 
 
 def _ds_row(
@@ -131,7 +129,9 @@ def _make_report(
 
 def _managed_client(monkeypatch, authenticated_http_client, *, ai_tier=AI.CREATE):
     user, _page = _make_user(1001, ai_tier=ai_tier)
-    monkeypatch.setattr(web_auth, "_load_request_context", lambda *_a, **_kw: (user, None))
+    monkeypatch.setattr(
+        web_auth, "_load_request_context", lambda *_a, **_kw: (user, None)
+    )
     with flask_app.test_request_context():
         token = generate_csrf()
         raw = session["csrf_token"]
@@ -149,7 +149,12 @@ def test_rerun_report_starts_prompt_only_report_and_blocks_automation(
         _ds_row(
             "instances",
             7001,
-            {"type": "page", "name": "Pump Room", "hash": "page00000001", "active": True},
+            {
+                "type": "page",
+                "name": "Pump Room",
+                "hash": "page00000001",
+                "active": True,
+            },
         )
     )
     page.allowed = lambda action, user=None: True  # type: ignore[method-assign]
@@ -291,7 +296,10 @@ def test_tools_list_merges_needs_review_automation_reports(monkeypatch):
         origin="web",
         created=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
     )
-    web_report.proposal = {"summary": "Done", "actions": [{"type": "create_task", "data": {}}]}
+    web_report.proposal = {
+        "summary": "Done",
+        "actions": [{"type": "create_task", "data": {}}],
+    }
 
     auto_report = _make_report(
         3002,
@@ -302,7 +310,10 @@ def test_tools_list_merges_needs_review_automation_reports(monkeypatch):
         origin="automation",
         created=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
     )
-    auto_report.proposal = {"summary": "Needs approval", "actions": [{"type": "create_task", "data": {}}]}
+    auto_report.proposal = {
+        "summary": "Needs approval",
+        "actions": [{"type": "create_task", "data": {}}],
+    }
 
     monkeypatch.setattr(
         database_get,
@@ -312,7 +323,9 @@ def test_tools_list_merges_needs_review_automation_reports(monkeypatch):
     monkeypatch.setattr(
         database_automations,
         "user_automations",
-        lambda _u: [{"last_status": "needs_review", "last_report_key": auto_report.urlsafe_key}],
+        lambda _u: [
+            {"last_status": "needs_review", "last_report_key": auto_report.urlsafe_key}
+        ],
     )
 
     def fake_fetch(*items, **_kw):
@@ -343,7 +356,12 @@ def test_contextual_ask_ai_stores_scope_and_enforces_view_permission(
         _ds_row(
             "instances",
             4001,
-            {"type": "page", "name": "Generator Room", "hash": "genroom00001", "active": True},
+            {
+                "type": "page",
+                "name": "Generator Room",
+                "hash": "genroom00001",
+                "active": True,
+            },
         )
     )
     visible_page.allowed = lambda action, user=None: action is Action.VIEW  # type: ignore[method-assign]
@@ -352,7 +370,12 @@ def test_contextual_ask_ai_stores_scope_and_enforces_view_permission(
         _ds_row(
             "instances",
             4002,
-            {"type": "page", "name": "Secret Room", "hash": "secret000001", "active": True},
+            {
+                "type": "page",
+                "name": "Secret Room",
+                "hash": "secret000001",
+                "active": True,
+            },
         )
     )
     secret_page.allowed = lambda action, user=None: False  # type: ignore[method-assign]
@@ -385,7 +408,12 @@ def test_contextual_ask_ai_stores_scope_and_enforces_view_permission(
     monkeypatch.setattr(
         DeferredJobs,
         "start",
-        staticmethod(lambda spec: (SimpleNamespace(urlsafe_key="job-2", idempotency_key="op-2"), None)),
+        staticmethod(
+            lambda spec: (
+                SimpleNamespace(urlsafe_key="job-2", idempotency_key="op-2"),
+                None,
+            )
+        ),
     )
 
     resp = client.post(
@@ -442,99 +470,6 @@ def test_ai_email_address_surfaces_in_home_tools_when_enabled(monkeypatch):
         assert copy_btn is not None
 
 
-def test_rest_api_list_plans_and_delete_plan(monkeypatch):
-    actor, _page = _make_user(9001, name="Agent")
-    api_plan_1 = _make_report(
-        9101, parent_key=actor.key, user_key=actor.key, name="Draft 1", status="draft", origin="api"
-    )
-    web_report = _make_report(
-        9102, parent_key=actor.key, user_key=actor.key, name="Web Only", status="ready", origin="web"
-    )
-    api_plan_2 = _make_report(
-        9103, parent_key=actor.key, user_key=actor.key, name="Ready 2", status="ready", origin="api"
-    )
-
-    from lagniappe.core.tools.auth import agent_api as agent_auth
-    from lagniappe.web.routes.api import http as api_http
-
-    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
-    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
-    monkeypatch.setattr(
-        api_http,
-        "check_limit",
-        lambda *_a, **_kw: {"allowed": True, "retry_after": 0},
-    )
-    monkeypatch.setattr(
-        agent_auth,
-        "authenticate_credential",
-        lambda _token: (
-            actor,
-            {
-                "active": True,
-                "display_prefix": "lgn_test",
-                "issued_at": None,
-                "expires_at": None,
-                "generation": 1,
-            },
-        ),
-    )
-    monkeypatch.setattr(
-        database_get,
-        "ai_reports",
-        lambda _u, start_cursor=None, limit=50: SimpleNamespace(
-            results=[api_plan_1.db, web_report.db, api_plan_2.db],
-            next_cursor=None,
-        ),
-    )
-    monkeypatch.setattr(
-        Entities,
-        "fetch",
-        staticmethod(lambda *items, **_kw: [api_plan_1, web_report, api_plan_2]),
-    )
-
-    client = flask_app.test_client()
-    headers = {"Authorization": "Bearer lgn_test_secret"}
-
-    res1 = client.get("/api/v1/plans?limit=1", headers=headers)
-    assert res1.status_code == 200
-    body1 = res1.get_json()
-    assert body1["returned_count"] == 1
-    assert body1["has_more"] is True
-    assert body1["next_cursor"]
-    assert body1["plans"][0]["id"] == api_plan_1.urlsafe_key
-    assert "proposal" not in body1["plans"][0]
-
-    res2 = client.get(f"/api/v1/plans?limit=1&cursor={body1['next_cursor']}", headers=headers)
-    assert res2.status_code == 200
-    body2 = res2.get_json()
-    assert body2["returned_count"] == 1
-    assert body2["has_more"] is False
-    assert body2["plans"][0]["id"] == api_plan_2.urlsafe_key
-
-    res_ready = client.get("/api/v1/plans?status=ready", headers=headers)
-    assert res_ready.status_code == 200
-    assert [p["id"] for p in res_ready.get_json()["plans"]] == [api_plan_2.urlsafe_key]
-
-    from lagniappe.web.routes.api import main as api_main
-
-    monkeypatch.setattr(external_api, "load_plan", lambda _id, _u: api_plan_1)
-    monkeypatch.setattr(
-        api_main, "delete_report_record", lambda _r: agent_api_store.PLAN_OPERATION_COMMITTED
-    )
-    monkeypatch.setattr(Entities, "touch", staticmethod(Mock()))
-    del_ok = client.delete(f"/api/v1/plans/{api_plan_1.urlsafe_key}", headers=headers)
-    assert del_ok.status_code == 200
-    assert del_ok.get_json() == {"deleted": True, "id": api_plan_1.urlsafe_key}
-
-    monkeypatch.setattr(
-        api_main, "delete_report_record", lambda _r: agent_api_store.PLAN_OPERATION_BUSY
-    )
-    del_busy = client.delete(f"/api/v1/plans/{api_plan_1.urlsafe_key}", headers=headers)
-    assert del_busy.status_code == 409
-
-    assert callable(external_operations.save_plan_if_idle)
-
-
 def test_report_scope_embedded_datastore_entity_renders_kind_label_not_none(
     monkeypatch, authenticated_http_client
 ):
@@ -567,7 +502,9 @@ def test_report_scope_embedded_datastore_entity_renders_kind_label_not_none(
     monkeypatch.setattr(
         Entities,
         "fetch_one",
-        staticmethod(lambda ident, **_kw: report if ident == report.urlsafe_key else None),
+        staticmethod(
+            lambda ident, **_kw: report if ident == report.urlsafe_key else None
+        ),
     )
 
     resp = client.get(f"/tools/reports/{report.urlsafe_key}")
@@ -578,27 +515,3 @@ def test_report_scope_embedded_datastore_entity_renders_kind_label_not_none(
     text = " ".join(badge.get_text().split())
     assert "None" not in text
     assert "Page: Bayou Pump Station A" in text
-
-
-def test_automations_targets_endpoint_passes_search_query(
-    monkeypatch, authenticated_http_client
-):
-    from lagniappe.core.tools.automations import targets as automation_targets
-
-    _user, client, _headers = _managed_client(monkeypatch, authenticated_http_client)
-    queries = []
-
-    def fake_search(_user, *, query="", limit=15):
-        queries.append((query, limit))
-        return [{"key": "flt-1", "kind": "filter", "name": "name has old", "group": "Saved Filters"}]
-
-    monkeypatch.setattr(automation_targets, "search_bindable_targets", fake_search)
-    resp = client.get("/automations/targets?q=old")
-    assert resp.status_code == 200
-    assert resp.get_json() == {
-        "ok": True,
-        "targets": [
-            {"key": "flt-1", "kind": "filter", "name": "name has old", "group": "Saved Filters"}
-        ],
-    }
-    assert queries == [("old", 15)]

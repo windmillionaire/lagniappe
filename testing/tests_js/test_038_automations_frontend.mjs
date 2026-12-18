@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
 import esmock from "esmock";
 import { createBrowser } from "../utility/js/environment.mjs";
+
+registerHooks({
+	load(url, context, nextLoad) {
+		if (url.endsWith(".css")) {
+			return { format: "module", source: "", shortCircuit: true };
+		}
+		return nextLoad(url, context);
+	},
+});
 
 test("test_voice_capture_mime_normalization_and_timer_formatting", async (t) => {
 	createBrowser(t);
@@ -1091,4 +1101,335 @@ test("test_inline_image_plus_voice_uses_explicit_record_and_uploads_both", async
 		submitted?.upload_manifest?.map((item) => item.input_name),
 		["voice-note", "automation-image"],
 	);
+});
+
+test("test_automation_clear_history_modal_matches_delete_layout", async (t) => {
+	createBrowser(t, { html: "<div></div>" });
+	const { default: AutomationView } = await import(
+		"../../src/script/views/automation.ts"
+	);
+
+	const view = Object.create(AutomationView.prototype);
+	const modalPromise = view._confirmClearHistory();
+	const dialog = document.querySelector(
+		"dialog[data-role='confirm-clear-history']",
+	);
+	assert.ok(dialog);
+	assert.ok(dialog.querySelector("h2 span[data-icon='error']"));
+	const closeBtn = dialog.querySelector("button[lp-control='close']");
+	assert.equal(closeBtn?.textContent, "Cancel");
+	assert.ok(dialog.querySelector(".bg-delete-bg.border-delete-light"));
+	const confirmBtn = dialog.querySelector(
+		"button[data-role='confirm-clear-history-submit']",
+	);
+	assert.equal(confirmBtn?.dataset.kind, "delete");
+	closeBtn.click();
+	assert.equal(await modalPromise, false);
+});
+
+test("test_automation_polling_uses_polling_coordinator_and_updates_dom_without_reload", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div lp-view data-kind="automation" data-automation-key="auto-1"
+			     data-update-route="/automations/auto-1"
+			     data-history-route="/automations/auto-1/history"
+			     data-status-route="/automations/auto-1/status"
+			     data-enabled="true" data-status="running"
+			     data-operation-key="op-99" data-operation-revision="2">
+				<button type="button" data-automation-action="toggle-enabled">
+					<span class="icon"></span><span>Pause schedule</span>
+				</button>
+				<span data-role="automation-enabled-pill">Active</span>
+				<span data-role="detail-running" hidden><span data-role="detail-running-label">Running</span></span>
+				<div data-role="detail-history-empty" hidden></div>
+				<button type="button" data-role="detail-clear-history"><span data-role="clear-label">Clear run history</span></button>
+				<ul data-role="detail-run-list">
+					<li data-role="detail-run-item">Run 1</li>
+				</ul>
+			</div>
+		`,
+	});
+
+	const postCalls = [];
+	const deleteCalls = [];
+	const subscriptions = [];
+	let unsubscribed = 0;
+
+	class FakeEntity {
+		constructor(elt) {
+			this.elt = elt;
+			this._destroyed = false;
+			this.PollingCoordinator = {
+				subscribe: (descriptor, options) => {
+					subscriptions.push({ descriptor, options });
+					return () => {
+						unsubscribed += 1;
+					};
+				},
+			};
+		}
+		hasUnsavedChanges() {
+			return false;
+		}
+		destroy() {
+			this._destroyed = true;
+		}
+	}
+
+	const { default: AutomationView } = await esmock.strict(
+		"../../src/script/views/automation.ts",
+		{
+			"../../src/script/views/base/entity.ts": { default: FakeEntity },
+			"../../src/script/shared/request.ts": {
+				request: {
+					post: async (route, payload) => {
+						postCalls.push({ route, payload });
+						return { ok: true, automation: { enabled: payload.enabled } };
+					},
+					delete: async (route) => {
+						deleteCalls.push(route);
+						return { ok: true };
+					},
+					get: async () => ({
+						ok: true,
+						automation: { last_status: "running" },
+					}),
+				},
+			},
+		},
+	);
+
+	const root = document.querySelector("[lp-view]");
+	const view = new AutomationView(root);
+	const toasts = [];
+	view.showToast = (opts) => {
+		toasts.push(opts);
+		return Promise.resolve(null);
+	};
+	view._confirmClearHistory = async () => true;
+
+	assert.equal(view.hasUnsavedChanges(), false);
+	view._dirty = true;
+	assert.equal(view.hasUnsavedChanges(), true);
+
+	await view._toggleEnabled();
+	assert.equal(postCalls.length, 1);
+	assert.equal(root.dataset.enabled, "false");
+	assert.equal(
+		root.querySelector("[data-role='automation-enabled-pill']").textContent,
+		"Paused",
+	);
+	assert.equal(
+		root.querySelector(
+			"[data-automation-action='toggle-enabled'] > span:last-child",
+		).textContent,
+		"Resume schedule",
+	);
+	assert.equal(toasts.at(-1).message, "Schedule paused.");
+
+	await view._clearHistory();
+	assert.equal(deleteCalls.length, 1);
+	assert.equal(
+		root.querySelectorAll("[data-role='detail-run-item']").length,
+		0,
+	);
+	assert.equal(
+		root.querySelector("[data-role='detail-history-empty']").hidden,
+		false,
+	);
+	assert.equal(
+		root.querySelector("[data-role='detail-clear-history']").hidden,
+		true,
+	);
+	assert.equal(toasts.at(-1).message, "Run history cleared.");
+
+	view._pollUntilSettled();
+	assert.equal(subscriptions.length, 1);
+	assert.deepEqual(subscriptions[0].descriptor, {
+		id: "automation-op:op-99",
+		type: "operation",
+		key: "op-99",
+		revision: 2,
+	});
+	await subscriptions[0].options.onResult({
+		status: "changed",
+		payload: { phase_label: "Drafting summary", elapsed_seconds: 12 },
+	});
+	assert.ok(
+		root
+			.querySelector("[data-role='detail-running-label']")
+			.textContent.includes("Drafting summary"),
+	);
+	view.destroy();
+	assert.equal(unsubscribed, 1);
+});
+
+test("test_automation_list_subscribes_to_polling_coordinator_and_settles_in_place", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div id="automations">
+				<div data-widget="AutomationList">
+					<ul data-role="automation-items">
+						<li data-role="automation-item"
+						    data-automation-key="auto-2"
+						    data-status="running"
+						    data-operation-key="op-22"
+						    data-operation-revision="1"
+						    data-status-route="/automations/auto-2/status">
+							<div data-role="automation-header">
+								<span data-role="automation-status-pill">Running</span>
+							</div>
+							<button type="button" data-role="automation-play" aria-busy="true"></button>
+							<div data-role="automation-progress">
+								<span data-role="automation-phase"></span>
+								<span data-role="automation-elapsed"></span>
+							</div>
+							<div data-role="automation-feedback" hidden>
+								<span data-role="automation-feedback-text"></span>
+								<a data-role="automation-feedback-link"></a>
+							</div>
+						</li>
+					</ul>
+				</div>
+			</div>
+		`,
+	});
+
+	const subscriptions = [];
+	let unsubscribed = 0;
+	const statusGets = [];
+
+	const { AutomationList } = await esmock.strict(
+		"../../src/script/widgets/automations.ts",
+		{
+			"../../src/script/shared/request.ts": {
+				request: {
+					get: async (route) => {
+						statusGets.push(route);
+						return {
+							ok: true,
+							report_url: "/reports/r-22",
+							automation: {
+								key: "auto-2",
+								name: "Daily digest",
+								last_status: "executed",
+								last_summary: "Digest complete.",
+								enabled: true,
+								url: "/automations/auto-2",
+							},
+						};
+					},
+				},
+			},
+		},
+	);
+
+	const compElt = document.getElementById("automations");
+	const list = new AutomationList({
+		target: compElt.querySelector("[data-widget='AutomationList']"),
+		name: "AutomationList",
+		component: { elt: compElt, name: "automations", active: null },
+		view: {
+			addFlash() {},
+			PollingCoordinator: {
+				subscribe(descriptor, options) {
+					subscriptions.push({ descriptor, options });
+					return () => {
+						unsubscribed += 1;
+					};
+				},
+			},
+		},
+	});
+	const row = compElt.querySelector("[data-role='automation-item']");
+	list._pollStatus(row);
+
+	assert.equal(subscriptions.length, 1);
+	assert.deepEqual(subscriptions[0].descriptor, {
+		id: "automation-op:op-22",
+		type: "operation",
+		key: "op-22",
+		revision: 1,
+	});
+
+	await subscriptions[0].options.onResult({
+		status: "changed",
+		payload: { phase_label: "Collecting tasks", elapsed_seconds: 8 },
+	});
+	assert.equal(statusGets.length, 0);
+	assert.equal(
+		row.querySelector("[data-role='automation-phase']").textContent,
+		"Collecting tasks",
+	);
+
+	await subscriptions[0].options.onResult({
+		status: "changed",
+		payload: { phase_label: "Done", terminal: true },
+	});
+	assert.equal(unsubscribed, 1);
+	assert.deepEqual(statusGets, ["/automations/auto-2/status"]);
+	assert.equal(row.dataset.status, "executed");
+	assert.equal(
+		row.querySelector("[data-role='automation-feedback-text']").textContent,
+		"Digest complete.",
+	);
+	list.destroy();
+});
+
+test("test_automation_form_collects_bound_target_and_slug_preview", async (t) => {
+	createBrowser(t, {
+		html: `
+			<form id="auto-form">
+				<input data-role="edit-name" value="Morning Check" />
+				<textarea data-role="edit-prompt">Review overdue tasks</textarea>
+				<input type="radio" name="edit_trigger" data-role="edit-trigger" value="daily" checked />
+				<select data-role="edit-time"><option value="08:00" selected>8:00 AM</option></select>
+				<select data-role="edit-day"><option value="1" selected>1st</option></select>
+				<select data-role="edit-mode"><option value="review" selected>Review</option></select>
+				<input type="checkbox" data-role="edit-delivery-notify" checked />
+				<div data-role="edit-target-picker">
+					<input type="hidden" data-role="edit-target-key" value="flt-1" data-target-name="Overdue (Ops)" />
+					<input type="hidden" data-role="edit-target-kind" value="filter" />
+					<div data-role="edit-target-pill-host"></div>
+					<input type="text" data-role="edit-target-search" />
+					<div data-role="edit-target-panel" hidden></div>
+				</div>
+				<input data-role="edit-slug" data-email-local="ai" data-email-domain="mail.example.test" value="Morning Check!" />
+				<code data-role="edit-slug-preview"></code>
+			</form>
+		`,
+	});
+
+	const { collectAutomationPayload, syncAutomationSlugPreview } = await import(
+		"../../src/script/shared/automationForm.ts"
+	);
+	const { setAutomationTargetValue } = await import(
+		"../../src/script/shared/automationTargetPicker.ts"
+	);
+
+	const form = document.querySelector("#auto-form");
+	setAutomationTargetValue(form, "edit-", {
+		key: "flt-1",
+		kind: "filter",
+		name: "Overdue (Ops)",
+	});
+	const pill = form.querySelector("[data-role='edit-target-pill']");
+	assert.ok(pill);
+	assert.ok(pill.textContent.includes("Saved filter: Overdue (Ops)"));
+
+	syncAutomationSlugPreview(form, "edit-");
+	assert.equal(
+		form.querySelector("[data-role='edit-slug-preview']").textContent,
+		"ai+morning-check@mail.example.test",
+	);
+
+	const payload = collectAutomationPayload(form, "edit-");
+	assert.equal(payload.target_kind, "filter");
+	assert.equal(payload.target_key, "flt-1");
+	assert.equal(payload.slug, "Morning Check!");
+
+	form.querySelector("[data-role='edit-target-clear']").click();
+	const cleared = collectAutomationPayload(form, "edit-");
+	assert.equal(cleared.target_kind, null);
+	assert.equal(cleared.target_key, null);
 });

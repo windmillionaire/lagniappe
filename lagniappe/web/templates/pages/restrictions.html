@@ -3,14 +3,14 @@
 
 {% macro restrict_access(page) %}
   <div data-role="restrict-access" data-form-control="access-restrictions"
-       class="outline-2 outline-user-default rounded-md shadow-sm bg-surface"
+       class="rounded-lg border border-base-light/50 bg-surface shadow-2xs"
        data-kind="user">
-    <div class="{{ styles.iconLabel.wrapper }} rounded-t-md px-3 py-1.5 text-lg font-semibold border-b-2 border-user-default">
+    <div class="{{ styles.iconLabel.wrapper }} rounded-t-lg border-b border-base-light/50 px-3.5 py-2.5 text-sm font-semibold text-base-dark">
       {{ render_icon("group", (styles.iconLabel.icon) ~ " text-user-default") }}
-      <span class="text-user-default">Restrict Access</span>
+      <span>Restrict Access</span>
     </div>
-    <div class="flex flex-col gap-3 p-3">
-      <p class="text-sm text-base-dark italic"
+    <div class="flex flex-col gap-3 p-3.5">
+      <p class="text-xs leading-snug text-base-medium"
          data-role="restricted-description">
         Administrators can always view restricted content. When groups are listed, other users must belong
         to at least one to view this page. The page form's restrictions also apply.
@@ -48,4 +48,59 @@
       </p>
     {% endif %}
   </div>
+{% endmacro %}
+
+{% macro access_summary_card(entity, heading="Who has access") %}
+  {% set summary = entity_access_summary(entity) %}
+  {% if summary.show %}
+    <section data-role="access-summary"
+             class="flex flex-col gap-2.5 rounded-md border border-base-light/60 bg-base-bg/40 p-3 text-sm text-base-dark">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-xs font-semibold uppercase tracking-wide text-base-medium">{{ heading }}</h3>
+        {% if summary.is_public and summary.public_url %}
+          <a href="{{ summary.public_url }}"
+             target="_blank"
+             rel="noopener noreferrer"
+             data-role="access-public-badge"
+             class="inline-flex items-center gap-1 rounded-md border border-page-light/70 bg-page-bg px-2 py-0.5 text-xs font-semibold leading-4 text-page-dark underline hover:text-page-default">
+            {{ render_icon("public", "icon-xs") }}
+            <span>Public</span>
+          </a>
+        {% endif %}
+      </div>
+      {% if summary.is_inherited and summary.restricted %}
+        <p data-role="inherited-access-note" class="text-xs text-base-medium">
+          Inherited from{% if summary.owner_label %} <strong>{{ summary.owner_label }}</strong>{% else %} parent owner{% endif %}. Restricted files cannot be published publicly.
+        </p>
+      {% endif %}
+      {% for src in summary.sources %}
+        <div data-role="access-source" data-source="{{ src.source }}" class="flex flex-col gap-1.5">
+          <span class="text-xs font-semibold text-user-default">{{ src.title }}</span>
+          <div class="flex flex-row flex-wrap items-center gap-1.5">
+            {% if src.admin_only %}
+              {{ badge.administrators() }}
+            {% elif src.groups %}
+              {% for group in src.groups %}{{ badge.entity_badge(group) }}{% endfor %}
+            {% elif src.hidden_restriction %}
+              <span data-role="restricted-generic-badge"
+                    class="{{ styles.badge.default }}"
+                    data-kind="user">
+                {{ render_icon("group", styles.badge.icon) }}
+                <span>Restricted access</span>
+              </span>
+            {% endif %}
+          </div>
+        </div>
+      {% endfor %}
+      {% if not summary.is_admin_viewer and summary.restricted %}
+        <p data-role="non-admin-restriction-note" class="text-xs text-base-medium">
+          Access to this item is restricted{% if summary.sources | selectattr('groups') | list %}; showing restricting groups you belong to{% endif %}.
+        </p>
+      {% elif summary.combined_note %}
+        <p class="text-xs text-base-medium">
+          Users must belong to at least one group in each set. Administrators can always view restricted content.
+        </p>
+      {% endif %}
+    </section>
+  {% endif %}
 {% endmacro %}

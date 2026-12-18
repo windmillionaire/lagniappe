@@ -190,6 +190,10 @@ export class CreateUserGroup extends FormWidget {
 			this.commitReset();
 			this.target.dataset.visible = "false";
 			this.selectors?.appendChild(this._newGroupSelector);
+			const emptyNote = this.component?.elt?.querySelector<HTMLElement>(
+				"[data-role='groups-empty']",
+			);
+			if (emptyNote) emptyNote.hidden = true;
 			this._newGroupSelector = null;
 			if (this.component) this.component.nav = null;
 		}

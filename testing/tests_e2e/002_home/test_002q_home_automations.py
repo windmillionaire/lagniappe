@@ -605,21 +605,18 @@ def test_automation_detail_edit_menu_actions_and_run_history(get_admin):
         expect(title_span).to_have_text(renamed)
         expect(user.page).to_have_title(f"{renamed} · Automations")
 
-        # Pause / Resume schedule persists across reload.
+        # Pause / Resume schedule updates in place with toast and persists across reload.
         enabled_pill = view.locator("[data-role='automation-enabled-pill']")
         expect(enabled_pill).to_have_text("Active")
         menu = _open_automation_menu(user)
-        with (
-            user.page.expect_navigation(),
-            expect_successful_response(
-                user.page, method="POST", path=f"/automations/{automation.urlsafe_key}"
-            ),
+        with expect_successful_response(
+            user.page, method="POST", path=f"/automations/{automation.urlsafe_key}"
         ):
             menu.get_by_role("menuitem", name="Pause schedule", exact=True).click()
 
-        expect(view).to_have_attribute("initialized", "", timeout=15_000)
         expect(enabled_pill).to_have_text("Paused")
         expect(view).to_have_attribute("data-enabled", "false")
+        expect(user.locate("#lp-toast-region")).to_contain_text("Schedule paused.")
         assert Entities.fetch_one(automation.key, request=Fetch.direct()).enabled is False
 
         user.page.reload()
@@ -627,23 +624,36 @@ def test_automation_detail_edit_menu_actions_and_run_history(get_admin):
         expect(enabled_pill).to_have_text("Paused")
 
         menu = _open_automation_menu(user)
-        with (
-            user.page.expect_navigation(),
-            expect_successful_response(
-                user.page, method="POST", path=f"/automations/{automation.urlsafe_key}"
-            ),
+        with expect_successful_response(
+            user.page, method="POST", path=f"/automations/{automation.urlsafe_key}"
         ):
             menu.get_by_role("menuitem", name="Resume schedule", exact=True).click()
 
-        expect(view).to_have_attribute("initialized", "", timeout=15_000)
         expect(enabled_pill).to_have_text("Active")
         expect(view).to_have_attribute("data-enabled", "true")
+        expect(user.locate("#lp-toast-region")).to_contain_text("Schedule resumed.")
         assert Entities.fetch_one(automation.key, request=Fetch.direct()).enabled is True
 
         # Run History renders on desktop and switches cleanly in mobile tabs.
         history = view.locator("#history")
         run_items = history.locator("[data-role='detail-run-item']")
         expect(history).to_be_visible()
+        expect(run_items).to_have_count(3)
+
+        # Opening a run report shows the Automation run banner linking back.
+        second_run = seeded_runs[1]
+        second_row = history.locator(
+            f"[data-role='detail-run-item'][data-report-key='{second_run.urlsafe_key}']"
+        )
+        with user.page.expect_navigation():
+            second_row.locator("a").first.click()
+        open_auto_link = user.page.get_by_role(
+            "link", name="Open automation", exact=True
+        )
+        expect(open_auto_link).to_be_visible()
+        with user.page.expect_navigation():
+            open_auto_link.click()
+        expect(view).to_have_attribute("initialized", "", timeout=15_000)
         expect(run_items).to_have_count(3)
 
         user.mobile = True
@@ -673,20 +683,30 @@ def test_automation_detail_edit_menu_actions_and_run_history(get_admin):
         expect(run_items).to_have_count(2)
         assert Entities.fetch_one(target_run.key, request=Fetch.direct()) is None
 
-        # Clear run history removes all remaining runs and displays the empty state.
-        with (
-            user.page.expect_navigation(),
-            expect_successful_response(
-                user.page,
-                method="DELETE",
-                path=f"/automations/{automation.urlsafe_key}/history",
-            ),
-        ):
-            history.locator("[data-role='detail-clear-history']").click()
+        # Clear run history asks for confirmation, then clears in place without reload.
+        history.locator("[data-role='detail-clear-history']").click()
+        confirm_dialog = user.locate("dialog[data-role='confirm-clear-history']")
+        expect(confirm_dialog).to_be_visible()
+        confirm_dialog.get_by_role("button", name="Cancel", exact=True).click()
+        expect(confirm_dialog).to_have_count(0)
+        expect(run_items).to_have_count(2)
 
-        expect(view).to_have_attribute("initialized", "", timeout=15_000)
+        history.locator("[data-role='detail-clear-history']").click()
+        confirm_dialog = user.locate("dialog[data-role='confirm-clear-history']")
+        expect(confirm_dialog).to_be_visible()
+        with expect_successful_response(
+            user.page,
+            method="DELETE",
+            path=f"/automations/{automation.urlsafe_key}/history",
+        ):
+            confirm_dialog.locator(
+                "[data-role='confirm-clear-history-submit']"
+            ).click()
+
+        expect(confirm_dialog).to_have_count(0)
         expect(history.locator("[data-role='detail-history-empty']")).to_be_visible()
         expect(history.locator("[data-role='detail-run-item']")).to_have_count(0)
+        expect(user.locate("#lp-toast-region")).to_contain_text("Run history cleared.")
         for remaining in seeded_runs[1:]:
             assert Entities.fetch_one(remaining.key, request=Fetch.direct()) is None
 

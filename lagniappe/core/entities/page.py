@@ -53,6 +53,7 @@ PageData = TypedDict(
         "remove-user": bool,
         "ai_access": str | None,
         "notification_email_mode": str | None,
+        "notification_email_categories": dict[str, bool],
         "allow_site_email": bool,
         "allow_auto_execute": bool,
         "allow_messages_and_mentions": bool,
@@ -426,6 +427,21 @@ class Page(AssetMixin, SubmitterMixin, Entity):
                 data.get("notification_email_mode")
             )
 
+        notification_email_categories = None
+        if "notification_email_categories" in data:
+            if not is_own_page or target_user.is_public:
+                raise PermissionError(
+                    "Only a managed user can change their own notification email "
+                    "preferences."
+                )
+            from ..definitions.notification_email import (
+                normalize_notification_email_categories,
+            )
+
+            notification_email_categories = normalize_notification_email_categories(
+                data.get("notification_email_categories")
+            )
+
         allow_site_email = None
         if "allow_site_email" in data:
             if not is_own_page or not target_user.is_public:
@@ -448,6 +464,8 @@ class Page(AssetMixin, SubmitterMixin, Entity):
             target_user.ai_access = ai_access
         if notification_email_mode is not None:
             target_user.notification_email_mode = notification_email_mode
+        if notification_email_categories is not None:
+            target_user.notification_email_categories = notification_email_categories
         if allow_site_email is not None:
             target_user.allow_site_email = allow_site_email
         if allow_auto_execute is not None:
@@ -458,11 +476,9 @@ class Page(AssetMixin, SubmitterMixin, Entity):
             if key in data
         }
         if inbound_toggles:
-            if not (
-                is_owner_viewer and is_own_page and target_user and target_user.is_owner
-            ):
+            if not (is_own_page and target_user and target_user.is_admin):
                 raise PermissionError(
-                    "Only the owner can change their inbound collaboration settings."
+                    "Only an administrator can change their inbound collaboration settings."
                 )
             for key, value in inbound_toggles.items():
                 setattr(target_user, key, value)

@@ -614,3 +614,239 @@ def test_page_editor_without_ai_create_is_rejected_before_batch_summary(
     )
 
     assert response.status_code == 403
+
+
+@pytest.mark.http
+def test_delete_group_fails_closed_sole_restricted_page_to_admin_only(
+    monkeypatch, authenticated_http_client
+):
+    from types import SimpleNamespace
+    from flask import session as flask_session
+    from flask_wtf.csrf import generate_csrf
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.tools.database import get as database_get
+    from lagniappe.web import app as flask_app
+
+    def _make_key(kind: str, entity_id: str) -> Key:
+        return Key(kind, entity_id, project="test-users-http")
+
+    admin_row = DatastoreEntity(key=_make_key("users", "admin-del-grp"))
+    admin_row.update(type="user", email="admin@example.invalid", name="Admin", admin=True)
+    admin = Entities.USER(admin_row)
+
+    group_key = _make_key("models", "grp-1")
+    group_row = DatastoreEntity(key=group_key)
+    group_row.update(type="group", name="Field Ops", hash="grp-hash-1")
+    group = Entities.GROUP(group_row)
+
+    page_key = _make_key("instances", "page-1")
+    page_row = DatastoreEntity(key=page_key)
+    page_row.update(
+        type="page",
+        name="Sensitive Plan",
+        groups=[group_key],
+        restricted_to=["grp-hash-1"],
+    )
+    page = Entities.PAGE(page_row)
+    page.properties.groups._value = [group]
+
+    deleted = []
+    saved = []
+    monkeypatch.setattr(
+        web_auth,
+        "_load_request_context",
+        lambda key=None, **_kw: (admin, group if key == group.urlsafe_key else None),
+    )
+    monkeypatch.setattr(
+        database_get,
+        "users",
+        lambda **_kw: SimpleNamespace(results=[]),
+    )
+    monkeypatch.setattr(database_get, "groups", lambda **_kw: [])
+    monkeypatch.setattr(
+        database_get,
+        "restricted_by_group",
+        lambda *_args, **_kw: [page_row],
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *rows, **_kw: [page] if rows else [],
+    )
+    monkeypatch.setattr(Entities, "delete", lambda *items, **_kw: deleted.extend(items))
+    monkeypatch.setattr(Entities, "save", lambda *items, **_kw: saved.extend(items))
+
+    with flask_app.test_request_context():
+        csrf_token = generate_csrf()
+        raw_csrf = flask_session["csrf_token"]
+    client = authenticated_http_client(admin, session_values={"csrf_token": raw_csrf})
+
+    resp = client.delete(
+        f"/users/delete-group/{group.urlsafe_key}",
+        headers={"X-CSRFToken": csrf_token},
+    )
+    assert resp.status_code == 200
+    assert group in deleted
+    assert page in saved
+    assert list(page.properties.groups.value) == []
+    assert page.properties.restricted_to.stored == ["admin"]
+
+
+@pytest.mark.http
+def test_help_index_filters_admin_and_ai_categories_by_role_and_config(
+    monkeypatch, authenticated_http_client
+):
+    from datetime import UTC, datetime
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe import CONFIG
+    from lagniappe.core.entities.page import Page
+    from lagniappe.core.entities.user import User
+
+    def _make_user(ident: int, *, name: str, email: str, is_admin: bool = False):
+        page_row = DatastoreEntity(
+            Key("instances", f"help-up-{ident}", project="test-users-http")
+        )
+        page_row.update(
+            {"type": "page", "name": name, "hash": f"hup{ident:04d}", "active": True}
+        )
+        user_row = DatastoreEntity(
+            Key("users", f"help-u-{ident}", project="test-users-http")
+        )
+        user_row.update(
+            {
+                "name": name,
+                "email": email,
+                "hash": f"huh{ident:04d}",
+                "active": True,
+                "owner": is_admin,
+                "admin": is_admin,
+                "public": False,
+                "page": page_row.key,
+                "last_login": datetime(2026, 12, 18, 8, 0, tzinfo=UTC),
+            }
+        )
+        user = User(user_row)
+        user._testing = True
+        user.properties.groups._value = []
+        user.properties.permissions._value = {}
+        user.properties.page._value = Page(page_row)
+        return user
+
+    member = _make_user(10, name="Member", email="member@example.com")
+    admin = _make_user(11, name="Admin", email="admin@example.com", is_admin=True)
+
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", False, raising=False)
+    monkeypatch.setattr(
+        web_auth, "_load_request_context", lambda *_a, **_kw: (member, None)
+    )
+    client = authenticated_http_client(member)
+    resp = client.get("/help/")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert 'id="help-site_administration"' not in html
+    assert 'id="help-ai_and_automation"' not in html
+    assert 'id="help-getting_started"' in html
+
+    # Direct topic URLs remain readable for signed-in users as documented.
+    direct = client.get("/help/site_settings")
+    assert direct.status_code == 200
+
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True, raising=False)
+    monkeypatch.setattr(
+        web_auth, "_load_request_context", lambda *_a, **_kw: (admin, None)
+    )
+    admin_client = authenticated_http_client(admin)
+    admin_resp = admin_client.get("/help/")
+    assert admin_resp.status_code == 200
+    admin_html = admin_resp.get_data(as_text=True)
+    assert 'id="help-site_administration"' in admin_html
+    assert 'id="help-ai_and_automation"' in admin_html
+
+
+@pytest.mark.http
+def test_nav_menu_includes_help_topics_and_help_macros_embed_target_blank(
+    monkeypatch, authenticated_http_client
+):
+    from datetime import UTC, datetime
+    from bs4 import BeautifulSoup
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities.page import Page
+    from lagniappe.core.entities.user import User
+    from lagniappe.reference import get_topic
+    from lagniappe.web import app as flask_app
+
+    page_row = DatastoreEntity(
+        Key("instances", "help-nav-up-40", project="test-users-http")
+    )
+    page_row.update({"type": "page", "name": "Owner", "hash": "hnav40", "active": True})
+    user_row = DatastoreEntity(Key("users", "help-nav-u-40", project="test-users-http"))
+    user_row.update(
+        {
+            "name": "Owner",
+            "email": "owner@example.com",
+            "hash": "hunav40",
+            "active": True,
+            "owner": True,
+            "admin": True,
+            "public": False,
+            "page": page_row.key,
+            "last_login": datetime(2026, 12, 18, 8, 0, tzinfo=UTC),
+        }
+    )
+    admin = User(user_row)
+    admin._testing = True
+    admin.properties.groups._value = []
+    admin.properties.permissions._value = {}
+    admin.properties.page._value = Page(page_row)
+    monkeypatch.setattr(
+        web_auth, "_load_request_context", lambda *_a, **_kw: (admin, None)
+    )
+    client = authenticated_http_client(admin)
+    resp = client.get("/help/")
+    assert resp.status_code == 200
+    soup = BeautifulSoup(resp.get_data(as_text=True), "html.parser")
+    nav_help = soup.select_one("a[href='/help/'][role='menuitem']")
+    assert nav_help is not None
+    assert nav_help.select("span")[-1].get_text(strip=True) == "Help"
+
+    with flask_app.test_request_context("/help/search"):
+        macro = flask_app.jinja_env.get_template("help/macros.html").module.body
+        embedded_html = str(macro(get_topic("search"), embedded=True))
+        embedded_soup = BeautifulSoup(embedded_html, "html.parser")
+        manual_link = embedded_soup.select_one("a[href='/manual/']")
+        all_topics_link = embedded_soup.select_one("a[data-help-index]")
+        assert manual_link is not None and manual_link.get("target") == "_blank"
+        assert all_topics_link is not None and all_topics_link.get("target") == "_blank"
+
+
+@pytest.mark.http
+def test_curated_help_triggers_exist_and_all_topics_resolve():
+    from pathlib import Path
+    from lagniappe.reference import get_topic, topics
+
+    repo_root = Path(__file__).resolve().parents[2]
+    search_roots = [
+        repo_root / "lagniappe" / "web" / "templates",
+        repo_root / "src" / "script",
+    ]
+    corpus = "\n".join(
+        path.read_text(encoding="utf-8", errors="ignore")
+        for root in search_roots
+        for path in root.rglob("*")
+        if path.is_file() and path.suffix in {".html", ".ts", ".mjs"}
+    )
+    for topic_id in (
+        "documents",
+        "task_history",
+        "task_scheduling",
+        "offline",
+        "search",
+        "navigation",
+        "external_ai",
+    ):
+        assert f'"{topic_id}"' in corpus or f"'{topic_id}'" in corpus
+    for topic_id in topics():
+        assert get_topic(topic_id).id == topic_id

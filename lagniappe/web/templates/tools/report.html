@@ -551,12 +551,14 @@
               {% if can_rename %}
                 {{ menus.report_action("Rename", "edit", "rename", "report") }}
               {% endif %}
+              {{ menus.divider() }}
               {% if can_rerun %}
                 {{ menus.report_action("Re-run fresh", "run.active", "rerun", "report") }}
               {% endif %}
               {% if can_save_as_automation %}
                 {{ menus.report_action("Save as Automation", "generate", "save-as-automation", "report") }}
               {% endif %}
+              {{ menus.divider() }}
               {% if report.allowed(Action.DELETE) %}
                 {{ menus.delete(delete_return_url) }}
               {% endif %}

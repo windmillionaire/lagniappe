@@ -109,8 +109,8 @@ def test_user_settings_panel_opens_from_my_page(get_admin, get_user, browser_fai
     expect(info_tab.locator(user_page.INFO_FORM)).to_have_count(1)
     expect(settings_panel).to_have_attribute("data-title", "User Info")
     expect(
-        settings_panel.locator("[data-role='user-card'] > header").first
-    ).to_contain_text("Settings")
+        settings_panel.locator("[data-role='user-role-badge']")
+    ).to_be_visible()
 
     email_input = settings_panel.locator("input[name='email']")
     expect(email_input).to_be_visible()
@@ -131,6 +131,8 @@ def test_user_settings_panel_opens_from_my_page(get_admin, get_user, browser_fai
     expected_fields = [
         "name",
         "user-email",
+        "user-groups-readonly",
+        "effective-permissions",
         "notification-email",
     ]
     if site_auto_execute_enabled():
@@ -138,13 +140,28 @@ def test_user_settings_panel_opens_from_my_page(get_admin, get_user, browser_fai
     expected_fields.append("api-key-settings")
     assert user_settings_field_order(settings_panel) == expected_fields
 
+    # Selecting NONE disables notification email category checkboxes; switching
+    # back to IMMEDIATE re-enables them and persists category opt-outs.
+    categories_box = settings_panel.locator("[data-role='notification-email-categories']")
+    expect(categories_box).to_be_visible()
+    tasks_cat = categories_box.locator("input[name='notification_email_cat_tasks']")
+    expect(tasks_cat).to_be_checked()
+    expect(tasks_cat).to_be_enabled()
+    settings_panel.locator(
+        "input[name='notification_email_mode'][value='NONE']"
+    ).check()
+    expect(tasks_cat).to_be_disabled()
     settings_panel.locator(
         "input[name='notification_email_mode'][value='IMMEDIATE']"
     ).check()
+    expect(tasks_cat).to_be_enabled()
+    tasks_cat.uncheck()
     with user.page.expect_response("**/pages/*/update"):
         SpinnerButtons.UPDATE.click(settings_panel)
     assert SpinnerButtons.UPDATE_SUCCESS.successful(settings_panel)
-    assert Entities.USER.load(user.email).notification_email_mode == "IMMEDIATE"
+    saved_self = Entities.USER.load(user.email)
+    assert saved_self.notification_email_mode == "IMMEDIATE"
+    assert saved_self.notification_email_categories.get("tasks") is False
 
     update_path = f"/pages/{user.entity.page.urlsafe_key}/update"
     with browser_failures.expect_http_error(user, status=403, path=update_path):
@@ -241,12 +258,21 @@ def test_owner_settings_hides_group_selector_on_own_page(get_user):
     expected_owner_fields = [
         "name",
         "user-email",
+        "effective-permissions",
         "ai-access",
         "notification-email",
     ]
     if site_auto_execute_enabled():
         expected_owner_fields.append("auto-execute-settings")
-    expected_owner_fields.extend(["api-key-settings", "owner-inbound"])
+    expected_owner_fields.append("api-key-settings")
+    ai_email_cfg = getattr(CONFIG, "AI_EMAIL_PUBLIC", None) or {}
+    if (
+        getattr(CONFIG, "AI_ENABLED", False)
+        and ai_email_cfg.get("enabled")
+        and (ai_email_cfg.get("addresses") or {}).get("ai")
+    ):
+        expected_owner_fields.append("ai-email-settings")
+    expected_owner_fields.append("owner-inbound")
     assert user_settings_field_order(settings_panel) == expected_owner_fields
 
     _assert_no_sign_out_button_in_user_settings(settings_panel)
@@ -379,6 +405,7 @@ def test_owner_can_edit_user_settings_on_other_user_page(get_admin, get_user):
         "name",
         "user-email",
         "user-groups",
+        "effective-permissions",
         "ai-access",
         "user-page",
     ]

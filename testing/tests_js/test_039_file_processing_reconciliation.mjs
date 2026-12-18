@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import esmock from "esmock";
+import { createBrowser } from "../utility/js/environment.mjs";
 
 function replaceGlobal(t, name, value) {
 	const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -137,4 +138,69 @@ test("test_file_view_shows_extract_reload_only_for_matching_unmounted_text", asy
 	view._reloadAfterExtract({ target: { closest: () => null } });
 	view._reloadAfterExtract({ target: { closest: () => ({}) } });
 	assert.equal(reloads, 1);
+});
+
+test("test_file_info_detects_processing_option_changes_and_boosts_entity_poll", async (t) => {
+	createBrowser(t, {
+		html: `<form data-widget="FileInfo" data-options='{"extract":{"enabled":true,"complete":false,"status":"Extracting text..."}}' data-has-text="false"></form>`,
+	});
+	const { FileInfo } = await import("../../src/script/widgets/fileInfo.ts");
+
+	const boosts = [];
+	let reloadNotices = 0;
+	const target = document.querySelector("form[data-widget='FileInfo']");
+	const info = Object.create(FileInfo.prototype);
+	info.target = target;
+	info._refreshExtractOnReconcile = false;
+	info.options = {
+		extract: { enabled: true, complete: false, status: "Extracting text..." },
+	};
+	info.view = {
+		key: "file-123",
+		PollingCoordinator: {
+			boost(id, opts) {
+				boosts.push({ id, opts });
+				return true;
+			},
+		},
+		showExtractReloadNotice() {
+			reloadNotices += 1;
+		},
+	};
+
+	info._boostProcessingPoll();
+	assert.equal(boosts.length, 1);
+	assert.equal(boosts[0].id, "view:entity:file-123");
+	assert.equal(boosts[0].opts.pollAfterMs, 3000);
+
+	// Completed remote options are flagged as metadata changes so reconciler applies them.
+	const doc = document.implementation.createHTMLDocument("");
+	doc.body.innerHTML = `<form data-widget="FileInfo" data-options='{"extract":{"enabled":true,"complete":true,"status":"Text extracted successfully."}}' data-has-text="true"></form>`;
+	assert.equal(info.hasRemoteMetadataChange({ html: doc }), true);
+
+	// Identical remote options return false so clean no-op polls stay skipped.
+	const sameDoc = document.implementation.createHTMLDocument("");
+	sameDoc.body.innerHTML = `<form data-widget="FileInfo" data-options='{"extract":{"enabled":true,"complete":false,"status":"Extracting text..."}}' data-has-text="false"></form>`;
+	assert.equal(info.hasRemoteMetadataChange({ html: sameDoc }), false);
+
+	// Reconciler commit mount triggers showExtractReloadNotice when extraction completes without a #text tab.
+	const completedTarget = doc.querySelector("form[data-widget='FileInfo']");
+	info.onAfterMountCommit({ target: completedTarget });
+	assert.equal(reloadNotices, 1);
+	assert.equal(boosts.length, 1);
+
+	// Subsequent commits when extraction was already complete do not re-trigger reload notice.
+	info.onAfterMountCommit({ target: completedTarget });
+	assert.equal(reloadNotices, 1);
+
+	// Extraction completing with empty text (data-has-text="false") does not prompt reload.
+	info.options = {
+		extract: { enabled: true, complete: false, status: "Extracting text..." },
+	};
+	const emptyDoc = document.implementation.createHTMLDocument("");
+	emptyDoc.body.innerHTML = `<form data-widget="FileInfo" data-options='{"extract":{"enabled":true,"complete":true,"status":"No text found."}}' data-has-text="false"></form>`;
+	info.onAfterMountCommit({
+		target: emptyDoc.querySelector("form[data-widget='FileInfo']"),
+	});
+	assert.equal(reloadNotices, 1);
 });

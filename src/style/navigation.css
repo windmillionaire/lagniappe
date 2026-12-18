@@ -318,6 +318,20 @@ nav:has(> [data-role="actions"]) > [data-role="actions"] {
 	appearance: none;
 }
 
+/* @style nav.search.input */
+.nav-search-input:focus-visible {
+	outline: 2px solid rgb(255 255 255 / 0.75);
+	outline-offset: 1px;
+}
+
+@media (prefers-color-scheme: dark) {
+	/* @style nav.search.input */
+	.nav-search-input:focus-visible {
+		outline: none;
+		box-shadow: inset 0 0 0 1.5px var(--color-page-default);
+	}
+}
+
 /* @style nav.search.clearButton */
 .nav-search-clear[data-visible="false"] {
 	display: none;

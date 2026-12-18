@@ -25,8 +25,7 @@ const STYLES = {
     "actionRow": "flex flex-row gap-2 sm:gap-3",
     "compactCancel": "inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-md bg-surface px-0 py-1.5 text-base font-semibold text-kind-default shadow-xs sm:min-h-0 sm:w-10 action-button-secondary",
     "close": "ml-2 shrink-0 min-h-9 text-center text-sm sm:text-base rounded-md px-3 py-1 font-semibold border border-base-light bg-surface text-base-dark shadow-xs transition-colors hover:bg-base-bg hover:border-base-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-medium",
-    "group": "flex flex-col sm:flex-row gap-3",
-    "cancel": "ml-auto grid size-6 translate-x-1 place-items-center rounded-md text-delete-default hover:outline-2 hover:outline-delete-default focus-visible:outline-2 focus-visible:outline-delete-default hover:bg-delete-bg focus-visible:bg-delete-bg transition-colors duration-100"
+    "group": "flex flex-col sm:flex-row gap-3"
   },
   "card": {
     "primary": "max-w-full w-full min-w-0 grow-0 border-base-light/50 bg-surface sm:rounded-lg sm:border sm:shadow-sm"
@@ -43,6 +42,7 @@ const STYLES = {
     "popover": "lp-dp-popover"
   },
   "dropdown": {
+    "divider": "my-1 border-0 border-t border-base-light/60",
     "menu": "lp-popover-panel lp-popover-menu min-w-37.5 flex-col gap-1 rounded-md bg-surface p-1 shadow-lg outline outline-base-light/50",
     "icon": "dropdown-option-icon",
     "option": {
@@ -56,7 +56,8 @@ const STYLES = {
     "emptyWithAction": "mt-1 border-t border-base-light/50 px-3 pt-2.5 pb-1.5 text-sm italic text-base-medium",
     "search": {
       "result": "dropdown-option dropdown-option-flow cursor-default",
-      "link": "dropdown-option dropdown-option-flow cursor-pointer"
+      "link": "dropdown-option dropdown-option-flow cursor-pointer",
+      "more": "dropdown-option dropdown-option-flow font-semibold text-base-default italic"
     }
   },
   "editor": {
@@ -336,8 +337,7 @@ const STYLES = {
   },
   "category": {
     "defaultForm": {
-      "editor": "mt-4 flex w-full max-w-md flex-col gap-2",
-      "label": "text-xs font-semibold text-base-medium"
+      "editor": "mt-4 flex w-full max-w-md flex-col gap-2"
     }
   },
   "filterBar": {

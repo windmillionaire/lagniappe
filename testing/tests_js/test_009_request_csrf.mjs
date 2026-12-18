@@ -927,3 +927,50 @@ test("test_request_passes_optional_fetch_priority", async (t) => {
 	assert.equal("priority" in seen[1].init, false);
 	assert.equal(seen[2].init.priority, "low");
 });
+
+test("test_request_returns_friendly_offline_and_transient_network_errors", async (t) => {
+	createBrowser(t, { html: `<input id="token" value="tok">` });
+	const { request } = await esmock.strict(
+		"../../src/script/shared/request.ts",
+		{
+			"../../src/script/shared/errors.ts": {
+				captureNetworkError() {},
+			},
+		},
+	);
+	const origFetch = globalThis.fetch;
+	const origOnline = Object.getOwnPropertyDescriptor(
+		window.navigator,
+		"onLine",
+	);
+	t.after(() => {
+		globalThis.fetch = origFetch;
+		if (origOnline)
+			Object.defineProperty(window.navigator, "onLine", origOnline);
+	});
+	globalThis.fetch = async () => {
+		throw new TypeError("Failed to fetch (lagniappe-experiments.example)");
+	};
+
+	Object.defineProperty(window.navigator, "onLine", {
+		configurable: true,
+		get: () => false,
+	});
+	const offlineResult = await request.patch("/categories/c1/patch", {
+		schema_id: "name",
+		value: "New",
+	});
+	assert.equal(offlineResult.ok, false);
+	assert.equal(offlineResult.error, "You are offline");
+
+	Object.defineProperty(window.navigator, "onLine", {
+		configurable: true,
+		get: () => true,
+	});
+	const transientResult = await request.patch("/categories/c1/patch", {
+		schema_id: "name",
+		value: "New",
+	});
+	assert.equal(transientResult.ok, false);
+	assert.match(transientResult.error, /Could not reach the server/i);
+});

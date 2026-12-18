@@ -10,7 +10,7 @@
   'CREATE': 'Create',
 } %}
 
-{% macro levels(config, entry=None, classes="") %}
+{% macro levels(config, entry=None, classes="", disabled=False) %}
   {% set selected = entry.level if entry and entry.level else config.levels[0] %}
   {% set selected = 'NONE' if selected == 'RESTRICTED' else selected %}
   <fieldset class="{{ styles.permissions.seg }}{% if classes %} {{ classes }}{% endif %}">
@@ -20,6 +20,7 @@
                {% if entry %}name="{{ entry.id or entry.name }}"{% endif %}
                value="{{ level }}"
                {% if selected == level %}checked{% endif %}
+               {% if disabled %}disabled{% endif %}
                class="{{ styles.permissions.srInput }}">
         <span>{{ _level_labels.get(level, level|title) }}</span>
       </label>
@@ -27,17 +28,18 @@
   </fieldset>
 {% endmacro %}
 
-{% macro specific_permission(config, entry=None) %}
+{% macro specific_permission(config, entry=None, disabled=False) %}
   {% set entry_name = (entry.label or entry.name) if entry else '' %}
   <li class="{{ styles.permissions.row }}">
     <span data-role="permission-name"
           class="order-1 min-w-0 flex-1 truncate text-sm font-medium text-base-dark sm:w-48 sm:flex-none sm:shrink-0">{{ entry_name }}</span>
-    {{ levels(config, entry, "order-3 w-full sm:order-2 sm:w-auto") }}
+    {{ levels(config, entry, "order-3 w-full sm:order-2 sm:w-auto", disabled=disabled) }}
     <button type="button"
             data-role="remove-permission"
             data-kind="delete"
             aria-label="Remove {{ entry_name or 'permission' }}"
             title="Remove"
+            {% if disabled %}disabled{% endif %}
             class="{{ styles.permissions.remove }}">
       {{ render_icon("close", "icon-sm") }}
     </button>
@@ -45,13 +47,24 @@
 {% endmacro %}
 
 {% macro sections(configs) %}
+  {% set public_cfg = configs.get('public') %}
+  {% set public_level = (public_cfg.permission.level if public_cfg and public_cfg.permission else None) or (public_cfg.levels[0] if public_cfg else None) %}
+  {% set public_off = public_level == 'FALSE' %}
+  {% set models_cfg = configs.get('models') %}
+  {% set models_level = (models_cfg.permission.level if models_cfg and models_cfg.permission else None) or (models_cfg.levels[0] if models_cfg else None) %}
+  {% set models_covers_all = models_level == 'CREATE' %}
+  {% set users_cfg = configs.get('users') %}
+  {% set users_level = (users_cfg.permission.level if users_cfg and users_cfg.permission else None) or (users_cfg.levels[0] if users_cfg else None) %}
+  {% set users_covers_all = users_level in ['DELETE', 'CREATE'] %}
   <div data-form-control="permission-sections"
        class="{{ styles.permissions.root }}">
     {% for name in ['public', 'models', 'forms', 'users', 'groups', 'categories', 'projects', 'pages'] %}
       {% set config = configs.get(name) %}
       {% if config %}
+        {% set section_visible = not ((public_off and name != 'public') or (models_covers_all and name in ['categories', 'projects', 'pages']) or (name == 'groups' and users_covers_all)) %}
         <div data-section="{{ name }}"
              data-kind="{{ config.kind or 'default' }}"
+             data-visible="{{ section_visible|yesno }}"
              class="{{ styles.permissions.section.scoped if config.select else styles.permissions.section.global }}">
           <div class="flex flex-col gap-0.5{% if not config.select %} sm:w-52 sm:shrink-0{% endif %}">
             <h3 class="{{ styles.permissions.heading }}">
@@ -70,13 +83,14 @@
                    data-kind="{{ config.select.kind }}"
                    data-placeholder="{{ config.select.placeholder }}"
                    placeholder="{{ config.select.placeholder }}"
+                   {% if not section_visible %}disabled{% endif %}
                    class="{{ styles.input }}">
             <ul data-role="permission-list" class="mt-0.5 flex flex-col gap-2 empty:hidden">
-              {% for entry in config.permissions %}{{ specific_permission(config, entry) }}{% endfor %}
+              {% for entry in config.permissions %}{{ specific_permission(config, entry, disabled=not section_visible) }}{% endfor %}
             </ul>
             <template>{{ specific_permission(config) }}</template>
           {% else %}
-            {{ levels(config, config.permission, "w-full sm:w-auto") }}
+            {{ levels(config, config.permission, "w-full sm:w-auto", disabled=not section_visible) }}
           {% endif %}
         </div>
       {% endif %}

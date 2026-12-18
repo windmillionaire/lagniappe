@@ -169,6 +169,12 @@ export class PageForm extends FormWidget {
 		return this._facetElement(mount, '[data-role="categories"]');
 	}
 
+	_buildAccessSummaryElement(mount: MountedFormState) {
+		return mount.target.querySelector<HTMLElement>(
+			'[data-role="access-summary"]',
+		);
+	}
+
 	_buildReferencedByElement(mount: MountedFormState) {
 		return mount.target.querySelector<HTMLElement>(
 			'[data-role="referenced-by"]',
@@ -206,6 +212,7 @@ export class PageForm extends FormWidget {
 		return [
 			this._buildFormSelectElement(mount),
 			this._buildCategoriesElement(mount),
+			this._buildAccessSummaryElement(mount),
 			this._buildReferencedByElement(mount),
 			this._buildAutofillElement(mount),
 		];

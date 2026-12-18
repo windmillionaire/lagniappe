@@ -79,3 +79,32 @@ def test_find_page_fuzzy_low_confidence_returns_error(monkeypatch):
     assert result["id"] is None and result["warnings"] == []
     assert len(result["errors"]) == 1
     assert all(text in result["errors"][0] for text in ("No page", "Related", "Different", "Target Page"))
+
+
+def test_find_page_matches_text_form_field_via_page_field_search(monkeypatch):
+    find_page = _find_page_module()
+    calls = []
+
+    def page_field_search(query, field_label, restrictions, belongs_to):
+        calls.append((query, field_label, restrictions, belongs_to))
+        return [
+            {"id": "page-1", "form_field": "Pseudonym", "form_value": "Delta-One"}
+        ]
+
+    monkeypatch.setattr(find_page.cache, "page_field_search", page_field_search)
+    monkeypatch.setattr(
+        find_page.cache,
+        "kind_search",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("Non-Name page lookup must use page_field_search")
+        ),
+    )
+
+    assert find_page.find_page("Delta-One", match_field_label="Pseudonym") == {
+        "id": "page-1",
+        "warnings": [],
+        "errors": [],
+    }
+    assert calls == [
+        ("Delta-One", "Pseudonym", Restriction.UNRESTRICTED, Restriction.BELONGS_TO_ALL)
+    ]

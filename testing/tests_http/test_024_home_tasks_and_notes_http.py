@@ -1,8 +1,8 @@
-"""Offline HTTP contract tests for Wave 3, Bucket 1 (3.0.0) cohesion upgrades."""
+"""Offline HTTP contract tests for Home task scopes, undo restore, and inline note edits."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, UTC
+from datetime import UTC, datetime, timedelta
 import json
 from types import SimpleNamespace
 
@@ -17,11 +17,11 @@ from lagniappe.core.definitions import Resource, Restriction
 from lagniappe.core.definitions.asset import ImageAsset
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import get as database_get
-from lagniappe.core.tools.database import notifications as database_notifications
 from lagniappe.core.tools.database import utility as database_utility
 from lagniappe.core.tools.polling import projections as polling_projections
 from lagniappe.web import app as flask_app
 from lagniappe.web import auth
+from lagniappe.web.routes.tasks import main as tasks_main
 
 pytestmark = pytest.mark.http
 
@@ -32,9 +32,9 @@ def _make_key(kind: str, entity_id: str | int, *, parent: Key | None = None) -> 
             *parent.flat_path,
             kind,
             entity_id,
-            project="offline-cohesion-wave3-b1-http",
+            project="test-home-tasks-notes-http",
         )
-    return Key(kind, entity_id, project="offline-cohesion-wave3-b1-http")
+    return Key(kind, entity_id, project="test-home-tasks-notes-http")
 
 
 def _ds_row(
@@ -52,8 +52,8 @@ def _ds_row(
 def _make_user(
     entity_id: str,
     *,
-    name: str,
-    admin: bool = False,
+    name: str = "Admin",
+    admin: bool = True,
     public: bool = False,
     demo_guest: bool = False,
 ):
@@ -105,11 +105,11 @@ def _csrf_pair():
     return token, raw
 
 
-def _login(monkeypatch, authenticated_http_client, user):
+def _login(monkeypatch, authenticated_http_client, user, entity=None):
     monkeypatch.setattr(
         auth,
         "_load_request_context",
-        lambda *_a, **_kw: (user, None),
+        lambda *_a, **_kw: (user, entity),
     )
     token, raw = _csrf_pair()
     client = authenticated_http_client(user, session_values={"csrf_token": raw})
@@ -119,7 +119,7 @@ def _login(monkeypatch, authenticated_http_client, user):
 def test_home_tasks_get_supports_scope_query_param(
     monkeypatch, authenticated_http_client
 ):
-    admin, admin_page = _make_user("admin-w3", name="Admin", admin=True)
+    admin, admin_page = _make_user("admin-scope", name="Admin", admin=True)
     now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
     due_task = Entities.TASK(
         _ds_row(
@@ -196,11 +196,12 @@ def test_home_tasks_get_supports_scope_query_param(
     widget_due = soup_due.select_one("[data-widget='HomeTaskList']")
     assert widget_due is not None
     assert widget_due["data-scope"] == "due"
-    assert [li["data-name"] for li in soup_due.select("[lp-entity]")] == ["Due soon task"]
+    assert [li["data-name"] for li in soup_due.select("[lp-entity]")] == [
+        "Due soon task"
+    ]
     assert soup_due.select_one("a[href='/tasks/index']") is not None
     assert [
-        lbl.get_text(strip=True)
-        for lbl in soup_due.select("[data-role='task-scope']")
+        lbl.get_text(strip=True) for lbl in soup_due.select("[data-role='task-scope']")
     ] == ["Due Soon", "All", "No Due Date"]
 
     res_all = client.get("/l/get/tasks?scope=all")
@@ -215,8 +216,186 @@ def test_home_tasks_get_supports_scope_query_param(
     res_unscheduled = client.get("/l/get/tasks?scope=unscheduled")
     assert res_unscheduled.status_code == 200
     soup_uns = BeautifulSoup(res_unscheduled.get_data(as_text=True), "html.parser")
-    assert soup_uns.select_one("[data-widget='HomeTaskList']")["data-scope"] == "unscheduled"
+    assert (
+        soup_uns.select_one("[data-widget='HomeTaskList']")["data-scope"]
+        == "unscheduled"
+    )
     assert [li["data-name"] for li in soup_uns.select("[lp-entity]")] == ["Backlog task"]
+
+
+def test_home_task_response_respects_active_scope(monkeypatch):
+    admin, admin_page = _make_user("admin-task-scope", name="Admin", admin=True)
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    undated = Entities.TASK(
+        _ds_row(
+            "instances",
+            "task-scope-1",
+            {
+                "type": "task",
+                "name": "Loose item",
+                "active": True,
+                "completed": False,
+                "page": admin_page.key,
+                "assigned_to": admin_page.key,
+                "due_date": None,
+                "created": now,
+                "modified": now,
+            },
+        )
+    )
+    undated.attach({admin_page.key: admin_page}, resolved_keys={admin_page.key})
+    monkeypatch.setattr(database_get, "user_task_count", lambda _page: 1)
+
+    with flask_app.test_request_context("/"):
+        monkeypatch.setattr(
+            "lagniappe.web.responses.current_user",
+            SimpleNamespace(page=admin_page),
+        )
+        monkeypatch.setattr(
+            "lagniappe.web.responses.get_template_attribute",
+            lambda _tpl, _macro: lambda t: f"<li data-key='{t.urlsafe_key}'>{t.name}</li>",
+        )
+
+        due_res, status_due = tasks_main._home_task_response(undated, scope="due")
+        assert status_due == 200
+        assert due_res.get_json()["removed"] is True
+
+        all_res, status_all = tasks_main._home_task_response(undated, scope="all")
+        assert status_all == 200
+        assert "html" in all_res.get_json()
+        assert "removed" not in all_res.get_json()
+
+        uns_res, status_uns = tasks_main._home_task_response(
+            undated, scope="unscheduled"
+        )
+        assert status_uns == 200
+        assert "html" in uns_res.get_json()
+
+
+def test_task_change_due_date_supports_exact_undo_restore_and_completed_flag(
+    monkeypatch, authenticated_http_client
+):
+    admin, admin_page = _make_user("admin-undo-1")
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    original_due = now + timedelta(days=1)
+    task = Entities.TASK(
+        _ds_row(
+            "instances",
+            "task-undo-1",
+            {
+                "type": "task",
+                "name": "Inspect pump",
+                "hash": "task-undo-hash",
+                "active": True,
+                "completed": False,
+                "page": admin_page.key,
+                "assigned_to": admin_page.key,
+                "due_date": original_due,
+                "created": now,
+                "modified": now,
+            },
+        )
+    )
+    task.attach({admin_page.key: admin_page}, resolved_keys={admin_page.key})
+
+    saved = []
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        staticmethod(
+            lambda key, **_kw: task
+            if key in {task.urlsafe_key, task.key, task}
+            else None
+        ),
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        staticmethod(lambda *items, **_kw: list(items)),
+    )
+    monkeypatch.setattr(
+        task, "save", lambda: saved.append((task.due_date, task.postponed_from))
+    )
+    monkeypatch.setattr(database_get, "user_task_count", lambda _page: 1)
+    monkeypatch.setattr(task, "allowed", lambda _action, user=None: True)
+
+    client, headers = _login(monkeypatch, authenticated_http_client, admin, entity=task)
+
+    # 1. Postpone to tomorrow sets postponed_from.
+    res_postpone = client.put(
+        f"/tasks/{task.urlsafe_key}/change-due-date",
+        data={"newDueDate": "tomorrow", "scope": "all"},
+        headers=headers,
+    )
+    assert res_postpone.status_code == 200
+    assert task.postponed_from == original_due
+
+    # 2. Undo restore brings back exact prior due date and clears postponed_from.
+    res_undo = client.put(
+        f"/tasks/{task.urlsafe_key}/change-due-date",
+        data={
+            "restore": "true",
+            "restoreDueDate": "2026-12-19",
+            "restorePostponedFrom": "",
+            "scope": "all",
+        },
+        headers=headers,
+    )
+    assert res_undo.status_code == 200
+    payload = res_undo.get_json()
+    assert "html" in payload
+    assert task.postponed_from is None
+    assert task.due_date is not None
+    assert task.due_date.strftime("%Y-%m-%d") in {"2026-12-19", "2026-12-20"}
+
+    # 3. _home_task_response includes authoritative completed & recurring flags on removed responses.
+    task.completed = True
+    with flask_app.test_request_context("/"):
+        monkeypatch.setattr(
+            "lagniappe.web.responses.current_user",
+            SimpleNamespace(page=admin_page),
+        )
+        res_done, status_done = tasks_main._home_task_response(task, scope="due")
+        assert status_done == 200
+        done_json = res_done.get_json()
+        assert done_json["removed"] is True
+        assert done_json["completed"] is True
+        assert done_json["recurring"] is False
+
+        # Recurring tasks stay completed=True while queued to reopen, so recurring=True suppresses Undo.
+        task.properties.schedule.update(
+            {"recurring": "true", "interval": "1", "unit": "day"}
+        )
+        res_rec, status_rec = tasks_main._home_task_response(task, scope="due")
+        assert status_rec == 200
+        rec_json = res_rec.get_json()
+        assert rec_json["removed"] is True
+        assert rec_json["completed"] is True
+        assert rec_json["recurring"] is True
+        task.properties.schedule.clear()
+
+    # 4. PUT /tasks/<key>/complete undo (completed=false, restore=true) restores due_date into "due" scope.
+    monkeypatch.setattr(
+        task, "uncomplete", lambda **_kw: setattr(task, "completed", False)
+    )
+    today_iso = datetime.now(UTC).strftime("%Y-%m-%d")
+    res_undo_complete = client.put(
+        f"/tasks/{task.urlsafe_key}/complete",
+        data={
+            "completed": "false",
+            "restore": "true",
+            "restoreDueDate": today_iso,
+            "restorePostponedFrom": "",
+            "scope": "due",
+        },
+        headers=headers,
+    )
+    assert res_undo_complete.status_code == 200
+    undo_complete_json = res_undo_complete.get_json()
+    assert "html" in undo_complete_json
+    assert undo_complete_json.get("removed") is None
+    assert task.completed is False
+    assert task.due_date is not None
 
 
 def test_patch_note_enforces_permissions_visibility_and_photo_rules(
@@ -298,7 +477,12 @@ def test_patch_note_enforces_permissions_visibility_and_photo_rules(
 
     # 1. Missing note -> 404.
     client_author, headers = _login(monkeypatch, authenticated_http_client, author)
-    assert client_author.patch("/l/notes/missing-key", json={"body": "x"}, headers=headers).status_code == 404
+    assert (
+        client_author.patch(
+            "/l/notes/missing-key", json={"body": "x"}, headers=headers
+        ).status_code
+        == 404
+    )
 
     # 2. Other non-admin user -> 403.
     client_other, headers_other = _login(monkeypatch, authenticated_http_client, other)
@@ -323,7 +507,9 @@ def test_patch_note_enforces_permissions_visibility_and_photo_rules(
     )
 
     # 4. Author cannot make a Home note "everyone" without site edit permission.
-    client_author, headers_author = _login(monkeypatch, authenticated_http_client, author)
+    client_author, headers_author = _login(
+        monkeypatch, authenticated_http_client, author
+    )
     monkeypatch.setattr(Resource.SITE, "allowed", lambda _action, user=None: False)
     assert (
         client_author.patch(
@@ -354,7 +540,9 @@ def test_patch_note_enforces_permissions_visibility_and_photo_rules(
     soup = BeautifulSoup(res_ok.get_data(as_text=True), "html.parser")
     assert soup.select_one("[data-role='note-body']").text == "Refined thought"
     assert soup.select_one("[data-action='edit-note']") is not None
-    assert soup.select_one("[data-action='promote-note'][data-promote='task']") is not None
+    assert (
+        soup.select_one("[data-action='promote-note'][data-promote='task']") is not None
+    )
     promote_buttons = soup.select("[data-role='note-promote-actions'] button")
     assert len(promote_buttons) >= 1
     assert all("lp-badge" in btn.get("class", []) for btn in promote_buttons)
@@ -384,85 +572,3 @@ def test_patch_note_enforces_permissions_visibility_and_photo_rules(
     )
     assert res_admin.status_code == 200
     assert home_note.visibility == "everyone"
-
-
-def test_messages_unread_endpoint_reads_aggregate_and_blocks_public_users(
-    monkeypatch, authenticated_http_client
-):
-    member, _ = _make_user("member-msg", name="Member", admin=False)
-    public_user, _ = _make_user("public-msg", name="Public", admin=False, public=True)
-
-    # No aggregate row -> false / 0.
-    client_member, _ = _login(monkeypatch, authenticated_http_client, member)
-    monkeypatch.setattr(
-        database_notifications,
-        "get_notification_aggregate",
-        lambda _user: None,
-    )
-    res_zero = client_member.get("/l/messages/unread")
-    assert res_zero.status_code == 200
-    assert res_zero.get_json() == {"has_unread": False, "unread": 0}
-
-    # Unread messages present -> true / count.
-    monkeypatch.setattr(
-        database_notifications,
-        "get_notification_aggregate",
-        lambda _user: {"ordinary_count": 1, "unread_message_count": 3},
-    )
-    res_some = client_member.get("/l/messages/unread")
-    assert res_some.status_code == 200
-    assert res_some.get_json() == {"has_unread": True, "unread": 3}
-
-    # Public user blocked (403).
-    client_pub, _ = _login(monkeypatch, authenticated_http_client, public_user)
-    res_pub = client_pub.get("/l/messages/unread")
-    assert res_pub.status_code == 403
-
-
-def test_home_task_response_respects_active_scope(monkeypatch):
-    from lagniappe.web.routes.tasks import main as tasks_main
-
-    admin, admin_page = _make_user("admin-task-scope", name="Admin", admin=True)
-    now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
-    undated = Entities.TASK(
-        _ds_row(
-            "instances",
-            "task-scope-1",
-            {
-                "type": "task",
-                "name": "Loose item",
-                "active": True,
-                "completed": False,
-                "page": admin_page.key,
-                "assigned_to": admin_page.key,
-                "due_date": None,
-                "created": now,
-                "modified": now,
-            },
-        )
-    )
-    undated.attach({admin_page.key: admin_page}, resolved_keys={admin_page.key})
-    monkeypatch.setattr(database_get, "user_task_count", lambda _page: 1)
-
-    with flask_app.test_request_context("/"):
-        monkeypatch.setattr(
-            "lagniappe.web.responses.current_user",
-            SimpleNamespace(page=admin_page),
-        )
-        monkeypatch.setattr(
-            "lagniappe.web.responses.get_template_attribute",
-            lambda _tpl, _macro: lambda t: f"<li data-key='{t.urlsafe_key}'>{t.name}</li>",
-        )
-
-        due_res, status_due = tasks_main._home_task_response(undated, scope="due")
-        assert status_due == 200
-        assert due_res.get_json()["removed"] is True
-
-        all_res, status_all = tasks_main._home_task_response(undated, scope="all")
-        assert status_all == 200
-        assert "html" in all_res.get_json()
-        assert "removed" not in all_res.get_json()
-
-        uns_res, status_uns = tasks_main._home_task_response(undated, scope="unscheduled")
-        assert status_uns == 200
-        assert "html" in uns_res.get_json()

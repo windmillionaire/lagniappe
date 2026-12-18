@@ -9,6 +9,7 @@ import pytest
 from bs4 import BeautifulSoup
 from playwright.sync_api import expect
 
+from lagniappe import CONFIG
 from lagniappe.core.definitions import Fetch, FetchReason
 from lagniappe.core.entities import Entities
 from testing.definitions import Categories, Forms, Pages, Submissions, Uploads
@@ -45,6 +46,7 @@ def test_page_url_tab_overrides_saved_tab(get_admin, get_user):
     user.go(page)
 
     _ = Tabs(user).document
+    expect(user.page).to_have_url(re.compile(r"[?&]tab=document\b"))
 
     user.go(page, query_params={"tab": "tasks"})
 
@@ -197,19 +199,28 @@ def test_document_visibility_can_toggle_public_private(get_admin, get_user, brow
     expect(settings.locator("select[name='directory-category']")).to_have_value(
         category.key
     )
-    public_link = settings.locator("a")
+    public_link = settings.locator("a[href*='/public/']")
     expect(public_link).to_be_visible()
     public_url = public_link.evaluate("(element) => element.href")
+    if CONFIG.ANALYTICS:
+        analytics_link = settings.locator("a[data-role='view-in-analytics']")
+        expect(analytics_link).to_be_visible()
+        expect(analytics_link).to_have_attribute("href", re.compile(r"/analytics/"))
 
     public_response = user.page.goto(public_url)
     assert public_response.status == 200
     expect(user.locate("#content")).to_contain_text(public_text)
 
     user.go(page)
+    info_tab = Tabs(user).info
+    expect(info_tab.locator("[data-role='access-public-badge']")).to_be_visible()
     settings = _open_document_settings(user, page)
     expect(settings).to_contain_text("This page is public")
     expect(settings.locator("input[value='public']")).to_be_checked()
-    assert settings.locator("a").evaluate("(element) => element.href") == public_url
+    assert (
+        settings.locator("a[href*='/public/']").evaluate("(element) => element.href")
+        == public_url
+    )
 
     directory_category_select = Select(
         settings.locator("[data-role='directory-category']")
@@ -273,7 +284,7 @@ def test_public_document_images_are_anonymous_and_revocable(
     settings.locator("input[name='public-title']").fill("Public image preview")
     with user.page.expect_response("**/visibility"):
         SpinnerButtons.UPDATE.click(settings)
-    public_url = settings.locator("a").evaluate("element => element.href")
+    public_url = settings.locator("a[href*='/public/']").evaluate("element => element.href")
 
     anonymous_context = browser.new_context()
     if setup_test_server.browser_cookies:
@@ -383,7 +394,7 @@ def test_public_document_enhances_code_and_prompt_blocks(
         settings.locator("input[value='public']").check()
         with user.page.expect_response("**/visibility"):
             SpinnerButtons.UPDATE.click(settings)
-        public_url = settings.locator("a").evaluate("element => element.href")
+        public_url = settings.locator("a[href*='/public/']").evaluate("element => element.href")
 
         anonymous_context = browser.new_context()
         if setup_test_server.browser_cookies:

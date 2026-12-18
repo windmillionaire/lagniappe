@@ -1059,3 +1059,15 @@ def test_user_create_public_user_assigns_public_group():
     assert created.groups == [public_group]
     assert created.db["groups"] == [public_group.key]
     assert create_permissions.called
+
+
+@pytest.mark.unit
+def test_acting_as_user_binds_context_user_for_background_workers():
+    from lagniappe.core.tools.auth.context import acting_as_user, current_context_user
+
+    before = current_context_user()
+    worker_user = SimpleNamespace(key="worker-u1", is_authenticated=True, is_admin=True)
+    assert before is not worker_user
+    with acting_as_user(worker_user):  # type: ignore[arg-type]
+        assert current_context_user() is worker_user
+    assert current_context_user() is before

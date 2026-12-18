@@ -373,9 +373,7 @@ def test_update_category_info_from_tools(get_admin, get_user):
         menu.locator("[data-category-action='default-form']").click()
         form_editor = user.locate("[data-role='default-form-editor']")
         expect(form_editor).to_be_visible()
-        Select(form_editor.locator("[lp-select]")).select_by_name(
-            updated_form.definition.name
-        )
+        expect(form_editor.locator("input[role='combobox']")).to_be_visible()
         with (
             expect_successful_response(
                 user.page,
@@ -384,7 +382,9 @@ def test_update_category_info_from_tools(get_admin, get_user):
             ),
             user.page.expect_navigation(),
         ):
-            form_editor.get_by_role("button", name="Save", exact=True).click()
+            Select(form_editor.locator("[data-combobox-id]")).select_by_name(
+                updated_form.definition.name
+            )
         user.page.wait_for_selector("[lp-view][initialized]")
         expect(user.locate(category.TABLE_BODY)).to_have_attribute("loaded", "")
 

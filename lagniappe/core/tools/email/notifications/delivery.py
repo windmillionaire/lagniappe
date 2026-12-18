@@ -22,6 +22,7 @@ def _load_user(row):
 def _valid_for_user(row, user):
     return bool(
         policy.eligible_user(user)
+        and policy.category_enabled(user, row.get("email_category"))
         and int(row.get("preference_epoch") or 0)
         == policy.preference_epoch(user)
     )

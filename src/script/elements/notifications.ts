@@ -31,6 +31,53 @@ function clickTarget(event: MouseEvent | null) {
 		: null;
 }
 
+const _RELATIVE_TIME =
+	typeof Intl !== "undefined" && typeof Intl.RelativeTimeFormat === "function"
+		? new Intl.RelativeTimeFormat(undefined, {
+				numeric: "auto",
+				style: "short",
+			})
+		: null;
+
+function formatRelativeTime(iso: string): string | null {
+	const parsed = Date.parse(iso);
+	if (Number.isNaN(parsed)) return null;
+	const diffSeconds = Math.round((parsed - Date.now()) / 1000);
+	const absSeconds = Math.abs(diffSeconds);
+	if (absSeconds < 45) return "Just now";
+	const units: Array<[Intl.RelativeTimeFormatUnit, number]> = [
+		["year", 31536000],
+		["month", 2592000],
+		["week", 604800],
+		["day", 86400],
+		["hour", 3600],
+		["minute", 60],
+	];
+	for (const [unit, seconds] of units) {
+		if (absSeconds >= seconds) {
+			const value = Math.round(diffSeconds / seconds);
+			if (_RELATIVE_TIME) return _RELATIVE_TIME.format(value, unit);
+			const absValue = Math.abs(value);
+			return value < 0
+				? `${absValue} ${unit}${absValue === 1 ? "" : "s"} ago`
+				: `in ${absValue} ${unit}${absValue === 1 ? "" : "s"}`;
+		}
+	}
+	return "Just now";
+}
+
+function applyRelativeTimes(root: ParentNode | null | undefined) {
+	if (!root || typeof root.querySelectorAll !== "function") return;
+	for (const timeEl of root.querySelectorAll<HTMLTimeElement>(
+		"time[data-role='notification-time'][datetime]",
+	)) {
+		const iso = timeEl.getAttribute("datetime");
+		if (!iso) continue;
+		const formatted = formatRelativeTime(iso);
+		if (formatted) timeEl.textContent = formatted;
+	}
+}
+
 export class Notifications {
 	declare view: NotificationView;
 	declare dropdown: Dropdown | null;
@@ -238,6 +285,7 @@ export class Notifications {
 		key: string | null = null,
 	): NotificationOption {
 		const element = this._htmlOption(html);
+		if (element) applyRelativeTimes(element);
 		return {
 			key: key || element?.dataset.key || null,
 			action: element?.dataset.action || null,
@@ -256,18 +304,22 @@ export class Notifications {
 		const messageAggregate = this.notifications.find(
 			(item) => item.action === "open-messages",
 		);
+		const settingsItem = this.notifications.find(
+			(item) => item.action === "notification-settings",
+		);
 		const leading = [messageUser, messageAggregate].filter(
 			(item) => item !== undefined,
 		);
+		const trailing = settingsItem ? [settingsItem] : [];
 		const remaining = this.notifications.filter(
-			(item) => !leading.includes(item),
+			(item) => !leading.includes(item) && !trailing.includes(item),
 		);
 		const hasOrdinary = this.notifications.some(
 			(item) => item.key && !item.key.startsWith("__"),
 		);
 		if (!hasOrdinary || this.button?.dataset?.readonly === "true")
-			return [...leading, ...remaining];
-		return [...leading, this._clearAllOption(), ...remaining];
+			return [...leading, ...remaining, ...trailing];
+		return [...leading, this._clearAllOption(), ...remaining, ...trailing];
 	}
 
 	_clearAllOption(): NotificationOption {
@@ -346,10 +398,34 @@ export class Notifications {
 			return;
 		}
 
+		const key = option?.dataset?.key;
+		const isOrdinary = Boolean(key && !key.startsWith("__"));
+		const link =
+			target?.closest<HTMLAnchorElement>("a[href]") ??
+			option.querySelector<HTMLAnchorElement>("a[href]");
+		if (isOrdinary && link && this.button?.dataset?.readonly !== "true") {
+			this._dismissOnNavigate(key);
+		}
 		if (target?.closest<HTMLAnchorElement>("a[href]")) return;
 
-		const link = option.querySelector<HTMLAnchorElement>("a[href]");
 		if (link) window.location.href = link.href;
+	}
+
+	_dismissOnNavigate(key?: string) {
+		if (!key) return;
+		this.notifications = this.notifications.filter((item) => item.key !== key);
+		if (
+			this.state &&
+			typeof this.state.count === "number" &&
+			this.state.count > 0
+		) {
+			this.state = { ...this.state, count: this.state.count - 1 };
+		}
+		this._updateCount();
+		void request.delete(ENDPOINTS.activity(key), null, {
+			keepalive: true,
+			replaceErrorPage: false,
+		});
 	}
 
 	_closeOnNotificationClick(
@@ -499,6 +575,7 @@ export class Notifications {
 				const focusState = this._capturePanelFocus(panel);
 				dropdown.updateOptions(items);
 				if (panel && dropdown.panelOpen) {
+					applyRelativeTimes(panel);
 					panel.scrollTop = scrollTop;
 					this._restorePanelFocus(panel, focusState);
 				}

@@ -921,3 +921,195 @@ def test_report_does_not_complete_a_migration_without_publication(
         )
     assert scope.form.schema[0]["type"] == "textarea"
     assert form_changes.json_value(scope.tasks[0].db, "submission")["notes"] == "Item 0"
+
+
+@pytest.mark.unit
+def test_filter_impact_evaluates_deletes_type_changes_options_and_privacy(monkeypatch):
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.tools.database import get as database_get
+    from lagniappe.core.tools.forms import filter_impact
+
+    def _ds_row(kind: str, entity_id: str, data: dict[str, object]) -> DatastoreEntity:
+        row = DatastoreEntity(key=Key(kind, entity_id, project="test-project"))
+        row.update(data)
+        return row
+
+    form_key = Key("models", "form-1", project="test-project")
+    source_schema = [
+        {"id": "f_drop", "type": "input", "input": "text", "title": "Legacy Code"},
+        {"id": "f_type", "type": "input", "input": "text", "title": "Priority"},
+        {
+            "id": "f_choice",
+            "type": "select",
+            "title": "Status",
+            "options": [
+                {"value": "o1", "label": "Open"},
+                {"value": "o2", "label": "Closed"},
+            ],
+        },
+        {"id": "f_keep", "type": "input", "input": "text", "title": "Owner"},
+    ]
+    target_schema = [
+        {"id": "f_type", "type": "input", "input": "number", "title": "Priority"},
+        {
+            "id": "f_choice",
+            "type": "radio",
+            "title": "Status",
+            "options": [{"value": "o1", "label": "Open"}],
+        },
+        {"id": "f_keep", "type": "input", "input": "text", "title": "Owner"},
+    ]
+    form = Entities.FORM(
+        _ds_row(
+            "models",
+            "form-1",
+            {
+                "type": "form",
+                "name": "Tracker",
+                "hash": "form-hash-1",
+                "form_type": "page",
+                "schema": source_schema,
+            },
+        )
+    )
+
+    visible_cat = Entities.CATEGORY(
+        _ds_row("models", "cat-vis", {"type": "category", "name": "Public Ops"})
+    )
+    restricted_cat = Entities.CATEGORY(
+        _ds_row(
+            "models",
+            "cat-secret",
+            {"type": "category", "name": "Top Secret", "restricted_to": ["sec-grp"]},
+        )
+    )
+    user = Entities.USER(
+        _ds_row("users", "editor", {"type": "user", "name": "Editor", "admin": False})
+    )
+    monkeypatch.setattr(visible_cat, "allowed", lambda action, user=None: True)
+    monkeypatch.setattr(restricted_cat, "allowed", lambda action, user=None: False)
+
+    # Filter 1: drops field & prunes one option from choice, survives as update
+    f1_contract = {
+        "version": 1,
+        "conditions": [
+            {
+                "source_id": "form-hash-1",
+                "field": "f_drop",
+                "comparator": "CONTAINS",
+                "values": ["abc"],
+            },
+            {
+                "source_id": "form-hash-1",
+                "field": "f_choice",
+                "comparator": "EQUALS",
+                "values": ["o1", "o2"],
+            },
+            {
+                "source_id": "form-hash-1",
+                "field": "f_keep",
+                "comparator": "CONTAINS",
+                "values": ["Ada"],
+            },
+        ],
+    }
+    f1 = Entities.FILTER(
+        _ds_row(
+            "filters",
+            "flt-1",
+            {
+                "type": "filter",
+                "name": "Open Tracker",
+                "parent": visible_cat.key,
+                "related": [form_key],
+                "definitions": json.dumps(f1_contract),
+            },
+        )
+    )
+    f1.properties.parent._value = visible_cat
+
+    # Filter 2: only has incompatible type-changed field -> deleted on cleanup
+    f2_contract = {
+        "version": 1,
+        "conditions": [
+            {
+                "source_id": "form-hash-1",
+                "field": "f_type",
+                "comparator": "CONTAINS",
+                "values": ["high"],
+            }
+        ],
+    }
+    f2 = Entities.FILTER(
+        _ds_row(
+            "filters",
+            "flt-2",
+            {
+                "type": "filter",
+                "name": "Secret Filter Name",
+                "parent": restricted_cat.key,
+                "related": [form_key],
+                "definitions": json.dumps(f2_contract),
+            },
+        )
+    )
+    f2.properties.parent._value = restricted_cat
+
+    monkeypatch.setattr(
+        database_get,
+        "filters_referencing",
+        lambda _form: [f1.db, f2.db],
+    )
+    by_key = {
+        f1.key: f1,
+        f2.key: f2,
+        visible_cat.key: visible_cat,
+        restricted_cat.key: restricted_cat,
+    }
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *items, request=None, **_kw: [
+            by_key[getattr(item, "key", item)]
+            for item in items
+            if getattr(item, "key", item) in by_key
+        ],
+    )
+
+    impact = filter_impact.inspect_saved_filter_impact(
+        form,
+        target_schema,
+        actor=user,
+    )
+    assert impact["affected_total"] == 2
+    assert impact["restricted_count"] == 1
+    assert len(impact["visible"]) == 1
+    visible_entry = impact["visible"][0]
+    assert visible_entry["name"] == "Open Tracker"
+    assert visible_entry["action"] == "update"
+    assert "Legacy Code" in visible_entry["dropped_fields"]
+    assert visible_entry["pruned_options"] == ["Status (Closed)"]
+    assert "Secret Filter Name" not in json.dumps(impact)
+    assert "Top Secret" not in json.dumps(impact)
+
+    saved_items = []
+    deleted_items = []
+    monkeypatch.setattr(
+        Entities, "save", lambda *items, **_kw: saved_items.extend(items)
+    )
+    monkeypatch.setattr(
+        Entities, "delete", lambda *items, **_kw: deleted_items.extend(items)
+    )
+
+    cleanup = filter_impact.apply_saved_filter_cleanup(
+        form,
+        source_schema=source_schema,
+        target_schema=target_schema,
+    )
+    assert cleanup == {"updated": 1, "deleted": 1}
+    assert deleted_items == [f2]
+    assert f1 in saved_items
+    updated_conditions = json.loads(f1.db["definitions"])["conditions"]
+    assert [c["field"] for c in updated_conditions] == ["f_choice", "f_keep"]
+    assert updated_conditions[0]["values"] == ["o1"]

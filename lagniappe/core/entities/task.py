@@ -43,6 +43,7 @@ from lagniappe.core.tools.forms.definitions import (
     stage_completion_guards,
     validate_completion_values,
 )
+from ..tools import collaboration
 from ..tools.auth.context import current_context_user
 from ..tools.auth.restrictions import permission_relation
 
@@ -449,7 +450,8 @@ class Task(AssetMixin, SubmitterMixin, Entity):
         self.db.pop("pre_migration", None)
         self.completed = True
         self.completed_on = datetime.now(UTC)
-        self.completed_by = cast("User", user if user is not None else current_user)
+        actor = cast("User", user if user is not None else current_user)
+        self.completed_by = actor
 
         if self.schedule:
             if history_key is None:
@@ -458,6 +460,8 @@ class Task(AssetMixin, SubmitterMixin, Entity):
                 self._complete_active_schedule(history_key=history_key)
         else:
             self.due_date = None
+
+        self._add_completion_notice(actor)
 
     def _complete_active_schedule(self, *, history_key: Key | None = None) -> None:
         self.properties.schedule.set_next_due_date()
@@ -754,6 +758,54 @@ class Task(AssetMixin, SubmitterMixin, Entity):
         )
         self.add_mutation_intents(
             MutationIntent.standard(notification, reason="task-assignment-notice")
+        )
+
+    def _add_completion_notice(self, actor: FieldUser) -> None:
+        """Notify the original assigner when another user completes this task."""
+        if not self.key or not actor or not getattr(actor, "is_authenticated", False):
+            return
+        assigned_by_prop = self.properties.assigned_by
+        assigned_by_page = None
+        if assigned_by_prop.is_set:
+            assigned_by_page = self.assigned_by
+        elif (assigned_by_key := assigned_by_prop.key) is not None:
+            assigned_by_page = Entities.fetch_one(
+                assigned_by_key, request=Fetch.direct()
+            )
+        if not isinstance(assigned_by_page, Entities.PAGE):
+            return
+        recipient = None
+        user_prop = assigned_by_page.properties.user
+        if user_prop.is_set:
+            recipient = assigned_by_page.user
+        elif (user_key := user_prop.key) is not None:
+            recipient = Entities.fetch_one(user_key, request=Fetch.direct())
+        if (
+            not isinstance(recipient, Entities.USER)
+            or not recipient.key
+            or actor.key == recipient.key
+            or not collaboration.managed_user(recipient)
+            or not self.allowed(Action.VIEW, user=recipient)
+        ):
+            return
+
+        completed_marker = self.completed_on.isoformat() if self.completed_on else ""
+        identity = hashlib.sha256(
+            f"{self.urlsafe_key}:{completed_marker}:{recipient.urlsafe_key}".encode()
+        ).hexdigest()
+        actor_name = getattr(actor, "name", None) or "A user"
+        notification = Entities.NOTIFICATION.create(
+            {
+                "identifier": f"task-completion-{identity}",
+                "parent": recipient,
+                "target": self,
+                "body": f"{actor_name} completed a task you assigned.",
+                "event_type": "task_completion",
+                "sender_name": actor_name,
+            }
+        )
+        self.add_mutation_intents(
+            MutationIntent.standard(notification, reason="task-completion-notice")
         )
 
     @property

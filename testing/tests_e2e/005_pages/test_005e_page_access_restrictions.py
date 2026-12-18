@@ -117,6 +117,13 @@ def test_group_restricted_page_opens_for_member_only(get_admin, get_user, browse
     member = get_user(Users.general_models_view_only)
     member.go(page)
     expect(member.locate(Page.PAGE_TITLE)).to_contain_text(page.definition.name)
+    member_info = Tabs(member).info
+    access_summary = member_info.locator("[data-role='access-summary']")
+    expect(access_summary).to_be_visible()
+    expect(access_summary).to_contain_text(group.definition.name)
+    expect(
+        access_summary.locator("[data-role='non-admin-restriction-note']")
+    ).to_be_visible()
 
     outsider = get_user(Users.admin)
     with browser_failures.expect_http_error(outsider, status=403, path=page.url):

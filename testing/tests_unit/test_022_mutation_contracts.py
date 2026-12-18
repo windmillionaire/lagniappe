@@ -1120,3 +1120,51 @@ def test_delete_collector_batches_multi_task_files_and_multi_file_references(
     assert {entity.key for entity in collector.to_delete} == {file_a.key, file_b.key}
     assert survivor.files == [kept_file]
     assert any(s.entity is survivor for s in collector.survivors)
+
+
+@pytest.mark.unit
+def test_delete_collector_cascades_mentions_and_task_references(monkeypatch):
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.tools.database import get as database_get
+
+    def _make_key(kind: str, entity_id: str, *, parent: Key | None = None) -> Key:
+        return Key(kind, entity_id, parent=parent, project="test-project")
+
+    page_key = _make_key("instances", "page-del")
+    page_row = DatastoreEntity(key=page_key)
+    page_row.update(type="page", name="Doomed Page", active=True)
+    page = Entities.PAGE(page_row)
+
+    marker_key = _make_key("mention_markers", "m-1", parent=page_key)
+    surviving_task_key = _make_key("instances", "task-keep")
+    surviving_task_row = DatastoreEntity(key=surviving_task_key)
+    surviving_task_row.update(
+        type="task",
+        name="Follow up",
+        page=_make_key("instances", "other-page"),
+        linked_pages=[page_key],
+        assigned_to=page_key,
+    )
+    surviving_task = Entities.TASK(surviving_task_row)
+
+    monkeypatch.setattr(
+        database_get,
+        "mention_markers",
+        lambda doc: [marker_key] if doc.key == page_key else [],
+    )
+    monkeypatch.setattr(
+        database_get,
+        "tasks_referencing_page",
+        lambda p: [surviving_task_row] if p.key == page_key else [],
+    )
+    monkeypatch.setattr(Entities, "fetch", lambda *rows, **_kw: [surviving_task])
+
+    collector = DeleteCollector(Entities)
+    collector.document_mentions(page)
+    collector.page_task_references(page)
+
+    assert any(item.key == marker_key for item in collector.to_delete)
+    assert any(s.entity.key == surviving_task_key for s in collector.survivors)
+    assert surviving_task.assigned_to is None
+    assert page_key not in (surviving_task.db.get("linked_pages") or [])

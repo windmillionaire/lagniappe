@@ -1144,3 +1144,89 @@ def test_generic_uploads_recognize_text_documents_from_the_bounded_sample(filena
     upload = FileStorage(stream=BytesIO(content), filename=filename, content_type="application/octet-stream")
     assert file_utility.determine_mimetype(upload, filename, upload.content_type, None) == expected
     assert upload.stream.tell() == 0
+
+
+@pytest.mark.unit
+def test_file_extract_and_summarize_options_and_ooxml_extraction():
+    import io
+    import json
+    import zipfile
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.cache import query as cache_query
+    from lagniappe.core.tools.files import extract as extract_tools
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                "<w:body><w:p><w:r><w:t>Launch checklist ready</w:t></w:r></w:p></w:body>"
+                "</w:document>"
+            ),
+        )
+    docx_bytes = buf.getvalue()
+
+    file_row = DatastoreEntity(key=Key("instances", "f-docx", project="test-project"))
+    file_row.update(
+        kind="file",
+        type="file",
+        hash="f-docx-hash",
+        requires=["models"],
+        name="Quarterly Plan.docx",
+        filename="Quarterly Plan.docx",
+        mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        assets=json.dumps({"file": {"type": "file", "path": "plan.docx", "size": 512}}),
+    )
+    file_entity = Entities.FILE(file_row)
+
+    assert file_entity.properties.text.is_ooxml_file is True
+    assert file_entity.properties.text.extractable is True
+
+    # Extract defaults search=True and supports retry-extract clearing previous error.
+    file_entity.properties.extract.error = "Transient error"
+    changed = file_entity.properties.extract.update(
+        {"enable-extract": "on", "retry-extract": "on"}
+    )
+    assert changed is True
+    assert file_entity.properties.extract.search is True
+    assert not file_entity.properties.extract.error
+
+    # Summarize indexes retrieval_terms into keywords when search=True and supports retry.
+    file_entity.properties.summarize.error = "Timeout"
+    assert (
+        file_entity.properties.summarize.update(
+            {"enable-summarize": "on", "retry-summarize": "on"}
+        )
+        is True
+    )
+    assert not file_entity.properties.summarize.error
+    file_entity.properties.summarize.search = True
+    file_entity.properties.summarize.retrieval_terms = ["budget", "Q4 forecast"]
+    assert file_entity.properties.summarize.cache_key == "keywords"
+    assert file_entity.properties.summarize.cache_value == "budget Q4 forecast"
+    assert file_entity.to_cache["keywords"] == "budget Q4 forecast"
+    file_entity.properties.summarize.search = False
+    assert not file_entity.properties.summarize.cache_value
+    assert "keywords" not in file_entity.to_cache
+
+    terms = cache_query._build_term_list("forecast", expanded=True, allow_help=False)
+    assert "(@keywords:forecast*)" in terms[0]
+
+    # OOXML extraction runs locally without calling Document AI.
+    fake_file_asset = SimpleNamespace(
+        size=len(docx_bytes), get=lambda: docx_bytes, uri="gs://unused"
+    )
+    saved_text = []
+    file_entity.get_asset = lambda name: fake_file_asset if name == "file" else None
+    file_entity.save_asset = lambda value, name, *_a, **_kw: saved_text.append(
+        (name, value)
+    )
+    extract_prop = extract_tools.ocr_file(file_entity)
+    assert extract_prop.complete is True
+    assert saved_text
+    assert saved_text[0][0] == "text"
+    assert "Launch checklist ready" in str(saved_text[0][1])

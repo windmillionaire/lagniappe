@@ -62,7 +62,14 @@ def apply_ordinary_mutations(*, upserts: Iterable[Notification] = (), deletes: I
     return aggregates
 
 
-def create_ordinary_notification(user: User, *, identifier: str, body: str, target: Entity | None = None) -> tuple[Notification | None, bool]:
+def create_ordinary_notification(
+    user: User,
+    *,
+    identifier: str,
+    body: str,
+    target: Entity | None = None,
+    suppress_email: bool = False,
+) -> tuple[Notification | None, bool]:
     from ...definitions import Fetch
     from ...entities import Entities
 
@@ -73,7 +80,7 @@ def create_ordinary_notification(user: User, *, identifier: str, body: str, targ
         target=target,
     )
     notification = cast("Notification | None", Entities.fetch_one(row, request=Fetch.direct()))
-    if created:
+    if created and not suppress_email:
         try:
             from ..email.notifications import capture as email_capture
 

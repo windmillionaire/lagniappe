@@ -1,11 +1,18 @@
 {% macro group_row(group=None) %}
   <li class="{{ styles.form.restriction }}">
     <input type="hidden" name="group-key" value="{{ group.urlsafe_key if group else '' }}">
-    <span data-role="group-name" class="text-base font-semibold text-user-default truncate">{{ group.name if group else '' }}</span>
-    <button class="{{ styles.toggle.plain }}" data-role="remove-restriction"
-            data-key="{{ group.urlsafe_key if group else '' }}" data-kind="delete"
-            aria-label="Remove group restriction" title="Remove group restriction" type="button">
-      {{ render_icon('x') }}
+    <span class="flex min-w-0 items-center gap-2">
+      {{ render_icon('group', 'icon-sm shrink-0 text-user-default') }}
+      <span data-role="group-name" class="truncate text-sm font-medium text-base-dark">{{ group.name if group else '' }}</span>
+    </span>
+    <button class="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-base-medium transition-colors hover:bg-delete-bg hover:text-delete-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-delete-default"
+            data-role="remove-restriction"
+            data-key="{{ group.urlsafe_key if group else '' }}"
+            data-kind="delete"
+            aria-label="Remove group restriction"
+            title="Remove group restriction"
+            type="button">
+      {{ render_icon('close', 'icon-sm') }}
     </button>
   </li>
 {% endmacro %}

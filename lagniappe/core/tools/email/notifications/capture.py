@@ -21,6 +21,27 @@ from . import dispatch, links, policy
 
 DOCUMENT_MENTION_EVENT = "document_mention"
 TASK_ASSIGNMENT_EVENT = "task_assignment"
+TASK_COMPLETION_EVENT = "task_completion"
+
+CATEGORY_COLLABORATION = "collaboration"
+CATEGORY_TASKS = "tasks"
+CATEGORY_AI = "ai"
+
+
+def _notification_category(target: object, body: str) -> str | None:
+    if isinstance(target, Entities.REPORT):
+        return CATEGORY_AI
+    text = str(body or "").strip()
+    if isinstance(target, (Entities.PAGE, Entities.TASK)) and (
+        text.endswith("autofill is ready.") or text.startswith("Autofill failed.")
+    ):
+        return CATEGORY_AI
+    if isinstance(target, Entities.FILE) and (
+        text.startswith("File summary complete for ")
+        or text.startswith("File summary failed")
+    ):
+        return CATEGORY_AI
+    return None
 
 
 def _event_values(*, source_type, source_key, body, title, target_path, now):
@@ -65,10 +86,14 @@ def _notification_copy(target, body):
     return title, body
 
 
-def _record_event(user, values, *, now=None):
+def _record_event(user, values, *, now=None, category=None):
     now = policy.utc(now)
     if not policy.eligible_user(user):
         return None
+    if category and not policy.category_enabled(user, category):
+        return None
+    if category:
+        values = {**values, "email_category": category}
     mode = policy.mode(user)
     key = email_database.delivery_key(
         "event",
@@ -130,8 +155,9 @@ def record_notification(notification: Notification | None, *, now: datetime | No
             else None
         )
     now = policy.utc(now)
+    event_type = getattr(notification, "db", {}).get("event_type")
     if (
-        getattr(notification, "db", {}).get("event_type") == TASK_ASSIGNMENT_EVENT
+        event_type == TASK_ASSIGNMENT_EVENT
         and isinstance(target, Entities.TASK)
     ):
         sender_name = str(notification.db.get("sender_name") or "A user").strip()
@@ -151,9 +177,43 @@ def record_notification(notification: Notification | None, *, now: datetime | No
                 "task_name": task_name,
             }
         )
-        return _record_event(getattr(notification, "parent", None), values, now=now)
+        return _record_event(
+            getattr(notification, "parent", None),
+            values,
+            now=now,
+            category=CATEGORY_TASKS,
+        )
 
-    title, body = _notification_copy(target, getattr(notification, "body", ""))
+    if (
+        event_type == TASK_COMPLETION_EVENT
+        and isinstance(target, Entities.TASK)
+    ):
+        sender_name = str(notification.db.get("sender_name") or "A user").strip()
+        task_name = str(getattr(target, "name", None) or "task").strip()
+        values = _event_values(
+            source_type="notification",
+            source_key=notification,
+            body=f"{sender_name} completed the task {task_name}.",
+            title="Task completed",
+            target_path=links.target_path(target),
+            now=now,
+        )
+        values.update(
+            {
+                "event_type": TASK_COMPLETION_EVENT,
+                "sender_name": sender_name,
+                "task_name": task_name,
+            }
+        )
+        return _record_event(
+            getattr(notification, "parent", None),
+            values,
+            now=now,
+            category=CATEGORY_TASKS,
+        )
+
+    raw_body = str(getattr(notification, "body", "") or "")
+    title, body = _notification_copy(target, raw_body)
     values = _event_values(
         source_type="notification",
         source_key=notification,
@@ -162,7 +222,12 @@ def record_notification(notification: Notification | None, *, now: datetime | No
         target_path=links.target_path(target),
         now=now,
     )
-    return _record_event(getattr(notification, "parent", None), values, now=now)
+    return _record_event(
+        getattr(notification, "parent", None),
+        values,
+        now=now,
+        category=_notification_category(target, raw_body),
+    )
 
 
 def record_notification_event(user: User, source_key: Key, *, body: str, target: Entity | None = None, now: datetime | None = None) -> DatastoreRow | None:
@@ -176,7 +241,12 @@ def record_notification_event(user: User, source_key: Key, *, body: str, target:
         target_path=links.target_path(target),
         now=now,
     )
-    return _record_event(user, values, now=now)
+    return _record_event(
+        user,
+        values,
+        now=now,
+        category=_notification_category(target, body),
+    )
 
 
 def record_document_mention(user: User, source_key: Key, *, document: Entity, now: datetime | None = None) -> DatastoreRow | None:
@@ -194,13 +264,20 @@ def record_document_mention(user: User, source_key: Key, *, document: Entity, no
     values.update(
         {"event_type": DOCUMENT_MENTION_EVENT, "document_name": document_name}
     )
-    return _record_event(user, values, now=now)
+    return _record_event(
+        user,
+        values,
+        now=now,
+        category=CATEGORY_COLLABORATION,
+    )
 
 
 def record_message(message: DatastoreRow, conversation: DatastoreRow, recipient: User, *, now: datetime | None = None) -> DatastoreRow | None:
     """Capture a newly-created inbound direct message."""
     now = policy.utc(now or message.get("created"))
     if not policy.eligible_user(recipient):
+        return None
+    if not policy.category_enabled(recipient, CATEGORY_COLLABORATION):
         return None
     conversation_id = email_database.encoded_key(stored_key(conversation))
     values = _event_values(
@@ -213,6 +290,7 @@ def record_message(message: DatastoreRow, conversation: DatastoreRow, recipient:
     )
     values.update(
         {
+            "email_category": CATEGORY_COLLABORATION,
             "conversation": conversation.key,
             "message": message.key,
             "message_sequence": int(message.get("sequence") or 0),

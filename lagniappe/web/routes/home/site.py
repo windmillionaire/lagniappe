@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
+    from lagniappe.core.entities import types as models
     from lagniappe.core.entities.entity import Entity
     from lagniappe.web.auth import EntityContext
     from typing import Unpack
@@ -85,10 +86,16 @@ def _administrator_payload():
         last_login = user.last_login if user else None
         if last_login is not None and hasattr(last_login, "isoformat"):
             last_login = last_login.isoformat()
+        page_key = user.properties.page.key if user else None
         return {
             "key": user.urlsafe_key if user else None,
             "name": (user.name if user else CONFIG.ADMIN_NAME) or "Owner",
             "email": str((user.email if user else CONFIG.ADMIN_EMAIL) or ""),
+            "page_url": (
+                f"/pages/{database_get.urlsafe_key(page_key)}"
+                if page_key is not None
+                else None
+            ),
             "last_login": last_login,
             "awaiting_first_sign_in": bool(primary_owner and not user),
             "is_owner": primary_owner,
@@ -335,12 +342,15 @@ def site_settings() -> ResponseReturnValue:
         load_ai_settings_payload(config=CONFIG) if CONFIG.AI_ENABLED else ({}, {})
     )
 
+    from lagniappe.core.tools.site import health as site_health
+
     administrators, administrator_candidates = _administrator_payload()
     payload = {
         "ai_settings": ai_settings,
         "ai_model_options": ai_model_options,
         "deployment": load_deployment_settings(config=CONFIG),
         "public_pages": public_page_service.runtime_settings(config=CONFIG),
+        "email_status": site_health.email_configuration_status(),
         "site_image": site_image_response,
         "service_providers": links,
         "migration_status": database_migrations.get_migration_status(),
@@ -605,3 +615,114 @@ def validate_user() -> ResponseReturnValue:
         current_user.invalidate_cache = False
 
     return responses.json_response({"cacheCleared": cache_cleared, "retry": not cache_cleared})
+
+
+@internal.route("/site-public-inventory", methods=["GET"])
+@permission(Resource.SITE)
+def site_public_inventory() -> ResponseReturnValue:
+    from lagniappe.core.tools.site import health as site_health
+
+    return responses.json_response({"items": site_health.public_inventory()})
+
+
+@internal.route("/site-public-inventory/unpublish", methods=["POST"])
+@permission(Resource.SITE)
+def site_public_inventory_unpublish() -> ResponseReturnValue:
+    from lagniappe.core.definitions import FetchReason
+    from lagniappe.core.tools.site import health as site_health
+    from lagniappe.web import public_visibility
+
+    data = request.get_json(silent=True) or request.form or {}
+    key = str(data.get("key") or "").strip()
+    kind = str(data.get("kind") or "").strip().lower()
+    if not key or kind not in {"page", "file"}:
+        return responses.error("Specify a published page or file to unpublish.")
+
+    entity = Entities.fetch_one(
+        key,
+        request=Fetch.nested(
+            because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+        ),
+    )
+    target_entity: models.Page | models.File
+    if kind == "page":
+        if not isinstance(entity, Entities.PAGE):
+            return responses.error("Published page not found.")
+        target_entity = entity
+    else:
+        if not isinstance(entity, Entities.FILE):
+            return responses.error("Published file not found.")
+        target_entity = entity
+
+    def _apply_unpublish(current: models.Page | models.File):
+        old_slug = (current.public_settings or {}).get("slug")
+        current.is_public = False
+        return public_visibility.VisibilityApplyResult(
+            old_slug=old_slug,
+            new_slug=old_slug,
+        )
+
+    def _reload_entity(current: models.Page | models.File):
+        fresh = Entities.fetch_one(
+            current.key,
+            request=Fetch.nested(
+                because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+            ),
+        )
+        if kind == "page":
+            return fresh if isinstance(fresh, Entities.PAGE) else None
+        return fresh if isinstance(fresh, Entities.FILE) else None
+
+    _saved, error_response = public_visibility.save_visibility_with_slug_retry(
+        target_entity,
+        entity_kind=kind,
+        apply_fn=_apply_unpublish,
+        reload_fn=_reload_entity,
+        conflict_message="This item changed while unpublishing. Please try again.",
+    )
+    if error_response is not None:
+        return error_response
+    return responses.json_response({"items": site_health.public_inventory()})
+
+
+@internal.route("/site-health", methods=["GET"])
+@permission(Resource.SITE)
+def site_health_check() -> ResponseReturnValue:
+    from lagniappe.core.tools.site import health as site_health
+
+    return responses.json_response({"health": site_health.run_workspace_health_check()})
+
+
+@internal.route("/site-health/repair-groups", methods=["POST"])
+@permission(Resource.SITE)
+def site_health_repair_groups() -> ResponseReturnValue:
+    from lagniappe.core.tools.site import health as site_health
+
+    repair = site_health.repair_orphaned_group_references()
+    return responses.json_response(
+        {
+            "repair": repair,
+            "health": site_health.run_workspace_health_check(),
+        }
+    )
+
+
+@internal.route("/site-email-test", methods=["POST"])
+@permission(Resource.SITE)
+def site_email_test() -> ResponseReturnValue:
+    from lagniappe.core.tools.email import smtp as smtp_tools
+
+    recipient = str(getattr(current_user, "email", "") or "").strip()
+    if not recipient:
+        return responses.error("Your administrator account does not have an email address.")
+    app_name = str(getattr(CONFIG, "APP_NAME", "") or "Lagniappe").strip()
+    try:
+        smtp_tools.send_email(
+            recipient,
+            f"Test email from {app_name}",
+            f"This is a test email sent from {app_name} Site Settings to verify outbound SMTP delivery.",
+            f"<p>This is a test email sent from <strong>{app_name}</strong> Site Settings to verify outbound SMTP delivery.</p>",
+        )
+    except smtp_tools.AuthEmailError as error:
+        return responses.error(str(error))
+    return responses.json_response({"sent": True, "recipient": recipient})

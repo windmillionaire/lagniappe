@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
 import esmock from "esmock";
 import { createBrowser } from "../utility/js/environment.mjs";
+
+registerHooks({
+	load(url, context, nextLoad) {
+		if (url.endsWith(".css")) {
+			return { format: "module", source: "", shortCircuit: true };
+		}
+		return nextLoad(url, context);
+	},
+});
 
 function replace(t, target, name, value) {
 	const descriptor = Object.getOwnPropertyDescriptor(target, name);
@@ -159,5 +169,181 @@ test("test_public_share_initialization_binds_one_click_handler", async (t) => {
 		env.native.length,
 		1,
 		"Sharing initialized more than one click handler",
+	);
+});
+
+test("test_document_settings_renders_public_badge_analytics_link_and_private_link_warning", async (t) => {
+	createBrowser(t, {
+		url: "https://lagniappe.test/pages/pg-pub",
+		html: `
+			<form data-widget="DocumentSettings"
+			      data-entity-label="page"
+			      data-directory-default-label="Public Pages"
+			      data-url="/public/launch-notes"
+			      data-analytics-url="/analytics/?tab=activity"
+			      data-public-settings='{"allow_indexing":true,"show_in_directory":true}'
+			      data-preview-images='[]'
+			      data-allow-preview-upload="true"
+			      data-has-uploaded-preview="false"
+			      data-private-links='[{"label":"Internal Spec","kind":"page","url":"/pages/p-spec"},{"label":"Secret Brief","kind":"page","url":""}]'
+			      data-directory-categories='[]'
+			      data-site-directory="true"
+			      data-site-indexing="true"
+			      data-site-image="/images/logo-512x512.png">
+				<button type="submit"></button>
+			</form>
+		`,
+	});
+
+	const { DocumentSettings } = await import(
+		"../../src/script/widgets/documentSettings.ts"
+	);
+	const form = document.querySelector("form[data-widget='DocumentSettings']");
+	const widget = new DocumentSettings({ target: form, kind: "page" });
+	const [status, _visibility, discovery] = widget.buildHtml();
+
+	// Public status pill & Analytics link
+	const badge = status.querySelector("[data-role='public-status-badge']");
+	assert.ok(badge);
+	assert.match(badge.textContent, /Public/);
+
+	const analyticsLink = status.querySelector("[data-role='view-in-analytics']");
+	assert.ok(analyticsLink);
+	assert.equal(analyticsLink.getAttribute("href"), "/analytics/?tab=activity");
+
+	// Private links warning callout: viewable link is clickable, restricted link is plain text
+	const warning = discovery.querySelector(
+		"[data-role='private-links-warning']",
+	);
+	assert.ok(warning);
+	assert.match(
+		warning.textContent,
+		/2 links in this document point to private items/,
+	);
+	const anchor = warning.querySelector("a[href='/pages/p-spec']");
+	assert.ok(anchor);
+	assert.equal(anchor.textContent, "Internal Spec");
+	assert.equal(warning.querySelectorAll("a").length, 1);
+	assert.match(warning.textContent, /Secret Brief/);
+
+	widget.destroy();
+});
+
+test("test_document_settings_refreshes_private_links_on_reactivate_and_document_saved", async (t) => {
+	createBrowser(t, {
+		url: "https://lagniappe.test/pages/pg-pub",
+		html: `
+			<div id="document-comp">
+				<form data-widget="DocumentSettings"
+				      data-entity-label="page"
+				      data-directory-default-label="Public Pages"
+				      data-url="/public/launch-notes"
+				      data-route="/pages/pg-pub/visibility"
+				      data-public-settings='{"allow_indexing":true,"show_in_directory":true}'
+				      data-preview-images='[]'
+				      data-allow-preview-upload="true"
+				      data-has-uploaded-preview="false"
+				      data-private-links='[]'
+				      data-directory-categories='[]'
+				      data-site-directory="true"
+				      data-site-indexing="true"
+				      data-site-image="/images/logo-512x512.png"
+				      data-visible="true">
+					<button type="submit"></button>
+				</form>
+			</div>
+		`,
+	});
+
+	let calls = 0;
+	const { DocumentSettings } = await esmock(
+		"../../src/script/widgets/documentSettings.ts",
+		{
+			"../../src/script/shared/index.ts": {
+				request: {
+					get: async () => {
+						calls += 1;
+						const doc = new DOMParser().parseFromString(
+							`<form data-widget="DocumentSettings"
+							       data-url="/public/launch-notes"
+							       data-public-settings='{"allow_indexing":true,"show_in_directory":true}'
+							       data-preview-images='[]'
+							       data-has-uploaded-preview="false"
+							       data-private-links='[{"label":"Private Yard","kind":"page","url":"/pages/p-yard"}]'></form>`,
+							"text/html",
+						);
+						return { ok: true, html: doc };
+					},
+				},
+			},
+		},
+	);
+
+	const compEl = document.getElementById("document-comp");
+	const form = compEl.querySelector("form[data-widget='DocumentSettings']");
+	const widget = new DocumentSettings({
+		name: "DocumentSettings",
+		target: form,
+		kind: "page",
+		component: { elt: compEl },
+	});
+	const [status, visibility, discovery] = widget.buildHtml();
+	form.append(status, visibility, discovery);
+	widget.initialized = true;
+	widget.enable();
+	assert.equal(form.querySelector("[data-role='private-links-warning']"), null);
+
+	// Emitting document-saved while visible fetches fresh private links and inserts warning in place
+	compEl.dispatchEvent(new CustomEvent("document-saved", { bubbles: true }));
+	await new Promise((r) => setTimeout(r, 20));
+
+	assert.equal(calls, 1);
+	const refreshedWarning = form.querySelector(
+		"[data-role='private-links-warning']",
+	);
+	assert.ok(refreshedWarning);
+	assert.match(refreshedWarning.textContent, /Private Yard/);
+
+	// Closing and reopening triggers onActivated refresh
+	widget.onDeactivated();
+	widget.onActivated();
+	await new Promise((r) => setTimeout(r, 20));
+	assert.equal(calls, 2);
+
+	widget.destroy();
+});
+
+test("test_public_pages_unpublish_modal_close_button_dismisses_dialog", async (t) => {
+	createBrowser(t, {
+		html: `<div id="host"><button id="trigger" type="button">Unpublish</button></div>`,
+	});
+	const { SitePublicPages } = await import(
+		"../../src/script/widgets/siteSettings/publicPages.ts"
+	);
+	const widget = Object.create(SitePublicPages.prototype);
+	const trigger = document.getElementById("trigger");
+	await widget._confirmUnpublish(
+		{
+			key: "p1",
+			kind: "page",
+			name: "Levee Gate 7",
+			slug: "levee-gate-7",
+			public_url: "/public/levee-gate-7",
+			workspace_url: "/pages/p1",
+			listed: true,
+			blocked_by_restriction: false,
+		},
+		trigger,
+	);
+	const dialog = document.querySelector(
+		"dialog[data-role='unpublish-confirmation']",
+	);
+	assert.ok(dialog);
+	const closeButton = dialog.querySelector("button[lp-control='close']");
+	assert.ok(closeButton);
+	closeButton.click();
+	assert.equal(
+		document.querySelector("dialog[data-role='unpublish-confirmation']"),
+		null,
 	);
 });

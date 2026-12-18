@@ -626,9 +626,51 @@ def page_tasks(page: models.Page) -> tuple[str, int]:
     return get_template_attribute("pages/tasks.html", "task_list")(page), 200
 
 
+def _page_task_files(page: models.Page) -> list[tuple[models.File, models.Task]]:
+    """Return viewable files attached to tasks owned by this page."""
+    task_rows = [
+        row
+        for row in database_get.page_tasks(page)
+        if getattr(row, "get", None) and row.get("page") == page.key
+    ]
+    if not task_rows:
+        return []
+    loaded_tasks = Entities.fetch(
+        *task_rows,
+        page,
+        request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION),
+    )
+    viewable_tasks = {
+        task.key: task
+        for task in loaded_tasks
+        if isinstance(task, Entities.TASK) and task.allowed(Action.VIEW)
+    }
+    if not viewable_tasks:
+        return []
+    file_rows = database_get.tasks_files(viewable_tasks.keys())
+    if not file_rows:
+        return []
+    loaded_files = Entities.fetch(
+        *file_rows,
+        *viewable_tasks.values(),
+        page,
+        request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION),
+    )
+    pairs: list[tuple[models.File, models.Task]] = []
+    for file_entity in loaded_files:
+        if not isinstance(file_entity, Entities.FILE):
+            continue
+        owner_task = viewable_tasks.get(file_entity.properties.task.key)
+        if owner_task is None or not file_entity.allowed(Action.VIEW):
+            continue
+        pairs.append((file_entity, owner_task))
+    pairs.sort(key=lambda pair: ((pair[1].name or "").casefold(), (pair[0].name or "").casefold()))
+    return pairs
+
+
 def page_files(page: models.Page) -> tuple[str, int]:
     return get_template_attribute("pages/files.html", "file_list")(
-        page, page.files
+        page, page.files, task_files=_page_task_files(page)
     ), 200
 
 
@@ -1293,17 +1335,42 @@ def create_group(group: models.UserGroup) -> tuple[str, int]:
     )
 
     sections = group.properties.permissions.permissions_form()["sections"]
-    return form_partial(group, sections) + selector_partial(group), 200
+    return (
+        form_partial(
+            group,
+            sections,
+            member_summary={"members": [], "total_count": 0},
+            restricted_items=[],
+        )
+        + selector_partial(group),
+        200,
+    )
 
 
 def group_permissions(group: models.UserGroup, public: bool = False) -> tuple[str, int]:
     if public:
         template = get_template_attribute("users/tools.html", "public_permissions")
-    else:
-        template = get_template_attribute("users/tools.html", "group_permissions")
+        sections = group.properties.permissions.permissions_form()["sections"]
+        return entity_response((template(group, sections), 200), group)
 
+    from lagniappe.core.tools import groups as group_tools
+
+    template = get_template_attribute("users/tools.html", "group_permissions")
     sections = group.properties.permissions.permissions_form()["sections"]
-    return entity_response((template(group, sections), 200), group)
+    member_summary = group_tools.group_member_summary(group)
+    restricted_items = group_tools.group_restricted_items(group)
+    return entity_response(
+        (
+            template(
+                group,
+                sections,
+                member_summary=member_summary,
+                restricted_items=restricted_items,
+            ),
+            200,
+        ),
+        group,
+    )
 
 
 # --- Search Responses ---

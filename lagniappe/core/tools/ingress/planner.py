@@ -6,7 +6,7 @@ from itertools import zip_longest
 import json
 from typing import TYPE_CHECKING, Any, cast
 
-from lagniappe.core.definitions import IngressMutationPlan
+from lagniappe.core.definitions import Fetch, FetchReason, IngressMutationPlan
 from lagniappe.core.entities import Entities
 from lagniappe.core.exceptions import ValidationError
 from lagniappe.core.properties.form_inputs import TextInput
@@ -377,6 +377,15 @@ class IngressMutationPlanner:
         task.update(data)
         return task
 
+    def _load_task_page(self, page_id):
+        fetch_one = getattr(self.Entities, "fetch_one", None)
+        if callable(fetch_one) and isinstance(self.Entities.PAGE, type):
+            return fetch_one(
+                page_id,
+                request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+            )
+        return self.Entities.PAGE(page_id)
+
     def _create_task(self, row, to_validate, result):
         task_name = " ".join(
             str(row.get(column_id)).strip()
@@ -406,7 +415,12 @@ class IngressMutationPlanner:
         page_id = self._get_task_page(map_to_value, field_label, result)
         if not page_id:
             return None
-        page = self.Entities.PAGE(page_id)
+        page = self._load_task_page(page_id)
+        if page is None:
+            result.setdefault("errors", []).append(
+                f"No page found for {field_label}: '{map_to_value}'"
+            )
+            return None
         task = self._new_task(
             {
                 "page": page,
