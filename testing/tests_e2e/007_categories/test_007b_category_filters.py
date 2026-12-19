@@ -643,3 +643,127 @@ def test_category_csv_export_formats_multiselect_negatives_phones_and_formulas(
             loaded = Entities.fetch_one(entity.urlsafe_key, request=Fetch.direct())
             if loaded is not None:
                 Entities.delete(loaded)
+
+
+# @template categories/index.html::view
+# @template table.html::table
+def test_category_pages_summary_aggregation_and_partial_scope_badge(get_admin):
+    user = get_admin()
+    token = uuid4().hex[:8]
+    created_entities = []
+
+    form_entity = Entities.FORM.create(
+        {
+            "name": f"Category Summary Form {token}",
+            "form-type": "page",
+            "schema": [
+                {
+                    "id": "input-score1",
+                    "type": "input",
+                    "input": "number",
+                    "title": "Score",
+                },
+                {
+                    "id": "checkbox-passed1",
+                    "type": "checkbox",
+                    "title": "Passed",
+                },
+            ],
+        }
+    )
+    form_entity.save()
+    created_entities.append(form_entity)
+
+    category_entity = Entities.CATEGORY.create(
+        {"name": f"Category Summary {token}", "form": form_entity}
+    )
+    category_entity.save()
+    created_entities.append(category_entity)
+
+    pages = []
+    for idx in range(27):
+        page_entity = Entities.PAGE.create(
+            {
+                "name": f"Summary Page {idx + 1:02d} {token}",
+                "model": category_entity,
+                "form": form_entity,
+                "submission": {"input-score1": 10, "checkbox-passed1": idx < 20},
+            }
+        )
+        pages.append(page_entity)
+    Entities.save(*pages)
+    created_entities.extend(pages)
+
+    try:
+        category = Category(user=user)
+        category.entity = category_entity
+        user.go(category)
+
+        view = user.locate("[lp-view][data-kind='category']")
+        expect(view).to_have_attribute("initialized", "")
+        table = view.locator("#table")
+        expect(table.locator("tbody > tr[lp-entity]")).to_have_count(25)
+
+        # Make Score visible.
+        vis_toggle = view.locator(
+            "button[lp-show='table:TableVisibility'][aria-label='Choose visible columns']"
+        )
+        vis_toggle.click()
+        popover = user.locate("[data-role='columns-popover']")
+        expect(popover).to_be_visible()
+        popover.locator("input[type='checkbox'][name='input-score1']").set_checked(True)
+        vis_toggle.click()
+        expect(popover).to_be_hidden()
+
+        # Opt-in summary footer starts hidden.
+        summary_toggle = view.locator(
+            "button[data-role='table-summary-toggle'][data-for='table']"
+        )
+        expect(summary_toggle).to_have_attribute("data-active", "false")
+        expect(table.locator("tfoot[data-role='table-aggregation']")).to_have_count(0)
+
+        # Open summary row -> computes over 25 loaded rows with partial scope badge.
+        summary_toggle.click()
+        tfoot = table.locator("tfoot[data-role='table-aggregation']")
+        expect(tfoot).to_be_visible()
+
+        score_trigger = tfoot.locator(
+            "td[data-column='input-score1'] button[data-role='aggregation-trigger']"
+        )
+        score_trigger.click()
+        menu = user.page.locator("[data-role='aggregation-popover']:popover-open")
+        expect(menu).to_be_visible()
+        menu.locator("button[data-op='sum']").click()
+        expect(score_trigger).to_contain_text("Sum")
+        expect(score_trigger).to_contain_text("250")
+
+        scope_badge = tfoot.locator("[data-role='aggregation-scope-badge']")
+        expect(scope_badge).to_be_visible()
+        expect(scope_badge).to_contain_text("25 loaded")
+
+        # Load all remaining rows -> summary recalculates live to 270 and scope badge hides.
+        load_all_btn = view.locator("button[data-role='load-all']")
+        expect(load_all_btn).to_be_visible()
+        with expect_successful_response(
+            user.page, method="GET", path=f"/categories/{category.key}/rows"
+        ):
+            load_all_btn.click()
+
+        expect(table.locator("tbody > tr[lp-entity]")).to_have_count(27)
+        expect(score_trigger).to_contain_text("270")
+        expect(scope_badge).to_be_hidden()
+
+        # Reload persists summary open state & Sum selection.
+        user.reload(category)
+        reloaded_tfoot = user.locate("#table tfoot[data-role='table-aggregation']")
+        expect(reloaded_tfoot).to_be_visible()
+        expect(
+            reloaded_tfoot.locator(
+                "td[data-column='input-score1'] button[data-role='aggregation-trigger']"
+            )
+        ).to_contain_text("Sum")
+    finally:
+        for entity in reversed(created_entities):
+            loaded = Entities.fetch_one(entity.urlsafe_key, request=Fetch.direct())
+            if loaded is not None:
+                Entities.delete(loaded)

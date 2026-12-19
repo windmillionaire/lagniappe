@@ -138,6 +138,29 @@ without a cursor or an invalid or expired cursor reads the current history
 and clamps the requested page to its bounds. Every request still checks
 current Task permissions.
 
+### Expanded Task History series (`/history/view` and `/history/data`)
+
+Long-running recurring tasks expose a full-page analytical view at
+`GET /tasks/<key>/history/view` backed by a compact typed JSON endpoint at
+`GET /tasks/<key>/history/data`.
+
+- `tools/database/task_history.py::fetch_series_rows` runs a bounded ancestor
+  query (default cap `2,000` archived `TaskHistory` rows, ordered newest-first
+  via the existing `completed_on DESC, created DESC` index) directly over raw
+  entity properties without `Fetch.nested` or `File` attachment loading,
+  combining them with the Task's live completed occurrence (`current: true`)
+  when `task.completed` is true.
+- `tools/forms/history_series.py` unifies columns across form generations by
+  merging fields with the same `field_id` and compatible `Ordering` (using the
+  latest generation's label), separating incompatible type changes with
+  generation-qualified IDs, and returning typed raw values alongside an ETag
+  fingerprint so unchanged histories return `304 Not Modified`.
+- `TaskHistory` entities carry denormalized `completed_date` (`YYYY-MM-DD`) and
+  `file_count` integer fields populated on archive and backfilled for pre-3.0
+  records by the idempotent `THS-001` (`task-history-series-metadata`) 3.0.0
+  maintenance migration; readers still fall back cleanly to `completed_on` and
+  `files` when legacy records have not yet been migrated.
+
 Ordinary answer/default edits and Form reassignment still require reopening a
 completed Task. A later transfer workflow may update flat current values on
 completed Tasks; it must preserve their envelopes and TaskHistory originals.

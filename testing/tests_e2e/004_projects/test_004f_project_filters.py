@@ -1120,3 +1120,182 @@ def test_project_task_table_quick_edit_radio_and_multiselect_outside_click(get_a
             project.key,
             task_form.key,
         )
+
+
+# @template projects/filters.html::project_tasks_tab
+# @template table.html::table
+def test_project_tasks_summary_aggregation_live_updates_and_persistence(get_admin):
+    user = get_admin()
+    suffix = uuid4().hex[:8]
+    task_form_entity = Entities.FORM.create(
+        {
+            "name": f"Project Summary Form {suffix}",
+            "form-type": "task",
+            "schema": [
+                {
+                    "id": "input-amount1",
+                    "type": "input",
+                    "input": "number",
+                    "title": "Amount",
+                },
+                {
+                    "id": "checkbox-verif1",
+                    "type": "checkbox",
+                    "title": "Verified",
+                },
+            ],
+        }
+    )
+    task_form_entity.save()
+    project = Project(
+        user=user,
+        definition=ProjectDefinition(name=f"Project Summary {suffix}"),
+    ).create()
+    model_entity = Entities.MODEL_TASK.create(
+        project.entity,
+        {"name": f"Summary Model {suffix}", "form": task_form_entity},
+    )
+    model_entity.save()
+    page_entity = Entities.PAGE.create({"name": f"Summary Page {suffix}"})
+    page_entity.save()
+
+    created_task_keys = []
+    for label, amount, verified in (
+        ("Alpha", 100, True),
+        ("Beta", 200, True),
+        ("Gamma", 300, False),
+    ):
+        task_entity = Entities.TASK.create(
+            {
+                "name": f"{label} Summary Task {suffix}",
+                "page": page_entity,
+                "project": project.entity,
+                "model": model_entity,
+                "form": task_form_entity,
+                "submission": {"input-amount1": amount, "checkbox-verif1": verified},
+            }
+        )
+        task_entity = Entities.fetch_one(
+            task_entity,
+            request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+        )
+        task_entity.save()
+        created_task_keys.append(task_entity.key)
+
+    try:
+        task_form = Form(
+            user=user,
+            definition=FormDefinition(
+                name=task_form_entity.name,
+                form_type="task",
+            ),
+        )
+        task_form.entity = task_form_entity
+
+        user.go(project)
+        filters = Filters(user, project)
+        view = user.locate("[lp-view][data-kind='project']")
+        expect(view).to_have_attribute("initialized", "")
+
+        # Scope the Project tasks table to the attached task form so its fields appear as columns.
+        filters.set_condition(task_form)
+        expect(filters.badges).to_contain_text(task_form.definition.name)
+        user.page.keyboard.press("Escape")
+        expect(filters.add_popover).to_be_hidden()
+
+        table = filters.run()
+        expect(table.locator("tbody > tr[lp-entity]")).to_have_count(3)
+
+        # Show numeric and checkbox form columns.
+        visibility_toggle = view.locator(
+            "button[lp-show='project-tasks-table:TableVisibility'][aria-label='Choose visible columns']"
+        )
+        visibility_toggle.click()
+        popover = user.locate("[data-role='columns-popover']")
+        expect(popover).to_be_visible()
+        for field in ("input-amount1", "checkbox-verif1"):
+            popover.locator(f"input[type='checkbox'][name='{field}']").set_checked(True)
+        visibility_toggle.click()
+        expect(popover).to_be_hidden()
+
+        # Summary row is opt-in (absent until toggled).
+        summary_toggle = view.locator(
+            "button[data-role='table-summary-toggle'][data-for='project-tasks-table']"
+        )
+        expect(summary_toggle).to_have_attribute("data-active", "false")
+        expect(table.locator("tfoot[data-role='table-aggregation']")).to_have_count(0)
+
+        # Activate summary row and pick Sum -> Average on Amount, % Checked on Verified.
+        summary_toggle.click()
+        tfoot = table.locator("tfoot[data-role='table-aggregation']")
+        expect(tfoot).to_be_visible()
+        expect(summary_toggle).to_have_attribute("data-active", "true")
+
+        amount_trigger = tfoot.locator(
+            "td[data-column='input-amount1'] button[data-role='aggregation-trigger']"
+        )
+        amount_trigger.click()
+        menu = user.page.locator("[data-role='aggregation-popover']:popover-open")
+        expect(menu).to_be_visible()
+        menu.locator("button[data-op='sum']").click()
+        expect(amount_trigger).to_contain_text("Sum")
+        expect(amount_trigger).to_contain_text("600")
+
+        amount_trigger.click()
+        menu = user.page.locator("[data-role='aggregation-popover']:popover-open")
+        menu.locator("button[data-op='average']").click()
+        expect(amount_trigger).to_contain_text("Avg")
+        expect(amount_trigger).to_contain_text("200")
+
+        verified_trigger = tfoot.locator(
+            "td[data-column='checkbox-verif1'] button[data-role='aggregation-trigger']"
+        )
+        verified_trigger.click()
+        menu = user.page.locator("[data-role='aggregation-popover']:popover-open")
+        menu.locator("button[data-op='percent_checked']").click()
+        expect(verified_trigger).to_contain_text("66.7%")
+
+        # Live recalculation on adding and removing a second filter condition.
+        filters.set_condition(ProjectFilterConditions.NAME)
+        filters.name_contains("Alpha").add_filter()
+        expect(table.locator("tbody > tr[lp-entity]")).to_have_count(1)
+        expect(amount_trigger).to_contain_text("100")
+        expect(verified_trigger).to_contain_text("100%")
+
+        alpha_chip = filters.badges.locator(".lp-badge").filter(has_text="Alpha")
+        with expect_successful_response(
+            user.page, method="GET", path=f"/filters/{project.key}/test"
+        ):
+            alpha_chip.locator("button[aria-label='Remove filter']").click()
+        expect(table.locator("tbody > tr[lp-entity]")).to_have_count(3)
+        expect(amount_trigger).to_contain_text("200")
+        expect(verified_trigger).to_contain_text("66.7%")
+
+        # Reload persistence of summary open state and selected operations on ?fc= URL.
+        with expect_successful_response(
+            user.page, method="GET", path=f"/filters/{project.key}/test"
+        ):
+            user.page.reload()
+            user.page.wait_for_selector("[lp-view][initialized]")
+        reloaded_table = user.locate("#project-tasks-table")
+        expect(reloaded_table.locator("tbody > tr[lp-entity]")).to_have_count(3)
+        reloaded_tfoot = reloaded_table.locator("tfoot[data-role='table-aggregation']")
+        expect(reloaded_tfoot).to_be_visible()
+        expect(
+            reloaded_tfoot.locator(
+                "td[data-column='input-amount1'] button[data-role='aggregation-trigger']"
+            )
+        ).to_contain_text("200")
+        expect(
+            reloaded_tfoot.locator(
+                "td[data-column='checkbox-verif1'] button[data-role='aggregation-trigger']"
+            )
+        ).to_contain_text("66.7%")
+    finally:
+        _delete_entities_by_key(
+            *created_task_keys,
+            model_entity.key,
+            page_entity.key,
+            project.key,
+            task_form_entity.key,
+        )

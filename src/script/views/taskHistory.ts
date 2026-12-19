@@ -16,6 +16,10 @@ import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { RequestResult } from "../types/api";
 import type { FormRevisionFields } from "../types/forms";
+import type {
+	HistoryChartsPanel,
+	HistoryChartsState,
+} from "../widgets/charts/historyCharts.ts";
 import type { TableAggregation } from "../widgets/tables/aggregation.ts";
 import {
 	type ColumnOrdering,
@@ -348,6 +352,10 @@ export default class TaskHistoryView extends ShellView {
 	declare _filteredRows: HistorySeriesRow[];
 	declare _tableAggregation: TableAggregation | null;
 	declare _tableAggregationPromise: Promise<TableAggregation | null> | null;
+	declare _chartsOpen: boolean;
+	declare _chartsState: Partial<HistoryChartsState>;
+	declare _chartsPanel: HistoryChartsPanel | null;
+	declare _chartsPromise: Promise<HistoryChartsPanel | null> | null;
 	declare _tableScrollOverflow: TableScrollOverflowController | null;
 	declare _backToTop: BackToTopState | null;
 	declare _cleanupColumnsPopover: (() => void) | null;
@@ -375,6 +383,10 @@ export default class TaskHistoryView extends ShellView {
 		this._filteredRows = [];
 		this._tableAggregation = null;
 		this._tableAggregationPromise = null;
+		this._chartsOpen = false;
+		this._chartsState = {};
+		this._chartsPanel = null;
+		this._chartsPromise = null;
 		this._tableScrollOverflow = null;
 		this._backToTop = null;
 		this._cleanupColumnsPopover = null;
@@ -404,6 +416,22 @@ export default class TaskHistoryView extends ShellView {
 
 	get columnsStorageKey(): string {
 		return `columns-history-${this.taskHash}`;
+	}
+
+	get chartsStorageKey(): string {
+		return `charts-history-${this.taskHash}`;
+	}
+
+	_chartsHost(): HTMLElement | null {
+		return this.elt.querySelector<HTMLElement>(
+			"[data-role='history-charts-host']",
+		);
+	}
+
+	_chartsToggle(): HTMLButtonElement | null {
+		return this.elt.querySelector<HTMLButtonElement>(
+			"button[data-role='history-charts-toggle']",
+		);
 	}
 
 	_table(): HTMLTableElement | null {
@@ -580,6 +608,10 @@ export default class TaskHistoryView extends ShellView {
 			this._renderMetadataNotes();
 			this._applyFiltersAndRender();
 			await this._ensureTableAggregation();
+			this._loadChartsPrefs();
+			if (this._chartsOpen) {
+				await this._setChartsOpen(true, { persist: false });
+			}
 			this._tableScrollOverflow?.sync();
 		} catch (error) {
 			if (this._destroyed) return;
@@ -1714,7 +1746,173 @@ export default class TaskHistoryView extends ShellView {
 		return this._tableAggregationPromise;
 	}
 
+	_loadChartsPrefs() {
+		try {
+			const raw = localStorage.getItem(this.chartsStorageKey);
+			if (!raw) return;
+			const parsed = JSON.parse(raw) as Record<string, unknown>;
+			if (typeof parsed !== "object" || parsed === null) return;
+			if (typeof parsed.open === "boolean") {
+				this._chartsOpen = parsed.open;
+			}
+			const nextState: Partial<HistoryChartsState> = {};
+			if (typeof parsed.metricId === "string" || parsed.metricId === null) {
+				nextState.metricId = parsed.metricId as string | null;
+			}
+			if (
+				parsed.rollup === "raw" ||
+				parsed.rollup === "weekly" ||
+				parsed.rollup === "monthly"
+			) {
+				nextState.rollup = parsed.rollup;
+			}
+			if (parsed.reducer === "average" || parsed.reducer === "sum") {
+				nextState.reducer = parsed.reducer;
+			}
+			if (typeof parsed.trendline === "boolean") {
+				nextState.trendline = parsed.trendline;
+			}
+			if (typeof parsed.ma7 === "boolean") {
+				nextState.ma7 = parsed.ma7;
+			}
+			if (typeof parsed.ma30 === "boolean") {
+				nextState.ma30 = parsed.ma30;
+			}
+			if (
+				parsed.bucket === "auto" ||
+				parsed.bucket === "weekly" ||
+				parsed.bucket === "monthly"
+			) {
+				nextState.bucket = parsed.bucket;
+			}
+			this._chartsState = nextState;
+		} catch {
+			// Ignore localStorage parse/quota errors
+		}
+	}
+
+	_saveChartsPrefs() {
+		try {
+			const payload = {
+				open: this._chartsOpen,
+				...this._chartsState,
+			};
+			localStorage.setItem(this.chartsStorageKey, JSON.stringify(payload));
+		} catch {
+			// Ignore quota errors
+		}
+	}
+
+	_syncChartsToggle(open: boolean) {
+		const toggle = this._chartsToggle();
+		if (toggle) {
+			toggle.dataset.active = open ? "true" : "false";
+			toggle.setAttribute("aria-pressed", open ? "true" : "false");
+		}
+		const host = this._chartsHost();
+		if (host) {
+			host.dataset.visible = open ? "true" : "false";
+			host.hidden = !open;
+		}
+	}
+
+	async _ensureChartsPanel(): Promise<HistoryChartsPanel | null> {
+		if (this._destroyed) return null;
+		if (this._chartsPanel) return this._chartsPanel;
+		if (this._chartsPromise) return this._chartsPromise;
+		const host = this._chartsHost();
+		if (!host) return null;
+
+		this._chartsPromise = import("../widgets/charts/historyCharts.ts")
+			.then(({ HistoryChartsPanel }) => {
+				if (this._destroyed) return null;
+				const panel = new HistoryChartsPanel({
+					host,
+					initialState: this._chartsState,
+					onStateChange: (nextState) => {
+						this._chartsState = nextState;
+						this._saveChartsPrefs();
+					},
+					onSelectRow: (row) => {
+						const fullRow = this._filteredRows.find(
+							(item) => item.key === row.key,
+						);
+						if (fullRow) {
+							void this._openCompletionModal(fullRow, null);
+						}
+					},
+				});
+				this._chartsPanel = panel;
+				return panel;
+			})
+			.catch((error) => {
+				captureError(error, host);
+				return null;
+			})
+			.finally(() => {
+				this._chartsPromise = null;
+			});
+
+		return this._chartsPromise;
+	}
+
+	_activeChartFilters(): string[] {
+		const filters: string[] = [];
+		for (const [colId, filter] of this._columnFilters.entries()) {
+			const col = this._columnById(colId);
+			if (!col) continue;
+			if (filter.kind === "boolean" || filter.kind === "exists") {
+				const summary = this._columnSortSummary(col);
+				if (summary) filters.push(`${col.title}: ${summary}`);
+			} else if (filter.kind === "categorical" && filter.values.size > 0) {
+				const values = Array.from(filter.values);
+				const summary =
+					values.length <= 2 ? values.join(", ") : `${values.length} selected`;
+				filters.push(`${col.title}: ${summary}`);
+			}
+		}
+		if (this._searchQuery) {
+			const rawSearch =
+				this.elt
+					.querySelector<HTMLInputElement>("[data-role='history-search']")
+					?.value?.trim() || this._searchQuery;
+			filters.push(`Search: “${rawSearch}”`);
+		}
+		return filters;
+	}
+
+	_chartsWindowPayload() {
+		return {
+			columns: this._columns,
+			rows: this._filteredRows,
+			period: this._period,
+			activeFilters: this._activeChartFilters(),
+			totalLoaded: this._payload?.loaded ?? this._filteredRows.length,
+		};
+	}
+
+	async _setChartsOpen(
+		open: boolean,
+		options: { persist?: boolean } = {},
+	): Promise<void> {
+		this._chartsOpen = open;
+		if (options.persist !== false) {
+			this._saveChartsPrefs();
+		}
+		if (!open) {
+			this._syncChartsToggle(false);
+			return;
+		}
+		this._syncChartsToggle(true);
+		const panel = await this._ensureChartsPanel();
+		if (this._destroyed || !this._chartsOpen || !panel) return;
+		panel.update(this._chartsWindowPayload());
+	}
+
 	_emitWindowChanged() {
+		if (this._chartsPanel && this._chartsOpen) {
+			this._chartsPanel.update(this._chartsWindowPayload());
+		}
 		this.elt.dispatchEvent(
 			new CustomEvent("history-window-changed", {
 				detail: {
@@ -1740,6 +1938,15 @@ export default class TaskHistoryView extends ShellView {
 	override _click(event: MouseEvent) {
 		const target = event.target instanceof Element ? event.target : null;
 		if (!target) return;
+
+		const chartsToggle = target.closest<HTMLButtonElement>(
+			"button[data-role='history-charts-toggle']",
+		);
+		if (chartsToggle && this.elt.contains(chartsToggle)) {
+			event.preventDefault();
+			void this._setChartsOpen(!this._chartsOpen);
+			return;
+		}
 
 		const summaryToggle = target.closest<HTMLButtonElement>(
 			"button[data-role='table-summary-toggle']",
@@ -2383,6 +2590,9 @@ export default class TaskHistoryView extends ShellView {
 		this._cleanupColumnsPopover?.();
 		this._cleanupColumnsPopover = null;
 		this._columnsToggleGuard.reset();
+		this._chartsPanel?.destroy();
+		this._chartsPanel = null;
+		this._chartsPromise = null;
 		this._tableAggregation?.destroy();
 		this._tableAggregation = null;
 		this._tableAggregationPromise = null;

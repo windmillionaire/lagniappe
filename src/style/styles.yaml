@@ -1816,13 +1816,31 @@ table:
     periodButton:
       classes: history-period-button inline-flex h-8 cursor-pointer items-center justify-center rounded px-2.5 text-xs font-medium text-base-medium transition-colors hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-task-default
       intent: segmented period preset button inside the Expanded Task History toolbar
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [history-period-button]
       css: [src/style/tables.css]
     currentBadge:
       classes: inline-flex w-fit items-center rounded-md bg-surface px-2 py-0.5 text-xs font-semibold leading-4 text-task-dark ring-1 ring-inset ring-task-light
       intent: standard rounded-md badge marking a recurring task's live completed occurrence in Expanded Task History
       surfaces: [frontend]
+    chartChip:
+      classes: history-chart-chip inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/75 bg-surface px-2.5 text-xs font-medium text-base-medium transition-colors hover:border-base-medium hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-task-default
+      intent: overlay toggle chip for trendline and moving average controls in the history chart panel
+      surfaces: [frontend]
+      hooks: [history-chart-chip]
+      css: [src/style/tables.css]
+    chartSvg:
+      classes: history-chart-svg block w-full select-none overflow-visible
+      intent: responsive inline SVG canvas for Expanded Task History charts
+      surfaces: [frontend]
+      hooks: [history-chart-svg]
+      css: [src/style/tables.css]
+    chartTooltip:
+      classes: history-chart-tooltip pointer-events-none absolute z-20 min-w-36 max-w-60 rounded-md border border-base-light/80 bg-surface/95 px-2.5 py-2 text-xs text-base-dark shadow-md backdrop-blur-xs
+      intent: floating hover and keyboard-focus readout tooltip inside the history chart stage
+      surfaces: [frontend]
+      hooks: [history-chart-tooltip]
+      css: [src/style/tables.css]
 
 task:
   actionIconContext:

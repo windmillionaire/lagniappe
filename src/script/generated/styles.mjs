@@ -313,7 +313,11 @@ const STYLES = {
       "clearAction": "mt-1 flex w-full cursor-pointer items-center justify-center rounded-md border-t border-base-light/50 px-2 pt-2 pb-1 text-xs font-medium text-base-medium transition-colors hover:text-delete-default focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-kind-default"
     },
     "history": {
-      "currentBadge": "inline-flex w-fit items-center rounded-md bg-surface px-2 py-0.5 text-xs font-semibold leading-4 text-task-dark ring-1 ring-inset ring-task-light"
+      "periodButton": "history-period-button inline-flex h-8 cursor-pointer items-center justify-center rounded px-2.5 text-xs font-medium text-base-medium transition-colors hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-task-default",
+      "currentBadge": "inline-flex w-fit items-center rounded-md bg-surface px-2 py-0.5 text-xs font-semibold leading-4 text-task-dark ring-1 ring-inset ring-task-light",
+      "chartChip": "history-chart-chip inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/75 bg-surface px-2.5 text-xs font-medium text-base-medium transition-colors hover:border-base-medium hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-task-default",
+      "chartSvg": "history-chart-svg block w-full select-none overflow-visible",
+      "chartTooltip": "history-chart-tooltip pointer-events-none absolute z-20 min-w-36 max-w-60 rounded-md border border-base-light/80 bg-surface/95 px-2.5 py-2 text-xs text-base-dark shadow-md backdrop-blur-xs"
     }
   },
   "task": {

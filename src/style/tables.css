@@ -1322,6 +1322,54 @@ tfoot.table-aggregation-foot {
 	box-shadow: var(--shadow-xs);
 }
 
+/* @style table.history.chartChip */
+.history-chart-chip[data-active="true"] {
+	border-color: var(--color-task-light);
+	background-color: color-mix(
+		in oklab,
+		var(--color-task-bg) 75%,
+		var(--color-surface)
+	);
+	color: var(--color-base-dark);
+	font-weight: 600;
+}
+
+/* @style table.history.chartSvg */
+.history-chart-svg {
+	font-variant-numeric: tabular-nums;
+
+	& [data-chart-focusable="true"] {
+		cursor: pointer;
+		outline: none;
+
+		&:focus-visible {
+			stroke: var(--color-task-dark);
+			stroke-width: 2.5px;
+		}
+	}
+
+	& [data-chart-bar="true"] {
+		transition: opacity 100ms ease;
+
+		&:hover,
+		&[data-active="true"] {
+			opacity: 0.92;
+		}
+	}
+}
+
+/* @style table.history.chartSvg */
+@media (prefers-reduced-motion: reduce) {
+	.history-chart-svg [data-chart-bar="true"] {
+		transition: none;
+	}
+}
+
+/* @style table.history.chartTooltip */
+.history-chart-tooltip[data-visible="false"] {
+	display: none;
+}
+
 /* @style table.card table.aggregation.tfoot table.scrollWrapper */
 @media (min-width: 640px) {
 	table#task-history-table > tbody > tr[lp-entity] {

@@ -60,6 +60,14 @@
         <div data-role="actions">
           <button type="button"
                   class="{{ styles.nav.button }} {{ styles.table.aggregation.toggle }}"
+                  data-role="history-charts-toggle"
+                  data-kind="default"
+                  data-active="false"
+                  aria-pressed="false"
+                  aria-label="Toggle charts"
+                  title="Charts">{{ render_icon("chart") }}</button>
+          <button type="button"
+                  class="{{ styles.nav.button }} {{ styles.table.aggregation.toggle }}"
                   data-role="table-summary-toggle"
                   data-for="task-history-table"
                   data-kind="default"
@@ -124,12 +132,6 @@
       </div>
       <div data-role="columns-list"></div>
     </div>
-
-    <section data-role="history-charts-host"
-             data-visible="false"
-             hidden
-             aria-label="Task history charts"
-             class="mt-4 border-y border-base-light/50 bg-surface p-4 shadow-2xs sm:rounded-lg sm:border sm:border-base-light/50"></section>
 
     <section data-role="history-toolbar"
              aria-label="History filters"
@@ -196,6 +198,12 @@
         </div>
       </div>
     </section>
+
+    <section data-role="history-charts-host"
+             data-visible="false"
+             hidden
+             aria-label="Task history charts"
+             class="mt-4 border-y border-base-light/50 bg-surface p-4 shadow-2xs sm:rounded-lg sm:border sm:border-base-light/50 sm:px-5"></section>
 
     <div class="mt-4 max-sm:bg-transparent sm:overflow-clip sm:rounded-lg sm:border sm:border-base-light/50 sm:bg-surface sm:shadow-sm">
       <div class="min-w-0 max-w-full overflow-x-auto sm:rounded-lg sm:bg-surface"

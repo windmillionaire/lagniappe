@@ -177,6 +177,10 @@ const FEATURE_CHUNK_MODULES = {
 		"widgets/tables/aggregationMath.mjs",
 		"widgets/tables/aggregation.mjs",
 	],
+	"history-charts": [
+		"widgets/charts/chartMath.mjs",
+		"widgets/charts/historyCharts.mjs",
+	],
 	"page-tools": [
 		"widgets/documentSettings.mjs",
 		"widgets/pagePhoto.mjs",

@@ -127,7 +127,7 @@ Several names share a class or act as reserved variants.
 | Workspace models | `PROJECT`, `CATEGORY`, `FORM`, `MODEL_TASK`. |
 | Workspace instances | `PAGE`, `TASK`, `FILE`, `INGRESS`. |
 | Saved views and activity | `FILTER`, `CONDITION`, `NOTE`, `NOTIFICATION`. |
-| History | `TASK_HISTORY`, `FORM_HISTORY`, `DOCUMENT_HISTORY`. |
+| History | `TASK_HISTORY`, `FORM_HISTORY`, `DOCUMENT_HISTORY` (see [BACKEND_ENTITIES_TASKS.md](BACKEND_ENTITIES_TASKS.md) for compact Task History series & 3.0.0 `THS-001` migration). |
 | Communication | `MESSAGE_CONVERSATION`, `MESSAGE`, `MENTION_MARKER`. |
 | AI and background work | `REPORT`, `AUTOMATION`, `DEFERRED_JOB`, `DEFERRED_JOB_LOCK`. |
 | Virtual root | `HOME`. |
