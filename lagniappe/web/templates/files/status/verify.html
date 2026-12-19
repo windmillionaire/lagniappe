@@ -36,6 +36,28 @@
   </div>
   <form>
     {% if entity_type == 'task' and not verify.field_map.name %}{{ page_index_field(file, verify) }}{% endif %}
+    {% if entity_type == 'task' %}
+      <div class="flex flex-col px-4 py-3 border-kind-default border-2 rounded-md gap-3 mb-6"
+           data-kind="task"
+           data-section="task-history-combine">
+        <h3 class="text-base font-semibold text-base-dark">Task History</h3>
+        <label class="flex flex-row items-start gap-1 sm:text-sm text-base-dark font-semibold">
+          Combine rows matching the same page and task name into one task's history
+          <div class="{{ styles.checkbox.container }} mr-1 order-first">
+            <input type="checkbox"
+                   name="combine-history"
+                   {% if verify.combine_history %}checked{% endif %}
+                   data-kind="task"
+                   class="{{ styles.checkbox.default }}">
+            {{ render_icon("check", (styles.checkbox.icon)) }}
+          </div>
+        </label>
+        <p class="text-sm text-base-medium italic">
+          Instead of creating a separate task per row, rows with the same page and task name are recorded as
+          completions on one task (including appending to an existing task with the same name and form on that page).
+        </p>
+      </div>
+    {% endif %}
     <h3 class="text-base font-semibold text-base-dark">Column Mapping</h3>
     <ul class="text-sm text-base-medium italic mt-2">
       <li class="flex flex-row items-start gap-2">

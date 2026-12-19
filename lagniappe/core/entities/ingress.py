@@ -160,26 +160,79 @@ class Ingress(AssetMixin, Entity):
         return self.remove_results_for_entities(*missing_ids)
 
     def delete_imported_entities(self) -> int:
-        result_ids = self._result_entity_ids()
-        if not result_ids:
+        created_ids: list[str] = []
+        appended_history_ids: list[str] = []
+        for result in self.results:
+            if not isinstance(result, dict):
+                continue
+            entity_id = self._result_entity_id(result)
+            if result.get("appended"):
+                for history_id in result.get("history_keys") or ():
+                    if isinstance(history_id, str) and history_id:
+                        appended_history_ids.append(history_id)
+            elif entity_id:
+                created_ids.append(entity_id)
+
+        created_ids = list(dict.fromkeys(created_ids))
+        appended_history_ids = list(dict.fromkeys(appended_history_ids))
+        if not created_ids and not appended_history_ids:
             return 0
 
-        imported = [
-            entity
-            for entity in Entities.fetch(
-                *result_ids,
-                request=Fetch.nested(
-                    because=FetchReason.CASCADE_SAVE_REQUIREMENTS
-                ),
+        imported: list[Entity] = []
+        if created_ids:
+            imported.extend(
+                entity
+                for entity in Entities.fetch(
+                    *created_ids,
+                    request=Fetch.nested(
+                        because=FetchReason.CASCADE_SAVE_REQUIREMENTS
+                    ),
+                )
+                if isinstance(entity, (Entities.PAGE, Entities.TASK))
             )
-            if isinstance(entity, (Entities.PAGE, Entities.TASK))
-        ]
-        deleted_ids = {entity.urlsafe_key for entity in imported}
+        if appended_history_ids:
+            imported.extend(
+                entity
+                for entity in Entities.fetch(
+                    *appended_history_ids,
+                    request=Fetch.nested(
+                        because=FetchReason.CASCADE_SAVE_REQUIREMENTS
+                    ),
+                )
+                if isinstance(entity, Entities.TASK_HISTORY)
+            )
         if not imported:
             return 0
 
+        deleted_entity_ids = {
+            entity.urlsafe_key
+            for entity in imported
+            if isinstance(entity, (Entities.PAGE, Entities.TASK)) and entity.urlsafe_key
+        }
+        deleted_history_ids = {
+            entity.urlsafe_key
+            for entity in imported
+            if isinstance(entity, Entities.TASK_HISTORY) and entity.urlsafe_key
+        }
         Entities.delete(*imported)
-        self.remove_results_for_entities(*deleted_ids)
+        if deleted_entity_ids:
+            self.remove_results_for_entities(*deleted_entity_ids)
+        if deleted_history_ids:
+            results = self.results
+            kept = [
+                result
+                for result in results
+                if not (
+                    isinstance(result, dict)
+                    and result.get("appended")
+                    and any(
+                        hid in deleted_history_ids
+                        for hid in (result.get("history_keys") or ())
+                    )
+                )
+            ]
+            if len(kept) != len(results):
+                self.properties.results.save_slots(kept)
         return len(imported)
 
     @classmethod

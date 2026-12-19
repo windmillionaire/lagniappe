@@ -278,7 +278,11 @@ def test_mutation_planner_preallocates_stable_entity_and_history_keys():
             return entity
 
     service = SimpleNamespace(
-        entity_key=lambda kind, role: f"{kind}:{role}",
+        entity_key=lambda kind, role, parent=None: (
+            f"{getattr(parent, 'key', parent)}/{kind}:{role}"
+            if parent is not None
+            else f"{kind}:{role}"
+        ),
         idempotency_key=lambda role: f"ingress:{role}",
     )
     source = SimpleNamespace()
@@ -286,7 +290,7 @@ def test_mutation_planner_preallocates_stable_entity_and_history_keys():
     first.Entities = SimpleNamespace(PAGE=Factory("page"), TASK=Factory("task"))
     page = first._new_page({"name": "Ada"})
     task = first._new_task({"name": "Follow Up"})
-    history_key = first._history_key("completion")
+    history_key = first._history_key("completion", parent=task)
 
     second = ingress_tools.IngressMutationPlanner(source, row_index=4, service=service)
     second.Entities = first.Entities
@@ -299,7 +303,8 @@ def test_mutation_planner_preallocates_stable_entity_and_history_keys():
     assert page.key == second._deterministic_key("page", "entity")
     assert task.key == second._deterministic_key("task", "entity")
     assert task.key != next_task.key
-    assert history_key == second._history_key("completion")
+    assert history_key == second._history_key("completion", parent=task)
+    assert history_key.startswith(f"{task.key}/task_history:")
     assert page.updated == {"name": "Ada"}
     assert task.updated == {"name": "Follow Up"}
 
@@ -848,3 +853,474 @@ def test_finalize_process_csv_accepts_tsv_and_rejects_plain_text():
     service = ingress_tools.IngressService(plain)
     assert service.finalize() is False
     assert plain.properties.process_csv.error == "File must be a CSV or TSV file."
+
+
+def _raw_datastore_entity(key, data=None):
+    from google.cloud.datastore import Entity as DatastoreEntity
+
+    raw = DatastoreEntity(key=key)
+    if data:
+        raw.update(data)
+    return raw
+
+
+def _real_task_ingress(rows, *, combine_history=True, form=None, model=None, project=None):
+    from google.cloud.datastore import Key
+
+    if form is None:
+        form = Entities.FORM(
+            _raw_datastore_entity(
+                Key("models", "daily-form", project="test-proj"),
+                {
+                    "type": "form",
+                    "name": "Daily Routine",
+                    "form_type": "task",
+                    "generation": 0,
+                    "version": "v0",
+                    "schema": json.dumps(
+                        [
+                            {
+                                "id": "sleep",
+                                "type": "input",
+                                "input": "number",
+                                "title": "Sleep (hrs)",
+                            },
+                            {
+                                "id": "notes",
+                                "type": "textarea",
+                                "title": "Notes",
+                            },
+                        ]
+                    ),
+                },
+            )
+        )
+
+    entity = Entities.INGRESS(
+        _raw_datastore_entity(
+            Key("ingress", "hist-import", project="test-proj"),
+            {
+                "type": "ingress",
+                "hash": "hist_import_hash",
+                "name": "Daily Import",
+                "active": True,
+                "requires": ["site"],
+                "ingress_format": 1,
+            },
+        )
+    )
+    entity.form = form
+    if project is not None:
+        entity.project = project
+    if model is not None:
+        entity.model = model
+    entity.save_asset = lambda content, *_args, **_kwargs: SimpleNamespace(
+        get=lambda: content
+    )
+    entity.properties.rows._asset = list(rows)
+    entity.get_process("workflow").update(
+        {
+            "current": "IMPORTING",
+            "highest_completed": "VERIFY_IMPORT",
+            "configuration_revision": 1,
+            "process_csv": {
+                "columns": {
+                    "col-page": {"label": "Page Name", "type": "string"},
+                    "col-task": {"label": "Task Name", "type": "string"},
+                    "col-completed": {"label": "Completed On", "type": "date"},
+                    "col-due": {"label": "Due Date", "type": "date"},
+                    "col-sleep": {"label": "Sleep (hrs)", "type": "number"},
+                    "col-notes": {"label": "Notes", "type": "string"},
+                },
+                "row_count": len(rows),
+                "column_count": 6,
+                "delimiter": ",",
+                "complete": True,
+            },
+            "choose_type": {"entity-type": "task", "complete": True},
+            "choose_parent": {"task-name": "Daily Routine", "complete": True},
+            "choose_form": {"form-choice": "existing-form", "complete": True},
+            "assign_columns": {
+                "col-page": "name",
+                "col-task": "task_name",
+                "col-completed": "completed_on",
+                "col-due": "due_date",
+                "col-sleep": "sleep",
+                "col-notes": "notes",
+                "complete": True,
+            },
+            "verify_import": {
+                "index-from": "name",
+                "index-to": "name",
+                "index-field-choice": "name",
+                "fuzzy-page": True,
+                "combine-history": combine_history,
+                "complete": True,
+            },
+        }
+    )
+    entity.get_process("execution").update(
+        {
+            "status": "queued",
+            "cursor": 0,
+            "total_rows": len(rows),
+            "dispatch_sequence": 1,
+        }
+    )
+    return entity, form
+
+
+def test_completed_task_import_captures_valid_completion_and_parents_history(monkeypatch):
+    from google.cloud.datastore import Key
+    from lagniappe.core.properties import common_entity
+    from lagniappe.core.tools.database import get as db_get
+    from lagniappe.core.tools.database import utility as db_util
+    from lagniappe.core.tools.forms import definitions as form_definitions
+
+    monkeypatch.setattr(common_entity.cache, "check_hash", lambda _h: False)
+
+    page = Entities.PAGE(
+        _raw_datastore_entity(
+            Key("instances", "maya-page", project="test-proj"),
+            {"type": "page", "name": "Maya Wellstring", "hash": "maya_hash"},
+        )
+    )
+
+    rows = [
+        {
+            "col-page": "Maya Wellstring",
+            "col-task": "Daily Routine",
+            "col-completed": "2026-01-05",
+            "col-due": "",
+            "col-sleep": "7.5",
+            "col-notes": "Solid night",
+        }
+    ]
+    ingress_entity, form = _real_task_ingress(rows, combine_history=False)
+    service = ingress_tools.IngressService(ingress_entity)
+
+    monkeypatch.setattr(
+        ingress_tools.planner.files,
+        "find_page",
+        lambda *_a, **_kw: {"id": page.urlsafe_key, "warnings": [], "errors": []},
+    )
+    monkeypatch.setattr(
+        ingress_tools.IngressMutationPlanner,
+        "_load_task_page",
+        lambda self, _pid: page,
+    )
+    monkeypatch.setattr(db_get, "entity", lambda key: None)
+    monkeypatch.setattr(db_util, "create_entity", lambda key: _raw_datastore_entity(key))
+    monkeypatch.setattr(
+        form_definitions.database_get,
+        "entities",
+        lambda *keys: [],
+    )
+    monkeypatch.setattr(
+        ingress_tools.service.database_utility,
+        "create_named_key",
+        lambda kind, name, parent=None: Key(
+            kind,
+            name,
+            parent=getattr(parent, "key", parent),
+            project="test-proj",
+        ),
+    )
+
+    planner = ingress_tools.IngressMutationPlanner(
+        ingress_entity, row_index=0, service=service
+    )
+    plan = planner.plan(rows[0])
+
+    assert not plan.result.get("errors")
+    assert len(plan.entities) == 1
+    task = plan.entities[0]
+    assert isinstance(task, Entities.TASK)
+    assert task.completed is True
+    assert task.properties.submission.value["sleep"] == 7.5
+    assert task.db.get("completed_submission") is not None
+    # Verify completion passes the durable write boundary validator.
+    form_definitions.validate_completion_write(task, None)
+
+
+def test_combine_history_groups_rows_into_one_task_and_parents_snapshots(monkeypatch):
+    from google.cloud.datastore import Key
+    from lagniappe.core.properties import common_entity
+    from lagniappe.core.tools.database import get as db_get
+    from lagniappe.core.tools.database import utility as db_util
+    from lagniappe.core.tools.forms import definitions as form_definitions
+
+    monkeypatch.setattr(common_entity.cache, "check_hash", lambda _h: False)
+
+    page = Entities.PAGE(
+        _raw_datastore_entity(
+            Key("instances", "maya-page", project="test-proj"),
+            {"type": "page", "name": "Maya Wellstring", "hash": "maya_hash"},
+        )
+    )
+
+    rows = [
+        {
+            "col-page": "Maya Wellstring",
+            "col-task": "Daily Routine",
+            "col-completed": "2026-01-01",
+            "col-due": "",
+            "col-sleep": "7.0",
+            "col-notes": "Day 1",
+        },
+        {
+            "col-page": "Maya Wellstring",
+            "col-task": "Daily Routine",
+            "col-completed": "2026-01-03",
+            "col-due": "",
+            "col-sleep": "8.2",
+            "col-notes": "Day 3",
+        },
+        {
+            "col-page": "Maya Wellstring",
+            "col-task": "Daily Routine",
+            "col-completed": "2026-01-02",
+            "col-due": "2026-01-10",
+            "col-sleep": "6.4",
+            "col-notes": "Day 2",
+        },
+    ]
+    ingress_entity, form = _real_task_ingress(rows, combine_history=True)
+    service = ingress_tools.IngressService(ingress_entity)
+
+    store: dict[Key, Entities.TASK | Entities.TASK_HISTORY] = {}
+
+    def fake_create_named_key(kind, name, parent=None):
+        parent_key = getattr(parent, "key", parent)
+        return Key(kind, name, parent=parent_key, project="test-proj")
+
+    def fake_fetch_one(identifier, *, request=None):
+        key = getattr(identifier, "key", identifier)
+        stored = store.get(key)
+        if stored is None:
+            return None
+        clone = Entities.TASK(_raw_datastore_entity(stored.key, deepcopy(dict(stored.db))))
+        clone.form = form
+        clone.page = page
+        return clone
+
+    monkeypatch.setattr(
+        ingress_tools.planner.files,
+        "find_page",
+        lambda *_a, **_kw: {"id": page.urlsafe_key, "warnings": [], "errors": []},
+    )
+    monkeypatch.setattr(
+        ingress_tools.IngressMutationPlanner,
+        "_load_task_page",
+        lambda self, _pid: page,
+    )
+    monkeypatch.setattr(
+        ingress_tools.planner,
+        "page_task_roots",
+        lambda _p: [],
+    )
+    monkeypatch.setattr(db_get, "entity", lambda key: store[key].db if key in store else None)
+    monkeypatch.setattr(db_util, "create_entity", lambda key: _raw_datastore_entity(key))
+    monkeypatch.setattr(
+        ingress_tools.service.database_utility,
+        "create_named_key",
+        fake_create_named_key,
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        staticmethod(fake_fetch_one),
+    )
+    monkeypatch.setattr(
+        form_definitions.database_get,
+        "entities",
+        lambda *keys: [store[k].db for k in keys if k in store],
+    )
+
+    saved_histories: list[Entities.TASK_HISTORY] = []
+    for idx, row in enumerate(rows):
+        planner = ingress_tools.IngressMutationPlanner(
+            ingress_entity, row_index=idx, service=service
+        )
+        plan = planner.plan(row)
+        assert not plan.result.get("errors"), plan.result
+        task = plan.entities[0]
+        persisted = store.get(task.key)
+        form_definitions.validate_completion_write(
+            task, persisted.db if persisted else None
+        )
+        for hist in task.new_history_created:
+            form_definitions.validate_completion_write(hist, None)
+            assert hist.key is not None and hist.key.parent == task.key
+            assert hist.name == "Daily Routine"
+            saved_histories.append(hist)
+            store[hist.key] = hist
+        store[task.key] = task
+
+    tasks = [e for e in store.values() if isinstance(e, Entities.TASK)]
+    assert len(tasks) == 1
+    final_task = tasks[0]
+    assert final_task.completed is False
+    assert final_task.due_date == datetime(2026, 1, 10, tzinfo=UTC)
+    assert len(saved_histories) == 3
+    by_day = {
+        h.completed_on.strftime("%Y-%m-%d"): h.properties.submission.value
+        for h in saved_histories
+    }
+    assert by_day == {
+        "2026-01-01": {"sleep": 7.0, "notes": "Day 1"},
+        "2026-01-02": {"sleep": 6.4, "notes": "Day 2"},
+        "2026-01-03": {"sleep": 8.2, "notes": "Day 3"},
+    }
+
+
+def test_combine_history_appends_to_existing_open_task_and_safe_delete(monkeypatch):
+    from google.cloud.datastore import Key
+    from lagniappe.core.properties import common_entity
+    from lagniappe.core.tools.database import get as db_get
+    from lagniappe.core.tools.database import utility as db_util
+    from lagniappe.core.tools.forms import definitions as form_definitions
+
+    monkeypatch.setattr(common_entity.cache, "check_hash", lambda _h: False)
+
+    page = Entities.PAGE(
+        _raw_datastore_entity(
+            Key("instances", "maya-page", project="test-proj"),
+            {"type": "page", "name": "Maya Wellstring", "hash": "maya_hash"},
+        )
+    )
+
+    rows = [
+        {
+            "col-page": "Maya Wellstring",
+            "col-task": "Daily Routine",
+            "col-completed": "2026-04-01",
+            "col-due": "",
+            "col-sleep": "7.8",
+            "col-notes": "Gen 1 entry",
+        },
+        {
+            "col-page": "Maya Wellstring",
+            "col-task": "Daily Routine",
+            "col-completed": "2026-04-02",
+            "col-due": "",
+            "col-sleep": "8.1",
+            "col-notes": "Gen 1 entry 2",
+        },
+    ]
+    ingress_entity, form = _real_task_ingress(rows, combine_history=True)
+    form.generation = 1
+    service = ingress_tools.IngressService(ingress_entity)
+
+    existing_task = Entities.TASK(
+        _raw_datastore_entity(
+            Key("instances", "preexisting-task", project="test-proj"),
+            {
+                "type": "task",
+                "name": "Daily Routine",
+                "completed": False,
+                "due_date": datetime(2026, 12, 19, tzinfo=UTC),
+                "form": form.key,
+                "page": page.key,
+                "generation": 1,
+            },
+        )
+    )
+    existing_task.form = form
+    existing_task.page = page
+
+    store = {existing_task.key: existing_task}
+
+    def fake_create_named_key(kind, name, parent=None):
+        parent_key = getattr(parent, "key", parent)
+        return Key(kind, name, parent=parent_key, project="test-proj")
+
+    def fake_fetch_one(identifier, *, request=None):
+        key = getattr(identifier, "key", identifier)
+        stored = store.get(key)
+        if stored is None:
+            return None
+        clone = Entities.TASK(_raw_datastore_entity(stored.key, deepcopy(dict(stored.db))))
+        clone.form = form
+        clone.page = page
+        return clone
+
+    monkeypatch.setattr(
+        ingress_tools.planner.files,
+        "find_page",
+        lambda *_a, **_kw: {"id": page.urlsafe_key, "warnings": [], "errors": []},
+    )
+    monkeypatch.setattr(
+        ingress_tools.IngressMutationPlanner,
+        "_load_task_page",
+        lambda self, _pid: page,
+    )
+    monkeypatch.setattr(
+        ingress_tools.planner,
+        "page_task_roots",
+        lambda _p: [existing_task],
+    )
+    monkeypatch.setattr(db_get, "entity", lambda key: store[key].db if key in store else None)
+    monkeypatch.setattr(db_util, "create_entity", lambda key: _raw_datastore_entity(key))
+    monkeypatch.setattr(
+        ingress_tools.service.database_utility,
+        "create_named_key",
+        fake_create_named_key,
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        staticmethod(fake_fetch_one),
+    )
+    monkeypatch.setattr(
+        form_definitions.database_get,
+        "entities",
+        lambda *keys: [store[k].db for k in keys if k in store],
+    )
+
+    appended_histories = []
+    results = []
+    for idx, row in enumerate(rows):
+        planner = ingress_tools.IngressMutationPlanner(
+            ingress_entity, row_index=idx, service=service
+        )
+        plan = planner.plan(row)
+        assert not plan.result.get("errors"), plan.result
+        assert plan.result["appended"] is True
+        assert len(plan.result["history_keys"]) == 1
+        task = plan.entities[0]
+        assert task.key == existing_task.key
+        assert task.completed is False
+        assert task.due_date == datetime(2026, 12, 19, tzinfo=UTC)
+        assert len(task.new_history_created) == 1
+        hist = task.new_history_created[0]
+        assert hist.generation == 1
+        assert hist.key.parent == existing_task.key
+        appended_histories.append(hist)
+        store[hist.key] = hist
+        store[task.key] = task
+        results.append(plan.result)
+
+    # Verify Delete Imported removes ONLY the appended history entries, NOT the pre-existing Task.
+    ingress_entity.properties.results._asset = list(results)
+    ingress_entity.get_process("execution")["cursor"] = len(results)
+    deleted_entities = []
+    by_urlsafe = {h.urlsafe_key: h for h in appended_histories}
+    by_urlsafe[existing_task.urlsafe_key] = existing_task
+
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        staticmethod(lambda *ids, **_kw: [by_urlsafe[i] for i in ids if i in by_urlsafe]),
+    )
+    monkeypatch.setattr(
+        Entities,
+        "delete",
+        staticmethod(lambda *ents: deleted_entities.extend(ents)),
+    )
+
+    removed_count = ingress_entity.delete_imported_entities()
+    assert removed_count == 2
+    assert all(isinstance(e, Entities.TASK_HISTORY) for e in deleted_entities)
+    assert existing_task not in deleted_entities
+    assert ingress_entity.results == []
