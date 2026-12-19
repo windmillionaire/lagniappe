@@ -19,6 +19,12 @@ keywords:
   - charts
   - trendline
   - moving average
+  - compare
+  - correlation
+  - scatter
+  - lag
+  - shade by
+  - goal line
   - streaks
   - summary row
   - attachments
@@ -54,8 +60,10 @@ Even if a Task Form is later edited or deleted, historical completions remain fa
   - **Filtering, paging, and inspection**: Filter with **`30d`**, **`90d`**, **`1y`**, or **`All`** presets, custom **From date** / **To date** pickers, live **`Filter completions…`** search, and per-column sorting/filtering. Page through **`50`**, **`100`**, or **`250`** rows per page, use **Expand to full width**, and click any row to open a read-only **Completion** detail modal showing full metadata, attachments, and form answers.
   - **Summary row (`Σ`)**: Open by default on Expanded Task History and always calculated across the **entire active filtered window** (even when paginated) — see [Tables and Inline Editing](/help/tables).
 - **History Charts & Trendlines (`Charts`)**: Click **Charts** in the Expanded Task History header to open interactive, zero-dependency SVG charts that stay synced to your active date range, search, and column filters (preferences persist per task):
-  - **Numeric** & **Time-of-Day** line charts: Group as **`Raw`**, **`Weekly`**, or **`Monthly`** (**`Avg`** or **`Sum`** for numbers), toggle linear **`Trendline`** (with `R²`), **`7d avg`**, and **`30d avg`** calendar moving averages (Raw mode), scrub or keyboard-navigate points, and click any raw point to open that completion's detail modal.
+  - **Numeric** & **Time-of-Day** line charts: Group as **`Raw`**, **`Weekly`**, or **`Monthly`** (**`Avg`** or **`Sum`** for numbers), toggle linear **`Trendline`** (with `R²`), **`7d avg`**, and **`30d avg`** calendar moving averages (Raw mode), set a per-metric **`Goal`** reference line (on numeric fields), view subtle form-generation dividers when a form evolved across versions, scrub or keyboard-navigate points, and click any raw point to open that completion's detail modal.
+  - **Compare & Correlations (`Compare`)**: On numeric or time-of-day charts, pick a second field to render **Stacked** synced panels sharing one time axis and linked crosshair (or switch to an X-vs-Y **Scatter** plot with OLS **Best fit** line when both fields are numeric/time). Toggle entry alignment (**`B leads`**, **`Same`**, **`A leads`**) for ±1 entry/bucket lag, with adaptive KPIs showing Pearson **`r`** (numeric/time pairs), **True vs. False** averages and delta (boolean), or **Highest / Lowest** group averages (categorical).
+  - **Shade by (`Shade by`)**: Overlay a categorical, boolean, author, or form-version dimension as background phase **`Bands`**, colored & shaped **`Points`** (Raw mode), or split **`Lines`** on solo charts, as synchronized background phase bands behind **Stacked** panels, as category-colored dots on **Scatter** plots, or as stacked bars on **Completion cadence**. Click any category in the legend to solo it without altering table filters.
   - **Boolean** rate & streaks: **`Auto`**, **`Weekly`**, or **`Monthly`** completion-rate bars with **Current Streak**, **Longest Streak**, and overall average line.
-  - **Categorical** distribution: Horizontal frequency bars (top 9 categories plus **Other**).
-  - **Completion cadence**: **`Auto`**, **`Weekly`**, or **`Monthly`** completion count bars with average, peak, and active span KPIs.
+  - **Categorical** distribution: Switch between **`Total`** horizontal frequency bars (top 9 categories plus **Other**) and **`Weekly`** or **`Monthly`** stacked bars over time with click-to-solo legends.
+  - **Completion cadence**: **`Auto`**, **`Weekly`**, or **`Monthly`** completion count bars (optionally stacked via **Shade by**) with average, peak, and active span KPIs.
 - **Immutability**: Individual history entries are **immutable** and cannot be deleted or pruned in the UI; they are removed only if the parent Task or Page is deleted.

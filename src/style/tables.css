@@ -1339,8 +1339,12 @@ tfoot.table-aggregation-foot {
 	font-variant-numeric: tabular-nums;
 
 	& [data-chart-focusable="true"] {
-		cursor: pointer;
+		cursor: default;
 		outline: none;
+
+		&[data-chart-clickable="true"] {
+			cursor: pointer;
+		}
 
 		&:focus-visible {
 			stroke: var(--color-task-dark);

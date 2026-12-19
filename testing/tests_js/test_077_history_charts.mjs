@@ -1174,6 +1174,24 @@ test("test_task_history_charts_comparison_scatter_lag_shade_by_goal_and_persiste
 		host.querySelectorAll("[data-chart-point='true']").length,
 		rows.length - 1,
 	);
+	assert.equal(
+		host.querySelector("[data-chart-point='true']")?.dataset.chartClickable,
+		"true",
+	);
+
+	// Weekly rollup marks scatter dots non-clickable so pointer cursor is suppressed
+	host
+		.querySelector(
+			"button[data-role='chart-rollup-option'][data-value='weekly']",
+		)
+		.click();
+	assert.equal(
+		host.querySelector("[data-chart-point='true']")?.dataset.chartClickable,
+		"false",
+	);
+	host
+		.querySelector("button[data-role='chart-rollup-option'][data-value='raw']")
+		.click();
 
 	// 5. Compare with Boolean (Worked Out) + Lag -> smart True vs False comparison KPIs
 	pickFrom("chart-compare-combobox", "Worked Out");
@@ -1192,6 +1210,12 @@ test("test_task_history_charts_comparison_scatter_lag_shade_by_goal_and_persiste
 		)
 		.click();
 	assert.equal(host.querySelector("svg").dataset.chartKind, "categorical-time");
+	// Stacked bar top caps use top-only rounded <path> (never rx-rounded bottom seams)
+	assert.ok(host.querySelector("g[data-chart-bar='true'] path[data-category]"));
+	assert.equal(
+		host.querySelector("g[data-chart-bar='true'] rect[rx='2.5']"),
+		null,
+	);
 
 	pickFrom("chart-metric-combobox", "Completion cadence");
 	assert.equal(host.querySelector("svg").dataset.chartKind, "cadence-stacked");

@@ -171,6 +171,30 @@ function buildAreaPath(
 	return `${buildLinePath(coords)}L${last[0].toFixed(1)},${baselineY.toFixed(1)}L${first[0].toFixed(1)},${baselineY.toFixed(1)}Z`;
 }
 
+function buildTopRoundedRectPath(
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+	radius: number,
+): string {
+	const r = Math.max(0, Math.min(radius, width / 2, height));
+	const x2 = x + width;
+	const y2 = y + height;
+	if (r <= 0.1) {
+		return `M${x.toFixed(1)},${y.toFixed(1)}H${x2.toFixed(1)}V${y2.toFixed(1)}H${x.toFixed(1)}Z`;
+	}
+	return `M${x.toFixed(1)},${(y + r).toFixed(1)}Q${x.toFixed(1)},${y.toFixed(1)} ${(x + r).toFixed(1)},${y.toFixed(1)}H${(x2 - r).toFixed(1)}Q${x2.toFixed(1)},${y.toFixed(1)} ${x2.toFixed(1)},${(y + r).toFixed(1)}V${y2.toFixed(1)}H${x.toFixed(1)}Z`;
+}
+
+function computeLeftMargin(labels: readonly string[], minMargin = 26): number {
+	let maxChars = 0;
+	for (const label of labels) {
+		if (label.length > maxChars) maxChars = label.length;
+	}
+	return Math.max(minMargin, Math.ceil(maxChars * 6.4) + 14);
+}
+
 function createMarkerElement(
 	shape: MarkerShape,
 	cx: number,
@@ -417,12 +441,12 @@ export class HistoryChartsPanel {
 
 		this._controlsEl = document.createElement("div");
 		this._controlsEl.dataset.role = "chart-controls";
-		this._controlsEl.className = "flex flex-col gap-2";
+		this._controlsEl.className = "flex flex-col gap-3";
 
 		this._metricHostEl = document.createElement("div");
 		this._metricHostEl.dataset.role = "chart-pickers";
 		this._metricHostEl.className =
-			"flex flex-wrap items-center gap-x-3 gap-y-2";
+			"flex flex-wrap items-end gap-x-3.5 gap-y-2.5";
 
 		this._modeControlsEl = document.createElement("div");
 		this._modeControlsEl.dataset.role = "chart-mode-controls";
@@ -436,11 +460,11 @@ export class HistoryChartsPanel {
 
 		this._kpiEl = document.createElement("div");
 		this._kpiEl.dataset.role = "chart-kpis";
-		this._kpiEl.className = "mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4";
+		this._kpiEl.className = "mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4";
 
 		this._stageEl = document.createElement("div");
 		this._stageEl.dataset.role = "chart-stage";
-		this._stageEl.className = "relative mt-3 w-full";
+		this._stageEl.className = "relative mt-4 w-full";
 
 		this._svgHostEl = document.createElement("div");
 		this._svgHostEl.dataset.role = "chart-svg-host";
@@ -655,11 +679,11 @@ export class HistoryChartsPanel {
 		onChange: (value: string) => void;
 	}): { group: HTMLDivElement; combobox: SelectBox } {
 		const group = document.createElement("div");
-		group.className = "inline-flex items-center gap-1.5";
+		group.className = "flex flex-col items-start gap-1";
 
 		const labelText = document.createElement("span");
 		labelText.className =
-			"text-xs font-semibold uppercase tracking-wide text-base-medium";
+			"text-[11px] font-semibold uppercase tracking-wide text-base-medium leading-none";
 		labelText.textContent = config.label;
 
 		const selectWrap = primitives.select({
@@ -1974,7 +1998,7 @@ export class HistoryChartsPanel {
 			top: phaseGroup ? 20 : 16,
 			right: 18,
 			bottom: 30,
-			left: mode === "time" ? 64 : 50,
+			left: computeLeftMargin(yAxis.ticks.map((t) => t.label)),
 		};
 		const plotW = Math.max(60, width - margin.left - margin.right);
 		const plotH = Math.max(60, height - margin.top - margin.bottom);
@@ -2317,9 +2341,12 @@ export class HistoryChartsPanel {
 			if (row) this._onSelectRow(row);
 		};
 
+		const canInspectRawSeries =
+			this._state.rollup === "raw" && Boolean(this._onSelectRow);
 		for (let i = 0; i < displayPoints.length; i++) {
 			const pt = displayPoints[i] as SeriesPoint;
 			const [cx, cy] = primaryCoords[i] as [number, number];
+			const canInspect = canInspectRawSeries && this._rowMap.has(pt.rowKey);
 			const circle = svgEl("circle", {
 				cx: cx.toFixed(1),
 				cy: cy.toFixed(1),
@@ -2338,6 +2365,7 @@ export class HistoryChartsPanel {
 				role: "button",
 				"aria-label": `${pt.dateRange ?? pt.label}: ${metric.title} ${formatChartValue(pt.y, mode)}`,
 				"data-chart-focusable": "true",
+				"data-chart-clickable": canInspect ? "true" : "false",
 				"data-chart-point": "true",
 				"data-point-index": String(i),
 			});
@@ -2472,7 +2500,7 @@ export class HistoryChartsPanel {
 			top: 16,
 			right: 18,
 			bottom: 30,
-			left: mode === "time" ? 64 : 50,
+			left: computeLeftMargin(yAxis.ticks.map((t) => t.label)),
 		};
 		const plotW = Math.max(60, width - margin.left - margin.right);
 		const plotH = Math.max(60, height - margin.top - margin.bottom);
@@ -2703,6 +2731,8 @@ export class HistoryChartsPanel {
 			const shape: MarkerShape = pt.categoryStyle?.shape ?? "circle";
 			const dimmed =
 				this._soloCategory !== null && pt.categoryLabel !== this._soloCategory;
+			const canInspect =
+				Boolean(this._onSelectRow) && this._rowMap.has(pt.rowKey);
 			const el = createMarkerElement(shape, cx, cy, radius, {
 				fill: color,
 				stroke: "var(--color-surface)",
@@ -2712,6 +2742,7 @@ export class HistoryChartsPanel {
 				role: "button",
 				"aria-label": `${pt.label}: ${metric.title} ${formatChartValue(pt.y, mode)}, ${group.title} ${pt.categoryLabel ?? "Unlabeled"}`,
 				"data-chart-focusable": "true",
+				"data-chart-clickable": canInspect ? "true" : "false",
 				"data-chart-point": "true",
 				"data-category": pt.categoryLabel ?? "",
 				"data-point-index": String(i),
@@ -2863,7 +2894,7 @@ export class HistoryChartsPanel {
 			top: 16,
 			right: 18,
 			bottom: 30,
-			left: mode === "time" ? 64 : 50,
+			left: computeLeftMargin(yAxis.ticks.map((t) => t.label)),
 		};
 		const plotW = Math.max(60, width - margin.left - margin.right);
 		const plotH = Math.max(60, height - margin.top - margin.bottom);
@@ -3080,11 +3111,15 @@ export class HistoryChartsPanel {
 			if (row) this._onSelectRow(row);
 		};
 
+		const canInspectGroupedLines =
+			this._state.rollup === "raw" && Boolean(this._onSelectRow);
 		for (let i = 0; i < flatMarkers.length; i++) {
 			const item = flatMarkers[i];
 			if (!item) continue;
 			const dimmed =
 				this._soloCategory !== null && item.label !== this._soloCategory;
+			const canInspect =
+				canInspectGroupedLines && this._rowMap.has(item.pt.rowKey);
 			const el = createMarkerElement(
 				item.style.shape,
 				item.cx,
@@ -3099,6 +3134,7 @@ export class HistoryChartsPanel {
 					role: "button",
 					"aria-label": `${item.pt.dateRange ?? item.pt.label}, ${item.label}: ${formatChartValue(item.pt.y, mode)}`,
 					"data-chart-focusable": "true",
+					"data-chart-clickable": canInspect ? "true" : "false",
 					"data-chart-point": "true",
 					"data-category": item.label,
 					"data-point-index": String(i),
@@ -3494,35 +3530,7 @@ export class HistoryChartsPanel {
 			maxX += padX;
 		}
 
-		// Layout geometry
-		const width = Math.max(280, this._width);
-		const isCompact = width < 480;
-		const leftMargin =
-			primaryMode === "time" || compare.mode === "time" ? 64 : 52;
-		const rightMargin = 18;
-		const topPanelTop = 22;
-		const topPanelH = isCompact ? 132 : 156;
-		const gapH = 30;
-		const bottomPanelTop = topPanelTop + topPanelH + gapH;
-		const bottomPanelH =
-			compare.mode === "numeric" || compare.mode === "time"
-				? isCompact
-					? 118
-					: 138
-				: effectiveRollup === "raw" &&
-						(compare.mode === "boolean" || compare.mode === "categorical")
-					? 64
-					: isCompact
-						? 104
-						: 118;
-		const bottomMargin = 30;
-		const totalHeight = bottomPanelTop + bottomPanelH + bottomMargin;
-		const plotW = Math.max(60, width - leftMargin - rightMargin);
-
-		const scaleX = (x: number): number =>
-			leftMargin + ((x - minX) / Math.max(1, maxX - minX)) * plotW;
-
-		// Top Y domain
+		// Top Y domain (computed ahead of layout so leftMargin tightly fits both panels)
 		let topMinY = Infinity;
 		let topMaxY = -Infinity;
 		for (const pt of primaryPoints) {
@@ -3549,6 +3557,96 @@ export class HistoryChartsPanel {
 			primaryMode === "time"
 				? computeTimeTicks(topMinY, topMaxY, 4)
 				: computeNiceTicks(topMinY, topMaxY, 4);
+
+		// Bottom Y domain ticks for dynamic left margin sizing
+		let botNumericYAxis: {
+			min: number;
+			max: number;
+			ticks: AxisTick[];
+		} | null = null;
+		const botTickLabels: string[] = [];
+		if (
+			(compare.mode === "numeric" || compare.mode === "time") &&
+			secondaryNumericPoints.length > 0
+		) {
+			let botMinY = Infinity;
+			let botMaxY = -Infinity;
+			for (const pt of secondaryNumericPoints) {
+				if (pt.y < botMinY) botMinY = pt.y;
+				if (pt.y > botMaxY) botMaxY = pt.y;
+			}
+			if (this._state.trendline && secondaryNumericTrend) {
+				botMinY = Math.min(
+					botMinY,
+					secondaryNumericTrend.startY,
+					secondaryNumericTrend.endY,
+				);
+				botMaxY = Math.max(
+					botMaxY,
+					secondaryNumericTrend.startY,
+					secondaryNumericTrend.endY,
+				);
+			}
+			for (const pt of secondaryNumericMa7) {
+				if (pt.y < botMinY) botMinY = pt.y;
+				if (pt.y > botMaxY) botMaxY = pt.y;
+			}
+			for (const pt of secondaryNumericMa30) {
+				if (pt.y < botMinY) botMinY = pt.y;
+				if (pt.y > botMaxY) botMaxY = pt.y;
+			}
+			botNumericYAxis =
+				compare.mode === "time"
+					? computeTimeTicks(botMinY, botMaxY, 4)
+					: computeNiceTicks(botMinY, botMaxY, 4);
+			for (const t of botNumericYAxis.ticks) botTickLabels.push(t.label);
+		} else if (compare.mode === "boolean") {
+			botTickLabels.push(effectiveRollup === "raw" ? "False" : "100%");
+		} else if (compare.mode === "categorical" && secondaryCatStacked) {
+			const maxT = Math.max(
+				1,
+				...secondaryCatStacked.buckets.map((b) => b.total),
+			);
+			for (const t of computeNiceTicks(0, maxT, 3).ticks) {
+				botTickLabels.push(t.label);
+			}
+		} else if (secondaryCadence) {
+			const maxC = Math.max(1, ...secondaryCadence.buckets.map((b) => b.count));
+			for (const t of computeNiceTicks(0, maxC, 3).ticks) {
+				botTickLabels.push(t.label);
+			}
+		}
+
+		// Layout geometry
+		const width = Math.max(280, this._width);
+		const isCompact = width < 480;
+		const leftMargin = computeLeftMargin([
+			...topYAxis.ticks.map((t) => t.label),
+			...botTickLabels,
+		]);
+		const rightMargin = 18;
+		const topPanelTop = 24;
+		const topPanelH = isCompact ? 132 : 156;
+		const gapH = 46;
+		const bottomPanelTop = topPanelTop + topPanelH + gapH;
+		const bottomPanelH =
+			compare.mode === "numeric" || compare.mode === "time"
+				? isCompact
+					? 118
+					: 138
+				: effectiveRollup === "raw" &&
+						(compare.mode === "boolean" || compare.mode === "categorical")
+					? 64
+					: isCompact
+						? 104
+						: 118;
+		const bottomMargin = 30;
+		const totalHeight = bottomPanelTop + bottomPanelH + bottomMargin;
+		const plotW = Math.max(60, width - leftMargin - rightMargin);
+
+		const scaleX = (x: number): number =>
+			leftMargin + ((x - minX) / Math.max(1, maxX - minX)) * plotW;
+
 		const scaleTopY = (y: number): number =>
 			topPanelTop +
 			topPanelH -
@@ -3593,7 +3691,7 @@ export class HistoryChartsPanel {
 		// Panel headers
 		const topHeader = svgEl("text", {
 			x: leftMargin,
-			y: topPanelTop - 7,
+			y: topPanelTop - 9,
 			fill: "var(--color-task-dark)",
 			"font-size": "11",
 			"font-weight": "700",
@@ -3604,7 +3702,7 @@ export class HistoryChartsPanel {
 
 		const botHeader = svgEl("text", {
 			x: leftMargin,
-			y: bottomPanelTop - 7,
+			y: bottomPanelTop - 10,
 			fill: "var(--color-page-dark)",
 			"font-size": "11",
 			"font-weight": "700",
@@ -3737,39 +3835,10 @@ export class HistoryChartsPanel {
 		};
 
 		if (compare.mode === "numeric" || compare.mode === "time") {
-			if (secondaryNumericPoints.length === 0) {
+			if (secondaryNumericPoints.length === 0 || !botNumericYAxis) {
 				appendEmptyBottomNotice();
 			} else {
-				let botMinY = Infinity;
-				let botMaxY = -Infinity;
-				for (const pt of secondaryNumericPoints) {
-					if (pt.y < botMinY) botMinY = pt.y;
-					if (pt.y > botMaxY) botMaxY = pt.y;
-				}
-				if (this._state.trendline && secondaryNumericTrend) {
-					botMinY = Math.min(
-						botMinY,
-						secondaryNumericTrend.startY,
-						secondaryNumericTrend.endY,
-					);
-					botMaxY = Math.max(
-						botMaxY,
-						secondaryNumericTrend.startY,
-						secondaryNumericTrend.endY,
-					);
-				}
-				for (const pt of secondaryNumericMa7) {
-					if (pt.y < botMinY) botMinY = pt.y;
-					if (pt.y > botMaxY) botMaxY = pt.y;
-				}
-				for (const pt of secondaryNumericMa30) {
-					if (pt.y < botMinY) botMinY = pt.y;
-					if (pt.y > botMaxY) botMaxY = pt.y;
-				}
-				const botYAxis =
-					compare.mode === "time"
-						? computeTimeTicks(botMinY, botMaxY, 4)
-						: computeNiceTicks(botMinY, botMaxY, 4);
+				const botYAxis = botNumericYAxis;
 				const scaleBotY = (y: number): number =>
 					bottomPanelTop +
 					bottomPanelH -
@@ -4062,7 +4131,9 @@ export class HistoryChartsPanel {
 						bucketCenterMs(b.key, secondaryCatStacked.resolvedBucketMode),
 					);
 					let acc = 0;
-					for (const seg of b.segments) {
+					for (let segIdx = 0; segIdx < b.segments.length; segIdx++) {
+						const seg = b.segments[segIdx];
+						if (!seg) continue;
 						const segTop = scaleBotY(acc + seg.count);
 						const segBot = scaleBotY(acc);
 						acc += seg.count;
@@ -4070,17 +4141,34 @@ export class HistoryChartsPanel {
 							!phaseData &&
 							this._soloCategory !== null &&
 							seg.label !== this._soloCategory;
+						const overlap = segIdx > 0 && !dimmed ? 0.6 : 0;
+						const segH = Math.max(1.5, segBot - segTop) + overlap;
+						const isTop = acc === b.total;
 						svg.appendChild(
-							svgEl("rect", {
-								x: (cx - barW / 2).toFixed(1),
-								y: segTop.toFixed(1),
-								width: barW.toFixed(1),
-								height: Math.max(1.5, segBot - segTop).toFixed(1),
-								fill: seg.style.color,
-								opacity: dimmed ? "0.18" : "0.95",
-								"data-chart-compare-bar": "true",
-								"data-category": seg.label,
-							}),
+							isTop
+								? svgEl("path", {
+										d: buildTopRoundedRectPath(
+											cx - barW / 2,
+											segTop,
+											barW,
+											segH,
+											2.5,
+										),
+										fill: seg.style.color,
+										opacity: dimmed ? "0.18" : "1",
+										"data-chart-compare-bar": "true",
+										"data-category": seg.label,
+									})
+								: svgEl("rect", {
+										x: (cx - barW / 2).toFixed(1),
+										y: segTop.toFixed(1),
+										width: barW.toFixed(1),
+										height: segH.toFixed(1),
+										fill: seg.style.color,
+										opacity: dimmed ? "0.18" : "1",
+										"data-chart-compare-bar": "true",
+										"data-category": seg.label,
+									}),
 						);
 					}
 					bottomBucketReadout.set(b.key, {
@@ -4383,10 +4471,13 @@ export class HistoryChartsPanel {
 			if (row) this._onSelectRow(row);
 		};
 
+		const canInspectStacked =
+			effectiveRollup === "raw" && Boolean(this._onSelectRow);
 		for (let i = 0; i < primaryPoints.length; i++) {
 			const pt = primaryPoints[i];
 			const coord = topCoords[i];
 			if (!pt || !coord) continue;
+			const canInspect = canInspectStacked && this._rowMap.has(pt.rowKey);
 			const circle = svgEl("circle", {
 				cx: coord[0].toFixed(1),
 				cy: coord[1].toFixed(1),
@@ -4401,6 +4492,7 @@ export class HistoryChartsPanel {
 				role: "button",
 				"aria-label": `${pt.dateRange ?? pt.label}: ${primary.title} ${formatChartValue(pt.y, primaryMode)}`,
 				"data-chart-focusable": "true",
+				"data-chart-clickable": canInspect ? "true" : "false",
 				"data-chart-point": "true",
 				"data-point-index": String(i),
 			});
@@ -4639,7 +4731,7 @@ export class HistoryChartsPanel {
 			top: 22,
 			right: 20,
 			bottom: 44,
-			left: compareMode === "time" ? 64 : 52,
+			left: computeLeftMargin(yAxis.ticks.map((t) => t.label)),
 		};
 		const plotW = Math.max(60, width - margin.left - margin.right);
 		const plotH = Math.max(60, height - margin.top - margin.bottom);
@@ -4871,6 +4963,8 @@ export class HistoryChartsPanel {
 			if (row) this._onSelectRow(row);
 		};
 
+		const canInspectScatter =
+			this._state.rollup === "raw" && Boolean(this._onSelectRow);
 		for (let i = 0; i < pairs.length; i++) {
 			const pt = pairs[i];
 			const coord = coords[i];
@@ -4884,6 +4978,8 @@ export class HistoryChartsPanel {
 			const shape: MarkerShape = style?.shape ?? "circle";
 			const dimmed =
 				this._soloCategory !== null && resolvedGroup !== this._soloCategory;
+			const canInspect =
+				canInspectScatter && this._rowMap.has(pt.primaryPoint.rowKey);
 
 			const el = createMarkerElement(shape, coord[0], coord[1], radius, {
 				fill: color,
@@ -4894,6 +4990,7 @@ export class HistoryChartsPanel {
 				role: "button",
 				"aria-label": `${pt.primaryPoint.dateRange ?? pt.primaryPoint.label}: ${primary.title} ${formatChartValue(pt.x, primaryMode)}, ${compare.title} ${formatChartValue(pt.y, compareMode)}`,
 				"data-chart-focusable": "true",
+				"data-chart-clickable": canInspect ? "true" : "false",
 				"data-chart-point": "true",
 				"data-category": resolvedGroup ?? "",
 				"data-point-index": String(i),
@@ -5060,12 +5157,6 @@ export class HistoryChartsPanel {
 			},
 		]);
 
-		const width = Math.max(280, this._width);
-		const height = width < 480 ? COMPACT_HEIGHT : DESKTOP_HEIGHT;
-		const margin = { top: 18, right: 16, bottom: 34, left: 42 };
-		const plotW = Math.max(60, width - margin.left - margin.right);
-		const plotH = Math.max(60, height - margin.top - margin.bottom);
-
 		const bucketTotals = stacked.buckets.map((b) =>
 			this._soloCategory
 				? (b.segments.find((s) => s.label === this._soloCategory)?.count ?? 0)
@@ -5075,6 +5166,18 @@ export class HistoryChartsPanel {
 		const yAxis = computeNiceTicks(0, maxCount, 4);
 		const yMax = Math.max(1, yAxis.max);
 		const intTicks = yAxis.ticks.filter((t) => Number.isInteger(t.value));
+		const shownTicks = intTicks.length >= 2 ? intTicks : yAxis.ticks;
+
+		const width = Math.max(280, this._width);
+		const height = width < 480 ? COMPACT_HEIGHT : DESKTOP_HEIGHT;
+		const margin = {
+			top: 18,
+			right: 16,
+			bottom: 34,
+			left: computeLeftMargin(shownTicks.map((t) => t.label)),
+		};
+		const plotW = Math.max(60, width - margin.left - margin.right);
+		const plotH = Math.max(60, height - margin.top - margin.bottom);
 		const scaleY = (v: number): number =>
 			margin.top + plotH - (v / yMax) * plotH;
 
@@ -5089,7 +5192,7 @@ export class HistoryChartsPanel {
 
 		this._appendYAxis(
 			svg,
-			intTicks.length >= 2 ? intTicks : yAxis.ticks,
+			shownTicks,
 			scaleY,
 			margin.left,
 			width - margin.right,
@@ -5123,20 +5226,30 @@ export class HistoryChartsPanel {
 			});
 
 			if (visibleTotal > 0) {
-				for (const seg of visibleSegments) {
+				for (let segIdx = 0; segIdx < visibleSegments.length; segIdx++) {
+					const seg = visibleSegments[segIdx];
+					if (!seg) continue;
 					const segTop = scaleY(acc + seg.count);
 					const segBot = scaleY(acc);
 					acc += seg.count;
+					const overlap = segIdx > 0 ? 0.6 : 0;
+					const segH = Math.max(2, segBot - segTop) + overlap;
+					const isTop = acc === visibleTotal;
 					groupEl.appendChild(
-						svgEl("rect", {
-							x: x.toFixed(1),
-							y: segTop.toFixed(1),
-							width: barW.toFixed(1),
-							height: Math.max(2, segBot - segTop).toFixed(1),
-							rx: acc === visibleTotal ? "2.5" : "0",
-							fill: seg.style.color,
-							"data-category": seg.label,
-						}),
+						isTop
+							? svgEl("path", {
+									d: buildTopRoundedRectPath(x, segTop, barW, segH, 2.5),
+									fill: seg.style.color,
+									"data-category": seg.label,
+								})
+							: svgEl("rect", {
+									x: x.toFixed(1),
+									y: segTop.toFixed(1),
+									width: barW.toFixed(1),
+									height: segH.toFixed(1),
+									fill: seg.style.color,
+									"data-category": seg.label,
+								}),
 					);
 				}
 			} else {
@@ -5350,16 +5463,20 @@ export class HistoryChartsPanel {
 			},
 		]);
 
-		const width = Math.max(280, this._width);
-		const height = width < 480 ? COMPACT_HEIGHT : DESKTOP_HEIGHT;
-		const margin = { top: 18, right: 16, bottom: 34, left: 46 };
-		const plotW = Math.max(60, width - margin.left - margin.right);
-		const plotH = Math.max(60, height - margin.top - margin.bottom);
-
 		const yTicks: AxisTick[] = [0, 25, 50, 75, 100].map((v) => ({
 			value: v,
 			label: `${v}%`,
 		}));
+		const width = Math.max(280, this._width);
+		const height = width < 480 ? COMPACT_HEIGHT : DESKTOP_HEIGHT;
+		const margin = {
+			top: 18,
+			right: 16,
+			bottom: 34,
+			left: computeLeftMargin(yTicks.map((t) => t.label)),
+		};
+		const plotW = Math.max(60, width - margin.left - margin.right);
+		const plotH = Math.max(60, height - margin.top - margin.bottom);
 		const scaleY = (v: number): number =>
 			margin.top + plotH - (v / 100) * plotH;
 
@@ -5723,16 +5840,22 @@ export class HistoryChartsPanel {
 			},
 		]);
 
-		const width = Math.max(280, this._width);
-		const height = width < 480 ? COMPACT_HEIGHT : DESKTOP_HEIGHT;
-		const margin = { top: 18, right: 16, bottom: 34, left: 42 };
-		const plotW = Math.max(60, width - margin.left - margin.right);
-		const plotH = Math.max(60, height - margin.top - margin.bottom);
-
 		const maxCount = Math.max(1, ...cadence.buckets.map((b) => b.count));
 		const yAxis = computeNiceTicks(0, maxCount, 4);
 		const yMax = Math.max(1, yAxis.max);
 		const integerTicks = yAxis.ticks.filter((t) => Number.isInteger(t.value));
+		const shownTicks = integerTicks.length >= 2 ? integerTicks : yAxis.ticks;
+
+		const width = Math.max(280, this._width);
+		const height = width < 480 ? COMPACT_HEIGHT : DESKTOP_HEIGHT;
+		const margin = {
+			top: 18,
+			right: 16,
+			bottom: 34,
+			left: computeLeftMargin(shownTicks.map((t) => t.label)),
+		};
+		const plotW = Math.max(60, width - margin.left - margin.right);
+		const plotH = Math.max(60, height - margin.top - margin.bottom);
 		const scaleY = (v: number): number =>
 			margin.top + plotH - (v / yMax) * plotH;
 
@@ -5746,7 +5869,7 @@ export class HistoryChartsPanel {
 
 		this._appendYAxis(
 			svg,
-			integerTicks.length >= 2 ? integerTicks : yAxis.ticks,
+			shownTicks,
 			scaleY,
 			margin.left,
 			width - margin.right,
