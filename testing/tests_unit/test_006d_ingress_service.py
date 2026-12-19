@@ -1100,8 +1100,8 @@ def test_combine_history_groups_rows_into_one_task_and_parents_snapshots(monkeyp
         if stored is None:
             return None
         clone = Entities.TASK(_raw_datastore_entity(stored.key, deepcopy(dict(stored.db))))
-        clone.form = form
-        clone.page = page
+        clone.properties.form.attach({form.key: form})
+        clone.properties.page.attach({page.key: page})
         return clone
 
     monkeypatch.setattr(
@@ -1226,8 +1226,8 @@ def test_combine_history_appends_to_existing_open_task_and_safe_delete(monkeypat
             },
         )
     )
-    existing_task.form = form
-    existing_task.page = page
+    existing_task.properties.form.attach({form.key: form})
+    existing_task.properties.page.attach({page.key: page})
 
     store = {existing_task.key: existing_task}
 
@@ -1241,8 +1241,8 @@ def test_combine_history_appends_to_existing_open_task_and_safe_delete(monkeypat
         if stored is None:
             return None
         clone = Entities.TASK(_raw_datastore_entity(stored.key, deepcopy(dict(stored.db))))
-        clone.form = form
-        clone.page = page
+        clone.properties.form.attach({form.key: form})
+        clone.properties.page.attach({page.key: page})
         return clone
 
     monkeypatch.setattr(

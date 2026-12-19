@@ -734,10 +734,14 @@ def test_checkbox_replacement_explains_and_preserves_boolean_choices(get_admin, 
     select = Select(builder.condition.locator("[data-combobox-id]"))
     panel = select.open()
     expect(panel.get_by_role("option", name="Time", exact=True)).to_have_count(0)
-    expect(panel.get_by_role("option")).to_have_count(2)
+    expect(panel.get_by_role("option")).to_have_count(3)
     expect(panel.get_by_role("option", name="Multiple select", exact=True)).to_have_count(0)
     select.select_by_name("Text")
     expect(description).to_have_text("Values will be converted to 'True' or 'False'.")
+    select.select_by_name("Select")
+    expect(description).to_have_text(
+        "Component will be converted to a Select with 'True' and 'False' values."
+    )
     select.select_by_name("Radio")
     expect(description).to_have_text(
         "Component will be converted to a Radio with 'True' and 'False' values."
