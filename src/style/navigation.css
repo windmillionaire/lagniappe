@@ -238,17 +238,16 @@ nav[data-role="page-header"] [data-role="title"] {
 }
 
 /* @style toggle.tabAction */
-.tab-subtoggle > span:not(.icon) {
+.tab-subtoggle > span:not(.icon):not(.grid) {
 	line-height: 1;
-	transform: translateY(1px);
 }
 
 /* @style toggle.tabAction */
 @supports (text-box: trim-both cap alphabetic) {
-	.tab-subtoggle > span:not(.icon) {
+	.tab-subtoggle > span:not(.icon):not(.grid) {
 		padding-block: 0.25em;
 		text-box: trim-both cap alphabetic;
-		transform: translateY(1px);
+		transform: none;
 	}
 }
 
