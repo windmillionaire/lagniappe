@@ -202,8 +202,6 @@ export class BaseTable<
 		if (!(target instanceof Element)) return;
 
 		const visibility = this.visibilityWidget;
-		const sorting = this.sortingWidget;
-		const open = visibility?.visible || sorting?.visible;
 
 		if (target.closest("button[lp-show$=':TableVisibility']")) {
 			return;
@@ -213,10 +211,11 @@ export class BaseTable<
 			!target.closest("thead") &&
 			!target.closest("[data-role='columns-popover']")
 		) {
-			open &&
-				withTransition(() => {
-					this._closeTablePanels(visibility, sorting);
+			if (visibility?.visible) {
+				void withTransition(() => {
+					this._closeTablePanels(visibility, null);
 				});
+			}
 			return;
 		}
 

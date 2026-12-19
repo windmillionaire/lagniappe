@@ -27,15 +27,36 @@
   {% endif %}
 {% endmacro %}
 
-{% macro completion_history(groups, pagination=None) %}
+{% macro expand_history_link(expand_url, total_with_current=None) %}
+  {% if expand_url %}
+    <a href="{{ expand_url }}"
+       data-role="history-expand"
+       data-kind="task"
+       aria-label="Open full task history view"
+       title="Open full task history view"
+       class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-surface px-2.5 text-xs font-medium text-base-dark shadow-2xs transition-colors hover:border-task-default hover:bg-task-bg hover:text-task-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default">
+      {{ render_icon("maximize", styles.filterBar.icon) }}
+      <span>Expand{% if total_with_current %} ({{ total_with_current }}){% endif %}</span>
+    </a>
+  {% endif %}
+{% endmacro %}
+
+{% macro completion_history(groups, pagination=None, expand_url=None, total_with_current=None) %}
   {% set single_group = groups|length == 1 %}
   <div data-role="completion-history" class="flex flex-col gap-3">
-    {% if not single_group and pagination and pagination.total_pages > 1 %}
+    {% if not single_group and groups %}
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="text-xs font-medium tabular-nums text-base-medium">
-          Showing {{ pagination.start }}–{{ pagination.end }} of {{ pagination.total }} completions
+          {% if pagination and pagination.total_pages > 1 %}
+            Showing {{ pagination.start }}–{{ pagination.end }} of {{ pagination.total }} completions
+          {% elif pagination and pagination.total %}
+            {{ pagination.total }} completion{{ '' if pagination.total == 1 else 's' }}
+          {% endif %}
         </span>
-        {{ history_pager(pagination) }}
+        <div class="flex items-center gap-2">
+          {{ history_pager(pagination) }}
+          {{ expand_history_link(expand_url, total_with_current) }}
+        </div>
       </div>
     {% endif %}
     {% for group in groups %}
@@ -52,7 +73,10 @@
             {% endif %}
           </span>
           <div class="flex items-center gap-2">
-            {% if single_group %}{{ history_pager(pagination) }}{% endif %}
+            {% if single_group %}
+              {{ history_pager(pagination) }}
+              {{ expand_history_link(expand_url, total_with_current) }}
+            {% endif %}
             <div class="relative inline-flex" data-role="visibility-anchor">
               <button type="button"
                       data-role="embedded-table-visibility"
@@ -73,13 +97,26 @@
           </div>
         </div>
         {% if group.definition.error %}<p role="status" class="rounded-md bg-surface px-3 py-2 text-sm text-base-dark">{{ group.definition.error }}</p>{% endif %}
-        <div class="min-w-0 max-w-full sm:overflow-x-auto sm:rounded-md sm:border sm:border-base-light/50 sm:bg-surface"
+        <div class="min-w-0 max-w-full sm:overflow-hidden sm:rounded-md sm:border sm:border-base-light/50 sm:bg-surface"
              data-role="history-table-frame">
-          {{ table(group.records, group.index, 'history-table-' ~ loop.index, card=True) }}
+          <div class="min-w-0 max-w-full sm:overflow-x-auto">
+            {{ table(group.records, group.index, 'history-table-' ~ loop.index, card=True) }}
+          </div>
         </div>
       </section>
     {% else %}
-      <p class="text-sm text-base-medium">No completed history yet.</p>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <p class="text-sm text-base-medium">
+          {% if total_with_current %}
+            1 active completion (not yet archived to history).
+          {% else %}
+            No completed history yet.
+          {% endif %}
+        </p>
+        {% if total_with_current %}
+          {{ expand_history_link(expand_url, total_with_current) }}
+        {% endif %}
+      </div>
     {% endfor %}
   </div>
 {% endmacro %}

@@ -517,11 +517,12 @@ STYLES = {
 		},
 		"backToTop": "table-back-to-top fixed right-4 z-40 inline-grid size-10 cursor-pointer place-items-center rounded-full border border-base-light/70 bg-surface/95 text-base-dark shadow-md backdrop-blur-xs hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:border-kind-default focus-visible:bg-kind-bg focus-visible:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-kind-default",
 		"continuation": {
-			"bar": "flex flex-wrap items-center justify-center gap-3 px-4 py-4",
-			"status": "text-sm text-base-medium",
-			"button": "inline-flex min-h-9 cursor-pointer items-center justify-center rounded-md bg-surface px-4 py-1.5 text-sm font-semibold text-kind-default shadow-xs action-button-secondary disabled:cursor-not-allowed disabled:opacity-60",
-			"link": "inline-flex min-h-9 cursor-pointer items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:cursor-not-allowed disabled:opacity-60",
-			"error": "w-full text-center text-sm font-medium text-delete-default"
+			"bar": "flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs text-base-medium sm:px-1",
+			"status": "font-medium tabular-nums text-base-medium",
+			"actions": "inline-flex flex-wrap items-center gap-2",
+			"button": "inline-flex h-8 cursor-pointer items-center justify-center rounded-md border border-base-light/80 bg-surface px-3 text-xs font-medium text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-40",
+			"link": "inline-flex h-8 cursor-pointer items-center justify-center rounded-md px-2.5 text-xs font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-40",
+			"error": "w-full text-left text-xs font-medium text-delete-default"
 		},
 		"aggregation": {
 			"tfoot": "table-aggregation-foot",
@@ -536,8 +537,11 @@ STYLES = {
 			"menuItem": "table-aggregation-item flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-base-dark transition-colors hover:bg-base-bg focus-visible:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-kind-default",
 			"menuSeparator": "my-1 border-0 border-t border-base-light/50",
 			"clearAction": "mt-1 flex w-full cursor-pointer items-center justify-center rounded-md border-t border-base-light/50 px-2 pt-2 pb-1 text-xs font-medium text-base-medium transition-colors hover:text-delete-default focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-kind-default",
-			"toggle": "table-summary-toggle",
-			"mobileToggle": "table-summary-toggle inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-surface px-2.5 text-xs font-semibold text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default"
+			"toggle": "table-summary-toggle"
+		},
+		"history": {
+			"periodButton": "history-period-button inline-flex h-8 cursor-pointer items-center justify-center rounded px-2.5 text-xs font-medium text-base-medium transition-colors hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-task-default",
+			"currentBadge": "inline-flex w-fit items-center rounded-md bg-surface px-2 py-0.5 text-xs font-semibold leading-4 text-task-dark ring-1 ring-inset ring-task-light"
 		}
 	},
 	"task": {

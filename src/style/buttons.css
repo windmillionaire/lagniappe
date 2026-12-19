@@ -62,7 +62,7 @@
 	}
 }
 
-/* @style button.autofill button.compactCancel button.secondary table.continuation.button */
+/* @style button.autofill button.compactCancel button.secondary */
 .action-button-secondary {
 	background-color: var(--color-surface);
 	color: var(--kind-default);
@@ -152,6 +152,7 @@
 		&[data-role="skip-action"],
 		&[data-role="menu-trigger"],
 		&[data-action="compose-message"],
+		&[data-role="table-summary-toggle"],
 		&[lp-show],
 		&.mobile,
 		&:is(a) {

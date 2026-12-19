@@ -312,13 +312,18 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		loadAll.className = STYLES.table.continuation.link;
 		loadAll.textContent = "Load all";
 
+		const actions = document.createElement("div");
+		actions.dataset.role = "continuation-actions";
+		actions.className = STYLES.table.continuation.actions;
+		actions.append(loadAll, loadMore);
+
 		const error = document.createElement("p");
 		error.dataset.role = "continuation-error";
 		error.setAttribute("role", "alert");
 		error.className = STYLES.table.continuation.error;
 		error.hidden = true;
 
-		bar.append(status, loadMore, loadAll, error);
+		bar.append(status, actions, error);
 		anchor.insertAdjacentElement("afterend", bar);
 
 		const abort = new AbortController();

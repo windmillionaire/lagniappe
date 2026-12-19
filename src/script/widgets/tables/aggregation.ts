@@ -250,6 +250,11 @@ export class TableAggregation {
 		) {
 			return;
 		}
+		// On mobile, the Summary card renders at the top of the card stack (order: -1),
+		// so toggling Σ should never auto-scroll the viewport.
+		if (window.matchMedia?.("(max-width: 639.98px)")?.matches) {
+			return;
+		}
 		const rect = this.tfoot.getBoundingClientRect();
 		if (rect.height === 0 && rect.width === 0) return;
 		const viewportHeight =

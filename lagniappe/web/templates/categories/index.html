@@ -114,7 +114,7 @@
              {% if form_preload %}data-preload='{{ form_preload|tojson }}'{% endif %}
              hidden></div>
       {% endif %}
-      {{ mobile_toggles(index.table.columns, kind=index.table.kind, aggregatable=True) }}
+      {{ mobile_toggles(index.table.columns, kind=index.table.kind) }}
     </div>
     {% if can_edit %}{{ tools_section(category) }}{% endif %}
     {{ filter_bar(category) }}

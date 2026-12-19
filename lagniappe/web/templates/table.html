@@ -142,29 +142,12 @@
   </tr>
 {% endmacro %}
 
-{% macro mobile_toggles(columns, kind=None, aggregatable=False) %}
+{% macro mobile_toggles(columns, kind=None) %}
   <div id="mobile-controls"
        data-widget="MobileTableControls"
        data-visible="false"
        {% if kind %}data-kind="{{ kind }}"{% endif %}
        class="{{ styles.index.mobile.controls }}">
-    {% if aggregatable %}
-      <div data-role="mobile-summary-row"
-           class="{{ styles.index.mobile.row }} border-b border-base-light/50">
-        <span class="text-sm font-semibold text-base-dark">Summary row</span>
-        <button type="button"
-                data-role="table-summary-toggle"
-                data-for="table"
-                data-kind="default"
-                data-active="false"
-                aria-pressed="false"
-                aria-label="Toggle summary row"
-                class="{{ styles.table.aggregation.mobileToggle }}">
-          <span aria-hidden="true" class="font-semibold leading-none">Σ</span>
-          <span>Summary</span>
-        </button>
-      </div>
-    {% endif %}
     <div data-role="mobile-controls-header"
          class="{{ styles.index.mobile.header }}">
       <span>Column</span>
@@ -192,16 +175,9 @@
 {% endmacro %}
 
 {% macro table_controls_buttons(aggregatable=False) %}
-  <button type="button"
-          class="{{ styles.nav.mobileButton }}"
-          data-kind="default"
-          lp-show="table:MobileTableControls"
-          data-toggle="true"
-          aria-label="Table controls"
-          title="Table controls">{{ render_icon("column") }}</button>
   {% if aggregatable %}
     <button type="button"
-            class="{{ styles.nav.desktopButton }} {{ styles.table.aggregation.toggle }}"
+            class="{{ styles.nav.button }} {{ styles.table.aggregation.toggle }}"
             data-role="table-summary-toggle"
             data-for="table"
             data-kind="default"
@@ -210,6 +186,13 @@
             aria-label="Toggle summary row"
             title="Summary row"><span aria-hidden="true" class="font-semibold text-base leading-none">Σ</span></button>
   {% endif %}
+  <button type="button"
+          class="{{ styles.nav.mobileButton }}"
+          data-kind="default"
+          lp-show="table:MobileTableControls"
+          data-toggle="true"
+          aria-label="Table controls"
+          title="Table controls">{{ render_icon("column") }}</button>
   <button type="button"
           class="{{ styles.nav.desktopButton }}"
           data-kind="default"

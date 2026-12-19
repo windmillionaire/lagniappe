@@ -131,6 +131,23 @@ VIEW_PRELOADS = {
 		"/chunks/foundation.js",
 		"/chunks/upstreamUnavailable.js"
 	],
+	"taskHistory": [
+		"/chunks/views/taskHistory.js",
+		"/chunks/categoryHeader.js",
+		"/chunks/columnPopover.js",
+		"/chunks/connectivity.js",
+		"/chunks/core-foundation.js",
+		"/chunks/entityHeader.js",
+		"/chunks/foundation.js",
+		"/chunks/index-foundation.js",
+		"/chunks/inlineRename.js",
+		"/chunks/modalShell.js",
+		"/chunks/protocol.js",
+		"/chunks/table-aggregation.js",
+		"/chunks/ui-controls.js",
+		"/chunks/ui-resources.js",
+		"/chunks/upstreamUnavailable.js"
+	],
 	"user": [
 		"/chunks/views/user.js",
 		"/chunks/categoryHeader.js",

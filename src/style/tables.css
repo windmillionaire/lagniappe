@@ -442,6 +442,7 @@ tr[data-widget="TableSorting"] .table-sort-option:has(> input:checked) {
 
 	table#table:not([data-embedded]),
 	table#project-tasks-table,
+	table#task-history-table,
 	[data-role="completion-history"] table[data-card-table="true"] {
 		& > thead > tr[data-role="column-header"] > th[data-column-type="textarea"],
 		& > tbody > tr > td[data-column-type="textarea"] {
@@ -559,9 +560,18 @@ table[lp-component]
 
 /* @style table.default table.card table.embedded */
 @media (max-width: 639.98px) {
+	table#table:not([data-embedded]):not([data-visible="false"]):not(.hidden):not(
+		[hidden]
+	),
+	table[data-card-table="true"]:not([data-visible="false"]):not(.hidden):not(
+		[hidden]
+	) {
+		display: flex;
+		flex-direction: column;
+	}
+
 	table[id="table"]:not([data-embedded]),
 	table[data-card-table="true"] {
-		&,
 		& > tbody,
 		& > tbody > tr:not([data-role]),
 		& > tbody > tr > td {
@@ -569,6 +579,7 @@ table[lp-component]
 		}
 
 		& > thead {
+			order: -2;
 			display: block;
 			position: static;
 			height: 0;
@@ -983,7 +994,7 @@ tfoot.table-aggregation-foot {
 	white-space: nowrap;
 }
 
-/* @style table.aggregation.toggle table.aggregation.mobileToggle */
+/* @style table.aggregation.toggle */
 .table-summary-toggle[data-active="true"] {
 	border-color: var(--kind-default);
 	background-color: var(--kind-bg);
@@ -1149,8 +1160,9 @@ tfoot.table-aggregation-foot {
 			--agg-light: var(--kind-light);
 			--agg-default: var(--kind-default);
 			--agg-dark: var(--kind-dark);
+			order: -1;
 			display: block;
-			margin: 0.25rem 1rem 0.75rem 1rem;
+			margin: 0 1rem 0.75rem 1rem;
 			border-radius: 0.375rem;
 			border: 2px solid var(--agg-default);
 			background-color: var(--color-surface);
@@ -1253,6 +1265,16 @@ tfoot.table-aggregation-foot {
 		--agg-dark: var(--color-project-dark);
 	}
 
+	[data-kind="task_history"]
+		table[data-card-table="true"]
+		> tfoot.table-aggregation-foot,
+	table#task-history-table > tfoot.table-aggregation-foot {
+		--agg-bg: var(--color-page-bg);
+		--agg-light: var(--color-page-light);
+		--agg-default: var(--color-page-default);
+		--agg-dark: var(--color-page-dark);
+	}
+
 	[data-kind="category"]
 		table[id="table"]:not([data-embedded])
 		> tfoot.table-aggregation-foot {
@@ -1260,5 +1282,113 @@ tfoot.table-aggregation-foot {
 		--agg-light: var(--color-category-light);
 		--agg-default: var(--color-category-default);
 		--agg-dark: var(--color-category-dark);
+	}
+
+	table#task-history-table {
+		& > tbody > tr > td[data-column="completed_on"] {
+			font-size: 0.9375rem;
+			font-weight: 600;
+			order: -1;
+			border-top: 0;
+			border-bottom: 1px solid var(--kind-default);
+			color: var(--kind-dark);
+			background-color: var(--kind-bg);
+			padding: 0.625rem 0.75rem;
+
+			&::before {
+				display: none;
+			}
+
+			& + td[data-column][data-sort-value] {
+				border-top: 0;
+			}
+		}
+
+		& > tbody > tr > td[data-column="selector"] {
+			display: none;
+		}
+	}
+}
+
+/* ==========================================================================
+   EXPANDED TASK HISTORY VIEW
+   ========================================================================== */
+
+/* @style table.history.periodButton */
+.history-period-button[data-active="true"] {
+	background-color: var(--color-surface);
+	color: var(--color-task-dark);
+	font-weight: 600;
+	box-shadow: var(--shadow-xs);
+}
+
+/* @style table.card table.aggregation.tfoot table.scrollWrapper */
+@media (min-width: 640px) {
+	table#task-history-table > tbody > tr[lp-entity] {
+		cursor: pointer;
+		transition: background-color 100ms ease;
+
+		&:hover,
+		&:focus-visible {
+			background-color: color-mix(
+				in oklab,
+				var(--color-base-bg) 55%,
+				var(--color-surface)
+			);
+			outline: none;
+		}
+	}
+
+	[data-role="table-scroll"][data-overflow-x="true"]
+		> table#task-history-table {
+		& > thead > tr[data-role="column-header"] > th[data-column="completed_on"],
+		& > tbody > tr[lp-entity] > td[data-column="completed_on"],
+		&
+			> tfoot.table-aggregation-foot
+			> tr[data-role="aggregation-row"]
+			> td[data-column="completed_on"] {
+			position: sticky;
+			left: 0;
+			z-index: 20;
+		}
+
+		& > thead > tr[data-role="column-header"] > th[data-column="completed_on"] {
+			z-index: 30;
+		}
+
+		& > tbody > tr[lp-entity] > td[data-column="completed_on"] {
+			z-index: 10;
+			background-color: var(--table-sticky-bg, var(--color-surface));
+		}
+
+		&
+			> tfoot.table-aggregation-foot
+			> tr[data-role="aggregation-row"]
+			> td[data-column="completed_on"] {
+			z-index: 25;
+		}
+	}
+
+	[data-role="table-scroll"][data-overflow-x="true"][data-scrolled-x="true"]
+		> table#task-history-table {
+		& > thead > tr[data-role="column-header"] > th[data-column="completed_on"],
+		& > tbody > tr[lp-entity] > td[data-column="completed_on"] {
+			box-shadow:
+				inset -1px 0 0
+				color-mix(in oklab, var(--color-base-light) 70%, transparent),
+				var(--shadow-sticky-col);
+		}
+
+		&
+			> tfoot.table-aggregation-foot
+			> tr[data-role="aggregation-row"]
+			> td[data-column="completed_on"] {
+			box-shadow:
+				inset 0 2px 0
+				color-mix(in oklab, var(--color-base-light) 70%, transparent),
+				inset -1px 0 0
+				color-mix(in oklab, var(--color-base-light) 70%, transparent),
+				var(--shadow-sticky-col);
+		}
 	}
 }

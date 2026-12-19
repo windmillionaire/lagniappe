@@ -2712,6 +2712,7 @@ test("test_base_table_handles_thead_sort_clicks_and_outside_dismissal", async (t
 	const tbody = document.getElementById("tbody");
 	const deactivated = [];
 	const sortingPanel = { visible: true, disable() {}, reconcile() {} };
+	const visibilityPanel = { visible: false, disable() {}, reconcile() {} };
 	const component = {
 		elt: table,
 		active: sortingPanel,
@@ -2720,7 +2721,7 @@ test("test_base_table_handles_thead_sort_clicks_and_outside_dismissal", async (t
 			widget.visible = false;
 			return true;
 		},
-		widgets: { TableSorting: sortingPanel },
+		widgets: { TableSorting: sortingPanel, TableVisibility: visibilityPanel },
 	};
 	const widget = new BaseTable({
 		view: { elt: document.querySelector("main") },
@@ -2739,7 +2740,24 @@ test("test_base_table_handles_thead_sort_clicks_and_outside_dismissal", async (t
 	assert.equal(dispatched[0].column, "name");
 	assert.equal(dispatched[0].button, document.getElementById("sort-btn"));
 
+	// Clicking outside does not close the inline TableSorting bar (closed via × or Escape).
 	document.getElementById("outside").click();
 	await new Promise((resolve) => setTimeout(resolve, 0));
-	assert.deepEqual(deactivated, [sortingPanel]);
+	assert.deepEqual(deactivated, []);
+	assert.equal(sortingPanel.visible, true);
+
+	// Pressing Escape closes the open TableSorting bar.
+	document.dispatchEvent(
+		new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+	);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(sortingPanel.visible, false);
+	assert.ok(deactivated.includes(sortingPanel));
+
+	// Clicking outside still closes TableVisibility if open.
+	deactivated.length = 0;
+	visibilityPanel.visible = true;
+	document.getElementById("outside").click();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.deepEqual(deactivated, [visibilityPanel]);
 });

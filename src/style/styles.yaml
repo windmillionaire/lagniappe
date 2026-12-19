@@ -962,15 +962,15 @@ index:
     row:
       classes: flex flex-row items-center justify-between gap-3 py-1.5 group/form
       intent: row presentation within index mobile
-      surfaces: [server]
+      surfaces: [server, frontend]
     status:
       classes: inline-flex items-center rounded-md border border-kind-light bg-surface/90 px-2 py-0.5 text-xs font-medium text-kind-dark
       intent: active sort or filter summary badge beside a column title in mobile table controls
-      surfaces: [server]
+      surfaces: [server, frontend]
     unchecked:
       classes: text-base-medium invisible group-data-[active=false]/toggle:visible
       intent: neutral unchecked visibility icon inside mobile table controls
-      surfaces: [server]
+      surfaces: [server, frontend]
   tools:
     dropdown:
       toggle:
@@ -1621,7 +1621,7 @@ table:
     th:
       classes: "group/header max-w-48 gap-2 truncate py-2.5 px-3 text-left font-medium data-[active=false]:border-b data-[active=false]:border-base-light/70"
       intent: th presentation within table thead
-      surfaces: [server]
+      surfaces: [server, frontend]
     actionCell:
       classes: sticky right-0 z-20 w-px min-w-px max-w-px p-0 align-top overflow-visible
       intent: zero-width header cell that anchors embedded table actions without consuming a column
@@ -1643,19 +1643,19 @@ table:
     expandButton:
       classes: group/toggle action-icon-button table-expand-toggle cursor-pointer transition-colors duration-100 hover:bg-surface-raised
       intent: desktop full-width toggle button in the trailing header cell of entity index tables
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [action-icon-button, table-expand-toggle]
       css: [src/style/buttons.css, src/style/tables.css]
   cell:
     action:
       classes: w-px px-3 py-2.5 text-right text-lg font-medium whitespace-nowrap
       intent: action presentation within table header selector cell
-      surfaces: [server]
+      surfaces: [server, frontend]
     compact:
       th:
         classes: group/header w-36 min-w-32 max-w-44 py-2.5 px-3 text-left font-medium leading-snug whitespace-nowrap data-[active=false]:border-b data-[active=false]:border-base-light/70
         intent: th presentation within table cell compact
-        surfaces: [server]
+        surfaces: [server, frontend]
   visibility:
     popover:
       classes: table-visibility-popover
@@ -1667,7 +1667,7 @@ table:
     title:
       classes: font-semibold align-middle group-data-[sorting=true]/header:text-kind-dark
       intent: title presentation within table filters
-      surfaces: [server]
+      surfaces: [server, frontend]
     bar:
       classes: p-3 border-t border-base-light/50 bg-kind-bg
       intent: desktop table sort and filter control drawer cell
@@ -1691,16 +1691,16 @@ table:
       container:
         classes: ml-1.5 inline-grid align-middle text-base-medium
         intent: container presentation within table filters icon
-        surfaces: [server]
+        surfaces: [server, frontend]
         css: [src/style/tables.css]
       active:
         classes: "[grid-area:1/1] group-data-[sorting=true]/header:invisible hover:text-kind-default"
         intent: available filter action shown on unfiltered table columns
-        surfaces: [server]
+        surfaces: [server, frontend]
       inactive:
         classes: "[grid-area:1/1] invisible text-kind-default group-data-[sorting=true]/header:visible hover:text-delete-default"
         intent: clear-filter action shown on actively filtered table columns
-        surfaces: [server]
+        surfaces: [server, frontend]
   editStatus:
     classes: table-edit-status hidden sm:inline-flex items-center text-xs font-semibold text-project-dark whitespace-nowrap
     intent: compact pill matching editable table cells as a visual key
@@ -1720,25 +1720,27 @@ table:
     css: [src/style/tables.css]
   continuation:
     bar:
-      classes: flex flex-wrap items-center justify-center gap-3 px-4 py-4
-      intent: centered footer action strip below a lazily paginated entity table
+      classes: flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs text-base-medium sm:px-1
+      intent: footer action strip below a lazily paginated entity table pairing status on the left with load actions on the right
       surfaces: [frontend]
     status:
-      classes: text-sm text-base-medium
+      classes: font-medium tabular-nums text-base-medium
       intent: loaded row count or chunk progress label in the table continuation footer
       surfaces: [frontend]
-    button:
-      classes: inline-flex min-h-9 cursor-pointer items-center justify-center rounded-md bg-surface px-4 py-1.5 text-sm font-semibold text-kind-default shadow-xs action-button-secondary disabled:cursor-not-allowed disabled:opacity-60
-      intent: outlined action button to load the next batch of table rows on demand
+    actions:
+      classes: inline-flex flex-wrap items-center gap-2
+      intent: right-aligned action group holding Load all and Load more buttons in the table continuation footer
       surfaces: [frontend]
-      hooks: [action-button-secondary]
-      css: [src/style/buttons.css]
+    button:
+      classes: inline-flex h-8 cursor-pointer items-center justify-center rounded-md border border-base-light/80 bg-surface px-3 text-xs font-medium text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-40
+      intent: compact bordered action button to load the next batch of table rows on demand
+      surfaces: [frontend]
     link:
-      classes: inline-flex min-h-9 cursor-pointer items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:cursor-not-allowed disabled:opacity-60
+      classes: inline-flex h-8 cursor-pointer items-center justify-center rounded-md px-2.5 text-xs font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-40
       intent: quiet secondary action to load all remaining table rows on demand
       surfaces: [frontend]
     error:
-      classes: w-full text-center text-sm font-medium text-delete-default
+      classes: w-full text-left text-xs font-medium text-delete-default
       intent: inline retryable error feedback in the table continuation footer
       surfaces: [frontend]
   aggregation:
@@ -1806,16 +1808,21 @@ table:
       surfaces: [frontend]
     toggle:
       classes: table-summary-toggle
-      intent: active-state styling hook for desktop and toolbar summary row toggle buttons
+      intent: active-state styling hook for header and toolbar summary row toggle buttons
       surfaces: [server]
       hooks: [table-summary-toggle]
       css: [src/style/tables.css]
-    mobileToggle:
-      classes: table-summary-toggle inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-surface px-2.5 text-xs font-semibold text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default
-      intent: mobile controls drawer toggle button for showing or hiding the table summary card
+  history:
+    periodButton:
+      classes: history-period-button inline-flex h-8 cursor-pointer items-center justify-center rounded px-2.5 text-xs font-medium text-base-medium transition-colors hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-task-default
+      intent: segmented period preset button inside the Expanded Task History toolbar
       surfaces: [server]
-      hooks: [table-summary-toggle]
+      hooks: [history-period-button]
       css: [src/style/tables.css]
+    currentBadge:
+      classes: inline-flex w-fit items-center rounded-md bg-surface px-2 py-0.5 text-xs font-semibold leading-4 text-task-dark ring-1 ring-inset ring-task-light
+      intent: standard rounded-md badge marking a recurring task's live completed occurrence in Expanded Task History
+      surfaces: [frontend]
 
 task:
   actionIconContext:
@@ -2037,7 +2044,7 @@ toggle:
     enabled:
       classes: text-kind-default invisible group-data-[active=true]/toggle:visible
       intent: enabled presentation within toggle icon
-      surfaces: [server]
+      surfaces: [server, frontend]
     disabled:
       classes: text-kind-default invisible group-data-[active=false]/toggle:visible
       intent: disabled presentation within toggle icon

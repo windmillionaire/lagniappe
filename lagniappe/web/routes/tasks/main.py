@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from lagniappe.web.auth import EntityContext
     from typing import Unpack
 
-from flask import abort, g, request, get_template_attribute, url_for
+from flask import abort, g, make_response, render_template, request, get_template_attribute, url_for
 from flask_login import current_user
 
 from lagniappe.core import exceptions
@@ -29,6 +29,8 @@ from lagniappe.core.entities import Entities, index
 from lagniappe.core.tools import dates
 from lagniappe.core.properties.schema import SchemaFields
 from lagniappe.core.tools.forms.definitions import history_groups, history_values_for
+from lagniappe.core.tools.forms.history_series import build_task_history_series
+from lagniappe.core.tools.database import task_history as task_history_db
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools import collaboration
 from lagniappe.core.tools.auth.references import (
@@ -732,7 +734,94 @@ def history(
         ),
     }
     template = get_template_attribute("tasks/history.html", "completion_history")
-    return template(groups, pagination=pagination), 200
+    expand_url = url_for("tasks.history_view", key=task.urlsafe_key)
+    total_with_current = total + (1 if task.completed else 0)
+    return template(
+        groups,
+        pagination=pagination,
+        expand_url=expand_url,
+        total_with_current=total_with_current,
+    ), 200
+
+
+@tasks.route("<key>/history/data", methods=["GET"])
+@permission(Resource.TASK, Action.VIEW, no_store=True)
+def history_data(
+    key: str, **kwargs: Unpack[EntityContext[models.Task]]
+) -> ResponseReturnValue:
+    task = kwargs["entity"]
+    requested_limit = request.args.get("limit", type=int)
+    limit = (
+        max(1, min(requested_limit, task_history_db.SERIES_MAX_LIMIT))
+        if requested_limit is not None
+        else task_history_db.SERIES_MAX_LIMIT
+    )
+    payload = build_task_history_series(
+        task,
+        limit=limit,
+        user_timezone=str(dates.user_timezone()),
+        can_edit=bool(task.allowed(Action.EDIT)),
+    )
+    etag = payload["etag"]
+    g.NO_CACHE = False
+    g.fingerprint = etag
+    if request.if_none_match.contains(etag):
+        response = make_response("", 304)
+        response.headers["Cache-Control"] = "private, no-cache"
+        return response
+    response = make_response(responses.json_response(payload))
+    response.headers["Cache-Control"] = "private, no-cache"
+    return response
+
+
+def _schedule_summary_label(schedule: object) -> str:
+    if not isinstance(schedule, dict):
+        return ""
+    recurring = schedule.get("recurring")
+    if isinstance(recurring, dict) and recurring.get("interval") and recurring.get("unit"):
+        interval = int(recurring["interval"])
+        unit = str(recurring["unit"])
+        return f"Every {interval} {unit}{'s' if interval != 1 else ''} after completion"
+    scheduled = schedule.get("scheduled")
+    if isinstance(scheduled, dict):
+        return str(scheduled.get("user_prompt") or scheduled.get("mode") or "").strip()
+    periodic = schedule.get("periodic")
+    if isinstance(periodic, dict):
+        return str(periodic.get("user_prompt") or periodic.get("description") or "").strip()
+    return ""
+
+
+@tasks.route("<key>/history/view", methods=["GET"])
+@permission(Resource.TASK, Action.VIEW, no_store=True)
+def history_view(
+    key: str, **kwargs: Unpack[EntityContext[models.Task]]
+) -> ResponseReturnValue:
+    task = load_route_entity(kwargs["entity"], request=Fetch.direct())
+    page = task.page if getattr(task.properties.page, "is_set", False) else None
+    project = task.project if getattr(task.properties.project, "is_set", False) else None
+    schedule_summary = _schedule_summary_label(task.schedule)
+    page_url = (
+        url_for("pages.view", key=page.urlsafe_key, tab="tasks")
+        if page is not None and page.urlsafe_key
+        else None
+    )
+    project_url = (
+        url_for("projects.view", key=project.urlsafe_key)
+        if project is not None and project.urlsafe_key
+        else None
+    )
+    return render_template(
+        "tasks/history_view.html",
+        task=task,
+        page=page,
+        page_url=page_url,
+        project=project,
+        project_url=project_url,
+        schedule_summary=schedule_summary,
+        can_edit=bool(task.allowed(Action.EDIT)),
+        data_url=url_for("tasks.history_data", key=task.urlsafe_key),
+        back_url=page_url or url_for("tasks.task_index"),
+    )
 
 
 @tasks.route("<key>/completion-details", methods=["GET"])

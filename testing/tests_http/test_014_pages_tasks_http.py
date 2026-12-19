@@ -1749,3 +1749,186 @@ def test_page_files_renders_permission_filtered_from_tasks_section(
     assert "Inspect Valve" in section.get_text()
     assert "Secret Audit" not in section.get_text()
     assert soup.select_one("[data-role='empty']") is None
+
+
+def test_task_history_view_and_data_etag_and_permissions_http(
+    monkeypatch, authenticated_http_client
+):
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities.page import Page
+    from lagniappe.core.entities.task import Task
+    from lagniappe.core.entities.user import User
+    from lagniappe.core.tools.forms import history_series
+    from lagniappe.web import auth as web_auth
+    from lagniappe.web.routes.tasks import main as tasks_routes
+
+    def _make_key(kind: str, ident: str) -> Key:
+        return Key(kind, ident, project="test-history-view-http")
+
+    owner_page_row = DatastoreEntity(_make_key("instances", "up-60"))
+    owner_page_row.update(
+        {"type": "page", "name": "Owner", "hash": "uphash0060", "active": True}
+    )
+    owner_row = DatastoreEntity(_make_key("users", "u-60"))
+    owner_row.update(
+        {
+            "name": "Owner",
+            "email": "owner@example.com",
+            "hash": "uhash0060",
+            "active": True,
+            "owner": True,
+            "admin": True,
+            "public": False,
+            "page": owner_page_row.key,
+            "last_login": datetime(2026, 12, 18, 8, 0, tzinfo=UTC),
+        }
+    )
+    owner = User(owner_row)
+    owner._testing = True
+    owner.properties.groups._value = []
+    owner.properties.permissions._value = {}
+    owner.properties.page._value = Page(owner_page_row)
+
+    page_row = DatastoreEntity(_make_key("instances", "pg-60"))
+    page_row.update({"type": "page", "name": "Daily Routines", "hash": "pg60"})
+    page = Page(page_row)
+
+    task_row = DatastoreEntity(_make_key("instances", "t-60"))
+    task_row.update(
+        {
+            "type": "task",
+            "name": "Morning Weigh-in",
+            "hash": "thash0060",
+            "page": page.key,
+            "completed": True,
+            "modified": datetime(2026, 12, 18, 12, 0, tzinfo=UTC),
+        }
+    )
+    task = Task(task_row)
+    task.properties.page._value = page
+    task.properties.project._value = None
+    task.properties.form._value = None
+
+    allowed_state = {"view": True, "edit": True}
+    task.allowed = (  # type: ignore[method-assign]
+        lambda action, *_a, **_k: allowed_state["edit"]
+        if action == Action.EDIT
+        else allowed_state["view"]
+    )
+
+    sample_payload = {
+        "task": {
+            "key": task.urlsafe_key,
+            "hash": task.hash,
+            "name": task.name,
+            "completed": True,
+        },
+        "total": 1,
+        "loaded": 1,
+        "truncated": False,
+        "limit": 2000,
+        "has_current": True,
+        "timezone": "UTC",
+        "columns": [
+            {
+                "id": "completed_on",
+                "field_id": "completed_on",
+                "title": "Completed",
+                "ordering": "date",
+                "kind": "builtin",
+                "field_type": "date",
+                "selected": True,
+                "generations": [],
+                "form_key": None,
+            }
+        ],
+        "generations": [],
+        "rows": [
+            {
+                "key": task.urlsafe_key,
+                "current": True,
+                "can_inspect": True,
+                "has_form": False,
+                "generation": 0,
+                "completed_on": 1797595200,
+                "completed_date": "2026-12-18",
+                "completed_display": "Dec 18, 2026",
+                "completed_by": "Owner",
+                "name": "Morning Weigh-in",
+                "description": "",
+                "files": 0,
+                "values": {},
+            }
+        ],
+        "etag": "etag0123456789abcdef0123",
+    }
+
+    monkeypatch.setattr(
+        tasks_routes,
+        "build_task_history_series",
+        lambda *_a, **_kw: sample_payload,
+    )
+    monkeypatch.setattr(
+        history_series,
+        "build_task_history_series",
+        lambda *_a, **_kw: sample_payload,
+    )
+    monkeypatch.setattr(
+        tasks_routes,
+        "load_route_entity",
+        lambda entity, **_kw: entity,
+    )
+    monkeypatch.setattr(
+        web_auth,
+        "_load_request_context",
+        lambda *_a, **_kw: (owner, task),
+    )
+
+    client = authenticated_http_client(owner)
+
+    # 1. Expanded Task History HTML view renders cleanly with breadcrumb and chart/table hosts
+    view_res = client.get(f"/tasks/{task.urlsafe_key}/history/view")
+    assert view_res.status_code == 200
+    soup = BeautifulSoup(view_res.get_data(as_text=True), "html.parser")
+    view_root = soup.select_one("[lp-view][data-kind='task_history']")
+    assert view_root is not None
+    assert view_root.get("data-data-url") == f"/tasks/{task.urlsafe_key}/history/data"
+    assert soup.select_one("#task-history-table[data-aggregatable='true']") is not None
+    assert soup.select_one("[data-role='history-charts-host']") is not None
+    assert "Daily Routines" in soup.get_text()
+    assert "Morning Weigh-in" in soup.get_text()
+
+    # 2. Compact /history/data endpoint returns JSON + ETag and honors If-None-Match -> 304
+    data_res = client.get(f"/tasks/{task.urlsafe_key}/history/data")
+    assert data_res.status_code == 200
+    assert data_res.headers.get("ETag") == '"etag0123456789abcdef0123"'
+    assert "private" in (data_res.headers.get("Cache-Control") or "")
+    body = data_res.get_json()
+    assert body["total"] == 1
+    assert body["has_current"] is True
+
+    revalidated = client.get(
+        f"/tasks/{task.urlsafe_key}/history/data",
+        headers={"If-None-Match": '"etag0123456789abcdef0123"'},
+    )
+    assert revalidated.status_code == 304
+
+    # 3. Inline /history drawer renders Expand link even when only current completion exists
+    monkeypatch.setattr(
+        task,
+        "history_page",
+        lambda **_kw: ([], SimpleNamespace(total=0, page=1, total_pages=1, previous=None, following=None)),
+    )
+    inline_res = client.get(f"/tasks/{task.urlsafe_key}/history")
+    assert inline_res.status_code == 200
+    inline_soup = BeautifulSoup(inline_res.get_data(as_text=True), "html.parser")
+    expand_link = inline_soup.select_one("a[data-role='history-expand']")
+    assert expand_link is not None
+    assert expand_link.get("href") == f"/tasks/{task.urlsafe_key}/history/view"
+    assert "(1)" in expand_link.get_text()
+
+    # 4. View permission is strictly enforced (403 when disallowed)
+    allowed_state["view"] = False
+    assert client.get(f"/tasks/{task.urlsafe_key}/history/view").status_code == 403
+    assert client.get(f"/tasks/{task.urlsafe_key}/history/data").status_code == 403
