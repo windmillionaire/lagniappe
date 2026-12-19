@@ -39,7 +39,7 @@ Builder **Undo** reverses staged draft edits *before* saving; once you save and 
 - **Input (Text)** → *Deterministic*: `Text` (Textarea), `Number`, `Email`, `Phone Number`, `Date`, `Time`.
 - **Input (Number, Email, Phone Number, Date, Time)** → *Deterministic*: `Input (Text)`, `Text` (Textarea) only.
 - **Text (Textarea)** → *Deterministic*: `Input (Text)` (newlines become spaces); *AI*: `Table`, `Todo List` *(Task Forms only)*.
-- **Checkbox** → *Deterministic*: `Input (Text)` (`True`/`False`), `Radio Group` (auto-creates `True` and `False` options).
+- **Checkbox** → *Deterministic*: `Input (Text)` (`True`/`False`), `Radio Group`, `Select` (single; auto-creates `True` and `False` options).
 - **Radio Group ↔ Select (single)** → *Deterministic*: `Input (Text)` (selected label) and each other (keeps options).
 - **Select (multiple)** → *Deterministic*: `Input (Text)` (flattened labels), `Radio Group` (keeps options; records with > 1 selected choice clear).
 - **External Link** → *Deterministic*: `Input (Text)` (URL), `Bookmark` *(Page Forms)*.

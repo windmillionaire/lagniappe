@@ -33,7 +33,7 @@ def test_capabilities_are_schema_only():
     assert catalog["rules"]["textarea"]["table"] == "ai"
     assert catalog["rules"]["textarea"]["todo"] == "ai"
     for source, replacements in {
-        "checkbox": {"text", "radio"},
+        "checkbox": {"text", "radio", "select"},
         "out": {"text", "bookmark"},
         "in": set(),
         "location": {"text"},
@@ -101,7 +101,7 @@ def test_schema_diff_preserves_ids_and_rejects_unsupported_changes():
     for before, after in [
         (field("signature"), field("text")),
         (field("checkbox"), field("time")),
-        (field("checkbox"), field("select")),
+        (field("checkbox"), field("multiple")),
         (field("checkbox"), field("number")),
         (field("in"), field("text")),
         (field("text"), field("radio")),
@@ -183,6 +183,40 @@ def test_table_and_collection_conversions():
     assert convert_submission({"answer": "unchecked"}, changes)[0] == {
         "answer": ["unchecked"]
     }
+    checkbox_to_select = field(
+        "select",
+        options=[
+            {"value": "true", "label": "True"},
+            {"value": "false", "label": "False"},
+        ],
+    )
+    assert convert_value(True, field("checkbox"), checkbox_to_select) == (
+        "true",
+        "converted",
+    )
+    assert convert_value(False, field("checkbox"), checkbox_to_select) == (
+        "false",
+        "converted",
+    )
+    custom_select = field(
+        "select",
+        options=[
+            {"value": "minimal", "label": "Minimal"},
+            {"value": "complete", "label": "Complete"},
+        ],
+    )
+    assert convert_value(
+        True,
+        field("checkbox"),
+        custom_select,
+        mapping={"true": "complete", "false": None},
+    ) == ("complete", "converted")
+    assert convert_value(
+        False,
+        field("checkbox"),
+        custom_select,
+        mapping={"true": "complete", "false": None},
+    ) == (MISSING, "invalid")
     todo = {
         "items": [
             {"text": "notes", "checked": False},
