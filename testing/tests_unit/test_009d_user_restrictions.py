@@ -411,3 +411,58 @@ def test_restrictions_clear_removes_session_blob():
         user.properties.restrictions.clear()
 
         assert "restrictions" not in session
+
+
+@pytest.mark.unit
+def test_task_restrictions_include_user_pages_and_uncached_own_page():
+    # Real Redis ENTITY_HASHES stores user-owned pages with kind == "user".
+    member = TestEntities.get(
+        "USER",
+        {
+            "name": "Reassigned Member",
+            "hash": "reassigned-member",
+            "page": {"name": "Marcus Reed", "hash": "marcus-page"},
+            "permissions": {"marcus-page": "EDIT"},
+        },
+    )
+    with MockRestrictions(
+        kind_overrides={
+            "marcus-page": {
+                "hash": "marcus-page",
+                "kind": "user",
+                "requires": ["users"],
+            }
+        }
+    ).patch_cache():
+        assert member.properties.restrictions.task == ["marcus-page"]
+
+    # Public users' pages return to_cache == {} and are omitted from ENTITY_HASHES.
+    public_user = TestEntities.get(
+        "USER",
+        {
+            "name": "Public Adopter",
+            "hash": "public-adopter",
+            "page": {"name": "Public Page", "hash": "public-page"},
+            "permissions": {"public-page": "EDIT"},
+        },
+    )
+    with MockRestrictions().patch_cache() as details:
+        details.side_effect = lambda _hashes: {}
+        assert public_user.properties.restrictions.task == ["public-page"]
+
+    # Users who inherit access to their own page via Users: View still see My Page tasks.
+    users_viewer = TestEntities.get(
+        "USER",
+        {
+            "name": "Users Viewer",
+            "hash": "users-viewer",
+            "page": {
+                "name": "Viewer Page",
+                "hash": "viewer-page",
+                "requires": ["users", "viewer-page"],
+            },
+            "permissions": {"users": "VIEW"},
+        },
+    )
+    with MockRestrictions().patch_cache():
+        assert users_viewer.properties.restrictions.task == ["viewer-page"]

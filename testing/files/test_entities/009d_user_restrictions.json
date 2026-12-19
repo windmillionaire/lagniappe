@@ -38,7 +38,7 @@
 						"search": ["forms", "models", "puser1", "users"],
 						"user_assign": [],
 						"category_edit": [],
-						"task": ["models"],
+						"task": ["models", "puser1"],
 						"page": ["models"],
 						"form": false,
 						"users": false

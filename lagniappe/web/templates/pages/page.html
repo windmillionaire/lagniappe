@@ -49,12 +49,20 @@
           {{- name_separator() -}}
         </span><wbr>
       {%- elif page.categories -%}
-        <span class="{{ styles.entity.name.parent }}">
-          <a href="{{ url_for('categories.index', key=page.categories[0].urlsafe_key) }}"
-             data-kind="category"
-             class="{{ styles.link.default }}">{{- page.categories[0].name -}}</a>
-          {{- name_separator() -}}
-        </span><wbr>
+        {%- set ns = namespace(parent_category=none) -%}
+        {%- for cat in page.categories -%}
+          {%- if ns.parent_category is none and cat.allowed(Action.VIEW) -%}
+            {%- set ns.parent_category = cat -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {%- if ns.parent_category -%}
+          <span class="{{ styles.entity.name.parent }}">
+            <a href="{{ url_for('categories.index', key=ns.parent_category.urlsafe_key) }}"
+               data-kind="category"
+               class="{{ styles.link.default }}">{{- ns.parent_category.name -}}</a>
+            {{- name_separator() -}}
+          </span><wbr>
+        {%- endif -%}
       {%- endif -%}
       <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
         {#- Prevent indentation from becoming leading inline title space. -#}

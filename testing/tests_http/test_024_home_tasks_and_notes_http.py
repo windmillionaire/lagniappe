@@ -249,7 +249,7 @@ def test_home_task_response_respects_active_scope(monkeypatch):
     with flask_app.test_request_context("/"):
         monkeypatch.setattr(
             "lagniappe.web.responses.current_user",
-            SimpleNamespace(page=admin_page),
+            SimpleNamespace(page=admin_page, is_admin=True),
         )
         monkeypatch.setattr(
             "lagniappe.web.responses.get_template_attribute",
@@ -353,7 +353,7 @@ def test_task_change_due_date_supports_exact_undo_restore_and_completed_flag(
     with flask_app.test_request_context("/"):
         monkeypatch.setattr(
             "lagniappe.web.responses.current_user",
-            SimpleNamespace(page=admin_page),
+            SimpleNamespace(page=admin_page, is_admin=True),
         )
         res_done, status_done = tasks_main._home_task_response(task, scope="due")
         assert status_done == 200

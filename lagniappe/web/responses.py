@@ -50,6 +50,7 @@ from lagniappe.core.definitions import (
 )
 from lagniappe.core.definitions.manual import VALID_MANUAL_SECTIONS
 from lagniappe.core.entities import Entities
+from lagniappe.core.properties.home import visible_user_task_count
 from lagniappe.core.properties.schema import SchemaFields
 from lagniappe.core.tools.forms.definitions import (
     definition_for,
@@ -1215,12 +1216,12 @@ def home_section(section: HomeProperty) -> tuple[str, int] | None:
 
 def home_task(task: models.Task) -> tuple[Response, int]:
     template = get_template_attribute("home/tasks.html", "task")
-    count = database_get.user_task_count(current_user.page)
+    count = visible_user_task_count(cast("models.User", current_user))
     return jsonify({"html": template(task), "count": count}), 200
 
 
 def home_task_removed(task: models.Task | None = None) -> tuple[Response, int]:
-    count = database_get.user_task_count(current_user.page)
+    count = visible_user_task_count(cast("models.User", current_user))
     payload: dict[str, object] = {"removed": True, "count": count}
     if task is not None:
         payload["name"] = task.name

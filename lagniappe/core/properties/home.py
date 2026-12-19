@@ -140,6 +140,31 @@ def _datetime_timestamp(value: object) -> float:
     return value.timestamp() if isinstance(value, datetime) else 0.0
 
 
+def visible_user_task_count(user: User) -> int:
+    """Count active incomplete tasks on or assigned to ``user.page`` that ``user`` can view."""
+    viewer_page = getattr(user, "page", None)
+    if viewer_page is None:
+        return 0
+    if getattr(user, "is_admin", False):
+        return database_get.user_task_count(viewer_page)
+
+    rows = database_get.user_open_tasks(viewer_page)
+    if not rows:
+        return 0
+
+    task_pages = [
+        viewer_page if page_key == viewer_page.key else page_key
+        for row in rows
+        if (page_key := getattr(row, "db", row).get("page"))
+    ]
+    return sum(
+        1
+        for task in Entities.fetch(*rows, *task_pages, request=Fetch.direct())
+        if getattr(task, "kind", None) == "task"
+        and task.allowed(Action.VIEW, user=user)
+    )
+
+
 class TaskList(HomeProperty):
     _id = "tasks"
     _label = "Tasks"
@@ -223,7 +248,7 @@ class TaskList(HomeProperty):
 
     @property
     def count(self) -> int:
-        return database_get.user_task_count(self._user.page)
+        return visible_user_task_count(self._user)
 
 
 class StarredList(HomeProperty[str | int]):

@@ -516,3 +516,17 @@ test("test_help_content_and_manual_code_constrain_mobile_width", () => {
 		/\[data-role="manual-content"\] :not\(pre\) > code\s*\{[\s\S]*?overflow-wrap:\s*anywhere;/,
 	);
 });
+
+test("test_page_photo_stays_hidden_until_view_initialization_on_all_viewports", () => {
+	const stateCss = readFileSync("./src/style/state.css", "utf8");
+	const photoRule =
+		/\[lp-view\]\[data-kind="page"\]:not\(\[initialized\]\)\s*#photo\s*\{\s*display:\s*none;\s*\}/;
+	const mobileMediaStart = stateCss.indexOf("@media (width < 640px)");
+
+	assert.ok(mobileMediaStart > 0, "Expected mobile first-paint media query");
+	assert.match(
+		stateCss.slice(0, mobileMediaStart),
+		photoRule,
+		"Page #photo must stay hidden before initialization on desktop as well as mobile",
+	);
+});

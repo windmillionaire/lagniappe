@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 type GroupMembership = list[str] | Literal[Restriction.BELONGS_TO_ALL, Restriction.BELONGS_TO_NONE]
 type AccessField = Literal['search', 'task', 'form', 'project', 'models', 'page', 'users', 'category', 'user_assign', 'category_edit', 'user_message']
 type PermissionDetails = Mapping[str, CachedDetail]
+_GLOBAL_PERMISSION_KEYS = frozenset({"users", "models", "forms"})
 
 
 def _detail_hash(detail: CachedDetail) -> str:
@@ -65,7 +66,7 @@ class Restrictions(Property[list[str], "User"]):
     _state: RestrictionState | None = None
     _permission_details: dict[str, CachedDetail]
     _value_details: dict[str, CachedDetail]
-    _session_version = 12
+    _session_version = 13
     _session_key = "restrictions"
     _access_fields = (
         "search",
@@ -271,7 +272,12 @@ class Restrictions(Property[list[str], "User"]):
     @staticmethod
     def _sorted_hashes(details: PermissionDetails, *kinds: str) -> list[str]:
         return sorted(
-            {_detail_hash(item) for item in details.values() if item.get("kind") in kinds}
+            {
+                _detail_hash(item)
+                for item in details.values()
+                if item.get("kind") in kinds
+                and _detail_hash(item) not in _GLOBAL_PERMISSION_KEYS
+            }
         )
 
     @staticmethod
@@ -293,7 +299,10 @@ class Restrictions(Property[list[str], "User"]):
     def _pages_by_category(self, details: PermissionDetails) -> dict[str, list[str]]:
         pages = {}
         for item in details.values():
-            if item.get("kind") != "page":
+            if (
+                item.get("kind") not in {"page", "user"}
+                or _detail_hash(item) in _GLOBAL_PERMISSION_KEYS
+            ):
                 continue
             for parent_hash in item.get("requires", []):
                 pages.setdefault(parent_hash, []).append(_detail_hash(item))
@@ -306,9 +315,25 @@ class Restrictions(Property[list[str], "User"]):
     def _task_restrictions(self, can_view_models: bool) -> QueryHashes:
         if self.entity.is_admin:
             return Restriction.UNRESTRICTED
-        if can_view_models:
-            return ["models"]
-        return self._sorted_hashes(self._value_details, "page", "category")
+        hashes = (
+            {"models", *self._sorted_hashes(self._value_details, "user")}
+            if can_view_models
+            else set(
+                self._sorted_hashes(self._value_details, "page", "user", "category")
+            )
+        )
+        page_prop = self.entity.properties.page
+        if self.entity.permissions and (
+            page_prop.is_set or self.entity.db.get("page") is not None
+        ):
+            own_page = self.entity.page
+            if (
+                own_page is not None
+                and own_page.hash
+                and self.entity.has_permission(own_page, Action.VIEW)
+            ):
+                hashes.add(own_page.hash)
+        return sorted(hashes)
 
     def _ai_action_capabilities(self) -> dict[str, bool]:
         self._ensure_loaded()
@@ -320,7 +345,9 @@ class Restrictions(Property[list[str], "User"]):
         can_edit_pages = (
             can_create_pages
             or self.entity.has_permission(self.entity.page, Action.EDIT)
-            or self._has_permission_kind(self._permission_details, "page", Action.EDIT)
+            or self._has_permission_kind(
+                self._permission_details, ("page", "user"), Action.EDIT
+            )
         )
         can_edit_projects = can_edit_models or self._has_permission_kind(
             self._permission_details, "project", Action.EDIT
@@ -339,7 +366,7 @@ class Restrictions(Property[list[str], "User"]):
         )
         can_delete_pages = can_delete_categories or self._has_permission_kind(
             self._permission_details,
-            "page",
+            ("page", "user"),
             Action.DELETE,
         )
         can_delete_tasks = (
@@ -376,12 +403,20 @@ class Restrictions(Property[list[str], "User"]):
         )
 
     def _has_permission_kind(
-        self, details: PermissionDetails, kind: str, action: Action
+        self,
+        details: PermissionDetails,
+        kinds: str | tuple[str, ...],
+        action: Action,
     ) -> bool:
+        allowed_kinds = (kinds,) if isinstance(kinds, str) else kinds
         for item in details.values():
-            if item.get("kind") != kind:
+            item_hash = item.get("hash", "")
+            if (
+                item.get("kind") not in allowed_kinds
+                or item_hash in _GLOBAL_PERMISSION_KEYS
+            ):
                 continue
-            level = Action[self.entity.permissions.get(item.get("hash", ""), Action.NONE.name)]
+            level = Action[self.entity.permissions.get(item_hash, Action.NONE.name)]
             if level.implies(action):
                 return True
         return False

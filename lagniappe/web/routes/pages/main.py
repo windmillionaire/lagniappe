@@ -80,12 +80,19 @@ def _page_view_fingerprint(page, user):
     doc_ai = deferred_document_ai.document_ai_fingerprint(page)
     base = f"{deferred_autofill.form_fingerprint(page, user)}:{int(page.has_notes)}:{doc_ai}"
     if getattr(page, "user", None):
-        return f"{base}:{int(auto_execute_site_enabled())}"
+        user_auth = getattr(page.user, "authorization_fingerprint", "")
+        return f"{base}:{int(auto_execute_site_enabled())}:{user_auth}"
     return base
 
 
 def _user_settings_fingerprint(page, user):
-    return f"{page.fingerprint}:{int(auto_execute_site_enabled())}"
+    user_auth = (
+        getattr(page.user, "authorization_fingerprint", "")
+        if getattr(page, "user", None)
+        else ""
+    )
+    base = f"{page.fingerprint}:{int(auto_execute_site_enabled())}"
+    return f"{base}:{user_auth}" if user_auth else base
 
 
 def _page_view_context_keys() -> tuple[Key, ...]:
@@ -417,6 +424,7 @@ def update(
             Action.PERMISSIONS
         ):
             abort(403)
+        previous_user = page.user
         try:
             if request.form.get("restrictions") == "true":
                 _apply_page_access_restrictions(page, request.form)
@@ -427,6 +435,12 @@ def update(
             return responses.error(str(error))
         page.save()
         if not page.user:
+            if (
+                previous_user is not None
+                and page_data.get("reassign-page") is not None
+                and previous_user.page.key != page.key
+            ):
+                return responses.json_response({"redirect": previous_user.page.url})
             return responses.json_response({"reload": True})
         _load_page_settings_relations(
             page, restrictions=Resource.USER.allowed(Action.PERMISSIONS)

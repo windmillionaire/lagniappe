@@ -7,12 +7,12 @@
 	display: none;
 }
 
-/* Mobile photo visibility belongs to the selected tab, resolved during startup. */
-@media (width < 640px) {
-	[lp-view][data-kind="page"]:not([initialized]) #photo {
-		display: none;
-	}
+/* Photo visibility depends on saved hide/tab state resolved during startup. */
+[lp-view][data-kind="page"]:not([initialized]) #photo {
+	display: none;
+}
 
+@media (width < 640px) {
 	/* Server-rendered first-paint views match mobile nav chrome before JS boots. */
 	[lp-view][data-first-paint="true"]:not([initialized])
 		[data-nav="mobile"][data-visible="false"] {

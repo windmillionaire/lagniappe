@@ -54,7 +54,7 @@ Lagniappe detects connectivity from both browser network events and `/l/ping` ch
 - **Workspace & AI tools**: **Search**, **Notifications**, **Messages**, starring, **Form Builder**, **Restrictions**, **Publishing**, **User Settings**, and all **AI Plans**, **Automations**, and **Autofill** tools.
 
 > [!NOTE]
-> Typing into a form without clicking its submit button never queues changes — leaving the page with unsaved edits prompts a browser confirmation warning until you save or queue them.
+> Typing into a form without clicking its submit button never queues changes — save or queue the form before leaving the page.
 
 ## Reconnecting, conflict isolation, and the Offline & Sync modal
 

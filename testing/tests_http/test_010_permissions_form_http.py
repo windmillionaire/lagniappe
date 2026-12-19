@@ -439,3 +439,92 @@ def test_public_permissions_omits_entity_polling_when_unsaved_and_disables_hidde
     assert models_section is not None
     assert models_section.get("data-visible") == "false"
     assert all(inp.has_attr("disabled") for inp in models_section.select("input"))
+
+
+@pytest.mark.http
+def test_effective_permissions_uses_disclosure_chevron_and_kind_colored_chips(
+    monkeypatch, authenticated_http_client
+):
+    from bs4 import BeautifulSoup
+    from lagniappe.web import access_display
+
+    member, page = _perm_http_user(
+        52, name="Volunteer", email="volunteer@example.com", groups=[]
+    )
+    app = authenticated_http_client(member).application
+    monkeypatch.setattr(
+        member.properties.permissions,
+        "permissions_form",
+        lambda: {
+            "sections": {
+                "models": {
+                    "title": "Models",
+                    "kind": "default",
+                    "permission": {"level": "NONE"},
+                },
+                "forms": {
+                    "title": "Forms",
+                    "kind": "form",
+                    "permission": {"level": "VIEW"},
+                },
+                "users": {
+                    "title": "Users",
+                    "kind": "user",
+                    "permission": {"level": "NONE"},
+                },
+                "categories": {
+                    "title": "Categories",
+                    "kind": "category",
+                    "permissions": [
+                        {"label": "Adoptable Pets", "level": "VIEW"},
+                    ],
+                },
+                "groups": {
+                    "title": "User Groups",
+                    "kind": "group",
+                    "permissions": [
+                        {"label": "Reviewers", "level": "ASSIGN"},
+                    ],
+                },
+            }
+        },
+    )
+
+    summary = access_display.user_effective_permissions(member)
+    assert [g["kind"] for g in summary["general"]] == ["default", "form", "user"]
+    assert [g["active"] for g in summary["general"]] == [False, True, False]
+    assert [s["kind"] for s in summary["specific"]] == ["category", "group"]
+
+    with app.test_request_context("/"):
+        macro = app.jinja_env.get_template("pages/info.html").module.user_settings
+        html = macro(
+            page,
+            is_own_page=True,
+            is_admin_viewer=False,
+            is_owner_viewer=False,
+            is_owner_page=False,
+            view_permissions=False,
+        )
+
+    soup = BeautifulSoup(html, "html.parser")
+    details = soup.select_one("details[data-role='effective-permissions']")
+    assert details is not None
+    assert "group" in (details.get("class") or [])
+    assert details.select_one("summary [data-icon='down']") is not None
+    assert details.select(".rounded-full:not([aria-hidden='true'])") == []
+
+    forms_chip = details.select_one("[data-kind='form'].lp-badge")
+    assert forms_chip is not None
+    assert "Forms:" in forms_chip.get_text()
+    assert "View" in forms_chip.get_text()
+    assert forms_chip.select_one("[data-icon='form']") is not None
+
+    category_chip = details.select_one("[data-kind='category'].lp-badge")
+    assert category_chip is not None
+    assert "Adoptable Pets" in category_chip.get_text()
+    assert category_chip.select_one("[data-icon='category']") is not None
+
+    group_chip = details.select_one("[data-kind='group'].lp-badge")
+    assert group_chip is not None
+    assert "Reviewers" in group_chip.get_text()
+    assert group_chip.select_one("[data-icon='group']") is not None

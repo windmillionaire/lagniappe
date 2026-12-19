@@ -54,24 +54,37 @@ def test_home_sections_keep_their_viewer_across_lazy_and_paginated_reads(monkeyp
             next_cursor="next-page",
         ),
     )
+    extra_task_b = TestEntities.get(
+        "TASK",
+        {
+            "hash": "task-b2",
+            "page": {"hash": "page-b"},
+        },
+    )
+    extra_task_b.properties.page._value = pages[1]
     monkeypatch.setattr(
         home_properties.Entities,
         "fetch",
         lambda *_args, **_kwargs: (
-            [*tasks, *pages] if _args and hasattr(_args[0], "db") else pages
+            list(_args) if _args and hasattr(_args[0], "db") else pages
         ),
     )
-    counts = {viewers[0].page.key: 2, viewers[1].page.key: 7}
+    open_by_page = {
+        viewers[0].page.key: [tasks[0], tasks[1]],
+        viewers[1].page.key: [tasks[0], tasks[1], extra_task_b],
+    }
     monkeypatch.setattr(
-        home_properties.database_get, "user_task_count", lambda page: counts[page.key]
+        home_properties.database_get,
+        "user_open_tasks",
+        lambda page: open_by_page[page.key],
     )
     first, second = [Home(user=viewer) for viewer in viewers]
 
     with MockRestrictions().patch_cache():
         assert first.tasks.list == [tasks[0]]
         assert second.tasks.list == [tasks[1]]
-        assert first.tasks.count == 2
-        assert second.tasks.count == 7
+        assert first.tasks.count == 1
+        assert second.tasks.count == 2
         assert first.pages.list == [pages[0]]
         assert second.pages.list == [pages[1]]
         assert second.section("tasks").list == [tasks[1]]
@@ -280,14 +293,14 @@ def test_home_task_list_restrictions_visibility_and_count(monkeypatch):
         load_requests.append((keys, request))
         return tasks
 
-    def user_task_count(page):
+    def user_open_tasks(page):
         count_requests.append(page)
-        return 7
+        return stored_tasks
 
     monkeypatch.setattr(home_properties.database_get, "due_tasks", due_tasks)
     monkeypatch.setattr(home_properties.Entities, "fetch", load_entities)
     monkeypatch.setattr(
-        home_properties.database_get, "user_task_count", user_task_count
+        home_properties.database_get, "user_open_tasks", user_open_tasks
     )
 
     section = home_properties.TaskList(user=user)
@@ -317,8 +330,47 @@ def test_home_task_list_restrictions_visibility_and_count(monkeypatch):
         [(home_properties.Action.VIEW, user)],
     ]
     assert section.list is visible_tasks
-    assert section.count == 7
+    assert section.count == 2
     assert count_requests == [viewer_page]
+
+
+@pytest.mark.unit
+def test_visible_user_task_count_uses_fast_path_for_admin_and_filters_for_member(
+    monkeypatch,
+):
+    admin_page = SimpleNamespace(key="admin-page")
+    admin = SimpleNamespace(page=admin_page, is_admin=True)
+    member_page = SimpleNamespace(key="member-page")
+    member = SimpleNamespace(page=member_page, is_admin=False)
+
+    fast_path_calls = []
+    monkeypatch.setattr(
+        home_properties.database_get,
+        "user_task_count",
+        lambda page: fast_path_calls.append(page) or 9,
+    )
+    monkeypatch.setattr(
+        home_properties.database_get,
+        "user_open_tasks",
+        lambda page: [
+            {"id": "visible", "page": page.key},
+            {"id": "restricted", "page": page.key},
+        ],
+    )
+    monkeypatch.setattr(
+        home_properties.Entities,
+        "fetch",
+        lambda *_items, **_kwargs: [
+            SimpleNamespace(kind="task", allowed=lambda _action, user=None: True),
+            SimpleNamespace(kind="task", allowed=lambda _action, user=None: False),
+            member_page,
+        ],
+    )
+
+    assert home_properties.visible_user_task_count(admin) == 9
+    assert fast_path_calls == [admin_page]
+    assert home_properties.visible_user_task_count(member) == 1
+    assert home_properties.visible_user_task_count(SimpleNamespace(page=None)) == 0
 
 
 @pytest.mark.unit

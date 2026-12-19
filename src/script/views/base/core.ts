@@ -137,6 +137,10 @@ export function handleResponseEnvelope(
 	}: ResponseEnvelopeOptions = {},
 ): boolean {
 	if (!response) return false;
+	if (response.redirect) {
+		window.location.assign(response.redirect);
+		return false;
+	}
 	if (response.reload) {
 		window.location.reload();
 		return false;
@@ -200,9 +204,6 @@ export default class Core extends ShellView {
 	declare private _offlineReplayTask: Promise<number> | null;
 	declare private _offlineColdListener: EventListener | null;
 	declare private _offlineWorkListener: EventListener | null;
-	declare private _beforeUnloadListener:
-		| ((event: BeforeUnloadEvent) => void)
-		| null;
 	declare _offlineSummary: {
 		mutationCount: number;
 		conflictCount: number;
@@ -241,7 +242,6 @@ export default class Core extends ShellView {
 		this._offlineReplayTask = null;
 		this._offlineColdListener = null;
 		this._offlineWorkListener = null;
-		this._beforeUnloadListener = null;
 		this._offlineSummary = {
 			mutationCount: 0,
 			conflictCount: 0,
@@ -287,14 +287,6 @@ export default class Core extends ShellView {
 					"offline-work-changed",
 					this._offlineWorkListener,
 				);
-			}
-			if (!this._beforeUnloadListener) {
-				this._beforeUnloadListener = (event: BeforeUnloadEvent) => {
-					if (!this.hasUnsavedChanges()) return;
-					event.preventDefault();
-					event.returnValue = "";
-				};
-				window.addEventListener("beforeunload", this._beforeUnloadListener);
 			}
 		}
 		initializeCoreServices(this);
@@ -1229,10 +1221,6 @@ export default class Core extends ShellView {
 				this._offlineWorkListener,
 			);
 			this._offlineWorkListener = null;
-		}
-		if (this._beforeUnloadListener) {
-			window.removeEventListener("beforeunload", this._beforeUnloadListener);
-			this._beforeUnloadListener = null;
 		}
 		this._pollingReconcileRunner?.destroy();
 		this._reconcileRunner?.destroy();

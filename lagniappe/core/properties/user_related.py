@@ -136,6 +136,11 @@ class UserPage(RelatedEntityMixin["Page"], DBProperty["Page", "User"]):
     @value.setter
     def value(self, value: Page | None) -> None:
         page = value
+        promoted_existing_page = bool(
+            page is not None
+            and getattr(page, "key", None) is not None
+            and not page.db.get("user")
+        )
         user_model = self._user_model(page)
         if not page:
             page = self._create_user_page(user_model)
@@ -146,6 +151,14 @@ class UserPage(RelatedEntityMixin["Page"], DBProperty["Page", "User"]):
         self.entity.add_mutation_intents(
             MutationIntent.standard(page, reason="user-page-mirror")
         )
+        if promoted_existing_page:
+            self.entity.add_mutation_intents(
+                MutationIntent.delete_from_search(
+                    "page",
+                    page,
+                    reason="user-page-search-promotion",
+                )
+            )
 
     def _create_user_page(self, user_model: UserCategory) -> Page:
         data: PageData = {

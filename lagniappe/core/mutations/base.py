@@ -71,12 +71,12 @@ class MutationPlanBuilder:
         cache_key: str | None = None,
         cache_kind: str | None = None,
     ) -> tuple[object, ...]:
-        if entity is not None:
-            return effect, _entity_key(entity)
         if effect is MutationEffectType.CACHE_STATE_DELETE:
             return effect, cache_key
         if effect is MutationEffectType.CACHE_SEARCH_DELETE:
             return effect, cache_kind, _entity_key(entity)
+        if entity is not None:
+            return effect, _entity_key(entity)
         return effect, cache_kind, cache_key
 
     def _merge_write(

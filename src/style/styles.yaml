@@ -2371,3 +2371,12 @@ permissions:
     classes: order-2 ml-auto inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-base-medium transition-colors hover:bg-delete-bg hover:text-delete-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-delete-default sm:order-3
     intent: trailing remove button for deleting an entity-specific permission row
     surfaces: [server]
+  chip:
+    active:
+      classes: lp-badge ring-kind-light inline-flex min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-md bg-surface py-0.5 pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-kind-default ring ring-inset
+      intent: compact kind-colored badge chip for active grants in the effective-permissions summary
+      surfaces: [server]
+    muted:
+      classes: lp-badge inline-flex min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-md bg-surface py-0.5 pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-base-medium ring ring-inset ring-base-light/70
+      intent: compact neutral badge chip for inactive None grants in the effective-permissions summary
+      surfaces: [server]

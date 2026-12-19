@@ -557,9 +557,8 @@ def pages_tasks(page_keys: Iterable[Identifier]) -> list[Entity]:
     return rows
 
 
-def user_task_count(page: _Keyed) -> int:
-    """Count tasks owned by or assigned to a page."""
-    f = Filter().any_of(
+def _user_open_tasks_filter(page: _Keyed) -> Filter:
+    return Filter().any_of(
         Filter()
         .eq("type", "task")
         .eq("active", True)
@@ -572,7 +571,15 @@ def user_task_count(page: _Keyed) -> int:
         .eq("assigned_to", page.key),
     )
 
-    return Query(KINDS.instances).filter(f).count()
+
+def user_task_count(page: _Keyed) -> int:
+    """Count tasks owned by or assigned to a page."""
+    return Query(KINDS.instances).filter(_user_open_tasks_filter(page)).count()
+
+
+def user_open_tasks(page: _Keyed) -> list[Entity]:
+    """Fetch active incomplete tasks owned by or assigned to a page."""
+    return Query(KINDS.instances).filter(_user_open_tasks_filter(page)).fetch_all()
 
 
 def due_tasks(
