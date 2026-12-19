@@ -1574,8 +1574,8 @@ def test_expanded_task_history_summary_and_light_svg_charts(get_admin):
             )
             expect(combobox).to_be_visible()
             combobox.click()
+            expect(combobox).to_have_attribute("aria-controls", re.compile(r".+"))
             panel_id = combobox.get_attribute("aria-controls")
-            assert panel_id
             listbox = user.page.locator(f"[role='listbox'][id='{panel_id}']")
             expect(listbox).to_be_visible()
             listbox.locator("[role='option']", has_text=label).click()
