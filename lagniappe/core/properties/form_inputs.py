@@ -291,7 +291,7 @@ class EmailInput(AIMixin, FilterMixin, ColumnMixin, SchemaProperty[str]):
 
     Get:
         value (str): Email address.
-        sort_value (bool): Whether an email exists (EXISTS ordering).
+        sort_value (str): Email address (LEXICAL ordering).
     """
 
     # Property Attributes
@@ -341,7 +341,7 @@ class TelInput(AIMixin, FilterMixin, ColumnMixin, SchemaProperty[str]):
     Get:
         value (str): E.164 formatted phone number.
         form_value (str): US-formatted display string: "+1 (XXX) XXX-XXXX".
-        sort_value (bool): Whether a phone number exists (EXISTS ordering).
+        sort_value (str): Formatted phone string (LEXICAL ordering).
     """
 
     # Property Attributes

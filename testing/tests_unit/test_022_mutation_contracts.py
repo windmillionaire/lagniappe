@@ -1147,6 +1147,10 @@ def test_delete_collector_cascades_mentions_and_task_references(monkeypatch):
         assigned_to=page_key,
     )
     surviving_task = Entities.TASK(surviving_task_row)
+    surviving_task.attach(
+        {page.key: page},
+        resolved_keys={page.key, surviving_task_row["page"]},
+    )
 
     monkeypatch.setattr(
         database_get,
@@ -1211,6 +1215,10 @@ def test_delete_collector_category_pages_batches_multi_page_cascades_and_survivo
     hist_row = DatastoreEntity(key=hist_key)
     hist_row.update(type="task_history", task=task_a.key, page=page_shared.key)
     hist = Entities.TASK_HISTORY(hist_row)
+    hist.attach(
+        {task_a.key: task_a, page_shared.key: page_shared},
+        resolved_keys={task_a.key, page_shared.key},
+    )
 
     file_a = TestEntities.get("FILE", {"name": "File A", "hash": "filbat11"})
     file_b = TestEntities.get("FILE", {"name": "File B", "hash": "filbat12"})
@@ -1226,6 +1234,10 @@ def test_delete_collector_category_pages_batches_multi_page_cascades_and_survivo
         assigned_to=page_b.key,
     )
     surviving_task = Entities.TASK(surviving_task_row)
+    surviving_task.attach(
+        {page_shared.key: page_shared, page_a.key: page_a, page_b.key: page_b},
+        resolved_keys={page_shared.key, page_a.key, page_b.key},
+    )
 
     ref_page_key = _key("instances", "page-ref")
     ref_page_row = DatastoreEntity(key=ref_page_key)
@@ -1236,6 +1248,10 @@ def test_delete_collector_category_pages_batches_multi_page_cascades_and_survivo
         linked_pages=[page_a.key, page_shared.key],
     )
     ref_page = Entities.PAGE(ref_page_row)
+    ref_page.attach(
+        {page_a.key: page_a, page_shared.key: page_shared},
+        resolved_keys={page_a.key, page_shared.key},
+    )
 
     class RawRow(dict):
         def __init__(self, entity):

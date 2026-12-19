@@ -555,11 +555,11 @@ def test_task_index_due_date_completed_quick_edit_cross_view_sync_and_columns_es
         expect(user.locate(f"{TASK_ROW}[data-key='{task.key}']")).not_to_be_attached()
 
         home = user.go(SitePages.HOME)
-        expect(user.locate("#tasks ul[data-widget='HomeTaskList']")).to_have_attribute(
+        expect(user.locate("#tasks [data-widget='HomeTaskList']")).to_have_attribute(
             "loaded", ""
         )
         expect(
-            user.locate(f"#tasks ul[data-widget='HomeTaskList'] li[data-key='{task.key}']")
+            user.locate(f"#tasks [data-widget='HomeTaskList'] li[data-key='{task.key}']")
         ).to_have_count(0)
         expect(
             user.page.get_by_role("button", name=f"Tasks {tasks_before - 1}")

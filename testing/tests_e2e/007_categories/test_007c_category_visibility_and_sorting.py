@@ -4,6 +4,7 @@ from uuid import uuid4
 import pytest
 from playwright.sync_api import expect
 
+from lagniappe.core.entities import Entities
 from testing.definitions import Categories, Pages, Submissions
 from testing.definitions.page_definitions import PageDefinition
 from testing.resources import Page
@@ -256,17 +257,35 @@ def test_boolean_column_filter_clear_restores_rows(get_admin, get_user):
     expect(nonmatching_row).to_be_visible()
 
 
-def test_exists_column_filter_treats_phone_values_as_present(get_admin, get_user):
+def test_phone_column_lexical_sort_orders_populated_phone_values(get_admin, get_user):
     user = get_admin()
     suffix = uuid4().hex[:8]
-    with_phone = Page(
+    early_phone = Page(
         user=user,
         definition=PageDefinition(
-            name=f"Phone Present Page {suffix}",
+            name=f"Phone Early Page {suffix}",
             category=Categories.test_basic_inputs_submission,
             submission=Submissions.basic_inputs,
         ),
     ).create()
+    early_phone.entity.submission = {
+        **(early_phone.entity.submission or {}),
+        "input-telkl12": "2025550101",
+    }
+    Entities.save(early_phone.entity)
+    late_phone = Page(
+        user=user,
+        definition=PageDefinition(
+            name=f"Phone Late Page {suffix}",
+            category=Categories.test_basic_inputs_submission,
+            submission=Submissions.basic_inputs,
+        ),
+    ).create()
+    late_phone.entity.submission = {
+        **(late_phone.entity.submission or {}),
+        "input-telkl12": "9175550199",
+    }
+    Entities.save(late_phone.entity)
     without_phone = Page(
         user=user,
         definition=PageDefinition(
@@ -290,28 +309,43 @@ def test_exists_column_filter_treats_phone_values_as_present(get_admin, get_user
     filter_button.click()
 
     sorting = user.locate(Category.TABLE_SORTING_PANEL)
-    with_filter = sorting.locator(
-        'input[type="radio"][name="input-telkl12"][value="with"]'
-    )
-    without_filter = sorting.locator(
-        'input[type="radio"][name="input-telkl12"][value="without"]'
-    )
-    expect(with_filter).to_be_visible()
-    expect(without_filter).to_be_visible()
+    none_sort = sorting.locator('input[type="radio"][name="input-telkl12"][value="none"]')
+    asc_sort = sorting.locator('input[type="radio"][name="input-telkl12"][value="asc"]')
+    desc_sort = sorting.locator('input[type="radio"][name="input-telkl12"][value="desc"]')
+    expect(asc_sort).to_be_visible()
+    expect(desc_sort).to_be_visible()
 
-    phone_row = user.page.locator(Category.VISIBLE_DATA_ROW).filter(
-        has_text=with_phone.definition.name
+    seeded_pattern = re.compile(
+        rf"^(?:{re.escape(early_phone.definition.name)}|"
+        rf"{re.escape(late_phone.definition.name)}|"
+        rf"{re.escape(without_phone.definition.name)})$"
     )
+    seeded_titles = user.page.locator(
+        f"{Category.VISIBLE_DATA_ROW} {Category.VISIBLE_NAME_CELL} a[data-role='title']"
+    ).filter(has_text=seeded_pattern)
     blank_row = user.page.locator(Category.VISIBLE_DATA_ROW).filter(
         has_text=without_phone.definition.name
     )
 
-    with_filter.check()
-    expect(phone_row).to_be_visible()
-    expect(blank_row).to_be_hidden()
+    asc_sort.check()
+    expect(seeded_titles).to_have_text(
+        [
+            early_phone.definition.name,
+            late_phone.definition.name,
+        ]
+    )
+    expect(blank_row).to_have_count(0)
 
-    without_filter.check()
-    expect(phone_row).to_be_hidden()
+    desc_sort.check()
+    expect(seeded_titles).to_have_text(
+        [
+            late_phone.definition.name,
+            early_phone.definition.name,
+        ]
+    )
+    expect(blank_row).to_have_count(0)
+
+    none_sort.click()
     expect(blank_row).to_be_visible()
 
 

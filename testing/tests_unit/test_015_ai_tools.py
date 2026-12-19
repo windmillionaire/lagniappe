@@ -4374,6 +4374,11 @@ def test_tool_loop_validation_repair_after_retrieval_finished_preserves_stage_an
     repair_call = calls[2]
     assert repair_call["config"].tools is None
     repair_contents = repair_call["contents"]
+    assert all(
+        content.role in {"user", "model"}
+        for content in repair_contents
+        if isinstance(content, types.Content)
+    )
     assert repair_contents[-2].role == "model"
     assert repair_contents[-1].role == "user"
     repair_text = repair_contents[-1].parts[0].text

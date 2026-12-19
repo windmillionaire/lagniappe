@@ -852,7 +852,7 @@ class GenAI:
                         iteration_trace["calls"],
                     )
 
-                contents.append(types.Content(role="tool", parts=tool_responses))
+                turn_parts: list[types.Part] = list(tool_responses)
 
                 if (
                     getattr(prompt, "prompt_type", None) == "ai report"
@@ -863,21 +863,20 @@ class GenAI:
                     _escalate_thinking()
 
                 if file_parts:
-                    media_parts: list[types.Part] = []
                     for media in file_parts:
                         raw_bytes = media.get("bytes")
                         if isinstance(raw_bytes, bytes):
                             if ref := media.get("report_file_ref"):
-                                media_parts.append(
+                                turn_parts.append(
                                     types.Part.from_text(
                                         text=f"Fetched image preview for {ref}:"
                                     )
                                 )
                             elif label := media.get("file_label"):
-                                media_parts.append(
+                                turn_parts.append(
                                     types.Part.from_text(text=f"{label}:")
                                 )
-                            media_parts.append(
+                            turn_parts.append(
                                 types.Part.from_bytes(
                                     data=raw_bytes,
                                     mime_type=media["mime_type"],
@@ -887,16 +886,19 @@ class GenAI:
                             uri = media.get("uri")
                             if isinstance(uri, str):
                                 if label := media.get("file_label"):
-                                    media_parts.append(
+                                    turn_parts.append(
                                         types.Part.from_text(text=f"{label}:")
                                     )
-                                media_parts.append(
+                                turn_parts.append(
                                     types.Part.from_uri(
                                         file_uri=uri,
                                         mime_type=media["mime_type"],
                                     )
                                 )
-                    contents.append(types.Content(role="user", parts=media_parts))
+
+                # Gemini API only accepts "user" and "model" content roles;
+                # function responses and follow-up fetched media share one user turn.
+                contents.append(types.Content(role="user", parts=turn_parts))
 
             if (
                 not retrieval_finished
@@ -912,13 +914,20 @@ class GenAI:
                 final_config = None
                 config.tools = None
                 config.tool_config = None
-                contents.append(types.Content(role="user", parts=[
-                    types.Part.from_text(text=(
-                        "Retrieval is finished. Return the complete final output now "
-                        "using the evidence already collected. Do not request tools. "
-                        "Clearly identify unsupported changes instead of searching again."
-                    )),
-                ]))
+                finish_part = types.Part.from_text(text=(
+                    "Retrieval is finished. Return the complete final output now "
+                    "using the evidence already collected. Do not request tools. "
+                    "Clearly identify unsupported changes instead of searching again."
+                ))
+                last_content = contents[-1] if contents else None
+                if (
+                    isinstance(last_content, types.Content)
+                    and last_content.role == "user"
+                    and last_content.parts is not None
+                ):
+                    last_content.parts.append(finish_part)
+                else:
+                    contents.append(types.Content(role="user", parts=[finish_part]))
                 provider_stage = "structured_final"
 
             try:
