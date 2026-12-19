@@ -508,10 +508,12 @@ def test_execute_function_calls_uses_separate_image_preview_budget_and_labels_pa
     assert len(captured_contents) == 2
     media_turn = captured_contents[1][-1]
     assert media_turn.role == "user"
-    assert len(media_turn.parts) == 2
-    assert "doc-image:image_p0" in (media_turn.parts[0].text or "")
-    assert media_turn.parts[1].inline_data is not None
-    assert media_turn.parts[1].inline_data.mime_type == "image/jpeg"
+    assert len(media_turn.parts) == 3
+    assert media_turn.parts[0].function_response is not None
+    assert media_turn.parts[0].function_response.name == "get_document_images"
+    assert "doc-image:image_p0" in (media_turn.parts[1].text or "")
+    assert media_turn.parts[2].inline_data is not None
+    assert media_turn.parts[2].inline_data.mime_type == "image/jpeg"
 
     # Verify planner enables get_document_images and sets preview budget.
     assert "get_document_images" in planner.REPORT_READ_TOOLS
