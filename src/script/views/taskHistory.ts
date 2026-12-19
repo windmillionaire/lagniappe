@@ -1760,6 +1760,57 @@ export default class TaskHistoryView extends ShellView {
 				nextState.metricId = parsed.metricId as string | null;
 			}
 			if (
+				typeof parsed.compareMetricId === "string" ||
+				parsed.compareMetricId === null
+			) {
+				nextState.compareMetricId = parsed.compareMetricId as string | null;
+			}
+			if (
+				parsed.compareView === "stacked" ||
+				parsed.compareView === "scatter"
+			) {
+				nextState.compareView = parsed.compareView;
+			}
+			if (
+				parsed.compareLag === -1 ||
+				parsed.compareLag === 0 ||
+				parsed.compareLag === 1
+			) {
+				nextState.compareLag = parsed.compareLag;
+			}
+			if (typeof parsed.groupById === "string" || parsed.groupById === null) {
+				nextState.groupById = parsed.groupById as string | null;
+			}
+			if (
+				parsed.groupStyle === "bands" ||
+				parsed.groupStyle === "points" ||
+				parsed.groupStyle === "lines"
+			) {
+				nextState.groupStyle = parsed.groupStyle;
+			}
+			if (
+				parsed.categoricalView === "total" ||
+				parsed.categoricalView === "weekly" ||
+				parsed.categoricalView === "monthly"
+			) {
+				nextState.categoricalView = parsed.categoricalView;
+			}
+			if (
+				typeof parsed.goals === "object" &&
+				parsed.goals !== null &&
+				!Array.isArray(parsed.goals)
+			) {
+				const goals: Record<string, number> = {};
+				for (const [k, v] of Object.entries(
+					parsed.goals as Record<string, unknown>,
+				)) {
+					if (typeof v === "number" && Number.isFinite(v)) {
+						goals[k] = v;
+					}
+				}
+				nextState.goals = goals;
+			}
+			if (
 				parsed.rollup === "raw" ||
 				parsed.rollup === "weekly" ||
 				parsed.rollup === "monthly"

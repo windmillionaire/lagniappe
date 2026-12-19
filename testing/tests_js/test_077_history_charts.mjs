@@ -15,7 +15,7 @@ function makeRow(index, isoDate, values, extra = {}) {
 		completed_on: Math.floor(ms / 1000),
 		completed_date: isoDate,
 		completed_display: isoDate,
-		completed_by: "Owner",
+		completed_by: extra.completed_by ?? "Owner",
 		name: "Morning Health Check-in",
 		description: extra.description ?? "",
 		files: extra.files ?? 0,
@@ -678,5 +678,559 @@ test("test_task_history_charts_panel_modes_live_sync_tooltips_and_persistence", 
 	);
 	assert.equal(reloadedHost.dataset.visible, "true");
 	assert.equal(reloadedHost.querySelector("svg")?.dataset.chartKind, "boolean");
+	reloaded.destroy();
+});
+
+test("test_chart_math_correlation_lag_phase_bands_and_grouping", async () => {
+	const math = await import("../../src/script/widgets/charts/chartMath.ts");
+
+	const sleepCol = {
+		id: "f_sleep",
+		title: "Sleep (hrs)",
+		ordering: "numeric",
+		kind: "form",
+		field_type: "number",
+	};
+	const workoutMinsCol = {
+		id: "f_mins",
+		title: "Workout Mins",
+		ordering: "numeric",
+		kind: "form",
+		field_type: "number",
+	};
+	const workoutBoolCol = {
+		id: "f_workout",
+		title: "Worked Out",
+		ordering: "boolean",
+		kind: "form",
+		field_type: "checkbox",
+	};
+	const phaseCol = {
+		id: "f_phase",
+		title: "Intervention",
+		ordering: "categorical",
+		kind: "form",
+		field_type: "select",
+	};
+
+	// Build 12 daily rows where today's sleep correlates EXACTLY with YESTERDAY's workout minutes & workout boolean!
+	// Chronological order (day 0..11); rows array is newest-first as from server.
+	const workoutPattern = [0, 60, 0, 40, 20, 80, 0, 50, 10, 70, 30, 90];
+	const phases = [
+		"Baseline",
+		"Baseline",
+		"Baseline",
+		"Baseline",
+		"Magnesium",
+		"Magnesium",
+		"Magnesium",
+		"Magnesium",
+		"No Caffeine",
+		"No Caffeine",
+		"No Caffeine",
+		"No Caffeine",
+	];
+	const chronoRows = [];
+	const startMs = Date.UTC(2026, 6, 1, 12, 0, 0);
+	for (let i = 0; i < workoutPattern.length; i++) {
+		const iso = new Date(startMs + i * DAY_MS).toISOString().slice(0, 10);
+		const prevMins = i > 0 ? workoutPattern[i - 1] : 30;
+		const sleep = Number((6 + prevMins * 0.03).toFixed(2));
+		chronoRows.push(
+			makeRow(
+				i,
+				iso,
+				{
+					f_sleep: sleep,
+					f_mins: workoutPattern[i],
+					f_workout: workoutPattern[i] > 0,
+					f_phase: phases[i],
+				},
+				{
+					key: `exp-${i}`,
+					generation: i < 6 ? 1 : 2,
+					completed_by: i % 2 === 0 ? "Alice" : "Bob",
+				},
+			),
+		);
+	}
+	const rowsNewestFirst = [...chronoRows].reverse();
+
+	// 1. Lagged Pearson correlation: B leads (+1) aligns prev workout mins with current sleep -> r = +1.0!
+	const pairsSame = math.alignNumericComparisonPairs(
+		rowsNewestFirst,
+		sleepCol,
+		"numeric",
+		workoutMinsCol,
+		"numeric",
+		{ rollup: "raw", lag: 0 },
+	);
+	assert.equal(pairsSame.length, 12);
+	const corrSame = math.computePearsonCorrelation(pairsSame);
+	assert.ok(corrSame);
+	assert.ok(Math.abs(corrSame.r) < 0.85);
+
+	const pairsBLeads = math.alignNumericComparisonPairs(
+		rowsNewestFirst,
+		sleepCol,
+		"numeric",
+		workoutMinsCol,
+		"numeric",
+		{ rollup: "raw", lag: 1 },
+	);
+	assert.equal(pairsBLeads.length, 11);
+	const corrBLeads = math.computePearsonCorrelation(pairsBLeads);
+	assert.ok(corrBLeads);
+	assert.ok(Math.abs(corrBLeads.r - 1) < 1e-9);
+	assert.equal(corrBLeads.strength, "Strong");
+	assert.equal(corrBLeads.direction, "positive");
+
+	// A leads (-1) shifts in the opposite direction
+	const pairsALeads = math.alignNumericComparisonPairs(
+		rowsNewestFirst,
+		workoutMinsCol,
+		"numeric",
+		sleepCol,
+		"numeric",
+		{ rollup: "raw", lag: -1 },
+	);
+	assert.equal(pairsALeads.length, 11);
+	const corrALeads = math.computePearsonCorrelation(pairsALeads);
+	assert.ok(corrALeads);
+	assert.ok(Math.abs(corrALeads.r - 1) < 1e-9);
+
+	// Zero-variance or < 2 pairs returns null
+	assert.equal(math.computePearsonCorrelation([{ x: 1, y: 2 }]), null);
+	assert.equal(
+		math.computePearsonCorrelation([
+			{ x: 5, y: 1 },
+			{ x: 5, y: 2 },
+		]),
+		null,
+	);
+
+	// 2. Boolean group comparison with lag = +1 (prev day's workout -> today's sleep)
+	const boolPairsBLeads = math.alignBooleanComparisonPairs(
+		rowsNewestFirst,
+		sleepCol,
+		"numeric",
+		workoutBoolCol,
+		1,
+	);
+	const boolCmp = math.computeBooleanGroupComparison(boolPairsBLeads);
+	assert.equal(boolCmp.totalPairs, 11);
+	assert.ok(boolCmp.trueAvg !== null && boolCmp.falseAvg !== null);
+	assert.ok(boolCmp.trueAvg > boolCmp.falseAvg);
+	assert.ok((boolCmp.delta ?? 0) > 1);
+
+	// 3. Categorical group comparison + Phase bands + Partitioning
+	const groupOpt = {
+		id: "f_phase",
+		title: "Intervention",
+		kind: "categorical",
+		column: phaseCol,
+	};
+	const catPairs = math.alignCategoricalComparisonPairs(
+		rowsNewestFirst,
+		sleepCol,
+		"numeric",
+		groupOpt,
+		0,
+	);
+	const catCmp = math.computeCategoricalGroupComparison(catPairs);
+	assert.equal(catCmp.groups.length, 3);
+	assert.ok(catCmp.highest && catCmp.lowest);
+	assert.ok((catCmp.spread ?? 0) >= 0);
+
+	const minX = startMs;
+	const maxX = startMs + 11 * DAY_MS;
+	const phaseBands = math.computePhaseBands(
+		rowsNewestFirst,
+		groupOpt,
+		minX,
+		maxX,
+	);
+	assert.equal(phaseBands.bands.length, 3);
+	assert.equal(phaseBands.bands[0].label, "Baseline");
+	assert.equal(phaseBands.bands[0].count, 4);
+	assert.equal(phaseBands.bands[1].label, "Magnesium");
+	assert.equal(phaseBands.bands[2].label, "No Caffeine");
+	assert.ok(phaseBands.bands[0].endX === phaseBands.bands[1].startX);
+
+	const partitioned = math.partitionNumericSeriesByCategory(
+		rowsNewestFirst,
+		sleepCol,
+		"numeric",
+		groupOpt,
+		{ rollup: "raw" },
+	);
+	assert.equal(partitioned.points.length, 12);
+	assert.equal(partitioned.series.length, 3);
+	assert.equal(partitioned.unlabeledCount, 0);
+
+	// 4. Generation boundaries + groupable dimensions
+	const genBounds = math.computeGenerationBoundaries(rowsNewestFirst);
+	assert.equal(genBounds.length, 1);
+	assert.equal(genBounds[0].label, "v2");
+
+	const groupables = math.getGroupableDimensions(
+		[sleepCol, workoutMinsCol, workoutBoolCol, phaseCol],
+		rowsNewestFirst,
+	);
+	const groupIds = groupables.map((g) => g.id);
+	assert.ok(groupIds.includes("f_phase"));
+	assert.ok(groupIds.includes("f_workout"));
+	assert.ok(groupIds.includes("completed_by"));
+	assert.ok(groupIds.includes(math.GENERATION_GROUP_ID));
+
+	// 5. Stacked category buckets
+	const stacked = math.computeStackedCategoryBuckets(
+		rowsNewestFirst,
+		groupOpt,
+		"weekly",
+	);
+	assert.ok(stacked.buckets.length >= 2);
+	assert.equal(stacked.labeledEntries, 12);
+	assert.equal(stacked.categories.length, 3);
+});
+
+test("test_task_history_charts_comparison_scatter_lag_shade_by_goal_and_persistence", async (t) => {
+	createBrowser(t, {
+		url: "https://example.test/tasks/task-exp/history/view",
+		html: historyViewHtml(),
+	});
+
+	const workoutPattern = [0, 60, 0, 45, 20, 75, 0, 55, 15, 70, 35, 85, 0, 50];
+	const phases = [
+		"Baseline",
+		"Baseline",
+		"Baseline",
+		"Baseline",
+		"Baseline",
+		"Magnesium",
+		"Magnesium",
+		"Magnesium",
+		"Magnesium",
+		"Magnesium",
+		"No Caffeine",
+		"No Caffeine",
+		"No Caffeine",
+		"No Caffeine",
+	];
+	const startMs = Date.UTC(2026, 9, 1, 12, 0, 0);
+	const rows = [];
+	for (let i = workoutPattern.length - 1; i >= 0; i--) {
+		const iso = new Date(startMs + i * DAY_MS).toISOString().slice(0, 10);
+		const prevMins = i > 0 ? workoutPattern[i - 1] : 25;
+		const sleep = Number((6.2 + prevMins * 0.025).toFixed(2));
+		const calories = 2400 - i * 25 + (workoutPattern[i] > 0 ? 150 : 0);
+		rows.push(
+			makeRow(
+				i,
+				iso,
+				{
+					f_sleep: sleep,
+					f_calories: calories,
+					f_workout: workoutPattern[i] > 0,
+					f_phase: phases[i],
+				},
+				{
+					key: i === workoutPattern.length - 1 ? "task-exp" : `exp-${i}`,
+					current: i === workoutPattern.length - 1,
+					generation: i < 7 ? 1 : 2,
+				},
+			),
+		);
+	}
+
+	const payload = {
+		task: {
+			key: "task-exp",
+			hash: "charts12",
+			name: "Sleep Experiment Log",
+			completed: true,
+		},
+		total: rows.length,
+		loaded: rows.length,
+		truncated: false,
+		limit: 2000,
+		has_current: true,
+		timezone: "UTC",
+		columns: [
+			{
+				id: "completed_on",
+				field_id: "completed_on",
+				title: "Completed",
+				ordering: "date",
+				kind: "builtin",
+				field_type: "date",
+				selected: true,
+				generations: [],
+				form_key: null,
+			},
+			{
+				id: "f_sleep",
+				field_id: "f_sleep",
+				title: "Sleep (hrs)",
+				ordering: "numeric",
+				kind: "form",
+				field_type: "number",
+				selected: true,
+				generations: [1, 2],
+				form_key: "form-exp",
+			},
+			{
+				id: "f_calories",
+				field_id: "f_calories",
+				title: "Calories",
+				ordering: "numeric",
+				kind: "form",
+				field_type: "number",
+				selected: true,
+				generations: [1, 2],
+				form_key: "form-exp",
+			},
+			{
+				id: "f_workout",
+				field_id: "f_workout",
+				title: "Worked Out",
+				ordering: "boolean",
+				kind: "form",
+				field_type: "checkbox",
+				selected: true,
+				generations: [1, 2],
+				form_key: "form-exp",
+			},
+			{
+				id: "f_phase",
+				field_id: "f_phase",
+				title: "Intervention",
+				ordering: "categorical",
+				kind: "form",
+				field_type: "select",
+				selected: true,
+				generations: [1, 2],
+				form_key: "form-exp",
+			},
+		],
+		generations: [
+			{
+				form_key: "form-exp",
+				form_name: "Experiment v1",
+				generation: 1,
+				count: 7,
+			},
+			{
+				form_key: "form-exp",
+				form_name: "Experiment v2",
+				generation: 2,
+				count: 7,
+			},
+		],
+		rows,
+		etag: "etag-exp-1",
+	};
+
+	const { request } = await import("../../src/script/shared/request.ts");
+	const originalGet = request.get;
+	request.get = async (route) => {
+		if (route === "/tasks/task-1/history/data") return payload;
+		return {};
+	};
+	t.after(() => {
+		request.get = originalGet;
+	});
+
+	const { default: TaskHistoryView } = await import(
+		"../../src/script/views/taskHistory.ts"
+	);
+	const root = document.querySelector("[lp-view]");
+	const view = new TaskHistoryView(root);
+	await view.init();
+
+	const host = root.querySelector("[data-role='history-charts-host']");
+	root.querySelector("button[data-role='history-charts-toggle']").click();
+	await new Promise((r) => setTimeout(r, 30));
+
+	const pickFrom = (wrapRole, label) => {
+		const input = host.querySelector(
+			`[data-role='${wrapRole}'] input[role='combobox']`,
+		);
+		assert.ok(input, `Missing combobox: ${wrapRole}`);
+		input.click();
+		const panel = document.getElementById(input.getAttribute("aria-controls"));
+		assert.ok(panel, `Missing panel for ${wrapRole}`);
+		const opt = Array.from(panel.querySelectorAll("[role='option']")).find(
+			(el) => el.textContent.trim() === label,
+		);
+		assert.ok(opt, `Missing option "${label}" in ${wrapRole}`);
+		opt.click();
+	};
+
+	// 1. Multi-generation marker renders automatically
+	assert.ok(host.querySelector("[data-chart-layer='generation-markers']"));
+
+	// 2. Goal line: set goal = 8 on Sleep (hrs)
+	host.querySelector("button[data-role='chart-goal-toggle']").click();
+	const goalInput = host.querySelector("input[data-role='chart-goal-input']");
+	assert.ok(goalInput);
+	goalInput.value = "8";
+	host.querySelector("button[data-role='chart-goal-apply']").click();
+	assert.ok(host.querySelector("[data-chart-layer='goal-line']"));
+	assert.ok(
+		host
+			.querySelector("button[data-role='chart-goal-toggle']")
+			.textContent.includes("Goal: 8"),
+	);
+
+	// 3. Shade by Intervention -> Bands, Points, Lines + interactive legend soloing
+	pickFrom("chart-group-combobox", "Intervention");
+	assert.ok(host.querySelector("[data-chart-layer='phase-bands']"));
+	assert.ok(
+		host
+			.querySelector("[data-role='chart-kpis']")
+			.textContent.includes("Highest Avg"),
+	);
+	const magLegendBtn = host.querySelector(
+		"button[data-role='chart-legend-toggle'][data-category='Magnesium']",
+	);
+	assert.ok(magLegendBtn);
+	magLegendBtn.click();
+	assert.equal(
+		host
+			.querySelector(
+				"button[data-role='chart-legend-toggle'][data-category='Magnesium']",
+			)
+			.getAttribute("aria-pressed"),
+		"true",
+	);
+	// Click again to clear solo
+	host
+		.querySelector(
+			"button[data-role='chart-legend-toggle'][data-category='Magnesium']",
+		)
+		.click();
+
+	// Switch Shade by style -> Points
+	host
+		.querySelector(
+			"button[data-role='chart-group-style-option'][data-value='points']",
+		)
+		.click();
+	assert.equal(host.querySelector("svg").dataset.groupStyle, "points");
+	assert.ok(
+		host.querySelectorAll("[data-chart-point='true']").length === rows.length,
+	);
+
+	// Switch Shade by style -> Lines
+	host
+		.querySelector(
+			"button[data-role='chart-group-style-option'][data-value='lines']",
+		)
+		.click();
+	assert.equal(host.querySelector("svg").dataset.groupStyle, "lines");
+	assert.equal(host.querySelectorAll("[data-chart-layer='series']").length, 3);
+
+	// 4. Compare with Calories -> Stacked synced panels + phase bands behind both + lag + Scatter
+	pickFrom("chart-compare-combobox", "Calories");
+	assert.equal(host.querySelector("svg").dataset.chartKind, "stacked");
+	assert.ok(host.querySelector("[data-chart-layer='series']"));
+	assert.ok(host.querySelector("[data-chart-layer='compare-series']"));
+	assert.equal(
+		host.querySelectorAll("[data-chart-layer='phase-bands']").length,
+		2,
+	);
+	assert.ok(
+		host
+			.querySelector("[data-role='chart-kpis']")
+			.textContent.includes("Correlation"),
+	);
+
+	// Toggle lag to B leads (+1) and focus a point to verify linked tooltip
+	host
+		.querySelector("button[data-role='chart-lag-option'][data-value='1']")
+		.click();
+	assert.ok(
+		host
+			.querySelector("[data-role='chart-legend']")
+			.textContent.includes("Prev Calories → Sleep (hrs)"),
+	);
+	const stackedPoints = host.querySelectorAll("[data-chart-point='true']");
+	stackedPoints[2].focus();
+	const tooltip = host.querySelector("[data-role='chart-tooltip']");
+	assert.equal(tooltip.dataset.visible, "true");
+	assert.ok(tooltip.textContent.includes("Sleep (hrs)"));
+	assert.ok(tooltip.textContent.includes("Calories"));
+
+	// Switch to Scatter view (with Shade by Intervention coloring dots)
+	host
+		.querySelector(
+			"button[data-role='chart-compare-view-option'][data-value='scatter']",
+		)
+		.click();
+	assert.equal(host.querySelector("svg").dataset.chartKind, "scatter");
+	assert.ok(host.querySelector("[data-chart-layer='trendline']"));
+	assert.equal(
+		host.querySelectorAll("[data-chart-point='true']").length,
+		rows.length - 1,
+	);
+
+	// 5. Compare with Boolean (Worked Out) + Lag -> smart True vs False comparison KPIs
+	pickFrom("chart-compare-combobox", "Worked Out");
+	assert.equal(host.querySelector("svg").dataset.chartKind, "stacked");
+	assert.equal(host.querySelector("svg").dataset.compareKind, "boolean");
+	const boolKpis = host.querySelector("[data-role='chart-kpis']").textContent;
+	assert.ok(boolKpis.includes("Worked Out: True"));
+	assert.ok(boolKpis.includes("Worked Out: False"));
+	assert.ok(boolKpis.includes("Difference"));
+
+	// 6. Categorical over time + Cadence stacked by Shade by
+	pickFrom("chart-metric-combobox", "Intervention");
+	host
+		.querySelector(
+			"button[data-role='chart-categorical-view-option'][data-value='weekly']",
+		)
+		.click();
+	assert.equal(host.querySelector("svg").dataset.chartKind, "categorical-time");
+
+	pickFrom("chart-metric-combobox", "Completion cadence");
+	assert.equal(host.querySelector("svg").dataset.chartKind, "cadence-stacked");
+
+	// 7. Full persistence round-trip: Sleep vs Calories (Scatter, lag +1, Shade by Intervention, Goal 8)
+	pickFrom("chart-metric-combobox", "Sleep (hrs)");
+	pickFrom("chart-compare-combobox", "Calories");
+	host
+		.querySelector(
+			"button[data-role='chart-compare-view-option'][data-value='scatter']",
+		)
+		.click();
+	host
+		.querySelector("button[data-role='chart-lag-option'][data-value='1']")
+		.click();
+
+	const saved = JSON.parse(localStorage.getItem("charts-history-charts12"));
+	assert.equal(saved.metricId, "f_sleep");
+	assert.equal(saved.compareMetricId, "f_calories");
+	assert.equal(saved.compareView, "scatter");
+	assert.equal(saved.compareLag, 1);
+	assert.equal(saved.groupById, "f_phase");
+	assert.equal(saved.goals.f_sleep, 8);
+
+	view.destroy();
+	document.body.innerHTML = historyViewHtml();
+	const reloadedRoot = document.querySelector("[lp-view]");
+	const reloaded = new TaskHistoryView(reloadedRoot);
+	await reloaded.init();
+
+	const reloadedHost = reloadedRoot.querySelector(
+		"[data-role='history-charts-host']",
+	);
+	assert.equal(reloadedHost.querySelector("svg")?.dataset.chartKind, "scatter");
+	assert.equal(
+		reloadedHost
+			.querySelector("button[data-role='chart-lag-option'][data-value='1']")
+			.getAttribute("aria-pressed"),
+		"true",
+	);
 	reloaded.destroy();
 });

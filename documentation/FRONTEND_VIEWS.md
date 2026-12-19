@@ -169,9 +169,13 @@ index view and the lazy visibility panel, which shares the view's state instance
   `HistoryChartsPanel` (`widgets/charts/historyCharts.ts` + `chartMath.ts`)
   lives in the lazy `history-charts` chunk and renders zero-dependency SVG
   charts (numeric/time line + OLS trendline + 7d/30d moving averages +
-  raw/weekly/monthly rollups + LTTB downsampling, boolean rate & streaks,
-  categorical distributions, and completion cadence) synced live to the active
-  window.
+  raw/weekly/monthly rollups + LTTB downsampling + per-metric goal lines +
+  form-generation dividers, stacked synced multi-metric comparison panels and
+  X-vs-Y scatter plots with ±1 lag alignment and adaptive Pearson/group
+  correlation KPIs, `Shade by` phase bands / colored & shaped points / split
+  category lines / stacked cadence bars with interactive click-to-solo legends,
+  boolean rate & streaks, categorical total or weekly/monthly stacked views,
+  and completion cadence) synced live to the active window.
 - **Page photo:** Page owns image visibility state (persisted in local storage
   for desktop; mobile uses the Image tab without coupling desktop visibility).
   `PagePhoto` activates only when visible/selected, owns image mutations, and
