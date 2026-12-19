@@ -1258,3 +1258,206 @@ test("test_task_history_charts_comparison_scatter_lag_shade_by_goal_and_persiste
 	);
 	reloaded.destroy();
 });
+
+test("test_scatter_kpis_unshaded_dots_and_non_negative_best_fit_bounds", async (t) => {
+	createBrowser(t, {
+		url: "https://example.test/tasks/task-scatter/history/view",
+		html: historyViewHtml(),
+	});
+
+	// Build data where Resting HR vs Alcohol (0..4) produces an OLS best-fit line
+	// whose startY dips below 0 at low Resting HR, and where some rows lack an Experiment.
+	const samples = [
+		{ hr: 53, drinks: 0, exp: null },
+		{ hr: 55, drinks: 0, exp: null },
+		{ hr: 57, drinks: 0, exp: "10k Steps" },
+		{ hr: 58, drinks: 0, exp: null },
+		{ hr: 60, drinks: 1, exp: "10k Steps" },
+		{ hr: 62, drinks: 1, exp: "Creatine" },
+		{ hr: 65, drinks: 2, exp: null },
+		{ hr: 68, drinks: 3, exp: "Creatine" },
+		{ hr: 71, drinks: 4, exp: "10k Steps" },
+	];
+	const startMs = Date.UTC(2026, 9, 1, 12, 0, 0);
+	const rows = samples
+		.map((s, i) =>
+			makeRow(
+				i,
+				new Date(startMs + i * DAY_MS).toISOString().slice(0, 10),
+				{
+					f_rhr: s.hr,
+					f_alc: s.drinks,
+					f_exp: s.exp,
+				},
+				{ key: `sc-${i}` },
+			),
+		)
+		.reverse();
+
+	const payload = {
+		task: {
+			key: "task-scatter",
+			hash: "scatter99",
+			name: "Daily Routine",
+			completed: false,
+		},
+		total: rows.length,
+		loaded: rows.length,
+		truncated: false,
+		limit: 2000,
+		has_current: false,
+		timezone: "UTC",
+		columns: [
+			{
+				id: "completed_on",
+				field_id: "completed_on",
+				title: "Completed",
+				ordering: "date",
+				kind: "builtin",
+				field_type: "date",
+				selected: true,
+				generations: [],
+				form_key: null,
+			},
+			{
+				id: "f_rhr",
+				field_id: "f_rhr",
+				title: "Resting HR (bpm)",
+				ordering: "numeric",
+				kind: "form",
+				field_type: "number",
+				selected: true,
+				generations: [1],
+				form_key: "form-sc",
+			},
+			{
+				id: "f_alc",
+				field_id: "f_alc",
+				title: "Alcohol (drinks)",
+				ordering: "numeric",
+				kind: "form",
+				field_type: "number",
+				selected: true,
+				generations: [1],
+				form_key: "form-sc",
+			},
+			{
+				id: "f_exp",
+				field_id: "f_exp",
+				title: "Experiment",
+				ordering: "categorical",
+				kind: "form",
+				field_type: "select",
+				selected: true,
+				generations: [1],
+				form_key: "form-sc",
+			},
+		],
+		generations: [
+			{
+				form_key: "form-sc",
+				form_name: "Log",
+				generation: 1,
+				count: rows.length,
+			},
+		],
+		rows,
+		etag: "etag-sc-1",
+	};
+
+	const { request } = await import("../../src/script/shared/request.ts");
+	const originalGet = request.get;
+	request.get = async (route) => {
+		if (route === "/tasks/task-1/history/data") return payload;
+		return {};
+	};
+	t.after(() => {
+		request.get = originalGet;
+	});
+
+	const { default: TaskHistoryView } = await import(
+		"../../src/script/views/taskHistory.ts"
+	);
+	const root = document.querySelector("[lp-view]");
+	const view = new TaskHistoryView(root);
+	await view.init();
+
+	const host = root.querySelector("[data-role='history-charts-host']");
+	root.querySelector("button[data-role='history-charts-toggle']").click();
+	await new Promise((r) => setTimeout(r, 30));
+
+	const pickFrom = (wrapRole, label) => {
+		const input = host.querySelector(
+			`[data-role='${wrapRole}'] input[role='combobox']`,
+		);
+		input.click();
+		const panel = document.getElementById(input.getAttribute("aria-controls"));
+		const opt = Array.from(panel.querySelectorAll("[role='option']")).find(
+			(el) => el.textContent.trim() === label,
+		);
+		assert.ok(opt, `Missing option "${label}" in ${wrapRole}`);
+		opt.click();
+	};
+
+	pickFrom("chart-compare-combobox", "Alcohol (drinks)");
+	host
+		.querySelector(
+			"button[data-role='chart-compare-view-option'][data-value='scatter']",
+		)
+		.click();
+	pickFrom("chart-group-combobox", "Experiment");
+
+	const svg = host.querySelector("svg");
+	assert.equal(svg.dataset.chartKind, "scatter");
+
+	// 1. KPI labels keep full field titles (no mid-word "..." truncation)
+	const kpiText = host.querySelector("[data-role='chart-kpis']").textContent;
+	assert.ok(kpiText.includes("Resting HR (bpm) Avg"), `Got: ${kpiText}`);
+	assert.ok(kpiText.includes("Alcohol (drinks) Avg"), `Got: ${kpiText}`);
+	assert.ok(!kpiText.includes("…"));
+
+	// 2. Unshaded scatter dots render in muted gray behind shaded group dots
+	const unshadedDots = Array.from(
+		svg.querySelectorAll(
+			"[data-chart-layer='scatter-unshaded'] [data-chart-point='true']",
+		),
+	);
+	const shadedDots = Array.from(
+		svg.querySelectorAll(
+			"[data-chart-layer='scatter-points'] [data-chart-point='true']",
+		),
+	);
+	assert.equal(unshadedDots.length, 4);
+	assert.equal(shadedDots.length, 5);
+	for (const dot of unshadedDots) {
+		assert.equal(dot.getAttribute("fill"), "var(--color-base-medium)");
+		assert.equal(dot.dataset.category, "");
+	}
+	for (const dot of shadedDots) {
+		assert.notEqual(dot.getAttribute("fill"), "var(--color-base-medium)");
+		assert.ok(dot.dataset.category.length > 0);
+	}
+
+	// 3. Best-fit line on non-negative data never drags Y-axis negative and stays clipped
+	const yTickLabels = Array.from(
+		svg.querySelectorAll("text[text-anchor='end']"),
+	)
+		.map((el) => Number(el.textContent))
+		.filter((n) => Number.isFinite(n));
+	assert.ok(yTickLabels.length >= 2);
+	assert.ok(
+		yTickLabels.every((val) => val >= 0),
+		`Expected non-negative Y ticks, got: ${JSON.stringify(yTickLabels)}`,
+	);
+	const trendLine = svg.querySelector("[data-chart-layer='trendline']");
+	assert.ok(trendLine);
+	const y1 = Number(trendLine.getAttribute("y1"));
+	const y2 = Number(trendLine.getAttribute("y2"));
+	const bottomY = 276 - 44; // desktop height - bottom margin
+	assert.ok(
+		y1 <= bottomY + 0.5 && y2 <= bottomY + 0.5,
+		`Trendline should clip within plot bottom (${bottomY}), got y1=${y1}, y2=${y2}`,
+	);
+
+	view.destroy();
+});

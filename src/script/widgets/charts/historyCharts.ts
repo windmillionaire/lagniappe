@@ -151,6 +151,57 @@ function truncateText(text: string, maxChars: number): string {
 	return `${text.slice(0, Math.max(1, maxChars - 1))}…`;
 }
 
+/**
+ * Expand a Y-axis domain to include a trendline without pulling a non-negative
+ * data series below zero (e.g. an extrapolated OLS line on 0..4 counts).
+ */
+function includeTrendInYDomain(
+	minY: number,
+	maxY: number,
+	startY: number,
+	endY: number,
+): [number, number] {
+	const trendMin = Math.min(startY, endY);
+	const trendMax = Math.max(startY, endY);
+	const nextMin =
+		minY >= 0
+			? Math.min(minY, Math.max(0, trendMin))
+			: Math.min(minY, trendMin);
+	const nextMax = Math.max(maxY, trendMax);
+	return [nextMin, nextMax];
+}
+
+/**
+ * Clip a straight line segment (x1, y1) -> (x2, y2) to [minY, maxY] so
+ * regression lines stay cleanly inside the plot's Y-axis bounds.
+ */
+function clipSegmentToYBounds(
+	x1: number,
+	y1: number,
+	x2: number,
+	y2: number,
+	minY: number,
+	maxY: number,
+): { x1: number; y1: number; x2: number; y2: number } | null {
+	const dy = y2 - y1;
+	if (Math.abs(dy) < 1e-12) {
+		if (y1 < minY || y1 > maxY) return null;
+		return { x1, y1, x2, y2 };
+	}
+	const tA = (minY - y1) / dy;
+	const tB = (maxY - y1) / dy;
+	const tLow = Math.max(0, Math.min(tA, tB));
+	const tHigh = Math.min(1, Math.max(tA, tB));
+	if (tLow > tHigh) return null;
+	const dx = x2 - x1;
+	return {
+		x1: x1 + tLow * dx,
+		y1: y1 + tLow * dy,
+		x2: x1 + tHigh * dx,
+		y2: y1 + tHigh * dy,
+	};
+}
+
 function buildLinePath(coords: ReadonlyArray<[number, number]>): string {
 	if (coords.length === 0) return "";
 	let d = "";
@@ -1284,8 +1335,9 @@ export class HistoryChartsPanel {
 				"rounded-md border border-base-light/50 bg-base-bg/60 px-3 py-2";
 			const label = document.createElement("div");
 			label.className =
-				"text-[11px] font-semibold uppercase tracking-wide text-base-medium";
+				"truncate text-[11px] font-semibold uppercase tracking-wide text-base-medium";
 			label.textContent = item.label;
+			label.title = item.label;
 
 			const value = document.createElement("div");
 			const toneClass =
@@ -1971,8 +2023,12 @@ export class HistoryChartsPanel {
 			if (pt.y > maxY) maxY = pt.y;
 		}
 		if (this._state.trendline && trend) {
-			minY = Math.min(minY, trend.startY, trend.endY);
-			maxY = Math.max(maxY, trend.startY, trend.endY);
+			[minY, maxY] = includeTrendInYDomain(
+				minY,
+				maxY,
+				trend.startY,
+				trend.endY,
+			);
 		}
 		for (const pt of ma7Full) {
 			if (pt.y < minY) minY = pt.y;
@@ -2181,19 +2237,29 @@ export class HistoryChartsPanel {
 
 		// Linear trendline overlay
 		if (this._state.trendline && trend) {
-			svg.appendChild(
-				svgEl("line", {
-					x1: scaleX(trend.startX).toFixed(1),
-					y1: scaleY(trend.startY).toFixed(1),
-					x2: scaleX(trend.endX).toFixed(1),
-					y2: scaleY(trend.endY).toFixed(1),
-					stroke: "var(--color-page-default)",
-					"stroke-width": "2",
-					"stroke-dasharray": "6 4",
-					"stroke-linecap": "round",
-					"data-chart-layer": "trendline",
-				}),
+			const clipped = clipSegmentToYBounds(
+				trend.startX,
+				trend.startY,
+				trend.endX,
+				trend.endY,
+				yAxis.min,
+				yAxis.max,
 			);
+			if (clipped) {
+				svg.appendChild(
+					svgEl("line", {
+						x1: scaleX(clipped.x1).toFixed(1),
+						y1: scaleY(clipped.y1).toFixed(1),
+						x2: scaleX(clipped.x2).toFixed(1),
+						y2: scaleY(clipped.y2).toFixed(1),
+						stroke: "var(--color-page-default)",
+						"stroke-width": "2",
+						"stroke-dasharray": "6 4",
+						"stroke-linecap": "round",
+						"data-chart-layer": "trendline",
+					}),
+				);
+			}
 		}
 
 		// Vertical crosshair & active halo
@@ -2473,8 +2539,12 @@ export class HistoryChartsPanel {
 			if (pt.y > maxY) maxY = pt.y;
 		}
 		if (this._state.trendline && trend) {
-			minY = Math.min(minY, trend.startY, trend.endY);
-			maxY = Math.max(maxY, trend.startY, trend.endY);
+			[minY, maxY] = includeTrendInYDomain(
+				minY,
+				maxY,
+				trend.startY,
+				trend.endY,
+			);
 		}
 		for (const pt of ma7Full) {
 			if (pt.y < minY) minY = pt.y;
@@ -2615,18 +2685,28 @@ export class HistoryChartsPanel {
 			);
 		}
 		if (this._state.trendline && trend) {
-			svg.appendChild(
-				svgEl("line", {
-					x1: scaleX(trend.startX).toFixed(1),
-					y1: scaleY(trend.startY).toFixed(1),
-					x2: scaleX(trend.endX).toFixed(1),
-					y2: scaleY(trend.endY).toFixed(1),
-					stroke: "var(--color-page-default)",
-					"stroke-width": "1.75",
-					"stroke-dasharray": "6 4",
-					"data-chart-layer": "trendline",
-				}),
+			const clipped = clipSegmentToYBounds(
+				trend.startX,
+				trend.startY,
+				trend.endX,
+				trend.endY,
+				yAxis.min,
+				yAxis.max,
 			);
+			if (clipped) {
+				svg.appendChild(
+					svgEl("line", {
+						x1: scaleX(clipped.x1).toFixed(1),
+						y1: scaleY(clipped.y1).toFixed(1),
+						x2: scaleX(clipped.x2).toFixed(1),
+						y2: scaleY(clipped.y2).toFixed(1),
+						stroke: "var(--color-page-default)",
+						"stroke-width": "1.75",
+						"stroke-dasharray": "6 4",
+						"data-chart-layer": "trendline",
+					}),
+				);
+			}
 		}
 
 		const crosshair = svgEl("line", {
@@ -2867,12 +2947,23 @@ export class HistoryChartsPanel {
 				if (pt.y < minY) minY = pt.y;
 				if (pt.y > maxY) maxY = pt.y;
 			}
-			if (this._state.trendline && s.trend) {
-				minY = Math.min(minY, s.trend.startY, s.trend.endY);
-				maxY = Math.max(maxY, s.trend.startY, s.trend.endY);
-			}
 			return { ...s, displayPoints: sampled.points };
 		});
+		if (this._state.trendline) {
+			const dataMinY = minY;
+			for (const s of displaySeries) {
+				if (s.trend) {
+					const [nextMin, nextMax] = includeTrendInYDomain(
+						dataMinY,
+						maxY,
+						s.trend.startY,
+						s.trend.endY,
+					);
+					minY = Math.min(minY, nextMin);
+					maxY = Math.max(maxY, nextMax);
+				}
+			}
+		}
 		if (goalValue !== null) {
 			minY = Math.min(minY, goalValue);
 			maxY = Math.max(maxY, goalValue);
@@ -2988,20 +3079,30 @@ export class HistoryChartsPanel {
 				);
 			}
 			if (this._state.trendline && s.trend && !dimmed) {
-				svg.appendChild(
-					svgEl("line", {
-						x1: scaleX(s.trend.startX).toFixed(1),
-						y1: scaleY(s.trend.startY).toFixed(1),
-						x2: scaleX(s.trend.endX).toFixed(1),
-						y2: scaleY(s.trend.endY).toFixed(1),
-						stroke: s.style.color,
-						"stroke-width": "1.5",
-						"stroke-dasharray": "5 4",
-						"stroke-opacity": "0.65",
-						"data-chart-layer": "trendline",
-						"data-category": s.label,
-					}),
+				const clipped = clipSegmentToYBounds(
+					s.trend.startX,
+					s.trend.startY,
+					s.trend.endX,
+					s.trend.endY,
+					yAxis.min,
+					yAxis.max,
 				);
+				if (clipped) {
+					svg.appendChild(
+						svgEl("line", {
+							x1: scaleX(clipped.x1).toFixed(1),
+							y1: scaleY(clipped.y1).toFixed(1),
+							x2: scaleX(clipped.x2).toFixed(1),
+							y2: scaleY(clipped.y2).toFixed(1),
+							stroke: s.style.color,
+							"stroke-width": "1.5",
+							"stroke-dasharray": "5 4",
+							"stroke-opacity": "0.65",
+							"data-chart-layer": "trendline",
+							"data-category": s.label,
+						}),
+					);
+				}
 			}
 			for (let i = 0; i < s.displayPoints.length; i++) {
 				const pt = s.displayPoints[i];
@@ -3346,7 +3447,7 @@ export class HistoryChartsPanel {
 			const corr = computePearsonCorrelation(pairs);
 			this._renderKpis([
 				{
-					label: `${truncateText(primary.title, 16)} Trend`,
+					label: `${primary.title} Trend`,
 					value: primaryTrend
 						? formatSignedDelta(primaryTrend.delta, primaryMode)
 						: "—",
@@ -3356,7 +3457,7 @@ export class HistoryChartsPanel {
 					tone: "accent",
 				},
 				{
-					label: `${truncateText(compare.title, 16)} Trend`,
+					label: `${compare.title} Trend`,
 					value: secondaryNumericTrend
 						? formatSignedDelta(secondaryNumericTrend.delta, compare.mode)
 						: "—",
@@ -3483,7 +3584,7 @@ export class HistoryChartsPanel {
 			const corr = computePearsonCorrelation(pairs);
 			this._renderKpis([
 				{
-					label: `${truncateText(primary.title, 16)} Trend`,
+					label: `${primary.title} Trend`,
 					value: primaryTrend
 						? formatSignedDelta(primaryTrend.delta, primaryMode)
 						: "—",
@@ -3538,8 +3639,12 @@ export class HistoryChartsPanel {
 			if (pt.y > topMaxY) topMaxY = pt.y;
 		}
 		if (this._state.trendline && primaryTrend) {
-			topMinY = Math.min(topMinY, primaryTrend.startY, primaryTrend.endY);
-			topMaxY = Math.max(topMaxY, primaryTrend.startY, primaryTrend.endY);
+			[topMinY, topMaxY] = includeTrendInYDomain(
+				topMinY,
+				topMaxY,
+				primaryTrend.startY,
+				primaryTrend.endY,
+			);
 		}
 		for (const pt of primaryMa7) {
 			if (pt.y < topMinY) topMinY = pt.y;
@@ -3576,12 +3681,8 @@ export class HistoryChartsPanel {
 				if (pt.y > botMaxY) botMaxY = pt.y;
 			}
 			if (this._state.trendline && secondaryNumericTrend) {
-				botMinY = Math.min(
+				[botMinY, botMaxY] = includeTrendInYDomain(
 					botMinY,
-					secondaryNumericTrend.startY,
-					secondaryNumericTrend.endY,
-				);
-				botMaxY = Math.max(
 					botMaxY,
 					secondaryNumericTrend.startY,
 					secondaryNumericTrend.endY,
@@ -3787,18 +3888,28 @@ export class HistoryChartsPanel {
 			);
 		}
 		if (this._state.trendline && primaryTrend) {
-			svg.appendChild(
-				svgEl("line", {
-					x1: scaleX(primaryTrend.startX).toFixed(1),
-					y1: scaleTopY(primaryTrend.startY).toFixed(1),
-					x2: scaleX(primaryTrend.endX).toFixed(1),
-					y2: scaleTopY(primaryTrend.endY).toFixed(1),
-					stroke: "var(--color-page-default)",
-					"stroke-width": "1.75",
-					"stroke-dasharray": "6 4",
-					"data-chart-layer": "trendline",
-				}),
+			const clipped = clipSegmentToYBounds(
+				primaryTrend.startX,
+				primaryTrend.startY,
+				primaryTrend.endX,
+				primaryTrend.endY,
+				topYAxis.min,
+				topYAxis.max,
 			);
+			if (clipped) {
+				svg.appendChild(
+					svgEl("line", {
+						x1: scaleX(clipped.x1).toFixed(1),
+						y1: scaleTopY(clipped.y1).toFixed(1),
+						x2: scaleX(clipped.x2).toFixed(1),
+						y2: scaleTopY(clipped.y2).toFixed(1),
+						stroke: "var(--color-page-default)",
+						"stroke-width": "1.75",
+						"stroke-dasharray": "6 4",
+						"data-chart-layer": "trendline",
+					}),
+				);
+			}
 		}
 
 		// Bottom panel rendering
@@ -3924,18 +4035,28 @@ export class HistoryChartsPanel {
 					);
 				}
 				if (this._state.trendline && secondaryNumericTrend) {
-					svg.appendChild(
-						svgEl("line", {
-							x1: scaleX(secondaryNumericTrend.startX).toFixed(1),
-							y1: scaleBotY(secondaryNumericTrend.startY).toFixed(1),
-							x2: scaleX(secondaryNumericTrend.endX).toFixed(1),
-							y2: scaleBotY(secondaryNumericTrend.endY).toFixed(1),
-							stroke: "var(--color-category-default)",
-							"stroke-width": "1.6",
-							"stroke-dasharray": "5 4",
-							"data-chart-layer": "compare-trendline",
-						}),
+					const clipped = clipSegmentToYBounds(
+						secondaryNumericTrend.startX,
+						secondaryNumericTrend.startY,
+						secondaryNumericTrend.endX,
+						secondaryNumericTrend.endY,
+						botNumericYAxis.min,
+						botNumericYAxis.max,
 					);
+					if (clipped) {
+						svg.appendChild(
+							svgEl("line", {
+								x1: scaleX(clipped.x1).toFixed(1),
+								y1: scaleBotY(clipped.y1).toFixed(1),
+								x2: scaleX(clipped.x2).toFixed(1),
+								y2: scaleBotY(clipped.y2).toFixed(1),
+								stroke: "var(--color-category-default)",
+								"stroke-width": "1.6",
+								"stroke-dasharray": "5 4",
+								"data-chart-layer": "compare-trendline",
+							}),
+						);
+					}
 				}
 				const r = secondaryNumericPoints.length <= 45 ? 3.25 : 2.3;
 				for (let i = 0; i < secondaryNumericPoints.length; i++) {
@@ -4690,12 +4811,12 @@ export class HistoryChartsPanel {
 				tone: lag !== 0 ? "page" : "default",
 			},
 			{
-				label: `${truncateText(primary.title, 15)} Avg`,
+				label: `${primary.title} Avg`,
 				value: avgX !== null ? formatChartValue(avgX, primaryMode) : "—",
 				subtext: "X-axis",
 			},
 			{
-				label: `${truncateText(compare.title, 15)} Avg`,
+				label: `${compare.title} Avg`,
 				value: avgY !== null ? formatChartValue(avgY, compareMode) : "—",
 				subtext: "Y-axis",
 			},
@@ -4712,8 +4833,7 @@ export class HistoryChartsPanel {
 			if (pt.y > maxY) maxY = pt.y;
 		}
 		if (this._state.trendline && corr) {
-			minY = Math.min(minY, corr.startY, corr.endY);
-			maxY = Math.max(maxY, corr.startY, corr.endY);
+			[minY, maxY] = includeTrendInYDomain(minY, maxY, corr.startY, corr.endY);
 		}
 
 		const xAxis =
@@ -4809,23 +4929,33 @@ export class HistoryChartsPanel {
 
 		// OLS Best-fit regression line
 		if (this._state.trendline && corr) {
-			const soloStyle =
-				this._soloCategory !== null
-					? (styleMap.get(this._soloCategory) ?? null)
-					: null;
-			svg.appendChild(
-				svgEl("line", {
-					x1: scaleX(corr.minX).toFixed(1),
-					y1: scaleY(corr.startY).toFixed(1),
-					x2: scaleX(corr.maxX).toFixed(1),
-					y2: scaleY(corr.endY).toFixed(1),
-					stroke: soloStyle?.color ?? "var(--color-page-default)",
-					"stroke-width": "2",
-					"stroke-dasharray": "6 4",
-					"stroke-linecap": "round",
-					"data-chart-layer": "trendline",
-				}),
+			const clipped = clipSegmentToYBounds(
+				corr.minX,
+				corr.startY,
+				corr.maxX,
+				corr.endY,
+				yAxis.min,
+				yAxis.max,
 			);
+			if (clipped) {
+				const soloStyle =
+					this._soloCategory !== null
+						? (styleMap.get(this._soloCategory) ?? null)
+						: null;
+				svg.appendChild(
+					svgEl("line", {
+						x1: scaleX(clipped.x1).toFixed(1),
+						y1: scaleY(clipped.y1).toFixed(1),
+						x2: scaleX(clipped.x2).toFixed(1),
+						y2: scaleY(clipped.y2).toFixed(1),
+						stroke: soloStyle?.color ?? "var(--color-page-default)",
+						"stroke-width": "2",
+						"stroke-dasharray": "6 4",
+						"stroke-linecap": "round",
+						"data-chart-layer": "trendline",
+					}),
+				);
+			}
 		}
 
 		// Crosshairs + halo
@@ -4884,7 +5014,11 @@ export class HistoryChartsPanel {
 			const style = resolvedGroup
 				? (styleMap.get(resolvedGroup) ?? null)
 				: null;
-			const dotColor = style?.color ?? "var(--color-task-default)";
+			const dotColor =
+				style?.color ??
+				(group !== null
+					? "var(--color-base-medium)"
+					: "var(--color-task-default)");
 
 			vCross.setAttribute("x1", cx.toFixed(1));
 			vCross.setAttribute("x2", cx.toFixed(1));
@@ -4912,11 +5046,11 @@ export class HistoryChartsPanel {
 					swatch: "var(--color-page-default)",
 				},
 			];
-			if (group && resolvedGroup) {
+			if (group) {
 				lines.push({
 					label: group.title,
-					value: resolvedGroup,
-					swatch: style?.color,
+					value: resolvedGroup ?? "Unlabeled",
+					swatch: dotColor,
 				});
 			}
 
@@ -4965,6 +5099,11 @@ export class HistoryChartsPanel {
 
 		const canInspectScatter =
 			this._state.rollup === "raw" && Boolean(this._onSelectRow);
+		const unshadedLayer = svgEl("g", {
+			"data-chart-layer": "scatter-unshaded",
+		});
+		const shadedLayer = svgEl("g", { "data-chart-layer": "scatter-points" });
+		svg.append(unshadedLayer, shadedLayer);
 		for (let i = 0; i < pairs.length; i++) {
 			const pt = pairs[i];
 			const coord = coords[i];
@@ -4974,16 +5113,22 @@ export class HistoryChartsPanel {
 			const style = resolvedGroup
 				? (styleMap.get(resolvedGroup) ?? null)
 				: null;
-			const color = style?.color ?? "var(--color-task-default)";
+			const isUnshaded = group !== null && style === null;
+			const color =
+				style?.color ??
+				(group !== null
+					? "var(--color-base-medium)"
+					: "var(--color-task-default)");
 			const shape: MarkerShape = style?.shape ?? "circle";
 			const dimmed =
 				this._soloCategory !== null && resolvedGroup !== this._soloCategory;
+			const fillOpacity = dimmed ? "0.14" : isUnshaded ? "0.38" : "0.88";
 			const canInspect =
 				canInspectScatter && this._rowMap.has(pt.primaryPoint.rowKey);
 
 			const el = createMarkerElement(shape, coord[0], coord[1], radius, {
 				fill: color,
-				"fill-opacity": dimmed ? "0.14" : "0.86",
+				"fill-opacity": fillOpacity,
 				stroke: "var(--color-surface)",
 				"stroke-width": "1.2",
 				tabindex: "0",
@@ -5007,7 +5152,7 @@ export class HistoryChartsPanel {
 			});
 			bindInteractivePointKeyboard(el, i, markerEls, () => inspectDot(i));
 			markerEls.push(el);
-			svg.appendChild(el);
+			(isUnshaded ? unshadedLayer : shadedLayer).appendChild(el);
 		}
 
 		// Nearest-2D pointer scrubbing
