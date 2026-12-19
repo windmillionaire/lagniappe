@@ -834,6 +834,21 @@ button[lp-select]:disabled {
 }
 
 /* @style form.footer.container */
+form.bg-surface > .form-footer {
+	--form-footer-bg: var(--color-surface);
+}
+
+/* @style form.footer.container */
+form.bg-surface.p-4 > .form-footer {
+	--form-footer-pad-x: 1rem;
+	--form-footer-pad-b: 1rem;
+	--form-footer-radius: var(--radius-lg);
+
+	margin-inline: -1rem;
+	margin-bottom: -1rem;
+}
+
+/* @style form.footer.container */
 form.bg-kind-bg > .form-footer {
 	--form-footer-bg: var(--kind-bg);
 	--form-footer-pad-x: 1rem;
