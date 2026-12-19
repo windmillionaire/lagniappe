@@ -108,6 +108,8 @@ class IngressService:
 
     def __init__(self, entity: Ingress) -> None:
         self.entity = entity
+        self._grouped_testing_tasks: dict[tuple[str, str], object] = {}
+        self._grouped_external_keys: dict[tuple[str, str], Key | None] = {}
 
     @classmethod
     def create(
