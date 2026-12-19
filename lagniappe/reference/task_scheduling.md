@@ -46,5 +46,5 @@ Open a task's **Schedule** detail chip (or the **Schedule** control inside Home'
 
 ## Postponing vs. changing due dates
 
-- **Home `Change due date` (snooze)**: Available **only on Home** (requires a live connection) with **Tomorrow**, **This Week…** (remaining days through Sunday; hidden on Sunday), **Next Week…** (Monday–Friday), and **No Due Date**. Snoozing preserves the original due date internally (`postponed_from`) so **Schedule** and **Periodic** tasks stay on their original cadence when completed.
+- **Home `Change due date` (snooze)**: Available **only on Home** (requires a live connection) with **Tomorrow**, **This Week…** (remaining days through Sunday; hidden on Sunday), **Next Week…** (Monday–Friday), and **No Due Date**. Snoozing preserves the original due date internally (`postponed_from`) so **Schedule** and **Periodic** tasks stay on their original cadence when completed, and shows a temporary **Undo** toast to restore the prior due date and anchor if needed.
 - **Direct due-date edits**: Editing **Due Date** inside a task's **Schedule** chip or via inline table editing on **Active Tasks** or **Projects** overwrites `due_date` directly *without* `postponed_from`, which shifts the recurrence anchor for **Schedule** and **Periodic** tasks.

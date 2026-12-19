@@ -73,30 +73,38 @@
     <ol class="list-decimal space-y-3 ps-5 marker:font-semibold marker:text-page-dark">
       <li>
         <strong>Describe the outcome.</strong> Select <strong>+</strong> beside
-        <strong>Plans &amp; Reports</strong> on Home, enter your request, and
-        choose <strong>Start</strong>. With <strong>Create</strong> access,
-        uploading files by themselves asks AI to organize them; if a file is
-        only for reference, say “Keep this file with the report.”
+        <strong>Plans &amp; Reports</strong> on Home — or choose
+        <strong>Ask AI / Create Plan</strong> from any Page, Project, Category,
+        File, or Filter bar (which pre-focuses the request on that item with a
+        removable scope pill) — enter your request, and choose
+        <strong>Start</strong> (or press <strong>Ctrl/⌘+Enter</strong>). With
+        <strong>Create</strong> access, uploading files by themselves on Home
+        asks AI to organize them; if a file is only for reference, say “Keep
+        this file with the report.”
       </li>
       <li>
         <strong>Check the Answer and Plan tabs.</strong> Review names, dates,
         file destinations, and edits to existing records. You can skip
         individual actions, or choose <strong>Revise Plan</strong> (or
-        <strong>Revise Response</strong> on an answer-only report) to ask for an
+        <strong>Revise Response</strong> on an answer-only report — including on
+        ready plans created via the External API or MCP) to ask for an
         adjustment.
       </li>
       <li>
-        <strong>Apply and follow up.</strong> When a plan is waiting for
-        approval, choose <strong>Execute Proposal</strong>, then open
-        <strong>Result</strong> to confirm what succeeded. If something failed
-        or needs a follow-up change, use <strong>Retry Proposal</strong> or
-        <strong>Create corrective plan</strong> (which builds a new linked plan
-        for your review while keeping completed work intact).
+        <strong>Apply, re-run, or turn into an automation.</strong> When a plan
+        is waiting for approval, choose <strong>Execute Proposal</strong>, then
+        open <strong>Result</strong> to confirm what succeeded. If something
+        failed or needs a follow-up change, use <strong>Retry Proposal</strong>
+        or <strong>Create corrective plan</strong> (which builds a new linked
+        plan for your review while keeping completed work intact). On any
+        finished report with saved instructions, you can also click
+        <strong>Re-run</strong> to start a fresh run or
+        <strong>Save as Automation</strong> to run it on a schedule.
       </li>
     </ol>
     {% call disclosure("Find or remove a saved report", "Active, Executed, and Answers views on Home.", "history", "page") %}
-      <p>Switch between <strong>Active</strong> (in progress or awaiting review), <strong>Executed</strong> (completed proposals), and <strong>Answers</strong> (saved answers without workspace changes). Your browser remembers the last tab you chose, and the badge counts show all loaded reports in each tab.</p>
-      <p>Open a report’s title menu to rename or delete it. Each tab also includes a <strong>Delete all</strong> action (<strong>Delete all active proposals</strong>, <strong>Delete all executed proposals</strong>, or <strong>Delete all answers</strong>) that clears all eligible items across the tab while keeping any in-progress runs. Deleting reports removes report-only uploads while leaving workspace changes already applied untouched.</p>
+      <p>Switch between <strong>Active</strong> (in progress, awaiting review, and Automation runs needing review), <strong>Executed</strong> (completed proposals), and <strong>Answers</strong> (saved answers without workspace changes). Your browser remembers the last tab you chose, and the badge counts show all loaded reports in each tab.</p>
+      <p>Open a report’s title menu to rename, re-run, save as an automation, or delete it. Each tab also includes a <strong>Delete all</strong> action (<strong>Delete all active proposals</strong>, <strong>Delete all executed proposals</strong>, or <strong>Delete all answers</strong>) that clears all eligible items across the tab while keeping any in-progress runs. Deleting reports removes report-only uploads while leaving workspace changes already applied untouched.</p>
     {% endcall %}
     {% call disclosure("Use AI while editing", "Forms, documents, images, files, and interactive tools.", "edit", "form") %}
       <ul class="list-disc space-y-2 ps-5">
@@ -136,22 +144,30 @@
     <p>
       For a question or routine you run regularly — like “Which tasks are due
       this weekend?” — open <strong>Automations → +</strong> on Home, describe
-      what you want, and select <strong>Draft Automation</strong>. Review the
+      what you want, and select <strong>Draft Automation</strong> (or choose
+      <strong>Save as Automation</strong> on any finished report). You can
+      optionally focus an automation on a specific <strong>Saved Filter</strong>,
+      <strong>Category</strong>, <strong>Project</strong>, or
+      <strong>Page</strong>, set an optional email trigger slug, and review the
       prompt, run mode, schedule, and delivery options before saving.
     </p>
     <p>
-      Run a manual automation anytime using its play button on Home (or
-      <strong>Run now</strong> on its detail page), with any runtime location,
-      voice, text, or image inputs you configured (if image input is enabled on
-      an automation, you’ll be asked to attach an image when running it).
-      Scheduled runs execute at a daily, weekly, or monthly local time and can
-      notify you in the app or by email.
+      Run a manual or scheduled automation anytime using its play button on Home
+      (or <strong>Run now</strong> on its detail page), with any runtime
+      location, voice, text, or image inputs you configured (if image input is
+      enabled on an automation, you’ll be asked to attach an image when running
+      it). Scheduled runs execute at a daily, weekly, or monthly local time,
+      carry a short summary of the previous completed run so digests avoid
+      repeating already-handled items, and can notify you in the app or by
+      email.
     </p>
     <p>
       Open an automation’s <strong>Run History</strong> to read past results and
-      review pending proposals — automation runs stay separate from
-      <strong>Plans &amp; Reports</strong>, and you can edit instructions or
-      pause a schedule anytime.
+      review pending proposals — runs waiting for review also appear under
+      <strong>Home → Plans &amp; Reports → Active</strong> with an
+      <strong>Automation</strong> badge. You can edit instructions, pause or
+      resume a schedule in place, or delete an automation directly from its Home
+      card or detail menu.
     </p>
   </section>
 
@@ -160,13 +176,17 @@
     <div data-role="ai-email-description" class="space-y-3">
       <p>
         When enabled, managed users can send a question, request, or files to a
-        single AI address from the email address on their account.
-        <strong>Ask</strong> access returns saved answers; <strong>Create</strong>
-        access can also prepare proposals.
+        single AI address from the email address on their account (copyable AI
+        and automation email addresses appear in
+        <strong>Account Settings → AI Email</strong>, Home’s
+        <strong>Plans &amp; Reports</strong> composer, and each Automation’s
+        detail page). <strong>Ask</strong> access returns saved answers;
+        <strong>Create</strong> access can also prepare proposals.
       </p>
       <p>
-        A receipt confirms your message arrived, and you open the saved report
-        to read the answer or review proposed changes. Replying with new
+        A receipt confirms your message arrived, and when the report finishes
+        Lagniappe sends a completion reply with the answer summary or a review
+        link (proposals never run automatically from email). Replying with new
         instructions above the reply marker starts a fresh request. You can also
         use plus-addressing: add <code>+note</code> to the local part to save a
         private Home note directly without an AI call, or <code>+slug</code> to

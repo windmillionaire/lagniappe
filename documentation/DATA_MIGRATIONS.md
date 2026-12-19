@@ -113,6 +113,23 @@ this change. **Refresh Cache** fully clears the existing cache, recreates its
 indexes, and reloads all entities; complete it after **Apply Updates** and before
 reopening traffic. Startup alone does not replace old permission projections.
 
+The 3.0.0 migrations are also append-only:
+
+- `PLK-001` (**Backfill page linked_pages**, `migration_steps/v3_0_page_links.py`)
+  scans active `Page` submissions (including internal `Link` cells inside Table
+  fields), resolves live page and user-page references, deduplicates and drops
+  self/dead targets, and writes the indexed `linked_pages` relation powering
+  Page Info **Referenced by** backlinks.
+- `THS-001` (**Backfill task history timestamps**,
+  `migration_steps/v3_0_task_history_timestamps.py`) scans all `TaskHistory`
+  entities and guarantees both `completed_on` and `created` are stored as
+  indexed, timezone-aware UTC `datetime` values (falling back across each other,
+  `modified`, or UTC epoch when missing) so Expanded Task History queries can
+  use the composite `(-completed_on, -created, __key__)` index cleanly.
+
+Run **Refresh Cache** after both 3.0.0 migrations complete so search keywords
+and expanded filter projections rebuild across existing records.
+
 ## When a migration is required
 
 Add a migration when a release changes the stored shape or meaning of durable

@@ -24,10 +24,10 @@ Only **Administrators and the Owner** can manage Public Permissions. Open **Navi
 
 ## Enabling public sign-in and setting the Public policy
 
-1. Open **Navigation menu → Users → User Groups → Public** and toggle **Public Users Allowed** to **On** or **Off**. When **Off**, unrecognized emails cannot self-register, all permission sections below are hidden, and **Show public users** is hidden on **User Index**.
+1. Open **Navigation menu → Users → User Groups → Public** (also reachable via `?group=public` or the **Public Permissions** link under **Admin → Site Settings → Public Pages**) and toggle **Public Users Allowed** to **On** or **Off** (the Public card shows a live **Enabled** / **Off** status badge). When **Off**, unrecognized emails cannot self-register, all permission sections below are hidden, and **Show public users** is hidden on **User Index**.
 2. When **On**, configure what all signed-in public accounts share, then click **Update Public Permissions**:
-   - **Global sections**: **Models** (`None` or `View` — choosing `View` hides the specific sections below) and **Forms** (`None` or `View`, defaulting to `View`).
-   - **Specific sections**: **Categories**, **Projects**, and **Pages** — supporting **`View`** or **`Edit`** only (never `Publish`, `Delete`, or `Create`, and no `Users` or `User Groups` sections).
+   - **Global sections**: **Models** (`None` or `View`) and **Forms** (`None` or `View`, defaulting to `View`).
+   - **Specific sections**: **Categories**, **Projects**, and **Pages** — supporting **`View`** or **`Edit`** only (never `Publish`, `Delete`, or `Create`, and no `Users` or `User Groups` sections). You can combine broad **Models: View** with specific **Edit** overrides on individual categories, projects, or pages.
 3. On **Navigation menu → Users**, toggle **Show public users** / **Show regular users** to inspect public accounts separately (`Public User Index`).
 
 ## Promoting (adopting) a Public user to a managed account

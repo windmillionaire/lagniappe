@@ -15,14 +15,21 @@ keywords:
   - archived form
   - fill from latest history
   - fresh submission
+  - expanded task history
+  - charts
+  - trendline
+  - moving average
+  - streaks
+  - summary row
   - attachments
   - files
 related:
   - tasks
   - task_scheduling
+  - tables
   - form_element_changes
 ---
-Task history keeps an immutable audit trail of completed submissions whenever a task is reopened, auto-reopened on schedule, or combined, preserving answers, form generation, timestamps, who completed it, and attachments.
+Task history keeps an immutable audit trail of completed submissions whenever a task is reopened, auto-reopened on schedule, or combined — with an inline History panel plus a full-page Expanded Task History view with summary calculations and interactive SVG charts.
 
 Even if a Task Form is later edited or deleted, historical completions remain faithful to how the task was actually answered at the time. Completed tasks cannot be edited in place — reopen them first. See [Tasks](/manual/tasks#history).
 
@@ -39,8 +46,16 @@ Even if a Task Form is later edited or deleted, historical completions remain fa
 - **Reusing earlier answers (`Use last`)**: Earlier answers never prefill automatically on a reopened run. On any **empty** editable field inside an open task form (not inline table cells), click **`Use last`** (tooltip: *Fill from latest history*) to copy that field's value from the **single latest** `TaskHistory` entry on the **same form**, then review and save or complete as usual.
   - **Exclusions and behavior**: **Document** (`html`), **Signature**, and **Status** fields do not support `Use last`; **Todo List** fields restore previous checklist items with all checkboxes reset to **unchecked**; fields that underwent incompatible or AI-only conversions report an error cleanly without altering history.
 
-## Viewing the History panel
+## Viewing the History panel and Expanded Task History
 
-- Once a task has at least one archived completion, a **History** chip appears on the task.
-- History displays **10 completions per page** (newest-first), grouped into separate tables per **Form generation** with a **Columns** (`Choose visible columns`) control on each table.
-- Individual history entries are **immutable** and cannot be deleted or pruned in the UI; they are removed only if the parent Task or Page is deleted.
+- **Inline History panel**: Once a task has at least one archived completion (or an active completion ready to inspect), a **History** chip appears on the task. The inline panel displays **10 completions per page** (newest-first), grouped per **Form generation** with a **Columns** control on each table, and offers an **`Expand (N)`** button to open the dedicated full-page **Expanded Task History** view (`/tasks/TASK_ID/history/view`).
+- **Expanded Task History view**: Loads up to **2,000** recent completions (including an active live completion labeled **`Current`**) into one unified, filterable table:
+  - **Unified columns across form versions**: Compatible fields that keep the same type across form generations merge into one column (using the latest label), while incompatible type conversions remain separate with `(vN)` generation suffixes. Built-in columns include **Completed**, **Completed By**, **Name**, **Description**, and **Files**; column selections persist per task in `localStorage`.
+  - **Filtering, paging, and inspection**: Filter with **`30d`**, **`90d`**, **`1y`**, or **`All`** presets, custom **From date** / **To date** pickers, live **`Filter completions…`** search, and per-column sorting/filtering. Page through **`50`**, **`100`**, or **`250`** rows per page, use **Expand to full width**, and click any row to open a read-only **Completion** detail modal showing full metadata, attachments, and form answers.
+  - **Summary row (`Σ`)**: Open by default on Expanded Task History and always calculated across the **entire active filtered window** (even when paginated) — see [Tables and Inline Editing](/help/tables).
+- **History Charts & Trendlines (`Charts`)**: Click **Charts** in the Expanded Task History header to open interactive, zero-dependency SVG charts that stay synced to your active date range, search, and column filters (preferences persist per task):
+  - **Numeric** & **Time-of-Day** line charts: Group as **`Raw`**, **`Weekly`**, or **`Monthly`** (**`Avg`** or **`Sum`** for numbers), toggle linear **`Trendline`** (with `R²`), **`7d avg`**, and **`30d avg`** calendar moving averages (Raw mode), scrub or keyboard-navigate points, and click any raw point to open that completion's detail modal.
+  - **Boolean** rate & streaks: **`Auto`**, **`Weekly`**, or **`Monthly`** completion-rate bars with **Current Streak**, **Longest Streak**, and overall average line.
+  - **Categorical** distribution: Horizontal frequency bars (top 9 categories plus **Other**).
+  - **Completion cadence**: **`Auto`**, **`Weekly`**, or **`Monthly`** completion count bars with average, peak, and active span KPIs.
+- **Immutability**: Individual history entries are **immutable** and cannot be deleted or pruned in the UI; they are removed only if the parent Task or Page is deleted.

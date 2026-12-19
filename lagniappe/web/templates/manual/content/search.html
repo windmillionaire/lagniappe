@@ -92,12 +92,16 @@
   <section class="space-y-4">
     {{ heading("Find a word across the workspace", anchor="search") }}
     <p>
-      Type a few distinctive words in <strong>Search</strong> in the top bar,
-      then pick a suggestion or press <strong>Enter</strong> for all results.
-      Highlighted snippets show where each word matched — across names,
-      descriptions, documents, form answers, and
-      <a href="{{ url_for('manual.index', section='documents', _anchor='file-search') }}" class="font-semibold text-page-dark underline">indexed file text</a>.
-      (Quick notes aren’t indexed in Search.)
+      Press <strong>Ctrl/⌘+K</strong> or <strong>/</strong> anywhere (including
+      the Form Builder) to focus <strong>Search</strong> in the top bar: an
+      empty box shows your <strong>Recently viewed</strong> items and
+      permission-filtered <strong>Go to</strong> destinations, and typing two or
+      more characters searches across names, descriptions, documents, form
+      answers, and
+      <a href="{{ url_for('manual.index', section='documents', _anchor='file-search') }}" class="font-semibold text-page-dark underline">indexed file text</a>
+      (including <code>.docx</code>/<code>.xlsx</code> extractions and AI
+      summary retrieval terms). Press <strong>Enter</strong> for all results
+      with highlighted snippets. (Quick notes aren’t indexed in Search.)
     </p>
     <p>
       The toggle buttons above the results are <strong>facets</strong>
@@ -117,9 +121,9 @@
     {{ heading("Build and save a filter", anchor="filters") }}
     <ol class="list-decimal space-y-3 ps-5 marker:font-semibold marker:text-page-dark">
       <li>Open a <strong>category</strong> to filter its pages, or open a <strong>project’s Tasks tab</strong> to filter its tasks. Select <strong>+ Filter</strong>.</li>
-      <li>Pick a field, choose how to compare it, and enter a value — for example, a checked box, text containing a word, or a date range. Select <strong>Apply</strong>.</li>
-      <li>Watch the rows and match count update live. Add more conditions to narrow the list, remove one to widen it, or select <strong>Clear</strong> to start over.</li>
-      <li>If you have edit permission, choose <strong>Save filter</strong> to keep those conditions under <strong>Filters</strong> for quick reuse later.</li>
+      <li>Pick a field (including Table sub-columns and expanded project task fields), choose how to compare it, and enter a value — for example, a checked box, text containing a word, or a date range. Select <strong>Apply</strong>.</li>
+      <li>Watch the rows, match count, and browser URL update live — share or reload the URL to keep your active filter intact, add or remove conditions, export matching rows to CSV, or select <strong>Clear</strong> to start over.</li>
+      <li>If you have edit permission, choose <strong>Save filter</strong>, give it an optional name, and keep it under <strong>Filters</strong> for shared reuse (editors can also rename saved filters inline).</li>
     </ol>
     {% call callout("tip") %}
       <strong>Missing a field?</strong> Categories expose fields from their
@@ -136,25 +140,36 @@
       Use <strong>Choose visible columns</strong> (or <strong>Columns</strong>
       on project tasks, and <strong>Table controls</strong> on mobile category
       and task tables) to show or hide columns — hiding a column keeps its
-      filters active. Select any sortable column heading to change row order.
+      filters active. Select any sortable column heading to sort or filter rows
+      (including lexical A–Z sorting for Phone, Email, Link, and Location
+      columns, and inline thumbnails for Signature fields). Toggle the
+      <strong>Σ</strong> (<strong>Summary row</strong>) button on category
+      tables, project tasks, or Expanded Task History to add per-column counts,
+      sums, averages, medians, min/max, checkbox rates, or date/time spans that
+      recalculate live (with a <strong>N loaded</strong> badge when more server
+      pages remain).
     </p>
     <p>
       To update fields directly in a table, open
       <strong>Category actions → Edit table inline</strong> on desktop, select
       <strong>Edit</strong> on a desktop project tasks table, or select
-      <strong>Edit table</strong> in <strong>Active Tasks</strong>. Ticking a
-      task’s completion checkbox takes effect right away.
+      <strong>Edit table</strong> in <strong>Active Tasks</strong>. Inline edits
+      update sort values and summary rows immediately, and ticking a task’s
+      completion checkbox takes effect right away.
     </p>
   </section>
 
   <section class="space-y-4">
     {{ heading("Filters and AI", anchor="filters-and-ai") }}
     <p>
-      When AI is available, you can ask questions like “Which pages in Garden
-      Beds have full sun and are marked available?” The assistant checks the
-      available fields and runs a read-only filter using your permissions — so
-      two people with different access can get different answers to the same
-      question.
+      When AI is available, click <strong>Ask AI</strong> right from the filter
+      bar (or beside any saved filter in the <strong>Filters</strong> dropdown)
+      to start a scoped request pre-focused on that filter or container — or ask
+      questions like “Which pages in Garden Beds have full sun and are marked
+      available?” Both built-in AI and connected MCP/REST assistants can list
+      and run saved filters or ad-hoc structured queries within your
+      permissions, so two people with different access can get different answers
+      to the same question.
     </p>
   </section>
 

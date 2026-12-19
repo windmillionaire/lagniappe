@@ -17,7 +17,7 @@ related:
 ---
 Administrators operate day-to-day workspace content, ordinary users, User Groups, data imports, backups, analytics, and site settings, while the primary Owner controls who holds Administrator status.
 
-All Administrators can view the **Administrators** roster read-only under **Admin → Site Settings → Administrators** (showing **Primary Owner**, email, and sign-in status), while adding and removing Administrators is exclusive to the **Owner**. See [Security](/manual/security#owner) and [Installation](/manual/installation#delegated).
+All Administrators can view the **Administrators** roster read-only under **Admin → Site Settings → Administrators** (showing **Primary Owner**, clickable links to each administrator's User Page, email, and sign-in status), while adding and removing Administrators is exclusive to the **Owner**. See [Security](/manual/security#owner) and [Installation](/manual/installation#delegated).
 
 ## Adding, removing, and role boundaries
 

@@ -33,16 +33,16 @@ Think of normal [Permissions](/help/permissions) as opening doors to categories 
 - **Administrators only**: Checking **Administrators only** clears listed group chips (and adding a group unchecks **Administrators only**), hiding the record from every ordinary user.
 - **Server-enforced everywhere**: Restrictions are enforced across direct URLs, workspace Search (pre-pagination), Category/Project Filters, CSV and document exports, and on-site or external AI tools. Assigning a task to a user who fails its restrictions is rejected by the server.
 
-## Who can edit restrictions and where to find them
+## Viewing and editing restrictions
 
-**Only Administrators and the Owner** can view or edit restrictions (regular editors and creators cannot). On another Administrator's user page, only the **Owner** can edit restrictions.
-
-- **On a regular Page**: Open the page's **Info** tab → **Restrictions** button (**Page Restrictions** → **Restrict Access**), select groups or **Administrators only**, and click **Save Restrictions**.
-- **On another user's Page**: Open their **Info** tab → **User settings**, update **Restrict Access**, and click **Update User Settings**. (On your own personal **My Page**, **Settings** replaces **Restrictions**.)
-- **On a Form**: Open the [Form Builder](/help/form_builder), view the **Form settings** panel in the right-hand **Settings** column, edit **Access Restrictions**, and click **Save Restrictions** (saves immediately, independent of the builder draft `Save` button).
-- The panel separates page and form sources and hides unrestricted ones; clearing a page's restriction restores normal access subject to any form restriction still active.
+- **Read-only access summaries (all viewers)**: A privacy-safe summary card appears on **Page Info** (**Who has access**), **File Info** (**Inherited access**), and the Form Builder's **Form settings** (**Who has access** / **Access restrictions**). Administrators see all restricting groups; non-administrators see only restricting groups they belong to (or a generic **Restricted access** badge).
+- **Who can edit**: **Only Administrators and the Owner** can edit restrictions (regular editors and creators cannot). On another Administrator's user page, only the **Owner** can edit restrictions.
+  - **On a regular Page**: Open the page's **Info** tab → **Restrictions** button (**Page Restrictions** → **Restrict Access**), select groups or **Administrators only**, and click **Save Restrictions**.
+  - **On another user's Page**: Open their **Info** tab → **User settings**, update **Restrict Access**, and click **Update User Settings**. (On your own personal **My Page**, **Settings** replaces **Restrictions**.)
+  - **On a Form**: Open the [Form Builder](/help/form_builder), view the **Form settings** panel in the right-hand **Settings** column, edit **Access Restrictions**, and click **Save Restrictions** (saves immediately, independent of the builder draft `Save` button).
+  - The editor separates page and form sources and hides unrestricted ones; clearing a page's restriction restores normal access subject to any form restriction still active.
 
 ## Interaction with Publishing and deleted User Groups
 
-- **Publishing**: Restricted pages and files on restricted pages/tasks **cannot be made public**. Adding restrictions directly to a public page (or a page with public files) is blocked until made private first. Adding restrictions to a **Form** takes effect immediately and stops previously published pages or files using that form from being publicly served.
-- **Deleted User Groups**: Deleting a User Group does **not** remove it from existing Page or Form restrictions — any record restricted *only* to a deleted group locks out all non-administrators until an Administrator updates and re-saves that record's restrictions.
+- **Publishing**: Restricted pages and files on restricted pages/tasks **cannot be made public**. Conversely, adding restrictions directly to a public page (or a page with public files), attaching a restricted Form to a public page, or adding restrictions to a **Form** already used by a public page or file is blocked until those items are made private first.
+- **Deleted User Groups**: Deleting a User Group removes it from Pages and Forms and fails closed by converting any record restricted **solely** to that deleted group into **Administrators only** (Administrators can also clean up any legacy dead group references via **Admin → Site Settings → Maintenance → Workspace Health**).

@@ -99,9 +99,9 @@
     {{ heading("Bring someone into the work", anchor="teammates") }}
     <dl class="space-y-4">
       {{ fact("users", "user", "Give a teammate access", "If you can create users, open Users and choose + (New User). Enter their name and sign-in email, optionally use Attach to Existing Page (leaving it blank creates a personal page automatically), and add them to a group with the permissions they need.") }}
-      {{ fact("email", "page", "Ask a question privately", "Open Messages and pick an eligible teammate. You can attach links to records you can both view; clearing a conversation hides it from your view only.") }}
+      {{ fact("email", "page", "Ask a question privately", "Open Messages (which shows an unread dot in the Navigation menu when new messages wait) or choose Share via Message from any category, project, page, task, or file menu — or Message … on a teammate’s user page. Submit with Ctrl/⌘+Enter, click a teammate’s name in the header to jump to their User Page, and attach verified links to records you can both view; clearing a conversation hides it from your view only.") }}
       {{ fact("document", "project", "Point to a paragraph", "In a page or project document, type @ and choose a teammate. They must already have view access to receive the mention — mentioning someone never widens access.") }}
-      {{ fact("task", "task", "Give someone a job", "Assign a task when someone owns the work. An eligible assignee can edit that task even without access to its whole page, as long as no restriction blocks them.") }}
+      {{ fact("task", "task", "Give someone a job", "Assign a task when someone owns the work. An eligible assignee can edit that task even without access to its whole page, as long as no restriction blocks them — and you’ll receive a notification when they complete it.") }}
     </dl>
     <p>
       Try the
@@ -113,18 +113,25 @@
   <section class="space-y-4">
     {{ heading("Notifications and email", anchor="notifications") }}
     <p>
-      Open the notification menu to jump straight to a message, mention, or
-      assigned task. Managed users can choose their email cadence under
-      <strong>Account Settings → Email Notifications</strong>; in-app
-      notifications always appear even when email is off.
+      Open the notification menu to see alerts with relative timestamps and jump
+      straight to a message, mention, or assigned task (clicking an ordinary
+      notification link dismisses it automatically). Managed users can jump to
+      <strong>Notification email settings</strong> at the bottom of the dropdown
+      — or open <strong>Account Settings → Email Notifications</strong> — to
+      choose their email cadence and pick which categories send email
+      (<strong>Messages &amp; @mentions</strong>,
+      <strong>Task assignments &amp; completions</strong>, and
+      <strong>AI &amp; Automations</strong>); in-app notifications always appear
+      even when email is off.
     </p>
     {% call disclosure("Why didn’t I get an email?", "Check delivery timing, recent activity, and account settings.", "email", "user") %}
       <ul class="list-disc space-y-2 ps-5">
         <li><strong>Email after five minutes:</strong> Being active on the site — or reading, dismissing, clearing, hiding, or replying within five minutes — suppresses the pending email.</li>
         <li><strong>Daily digest at 8:00 AM local time:</strong> Summarizes recent events in your time zone each morning, including items you’ve already seen in the app.</li>
+        <li><strong>Category filters &amp; automation digests:</strong> Check <strong>Include in notification emails</strong> in Account Settings; automations that already sent their own email digest also suppress duplicate notification emails.</li>
         <li><strong>First sign-in required:</strong> Users who have been created but have never signed in don’t receive notification emails yet.</li>
         <li><strong>Public accounts:</strong> Signed-in public accounts have a separate site-email checkbox.</li>
-        <li><strong>Contacting the Owner:</strong> The Owner can allow messages and mentions separately from task assignments under <strong>Allow managed users to</strong> in their own settings.</li>
+        <li><strong>Contacting Administrators &amp; the Owner:</strong> Administrators and the Owner can allow messages and mentions separately from task assignments under <strong>Allow managed users to</strong> in their own settings.</li>
       </ul>
     {% endcall %}
   </section>
@@ -133,13 +140,14 @@
     {{ heading("If you lose your connection", anchor="offline") }}
     <p>
       Your browser may still hold a copy of pages you opened recently. Document
-      edits and supported form submissions can wait safely on this device while
-      other actions wait for the server.
+      edits, supported form submissions, personal tasks, and both Home and Page
+      notes can wait safely on this device while other actions wait for the
+      server.
     </p>
     <ol class="list-decimal space-y-2.5 ps-5 marker:font-semibold marker:text-page-dark">
-      <li>For a form, press its save button and check for <strong>Queued Sync</strong> or <strong>Pending sync</strong> before leaving the page. Typing without saving leaves only an unsent draft.</li>
-      <li>Reconnect in the same browser on the same device, and keep site data intact until your queued changes finish syncing.</li>
-      <li>Review any conflict prompts and confirm the saved result before telling a teammate it’s ready.</li>
+      <li>For a form or note, press its save button and check for <strong>Queued Sync</strong> or <strong>Pending sync</strong> before leaving the page. Typing without saving leaves only an unsent draft (leaving with unsaved form edits prompts a browser warning).</li>
+      <li>Reconnect in the same browser on the same device, and keep site data intact until your queued changes finish syncing. Conflicts are isolated per record so unrelated edits keep syncing smoothly.</li>
+      <li>Click the top-right <strong>Offline status</strong> badge anytime (or click <strong>Review</strong> in a cross-page conflict toast) to open <strong>Offline &amp; Sync</strong>, where you can <strong>Retry</strong>, <strong>Discard</strong>, or <strong>Open page</strong> for individual queued items and document drafts.</li>
     </ol>
     <p>
       If your browser offers app installation, you can add Lagniappe to your

@@ -132,7 +132,7 @@
     {{ heading("Owner checklist", anchor="owner") }}
     <ul class="list-disc space-y-2.5 ps-5">
       <li>Turn on 2-Step Verification on the Google account managing the cloud project, and make sure you can recover it.</li>
-      <li>Review Administrators, groups, public pages, public files, and connected assistants whenever roles change. Test private access with a regular account and public links while signed out.</li>
+      <li>Review Administrators, groups, public pages, public files (via <strong>Admin → Site Settings → Public Pages → Published Pages &amp; Files</strong>), <strong>Workspace Health</strong> diagnostics, and connected assistants whenever roles change. Test private access with a regular account and public links while signed out.</li>
       <li>Keep a protected copy of your <a class="font-semibold text-page-dark underline" href="{{ url_for('manual.index', section='installation', _anchor='settings') }}">recovery settings</a> and a separate <a class="font-semibold text-page-dark underline" href="{{ url_for('manual.index', section='data', _anchor='backups') }}">backup of your records and files</a>.</li>
       <li>Review your Redis connection and optional services above before storing sensitive material.</li>
     </ul>

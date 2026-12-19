@@ -35,14 +35,16 @@ Reach your own settings from **Navigation menu → Account Settings** (which ope
 
 Administrators cannot view or modify another user's personal preferences below:
 
-- **Email Notifications** *(managed accounts)*: Choose **No email**, **Email after five minutes**, or **Daily digest at 8:00 AM local time** (**default**). Signed-in public accounts instead see **Allow ... to email me** (unchecked by default). See [Messages and Notifications](/help/messages_notifications).
+- **Email Notifications** *(managed accounts)*: Choose **No email**, **Email after five minutes**, or **Daily digest at 8:00 AM local time** (**default**), and optionally filter what gets emailed under **Include in notification emails** (**Messages & @mentions**, **Task assignments & completions**, and — when site AI is enabled — **AI & Automations**, all checked by default). Signed-in public accounts instead see **Allow ... to email me** (unchecked by default). See [Messages and Notifications](/help/messages_notifications).
 - **Automatic plan execution** *(shown when site AI and **Admin → Site Settings → AI Models → Allow automatic plan execution** are enabled)*: Toggle **Run safe AI plans automatically by default (on-site, API, and MCP)**. Even when enabled, plans still pause for browser review if they make form schema changes, delete records, remove or replace an existing Page Image, update a published public HTML artifact, contain review items or flagged issues, or request explicit review (inbound AI email always requires review).
-- **Owner inbound controls** *(Owner's own Settings only)*: Under **Allow managed users to**, separately toggle **Send messages and mention me** and **Assign tasks to me** (both default to **off**; neither reduces Owner workspace access).
+- **AI Email** *(managed accounts with **Ask** or **Create** AI access when AI Email is enabled)*: Displays your site's copyable **`ai@`** receiving address alongside **`ai+note@`** and **`ai+SLUG@`** shortcuts — see [AI Email](/help/ai_email).
+- **Administrator & Owner inbound controls** *(Administrators' and Owner's own Settings)*: Under **Allow managed users to**, separately toggle **Send messages and mention me** and **Assign tasks to me** (both default to **off**; neither reduces workspace access).
 - **External agent API & Manage AI connections** *(managed accounts, when External AI is enabled)*: Generate, regenerate, or revoke your single personal API key (`lgn_`, 30-day expiry) and open **Manage AI connections** (when Remote MCP is configured) to review or revoke external OAuth clients regardless of your on-site AI tier.
 - **Timezone and Dark Mode (automatic)**: There are no manual timezone or theme pickers here — Lagniappe automatically detects your browser's IANA timezone (fallback `UTC`) and follows your OS/browser light or dark color scheme (`prefers-color-scheme`).
 
-## Account administration (Administrators and Owner)
+## Account overview and administration
 
+- **Role, groups, and Effective permissions**: User settings displays a **Role** badge (**Owner**, **Administrator**, **Managed User**, or **Public**), **User Group(s)** (read-only for non-managers), and a collapsible **Effective permissions** summary showing combined general grants (`Models`, `Forms`, `Users`, `AI`) and specific entity overrides.
 - **Managing ordinary users**: Administrators and the Owner can edit an ordinary user's **Name**, **Email**, **User Group(s)**, **AI Access** (**None**, **Ask**, or **Create** — hidden when site AI is off), **Restrict Access** (page restrictions), and **User Page** link.
 - **What `User Page` actions do**:
   - **Remove user from page**: Does **not** delete the user — detaches them from this page (converting it into a regular workspace page, or moving it to **Uncategorized Pages** if uncategorized), automatically creates a **fresh blank personal page** for them, and recalculates permissions.

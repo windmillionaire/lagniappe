@@ -10,6 +10,9 @@ keywords:
   - rate limit
   - no auto execute
   - reply marker
+  - plus addressing
+  - ai+note
+  - ai+slug
   - to header
   - email reply
   - evidence
@@ -20,9 +23,9 @@ related:
   - upload_file
   - external_ai
 ---
-Send a question or file attachments by email to Lagniappe's unified AI address to start a Plan directly from your inbox.
+Send a question or file attachments by email to Lagniappe's unified AI address to start a Plan, save a quick Home note, or trigger a personal Automation directly from your inbox.
 
-Your message must come from an active **managed** Lagniappe account (public and inactive accounts are silently ignored) with **Ask** or **Create** AI access, and both site AI and AI email must be enabled on the installation. When configured for your account, this site's receiving address is displayed to signed-in managed users below this article. See [AI Integration](/manual/ai#ai-email).
+Your message must come from an active **managed** Lagniappe account (public and inactive accounts are silently ignored) with **Ask** or **Create** AI access, and both site AI and AI email must be enabled on the installation. When configured for your account, copyable **`ai@`** addresses appear below this article, inside **Account Settings → AI Email**, inside **Home → Plans & Reports → +**, and on each Automation's detail page (**Trigger by email**). See [AI Integration](/manual/ai#ai-email).
 
 ## Sending a request and limits
 
@@ -41,8 +44,8 @@ Your message must come from an active **managed** Lagniappe account (public and 
 ## Reviewing results, receipts, and replies
 
 - **Never auto-executes**: Inbound email headers (SPF/DKIM) are not treated as an execution boundary, so **email-initiated plans NEVER execute mutations automatically** — even if automatic plan execution is enabled on the site or in your Account Settings. Always sign in to Lagniappe, review the saved plan, and click **Execute Proposal** yourself.
-- **Receipts and notifications**:
+- **Receipts, completion replies, and notifications**:
   - Preflight rejections for a recognized managed sender (such as missing AI access, empty message, or size/rate limits) return an **`AI email was not accepted`** email.
-  - Accepted messages return an **`AI email accepted`** receipt with a direct link to the saved report once attachments finish downloading.
-  - Pre-handoff ingestion failures create an in-app error notification and send an **`AI report could not be completed`** email; once the plan job starts, completion and errors follow your normal [Messages and Notifications](/help/messages_notifications) email preferences without sending duplicate receipts.
-- **Replying creates a new request**: Receipts include `--- Reply above this line to start a new report ---`. Replying with new instructions above that marker starts a **new** plan rather than revising the existing one.
+  - Accepted messages return an **`AI email accepted`** receipt with a direct link to the saved report once attachments finish downloading (`ai+note@` replies with **`Note saved to Home`**; `ai+SLUG@` replies with **`Automation started`**).
+  - When an email-triggered AI report finishes, Lagniappe sends a completion reply email (**`AI answer ready`** with the answer summary, or **`AI proposal ready`** with a review link and summary — no changes are applied automatically). Pre-handoff or run failures create an in-app notification and send an **`AI report could not be completed`** email.
+- **Replying creates a new request**: Receipts and completion replies set `Reply-To` to `ai@` and include `--- Reply above this line to start a new report ---`. Replying with new instructions above that marker starts a **new** plan rather than revising the existing one.

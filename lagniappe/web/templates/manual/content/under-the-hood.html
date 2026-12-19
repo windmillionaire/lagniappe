@@ -22,7 +22,7 @@
     </p>
     <dl class="grid gap-5 lg:grid-cols-2">
       {{ fact("code", "page", "Backend & templates", "Python, Flask, and Jinja render HTML on the server after verifying your account and permissions on every request.") }}
-      {{ fact("page", "category", "Frontend & styling", "Strict TypeScript modules (bundled with Rollup) add forms, navigation, offline queues, and live updates. Tailwind CSS supplies the styling with no SPA framework.") }}
+      {{ fact("page", "category", "Frontend & styling", "Strict TypeScript modules (bundled with Rollup) add forms, navigation, offline queues, live updates, and lazy-loaded table summaries and SVG history charts. Tailwind CSS supplies the styling with no SPA framework.") }}
       {{ fact("document", "project", "Collaborative editing", "Documents use Tiptap and ProseMirror, with Yjs (and pycrdt on the server) merging simultaneous edits cleanly across sessions.") }}
       {{ fact("integration", "form", "External AI & MCP", "A stateless Cloud Run service translates Remote MCP tool calls into authenticated requests against your site’s REST API, where the main app enforces permissions.") }}
     </dl>
@@ -42,7 +42,7 @@
         <p>Firestore in Datastore mode stores structured records, relationships, and metadata, while Cloud Storage holds uploaded files, collaborative documents, and backup snapshots.</p>
       {% endcall %}
       {% call step(3, "Background jobs, OCR, and optional AI") %}
-        <p>Cloud Tasks runs longer work asynchronously so uploads and saves stay quick. Document AI handles optical character recognition for supported scans, Google Places handles address lookup, and Vertex AI runs optional built-in AI features.</p>
+        <p>Cloud Tasks runs longer work asynchronously — including file processing, AI jobs, imports, and large storage-cleanup batches — so uploads, saves, and deletes stay quick. Document AI handles optical character recognition for supported scans, Google Places handles address lookup, and Vertex AI runs optional built-in AI features.</p>
       {% endcall %}
       {% call step(4, "Search, filters, and live sync") %}
         <p>Redis Cloud holds the full-text search index, filter cache, and live document sync state. Even though Redis powers fast queries, the server still enforces your permissions before returning any result.</p>
@@ -62,8 +62,8 @@
     {% call disclosure("Working through a connection drop", "What can wait locally, what needs the server, and what to check afterward.", "offline", "user") %}
       <ul class="list-disc space-y-2 ps-5">
         <li>Previously visited pages may still open from cache, while new searches, file uploads, and AI requests require a live connection.</li>
-        <li>Supported forms can queue a submission locally and document edits sync separately; teammates see your changes once they reach the server.</li>
-        <li>After reconnecting on the same browser and device, watch for pending sync indicators or conflict review prompts — see the <a href="{{ url_for('manual.index', section='collaboration', _anchor='working-together') }}" class="font-semibold text-page-dark underline">shared editing example</a>.</li>
+        <li>Supported forms, personal tasks, and both Home and Page notes can queue locally while document edits sync separately; teammates see your changes once they reach the server.</li>
+        <li>Conflicts are isolated per record so unrelated edits keep syncing. Open <strong>Offline &amp; Sync</strong> from the top-right status badge to retry, discard, or open any queued item or document draft — see the <a href="{{ url_for('manual.index', section='collaboration', _anchor='working-together') }}" class="font-semibold text-page-dark underline">shared editing example</a>.</li>
       </ul>
     {% endcall %}
   </section>

@@ -87,12 +87,15 @@ Acceptance and handoff are independently idempotent. Ingestion failure before
 a report job starts creates a linked error Notification. Once the report job
 owns the workflow, it uses the normal report Notification and browser status.
 
-## Outbound feedback
+## Outbound feedback and plus-addressing
 
-The AI-email path sends acceptance and pre-handoff failure receipts through its
-dedicated reply contract. After handoff, terminal success or failure follows
-the User's ordinary notification-email preference; the email transport does
-not send a duplicate result.
+The AI-email path sends acceptance, terminal completion (`AI answer ready` or
+`AI proposal ready`), and pre-handoff failure receipts through its dedicated
+reply contract (setting `Reply-To` to `ai@` and appending the reply marker).
+Plus-addressing shortcuts route `ai+note@` directly to a private Home note
+(bypassing AI with a `Note saved to Home` reply) and `ai+<slug>@` to the
+matching personal Automation (`Automation started` reply; rejected when the
+automation requires browser location or voice inputs).
 
 All outbound mail uses the verified authentication-email sender identity and
 Sending key. Provider idempotency keys keep retries from sending the same

@@ -25,7 +25,7 @@ You can create pages in any category where you hold **Edit** permission. Page cr
 ## Creating from Home vs. from a Category
 
 - **From Home → Pages (+) (`New Page`)**:
-  - Visible whenever you have **Edit** permission on at least one category.
+  - Visible whenever you have **Edit** permission on at least one category (you can also prefill this composer by clicking the **Page** promote chip on any Home text note).
   - Provides **Name** (required), **Description** (optional), and **Category** (optional; users with **Models: Create** can also type a new category name and pick **Add New Category** inline).
   - Leaving **Category** blank places the new page in **Uncategorized Pages** (auto-created if needed), provided you have **Edit** permission on Uncategorized Pages; otherwise you must pick a category.
   - There is no form selector on Home's **New Page** form — if you choose a category with a default Page Form (and have Forms **View**), that default form is attached automatically. After creating, a confirmation banner displays an **Open page** link.

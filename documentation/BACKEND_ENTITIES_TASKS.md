@@ -155,11 +155,14 @@ Long-running recurring tasks expose a full-page analytical view at
   latest generation's label), separating incompatible type changes with
   generation-qualified IDs, and returning typed raw values alongside an ETag
   fingerprint so unchanged histories return `304 Not Modified`.
-- `TaskHistory` entities carry denormalized `completed_date` (`YYYY-MM-DD`) and
-  `file_count` integer fields populated on archive and backfilled for pre-3.0
-  records by the idempotent `THS-001` (`task-history-series-metadata`) 3.0.0
-  maintenance migration; readers still fall back cleanly to `completed_on` and
-  `files` when legacy records have not yet been migrated.
+- The idempotent `THS-001` (`Backfill task history timestamps`, in
+  `tools/database/migration_steps/v3_0_task_history_timestamps.py`) 3.0.0
+  maintenance migration ensures every `TaskHistory` entity stores indexed,
+  timezone-aware UTC `completed_on` and `created` timestamps so
+  `fetch_series_rows` can query the composite `(-completed_on, -created, __key__)`
+  index directly; `completed_date` and `file_count` are derived dynamically in
+  `history_series.py`, and `fetch_series_rows` automatically falls back to a
+  bounded unordered scan plus local sort if unmigrated rows are detected.
 
 Ordinary answer/default edits and Form reassignment still require reopening a
 completed Task. A later transfer workflow may update flat current values on

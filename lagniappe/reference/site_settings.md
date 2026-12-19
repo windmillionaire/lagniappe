@@ -30,11 +30,11 @@ Open **Navigation menu → Admin** to manage live site settings, run spreadsheet
 Site Settings organizes controls into collapsible accordion sections (one open at a time, defaulting to **Maintenance**):
 
 - **Apply immediately to the running app**:
-  - **Maintenance**: **Apply Updates**, **Refresh Cache**, and (Owner only) **Configuration** ([Maintenance](/help/site_maintenance)).
-  - **Administrators**: View the roster read-only as any Administrator, or add/remove additional Administrators as the **Owner** ([Administrators](/help/site_administrators)).
-  - **Public Pages**: Public homepage (`/public/`), optional Atom feed (`/public/feed.xml`), intro, links, and search-engine indexing ([Public Pages and Search Discovery](/help/site_public_pages)).
+  - **Maintenance**: **Apply Updates**, **Refresh Cache**, **Workspace Health** (`Run health check`), **Email & SMTP** (`Send test email to me`), **Open Backups & Archives**, and (Owner only) **Configuration** ([Maintenance](/help/site_maintenance)).
+  - **Administrators**: View the roster read-only (with clickable User Page links) as any Administrator, or add/remove additional Administrators as the **Owner** ([Administrators](/help/site_administrators)).
+  - **Public Pages**: Public homepage (`/public/`), optional Atom feed (`/public/feed.xml`), intro, links, search-engine indexing, and the live **Published Pages & Files** inventory with one-click unpublishing ([Public Pages and Search Discovery](/help/site_public_pages)).
   - **Installation Access** *(visible only to the **Owner** on delegated installations)*: Handoff status, identity summary, and mailbox warnings ([Installation Access and Handoff](/help/site_installation_access)).
-  - **AI Models** *(shown only when `AI_ENABLED` is on)*: Primary, Utility, and Image models, read-only `global` endpoint, and the site-wide **Allow automatic plan execution** toggle ([AI Models](/help/site_ai_models)).
+  - **AI Models** *(shown only when `AI_ENABLED` is on)*: Primary, Utility, and Image models, read-only `global` endpoint, **External AI** / **AI Email** status badges and shortcuts, and the site-wide **Allow automatic plan execution** toggle ([AI Models](/help/site_ai_models)).
   - **Service Providers**: External cloud and service console shortcuts ([Service Providers](/help/site_service_providers)).
 - **Save preferences first, then apply via CLI update + deploy**:
   - **Deployment**: App Engine instance class (`F2`/`F4`) and automatic scaling Min/Max ([Deployment](/help/site_deployment)).
