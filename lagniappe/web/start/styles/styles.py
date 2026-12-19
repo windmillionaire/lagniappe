@@ -195,7 +195,8 @@ STYLES = {
 		}
 	},
 	"help": {
-		"content": "html-content help-content text-base-dark break-words"
+		"content": "html-content help-content text-base-dark break-words",
+		"pill": "text-xs px-2.5 py-1 rounded border border-base-light/50 bg-surface text-base-dark hover:border-page-default/60 hover:bg-page-bg/50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default"
 	},
 	"home": {
 		"card": {

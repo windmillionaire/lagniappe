@@ -38,16 +38,26 @@ Open a page's **Document** tab (or a publishable file's **Preview** tab) and sel
 ## Public links, metadata, and preview images
 
 - **Direct link, status badge, and custom URL (`/public/your-slug`)**: Switching visibility to **Public** displays a **Public** status badge, a direct shareable link (with a **Copy link** button), and an **Analytics** shortcut (for Site editors when Analytics is enabled). Optionally set a custom slug (**3–64** lowercase letters, digits, and single hyphens; **39 reserved paths** such as `admin`, `api`, `feed`, `help`, `login`, `manual`, `public`, `robots`, and `sitemap` are blocked). The default `/pages/public/ID` or `/files/public/ID` link redirects (`302`) to `/public/your-slug` automatically. Slugs stay reserved if switched to **Private** and are released when cleared or when the page/file is deleted.
-- **Title, description, category, and order**:
-  - **Public title (optional)**: Up to **120 characters** (defaults to the page or file name, and is used in Analytics).
-  - **Public description (optional)**: Up to **300 characters** (defaults to the opening document text or file summary).
-  - **Public directory category**: Shown on `/public/` — pick one attached category label (other category links stay private), or leave blank for **`Public Pages`** / **`Public Files`**.
-  - **Order (optional)**: Whole number **`1`–`9999`** (`1` shows first; blank sorts alphabetically).
 - **Sharing preview image**: Both **Public Pages** and non-image **Public Files** (PDF, audio, video, HTML artifacts) can pick from up to **24** choices — **Site image** (default), **Page photo**, **Document images**, unrestricted attached **Page files**, or **Upload custom preview image (optional)** (`PNG`, `JPEG`, `GIF`, or `WebP` up to **10 MB**, with **Remove uploaded preview image on save**). Image files automatically use themselves.
+
+### Title, description, category, and order
+
+| Field | Rules & defaults |
+| --- | --- |
+| **Public title (optional)** | Up to **120 characters** (defaults to the page or file name, and is used in Analytics). |
+| **Public description (optional)** | Up to **300 characters** (defaults to the opening document text or file summary). |
+| **Public directory category** | Shown on `/public/` — pick one attached category label (other category links stay private), or leave blank for **`Public Pages`** / **`Public Files`**. |
+| **Order (optional)** | Whole number **`1`–`9999`** (`1` shows first; blank sorts alphabetically). |
 
 ## Homepage listing, search indexing, and revocation
 
-- Under **Homepage and search discovery**, both checkboxes default to checked on newly published items:
-  - **Show this page on the public homepage** / **Show this file on the public homepage**: Controls inclusion on `/public/` (and `/public/feed.xml` when enabled).
-  - **Allow this page to appear in search results** / **Allow this file to appear in search results**: Independently controls `sitemap.xml` inclusion and `index, follow` headers when site-wide search indexing is enabled.
-- **Revoking access**: Switching to **Private** immediately closes the public URL (Administrators can also review and unpublish any live public page or file from **Admin → Site Settings → Public Pages → Published Pages & Files**); unchecking homepage visibility hides it from `/public/` while keeping the direct link live; unchecking search results sends `noindex, follow` and drops it from `sitemap.xml` (search engines and prior visitors may retain cached copies). See [Public Pages and Search Discovery](/help/site_public_pages) and [Permissions](/help/permissions).
+### Homepage and search discovery
+
+Both checkboxes default to checked on newly published items:
+
+- **Show this page on the public homepage** / **Show this file on the public homepage**: Controls inclusion on `/public/` (and `/public/feed.xml` when enabled).
+- **Allow this page to appear in search results** / **Allow this file to appear in search results**: Independently controls `sitemap.xml` inclusion and `index, follow` headers when site-wide search indexing is enabled.
+
+### Revoking access
+
+Switching to **Private** immediately closes the public URL (Administrators can also review and unpublish any live public page or file from **Admin → Site Settings → Public Pages → Published Pages & Files**); unchecking homepage visibility hides it from `/public/` while keeping the direct link live; unchecking search results sends `noindex, follow` and drops it from `sitemap.xml` (search engines and prior visitors may retain cached copies). See [Public Pages and Search Discovery](/help/site_public_pages) and [Permissions](/help/permissions).

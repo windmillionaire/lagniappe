@@ -32,14 +32,18 @@ Tasks attached to a project remain on their originating pages — projects give 
 
 ## Managing and deleting an open project
 
-- **Project actions (`⋯` next to the title)**:
-  - **Rename** and **Add description** / **Edit description** (requires Project **Edit**).
-  - **Ask AI / Create Plan** (or **Ask AI** for Ask-tier users) to start a scoped AI request pre-focused on this project.
-  - **Share via Message** to share a verified link to this project with a managed teammate.
-  - **Export tasks CSV** (available to all viewers).
-  - **Download CSV template** (non-public users with Project **Create** permission) and **Import CSV** (Administrators/Owner — opens **Admin → Import Data**).
-  - **Download document (.md)** and **Download document (.html)** whenever a Project Document exists (see [Notes & Documents](/manual/documents#documents)).
-  - **Star** / **Unstar** (unavailable to demo guests).
-  - **Delete** (requires Project **Delete**).
+### Project actions (`⋯` next to the title)
+
+- **Rename** and **Add description** / **Edit description** (requires Project **Edit**).
+- **Ask AI / Create Plan** (or **Ask AI** for Ask-tier users) to start a scoped AI request pre-focused on this project.
+- **Share via Message** to share a verified link to this project with a managed teammate.
+- **Export tasks CSV** (available to all viewers).
+- **Download CSV template** (non-public users with Project **Create** permission) and **Import CSV** (Administrators/Owner — opens **Admin → Import Data**).
+- **Download document (.md)** and **Download document (.html)** whenever a Project Document exists (see [Notes & Documents](/manual/documents#documents)).
+- **Star** / **Unstar** (unavailable to demo guests).
+- **Delete** (requires Project **Delete**).
+
+### Access control and deletion
+
 - **Access control**: Projects do not have a separate Settings or Restrictions panel. Project access is configured through User Group [Permissions](/help/permissions). Linking tasks to a project lets project members discover matching tasks according to permissions without automatically granting edit access to the underlying pages.
 - **Deleting a project**: Deletes the project, its **Project Document**, its **saved filters**, all attached **Model Tasks**, and any **Task Forms used exclusively by those deleted Model Tasks**. **Real tasks referencing the project are not deleted** and remain intact on their originating pages.

@@ -38,19 +38,26 @@ Open a page's **Files** tab and click **Upload** (available on both desktop and 
 ## Upload limits and processing options
 
 - **Limits and input methods**: Upload single or multiple individual files via file picker, drag-and-drop, or clipboard paste up to **2 GB per file** via direct resumable Cloud Storage upload (folders/directories are not supported). Plain-text preview and Office `.docx`/`.xlsx` extraction cap at **30 MB**; interactive HTML artifacts cap at **512 KiB**.
-- **Further Processing on upload**:
-  - **Edit File Name**: Shown for single-file uploads (hidden on multi-file batches).
-  - **Extract text** (PDFs, images, and `.docx`/`.xlsx` files): Extracts text (OCR for PDFs/images, direct local extraction for `.docx`/`.xlsx`) and unlocks **Add file text to search index** (defaulting **on** when **Extract Text** is enabled; plain-text files show **Add file text to search index** directly).
-  - **Summarize file content** (requires **Create** AI access): Generates an AI summary and retrieval terms (multi-file batches summarize together) and unlocks **Add file summary to search index** (indexing both the summary and AI retrieval terms into workspace Search).
 - **Processing later and inline Retry on File Info**: On an uploaded file's **File Info** tab, you can inspect **Inherited access**, rename **Display Name**, edit **Description**, change **Owner**, or trigger **Extract Text** / **Summarize File Content** later (**Update File**). Live progress polls automatically while processing (`Text extracted successfully.` when finished); if either job fails, editors see an inline **Retry extract text** or **Retry summarize file content** checkbox under the error so they can re-queue cleanly via **Update File**. When extraction finishes, a top banner shows **Text extraction complete.** with a **Reload to view text** button to switch to **Text Content**.
+
+### Further Processing on upload
+
+- **Edit File Name**: Shown for single-file uploads (hidden on multi-file batches).
+- **Extract text** (PDFs, images, and `.docx`/`.xlsx` files): Extracts text (OCR for PDFs/images, direct local extraction for `.docx`/`.xlsx`) and unlocks **Add file text to search index** (defaulting **on** when **Extract Text** is enabled; plain-text files show **Add file text to search index** directly).
+- **Summarize file content** (requires **Create** AI access): Generates an AI summary and retrieval terms (multi-file batches summarize together) and unlocks **Add file summary to search index** (indexing both the summary and AI retrieval terms into workspace Search).
 
 ## Supported formats by feature
 
-- **Plain text (read directly up to 30 MB, no OCR)**: `.txt`, `.md`, `.py`, `.js`, `.html`/`.htm`, `.css`, `.json`, `.xml`, `.yaml`/`.yml`, `.csv`, `.tsv`, `.rtf`, `.vcf`.
-- **Text Extraction (OCR & Office)**: **PDF and raster images** (`GIF`, `TIFF`, `JPEG`, `PNG`, `BMP`, `WebP`) via Document AI OCR, plus **Office `.docx` and `.xlsx`** (up to **30 MB**) via direct local text extraction (also read on demand by AI `get_file`). Audio, video, and legacy `.doc`/`.xls`/`.pptx` files are not text-extractable.
-- **AI Summarization (`Create` AI tier)**: PDF, plain-text/code/data files, images (`PNG`, `JPEG`, `WebP`, `HEIC`, `HEIF`), audio (`WAV`, `MP3`, `MP4`, `AAC`, `OGG`, `WebM`, `FLAC`), video (`MP4`, `MPEG`, `MOV`, `AVI`, `FLV`, `MPG`, `WebM`, `WMV`, `3GPP`), and **Office `.docx` and `.xlsx`** (up to 30 MB).
-- **Native `Preview` tab**: Images (`JPEG`/`JPG`, `PNG`, `GIF`, `WebP`, `BMP`), **PDF** (built-in PDF.js viewer), **Video** (`MP4`, `WebM`, `OGG`), **Audio** (`MP3`/`MPEG`, `MP4`, `WAV`, `WebM`, `OGG`), and [Interactive HTML Artifacts](/help/html_artifacts) (sandboxed iframe). Includes fullscreen **Expand** and **Publishing** (when you hold **Publish** permission).
-- **Header controls**: Click the file title (when previewable) for raw preview, click the header **Download** icon for the untouched original file, or open **File actions** (`⋯` next to the title) to **Ask AI / Create Plan**, **Share via Message**, **Star** / **Unstar**, or **Delete** (deleting permanently removes the file and unlinks it from its page or task). Linked badges jump directly back to the owning page or task.
+| Feature | Supported formats |
+| --- | --- |
+| **Plain text** *(direct up to 30 MB, no OCR)* | `.txt`, `.md`, `.py`, `.js`, `.html`/`.htm`, `.css`, `.json`, `.xml`, `.yaml`/`.yml`, `.csv`, `.tsv`, `.rtf`, `.vcf` |
+| **Text Extraction (OCR & Office)** | **PDF** and raster images (`GIF`, `TIFF`, `JPEG`, `PNG`, `BMP`, `WebP`) via Document AI OCR; **Office `.docx` and `.xlsx`** (up to **30 MB**) via local extraction (also read on demand by AI `get_file`). Audio, video, and legacy `.doc`/`.xls`/`.pptx` are not text-extractable. |
+| **AI Summarization (`Create` AI tier)** | PDF, plain-text/code/data, images (`PNG`, `JPEG`, `WebP`, `HEIC`, `HEIF`), audio (`WAV`, `MP3`, `MP4`, `AAC`, `OGG`, `WebM`, `FLAC`), video (`MP4`, `MPEG`, `MOV`, `AVI`, `FLV`, `MPG`, `WebM`, `WMV`, `3GPP`), and **Office `.docx` and `.xlsx`** (up to 30 MB). |
+| **Native `Preview` tab** | Images (`JPEG`/`JPG`, `PNG`, `GIF`, `WebP`, `BMP`), **PDF** (built-in PDF.js viewer), **Video** (`MP4`, `WebM`, `OGG`), **Audio** (`MP3`/`MPEG`, `MP4`, `WAV`, `WebM`, `OGG`), and [Interactive HTML Artifacts](/help/html_artifacts) (sandboxed iframe). Includes fullscreen **Expand** and **Publishing** (requires **Publish**). |
+
+### Header controls
+
+Click the file title (when previewable) for raw preview, click the header **Download** icon for the untouched original file, or open **File actions** (`⋯` next to the title) to **Ask AI / Create Plan**, **Share via Message**, **Star** / **Unstar**, or **Delete** (deleting permanently removes the file and unlinks it from its page or task). Linked badges jump directly back to the owning page or task.
 
 ## Ownership, moving, and visibility
 

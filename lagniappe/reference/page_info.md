@@ -48,14 +48,20 @@ Open your own personal page anytime via **Navigation menu → My Page** or the *
 
 ## Page header, actions, and tabs
 
-- **Breadcrumb and title**: The breadcrumb above the title links to the page's first category (or **Users** on a user page when permitted). Click the `⋯` **Page actions** menu next to the title to:
-  - **Rename** the page (only the Site Owner can rename an Administrator's user page).
-  - **Ask AI / Create Plan** (or **Ask AI** for Ask-tier users) to launch a scoped AI request pre-focused on this page.
-  - **Share via Message** to open the message composer with a verified link to this page pre-checked (or **Message ...** on a teammate's user page).
-  - **Download document (.md)** or **Download document (.html)** whenever the page has a document.
-  - **Star** / **Unstar** the page to pin or unpin it on **Home → Starred** (unavailable to demo guests).
-  - **Add note** to post a plain-text or photo note beneath the title (requires Page **Edit**; queues offline).
-  - **Delete** the page (when permitted). If a page belongs to multiple categories and you only have **Edit** permission on some of them, deleting removes it only from your editable categories instead of deleting the page.
+The breadcrumb above the title links to the page's first category (or **Users** on a user page when permitted).
+
+### Page actions (`⋯` next to the title)
+
+- **Rename** the page (only the Site Owner can rename an Administrator's user page).
+- **Ask AI / Create Plan** (or **Ask AI** for Ask-tier users) to launch a scoped AI request pre-focused on this page.
+- **Share via Message** to open the message composer with a verified link to this page pre-checked (or **Message ...** on a teammate's user page).
+- **Download document (.md)** or **Download document (.html)** whenever the page has a document.
+- **Star** / **Unstar** the page to pin or unpin it on **Home → Starred** (unavailable to demo guests).
+- **Add note** to post a plain-text or photo note beneath the title (requires Page **Edit**; queues offline).
+- **Delete** the page (when permitted). If a page belongs to multiple categories and you only have **Edit** permission on some of them, deleting removes it only from your editable categories instead of deleting the page.
+
+### Tabs and header shortcuts
+
 - **Tabs**: Switch between **Document**, **Info**, **Tasks**, and **Files** (the active tab stays synced to `?tab=` in the URL bar). On **Files**, any viewable files attached to the page's tasks also appear under a collapsible **From tasks** section with links back to each task. On narrow/mobile screens, an **Image** tab also appears whenever a cover photo exists or you have permission to add one (hidden on a public user's own page, which also hides **Files**).
 - **Tab header shortcuts**: Available on both desktop and mobile (icon-only on narrow screens): **Restrictions** on ordinary pages (or **Settings** / **User settings** on user pages), **Publishing** on the **Document** tab (requires **Publish**), and **Upload** on **Files** (requires **Edit**, hidden for public accounts).
 

@@ -20,7 +20,7 @@
         <p class="text-sm text-base-dark">Browse reference guides for every feature in {{ config.APP_NAME }}, or read the <a href="{{ url_for('manual.index') }}" class="text-page-default underline rounded-xs hover:text-page-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default">User manual</a> for a walkthrough from start to finish.</p>
         <nav aria-label="Help categories" class="flex flex-wrap gap-2">
           {% for category_id, category_title, _category_description, _items in groups %}
-            <a href="#help-{{ category_id }}" class="text-xs px-2.5 py-1 rounded border border-base-light/50 bg-surface text-base-dark hover:border-page-default/60 hover:bg-page-bg/50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default">{{ category_title }}</a>
+            <a href="#help-{{ category_id }}" class="{{ styles.help.pill }}">{{ category_title }}</a>
           {% endfor %}
         </nav>
       </section>

@@ -32,10 +32,16 @@ Only **Administrators and the Owner** see **Navigation menu → Users → User G
 
 ## Auditing group membership and restricted records
 
-- **Group impact cards**: Opening any custom group displays a two-column summary directly in the editor:
-  - **Members**: Shows the exact member count, up to **25** clickable links to member user pages, and an overflow count when a group has more than 25 members.
-  - **Pages & Forms restricted to this group**: Shows the count and clickable links to every Page and Form currently restricted to the group.
-- **Full directory & individual access**: You can also filter the **Groups** column in **Navigation menu → Users** (**User Index**), or open any person's **User settings** to inspect their **User Group(s)** and collapsible **Effective permissions** summary alongside any [Page and Form Restrictions](/help/restrictions).
+### Group impact cards
+
+Opening any custom group displays a two-column summary directly in the editor:
+
+- **Members**: Shows the exact member count, up to **25** clickable links to member user pages, and an overflow count when a group has more than 25 members.
+- **Pages & Forms restricted to this group**: Shows the count and clickable links to every Page and Form currently restricted to the group.
+
+### Full directory & individual access
+
+You can also filter the **Groups** column in **Navigation menu → Users** (**User Index**), or open any person's **User settings** to inspect their **User Group(s)** and collapsible **Effective permissions** summary alongside any [Page and Form Restrictions](/help/restrictions).
 
 ## Deleting a User Group
 

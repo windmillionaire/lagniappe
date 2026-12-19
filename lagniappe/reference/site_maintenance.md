@@ -28,13 +28,17 @@ Maintenance displays an action row with **Refresh Cache**, **Apply Updates**, an
 
 ## Applying site updates (`Apply Updates`)
 
-- **Purpose**: Runs sequential data migrations required for the deployed Lagniappe version. The button transitions **Apply Updates** → **Applying Site Updates** → **Updates Applied** (or returns to **Apply Updates** on error).
-- **All 5 status states**:
-  - **Site updates are ready** (`pending`): **Apply Updates** is enabled; **Refresh Cache** stays disabled until pending updates finish.
-  - **Site updates are current** (`current`): **Apply Updates** is disabled; **Refresh Cache** is enabled.
-  - **Site updates are running** (`running`): Another update holds the 10-minute migration lease; both buttons stay disabled until it finishes.
-  - **Site updates need attention** (`failed`): Later migrations stop (`Blocked by an earlier update`). Inspect collapsible per-release attempt histories (`changed`, `repaired`, `failed`), repair notes, and direct links to affected records, fix the underlying issue, and click **Apply Updates** to retry.
-  - **Site update history needs repair** (`audit-error`): Stored migration history does not match this build; **Apply Updates** and **Refresh Cache** stay disabled until repaired.
+Runs sequential data migrations required for the deployed Lagniappe version. The button transitions **Apply Updates** → **Applying Site Updates** → **Updates Applied** (or returns to **Apply Updates** on error).
+
+### All 5 status states
+
+| Status | Meaning & button availability |
+| --- | --- |
+| **Site updates are ready** (`pending`) | **Apply Updates** is enabled; **Refresh Cache** stays disabled until pending updates finish. |
+| **Site updates are current** (`current`) | **Apply Updates** is disabled; **Refresh Cache** is enabled. |
+| **Site updates are running** (`running`) | Another update holds the 10-minute migration lease; both buttons stay disabled until it finishes. |
+| **Site updates need attention** (`failed`) | Later migrations stop (`Blocked by an earlier update`). Inspect collapsible per-release attempt histories (`changed`, `repaired`, `failed`), repair notes, and direct links to affected records, fix the underlying issue, and click **Apply Updates** to retry. |
+| **Site update history needs repair** (`audit-error`) | Stored migration history does not match this build; **Apply Updates** and **Refresh Cache** stay disabled until repaired. |
 
 ## Refreshing cache (`Refresh Cache`)
 
@@ -44,9 +48,15 @@ Maintenance displays an action row with **Refresh Cache**, **Apply Updates**, an
 
 ## Workspace Health and Email & SMTP diagnostics
 
-- **Workspace Health (`Run health check`)**: Runs an on-demand diagnostic scan reporting four collapsible lists with direct links:
-  1. **Dead group references**: Pages, Forms, Users, or User Groups still referencing a deleted User Group — includes a one-click **Clean up dead group references** repair button (converting sole-group restrictions safely to **Administrators only** and rebuilding affected permissions).
-  2. **Invited users who have never signed in**: Managed accounts that have not yet completed first-time sign-in.
-  3. **Unused forms**: Forms not currently attached to any Category, Page, Model Task, or Task.
-  4. **Auto-paused automations**: Scheduled automations paused after repeated scheduled errors.
-- **Email & SMTP (`Send test email to me`)**: Shows a redacted summary of outbound SMTP configuration and inbound AI Email status, and sends a live test email (`Test email from ...`) directly to your signed-in administrator email address to verify delivery.
+### Workspace Health (`Run health check`)
+
+Runs an on-demand diagnostic scan reporting four collapsible lists with direct links:
+
+1. **Dead group references**: Pages, Forms, Users, or User Groups still referencing a deleted User Group — includes a one-click **Clean up dead group references** repair button (converting sole-group restrictions safely to **Administrators only** and rebuilding affected permissions).
+2. **Invited users who have never signed in**: Managed accounts that have not yet completed first-time sign-in.
+3. **Unused forms**: Forms not currently attached to any Category, Page, Model Task, or Task.
+4. **Auto-paused automations**: Scheduled automations paused after repeated scheduled errors.
+
+### Email & SMTP (`Send test email to me`)
+
+Shows a redacted summary of outbound SMTP configuration and inbound AI Email status, and sends a live test email (`Test email from ...`) directly to your signed-in administrator email address to verify delivery.

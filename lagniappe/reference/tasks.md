@@ -42,13 +42,15 @@ Create tasks directly on the page they belong to (or capture personal reminders 
 
 - **Completing**: Click the completion checkbox on the page task list or in an index table (**Completed** column). If the task's **TaskForm** is currently open, open form edits save first before completing; if closed, only completion toggles; **any open metadata chip drawer closes without saving**. Only **visible** required fields block completion (along with active form migrations or mismatched form generations).
 - **Reopening**: Completed tasks cannot be edited in place — uncheck the checkbox to reopen (or use the AI `reopen_task` plan action). Reopening archives the submission to history, clears answers and live file attachments, and prepares a fresh run; see [Task Completion and History](/help/task_history) for the inline History panel, **Expanded Task History**, and **Charts**. On Home, completing a non-recurring task or changing a due date shows an **Undo** toast — see [Personal Tasks](/help/personal_task).
-- **Task actions (`⋯` next to the task title)**:
-  - **Rename**: Rename an open editable task.
-  - **Share via Message**: Open the message composer with a verified link to this task pre-checked (for eligible managed teammates).
-  - **Change Form** *(shown only when a form is already attached, the task is open, and you have Forms **View**)*: Opens the Form chip with a **Detach** option. Changing or detaching does not immediately erase prior answers (stale answers can block completion until resaved), and switching to a restricted form that the current assignee cannot access is rejected.
-  - **Move to Page**: Moves the task to another page where you also hold **Edit** permission (can quick-create a destination page when permitted), updating page restrictions and task-owned file ancestry.
-  - **Combine with Task** *(requires **Delete** permission)*: Merges two or more tasks owned by the **same page** with the **same Model Task** (or both unlinked). The most recently completed task (or most recently modified, if none are completed) survives; the other tasks and all their history become `TaskHistory` records under the survivor, and their files reassign to the survivor for history viewing without becoming current attachments.
-  - **Delete** *(requires **Delete** permission)*: Permanently deletes the task, all its `TaskHistory` entries, and all task-owned attached files.
+
+### Task actions (`⋯` next to the task title)
+
+- **Rename**: Rename an open editable task.
+- **Share via Message**: Open the message composer with a verified link to this task pre-checked (for eligible managed teammates).
+- **Change Form** *(shown only when a form is already attached, the task is open, and you have Forms **View**)*: Opens the Form chip with a **Detach** option. Changing or detaching does not immediately erase prior answers (stale answers can block completion until resaved), and switching to a restricted form that the current assignee cannot access is rejected.
+- **Move to Page**: Moves the task to another page where you also hold **Edit** permission (can quick-create a destination page when permitted), updating page restrictions and task-owned file ancestry.
+- **Combine with Task** *(requires **Delete** permission)*: Merges two or more tasks owned by the **same page** with the **same Model Task** (or both unlinked). The most recently completed task (or most recently modified, if none are completed) survives; the other tasks and all their history become `TaskHistory` records under the survivor, and their files reassign to the survivor for history viewing without becoming current attachments.
+- **Delete** *(requires **Delete** permission)*: Permanently deletes the task, all its `TaskHistory` entries, and all task-owned attached files.
 
 ## Permissions and assignments
 

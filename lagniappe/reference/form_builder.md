@@ -31,13 +31,19 @@ Changes remain an unsaved draft until you click **Save**. Form editing requires 
 ## Header, Form actions, and Form settings
 
 - **Top bar**: Use the **Forms /** breadcrumb to return to **Form Index**, click the title to rename inline (`Enter` or blur commits to your draft without auto-saving; `Escape` reverts), step through changes with **Undo** / **Redo**, toggle **Preview**, watch the **Saved** / **Save** / **Saving…** pill (disabled while offline or during migrations), or click `?` for this guide. Global Quick-Jump (`Ctrl/Cmd+K` or `/`) also works in the Form Builder outside text inputs and open dialogs.
-- **Form actions (`⋯` next to the title)**:
-  - **Copy Form** (requires Forms **Create**): Creates `"Copy of ..."` from your **current unsaved draft** (including unsaved Document images) without saving the original form.
-  - **Download CSV template** (non-public users with **Models: Create** permission): Exports a 1-row UTF-8 CSV header for bulk [Importing Data](/help/import_data).
-  - **Delete Form** (requires Forms **Delete**): Deletes the form while archiving its final generation for existing completed task history.
-- **Form settings (right-hand Settings column)**: Opens automatically whenever no field is selected; click the **Form settings** gear in the Settings column header to return to it while editing a field:
-  - **Generate** (requires Forms **Edit** + **Create** AI access): Drafts new fields, edits titles/placeholders/option labels/column names, or updates Document blocks — it **cannot delete or convert existing saved fields** (editing the draft while generating prompts you to **Regenerate**).
-  - **Access Restrictions** / **Who has access**: Administrators and the Owner edit **Administrators only** or **Group Restrictions** (saving immediately via **Save Restrictions**, independent of the draft **Save** pill; blocked if the form is used by any public page or file) and view a **Who has access** summary; non-administrators see a privacy-safe read-only **Access restrictions** summary when the form is restricted.
+
+### Form actions (`⋯` next to the title)
+
+- **Copy Form** (requires Forms **Create**): Creates `"Copy of ..."` from your **current unsaved draft** (including unsaved Document images) without saving the original form.
+- **Download CSV template** (non-public users with **Models: Create** permission): Exports a 1-row UTF-8 CSV header for bulk [Importing Data](/help/import_data).
+- **Delete Form** (requires Forms **Delete**): Deletes the form while archiving its final generation for existing completed task history.
+
+### Form settings (right-hand Settings column)
+
+Opens automatically whenever no field is selected; click the **Form settings** gear in the Settings column header to return to it while editing a field:
+
+- **Generate** (requires Forms **Edit** + **Create** AI access): Drafts new fields, edits titles/placeholders/option labels/column names, or updates Document blocks — it **cannot delete or convert existing saved fields** (editing the draft while generating prompts you to **Regenerate**).
+- **Access Restrictions** / **Who has access**: Administrators and the Owner edit **Administrators only** or **Group Restrictions** (saving immediately via **Save Restrictions**, independent of the draft **Save** pill; blocked if the form is used by any public page or file) and view a **Who has access** summary; non-administrators see a privacy-safe read-only **Access restrictions** summary when the form is restricted.
 
 ## Building, Undo/Redo, and Preview
 

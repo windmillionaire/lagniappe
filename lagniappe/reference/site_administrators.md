@@ -23,10 +23,12 @@ All Administrators can view the **Administrators** roster read-only under **Admi
 
 - **Eligibility**: Only existing **managed (non-public)** accounts not already listed as an Administrator or Owner appear in **Managed user** (`Search managed users...` → **Add Administrator**). Adopt a signed-in public account as a managed user under **Users** first before promoting them.
 - **Removing an Administrator**: Click **Remove Administrator** and confirm. Removing Administrator status returns the person to ordinary managed permissions while keeping their account, personal page, content, and User Group memberships intact — use the footer link **Open Users to create or permanently delete an account** when an account should be deleted completely.
-- **Owner immutability and Admin boundaries**:
-  - The primary **Owner** is fixed by deployment setting `ADMIN_EMAIL` and **cannot be demoted or deleted by anyone** (including the Owner).
-  - Additional Administrators cannot edit or delete the Owner, another Administrator, or their **own** identity/role fields in Users, and cannot open Owner-only **Configuration** or **Installation Access** controls.
-  - On delegated installations, a temporary bootstrap administrator (`BOOTSTRAP_ADMIN_EMAIL`) permits installer sign-in only until the permanent Owner's first sign-in.
+
+### Owner immutability and Admin boundaries
+
+- The primary **Owner** is fixed by deployment setting `ADMIN_EMAIL` and **cannot be demoted or deleted by anyone** (including the Owner).
+- Additional Administrators cannot edit or delete the Owner, another Administrator, or their **own** identity/role fields in Users, and cannot open Owner-only **Configuration** or **Installation Access** controls.
+- On delegated installations, a temporary bootstrap administrator (`BOOTSTRAP_ADMIN_EMAIL`) permits installer sign-in only until the permanent Owner's first sign-in.
 
 ## Application roles vs. cloud & AI access
 

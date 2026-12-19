@@ -6,6 +6,7 @@ import hashlib
 from pathlib import Path
 import re
 from typing import NotRequired, TypedDict
+import unicodedata
 
 from bs4 import BeautifulSoup, Tag
 import yaml
@@ -248,6 +249,22 @@ def topic_html(topic_id: str, *, embedded: bool = False) -> SafeHTML:
     return sanitize_html(str(soup))
 
 
+@dataclass(frozen=True)
+class TopicSection:
+    """One rendered help section with optional anchor and title metadata."""
+
+    html: SafeHTML
+    title: str | None = None
+    anchor: str | None = None
+
+
+def _section_slug(text: str) -> str:
+    normalized = unicodedata.normalize("NFKD", text)
+    ascii_text = normalized.encode("ascii", "ignore").decode("ascii").lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_text).strip("-")
+    return slug[:64].strip("-") or "section"
+
+
 @lru_cache(maxsize=256)
 def topic_sections(topic_id: str, *, embedded: bool = False) -> tuple[SafeHTML, ...]:
     """Split the safe body into introduction and details for template wrappers."""
@@ -266,6 +283,34 @@ def topic_sections(topic_id: str, *, embedded: bool = False) -> tuple[SafeHTML, 
             summary_open = False
         sections[-1].append(str(node))
     return tuple(sanitize_html("".join(section)) for section in sections)
+
+
+def topic_section_blocks(topic_id: str, *, embedded: bool = False) -> tuple[TopicSection, ...]:
+    """Return rendered sections paired with deterministic heading titles and anchors."""
+    sections = topic_sections(topic_id, embedded=embedded)
+    heading_level = "h3" if embedded else "h2"
+    used_anchors: set[str] = set()
+    blocks: list[TopicSection] = []
+    for index, section in enumerate(sections):
+        if index == 0:
+            blocks.append(TopicSection(html=section))
+            continue
+        soup = BeautifulSoup(section, "html.parser")
+        first = next((child for child in soup.contents if isinstance(child, Tag)), None)
+        if first is not None and first.name == heading_level:
+            title = _collapse_text(first)
+            if title:
+                base = f"help-section-{_section_slug(title)}"
+                anchor = base
+                counter = 2
+                while anchor in used_anchors:
+                    anchor = f"{base}-{counter}"
+                    counter += 1
+                used_anchors.add(anchor)
+                blocks.append(TopicSection(html=section, title=title, anchor=anchor))
+                continue
+        blocks.append(TopicSection(html=section))
+    return tuple(blocks)
 
 
 def topic_context(topic_id: str, user: object | None = None) -> dict[str, str]:

@@ -18,7 +18,14 @@ from lagniappe import CONFIG
 from lagniappe.core.definitions import AI, Action, Resource
 from lagniappe.core.tools import cache, dates
 from lagniappe.core.tools.files.html import SafeHTML
-from lagniappe.reference import get_topic, topics, topic_html, topic_sections, topic_context
+from lagniappe.reference import (
+    get_topic,
+    topic_context,
+    topic_html,
+    topic_section_blocks,
+    topic_sections,
+    topics,
+)
 
 from . import formatters, styles
 
@@ -185,6 +192,7 @@ def initialize(app: Flask) -> None:
             "help_topics": topics,
             "help_html": topic_html,
             "help_sections": topic_sections,
+            "help_section_blocks": topic_section_blocks,
             "help_context": topic_context,
             "render_icon": render_icon,
             "render_table_rows": render_table_rows,

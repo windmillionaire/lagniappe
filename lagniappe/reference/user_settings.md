@@ -46,10 +46,14 @@ Administrators cannot view or modify another user's personal preferences below:
 
 - **Role, groups, and Effective permissions**: User settings displays a **Role** badge (**Owner**, **Administrator**, **Managed User**, or **Public**), **User Group(s)** (read-only for non-managers), and a collapsible **Effective permissions** summary showing combined general grants (`Models`, `Forms`, `Users`, `AI`) and specific entity overrides.
 - **Managing ordinary users**: Administrators and the Owner can edit an ordinary user's **Name**, **Email**, **User Group(s)**, **AI Access** (**None**, **Ask**, or **Create** — hidden when site AI is off), **Restrict Access** (page restrictions), and **User Page** link.
-- **What `User Page` actions do**:
-  - **Remove user from page**: Does **not** delete the user — detaches them from this page (converting it into a regular workspace page, or moving it to **Uncategorized Pages** if uncategorized), automatically creates a **fresh blank personal page** for them, and recalculates permissions.
-  - **Reassign Page**: Links the user to another non-user workspace page (creatable inline when you hold **Models: Create**), converts their previous page into an ordinary workspace page, and recalculates permissions.
-- **Restrictions on account edits**:
-  - Your own **Email** is always read-only, and editing another user's **Email** updates only the Lagniappe record (not Google Identity Platform credentials) while invalidating their active session.
-  - Additional Administrators **cannot** edit their **own** `Name`, `Email`, `User Group(s)`, `AI Access`, or `User Page`, nor edit any other Administrator or the Owner — only the **Owner** manages Administrator accounts (and the configured Owner's email cannot be changed in-app).
-  - Deleting a user lives under **Page actions → Delete** on the user's page, not inside Settings — see [Creating Users](/help/create_user) and [Account Security](/help/account_security).
+
+### What `User Page` actions do
+
+- **Remove user from page**: Does **not** delete the user — detaches them from this page (converting it into a regular workspace page, or moving it to **Uncategorized Pages** if uncategorized), automatically creates a **fresh blank personal page** for them, and recalculates permissions.
+- **Reassign Page**: Links the user to another non-user workspace page (creatable inline when you hold **Models: Create**), converts their previous page into an ordinary workspace page, and recalculates permissions.
+
+### Restrictions on account edits
+
+- Your own **Email** is always read-only, and editing another user's **Email** updates only the Lagniappe record (not Google Identity Platform credentials) while invalidating their active session.
+- Additional Administrators **cannot** edit their **own** `Name`, `Email`, `User Group(s)`, `AI Access`, or `User Page`, nor edit any other Administrator or the Owner — only the **Owner** manages Administrator accounts (and the configured Owner's email cannot be changed in-app).
+- Deleting a user lives under **Page actions → Delete** on the user's page, not inside Settings — see [Creating Users](/help/create_user) and [Account Security](/help/account_security).

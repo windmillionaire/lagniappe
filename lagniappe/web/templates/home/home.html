@@ -13,7 +13,6 @@
 {% import 'home/starred.html' as starred %}
 {% import 'home/notes.html' as notes %}
 {% import 'home/starter.html' as starter %}
-{% import 'controls.html' as controls %}
 
 {% macro links() %}
   <div class="{{ styles.home.section }}">
@@ -425,13 +424,7 @@
        class="{{ styles.home.view }}">
     {% if starter_welcome %}{{ starter.welcome(starter_welcome) }}{% endif %}
     <div class="{{ styles.home.column }}">{{ create() }}</div>
-    <div class="{{ styles.home.column }}">
-      {{ links() }}
-      <div class="flex items-center justify-end gap-1.5 px-1 text-xs text-base-medium">
-        <span>Navigation &amp; shortcuts</span>
-        {{ controls.help("navigation") }}
-      </div>
-    </div>
+    <div class="{{ styles.home.column }}">{{ links() }}</div>
   </div>
 {% endmacro %}
 

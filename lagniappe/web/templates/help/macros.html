@@ -1,8 +1,9 @@
 {% macro body(topic, embedded=False) %}
   {% set link_classes = "text-page-default underline rounded-xs hover:text-page-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default" %}
   <div data-role="help-body" data-topic="{{ topic.id }}" class="{{ styles.help.content }}">
-    {% for section in help_sections(topic.id, embedded=embedded) %}
-      <div class="{% if loop.first %}help-summary{% else %}help-section{% endif %}">{{ section|safe_html }}</div>
+    {% for block in help_section_blocks(topic.id, embedded=embedded) %}
+      <div class="{% if loop.first %}help-summary{% else %}help-section{% endif %}"
+           {% if not embedded and block.anchor %}id="{{ block.anchor }}"{% endif %}>{{ block.html|safe_html }}</div>
     {% endfor %}
   </div>
   {% set context = help_context(topic.id, current_user) %}

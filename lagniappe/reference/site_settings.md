@@ -27,19 +27,27 @@ Open **Navigation menu → Admin** to manage live site settings, run spreadsheet
 
 ## All 8 Site Settings sections and when changes apply
 
-Site Settings organizes controls into collapsible accordion sections (one open at a time, defaulting to **Maintenance**):
+Site Settings organizes controls into collapsible accordion sections (one open at a time, defaulting to **Maintenance**).
 
-- **Apply immediately to the running app**:
-  - **Maintenance**: **Apply Updates**, **Refresh Cache**, **Workspace Health** (`Run health check`), **Email & SMTP** (`Send test email to me`), **Open Backups & Archives**, and (Owner only) **Configuration** ([Maintenance](/help/site_maintenance)).
-  - **Administrators**: View the roster read-only (with clickable User Page links) as any Administrator, or add/remove additional Administrators as the **Owner** ([Administrators](/help/site_administrators)).
-  - **Public Pages**: Public homepage (`/public/`), optional Atom feed (`/public/feed.xml`), intro, links, search-engine indexing, and the live **Published Pages & Files** inventory with one-click unpublishing ([Public Pages and Search Discovery](/help/site_public_pages)).
-  - **Installation Access** *(visible only to the **Owner** on delegated installations)*: Handoff status, identity summary, and mailbox warnings ([Installation Access and Handoff](/help/site_installation_access)).
-  - **AI Models** *(shown only when `AI_ENABLED` is on)*: Primary, Utility, and Image models, read-only `global` endpoint, **External AI** / **AI Email** status badges and shortcuts, and the site-wide **Allow automatic plan execution** toggle ([AI Models](/help/site_ai_models)).
-  - **Service Providers**: External cloud and service console shortcuts ([Service Providers](/help/site_service_providers)).
-- **Save preferences first, then apply via CLI update + deploy**:
-  - **Deployment**: App Engine instance class (`F2`/`F4`) and automatic scaling Min/Max ([Deployment](/help/site_deployment)).
-  - **Site Image**: Favicon, PWA icons, and iOS splash screens ([Site Image](/help/site_image)).
-  - Run `./setup.sh update` (Windows: `.\setup.cmd update`) and accept deployment to apply Deployment and Site Image changes — `./setup.sh update` also syncs live Datastore-saved **AI Models** and **Public Pages** settings back into `lagniappe_settings.yaml`.
+### Apply immediately to the running app
+
+| Section | What it controls |
+| --- | --- |
+| **Maintenance** | **Apply Updates**, **Refresh Cache**, **Workspace Health** (`Run health check`), **Email & SMTP** (`Send test email to me`), **Open Backups & Archives**, and (Owner only) **Configuration** ([Maintenance](/help/site_maintenance)). |
+| **Administrators** | View the roster read-only (with clickable User Page links) as any Administrator, or add/remove additional Administrators as the **Owner** ([Administrators](/help/site_administrators)). |
+| **Public Pages** | Public homepage (`/public/`), optional Atom feed (`/public/feed.xml`), intro, links, search-engine indexing, and the live **Published Pages & Files** inventory with one-click unpublishing ([Public Pages and Search Discovery](/help/site_public_pages)). |
+| **Installation Access** *(Owner only, delegated sites)* | Handoff status, identity summary, and mailbox warnings ([Installation Access and Handoff](/help/site_installation_access)). |
+| **AI Models** *(when `AI_ENABLED` is on)* | Primary, Utility, and Image models, read-only `global` endpoint, **External AI** / **AI Email** status badges and shortcuts, and the site-wide **Allow automatic plan execution** toggle ([AI Models](/help/site_ai_models)). |
+| **Service Providers** | External cloud and service console shortcuts ([Service Providers](/help/site_service_providers)). |
+
+### Save preferences first, then apply via CLI update + deploy
+
+| Section | What it controls |
+| --- | --- |
+| **Deployment** | App Engine instance class (`F2`/`F4`) and automatic scaling Min/Max ([Deployment](/help/site_deployment)). |
+| **Site Image** | Favicon, PWA icons, and iOS splash screens ([Site Image](/help/site_image)). |
+
+Run `./setup.sh update` (Windows: `.\setup.cmd update`) and accept deployment to apply Deployment and Site Image changes — `./setup.sh update` also syncs live Datastore-saved **AI Models** and **Public Pages** settings back into `lagniappe_settings.yaml`.
 
 ## Settings managed outside Site Settings
 

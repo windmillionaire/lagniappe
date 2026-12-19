@@ -38,24 +38,43 @@ What appears in the Navigation menu and on Home depends on your account type, wo
 
 ## Navigation menu and header controls
 
-- **Navigation menu (top left)**: When signed in, clicking the brand logo and menu chevron opens the **Navigation menu** (keyboard navigation supports `ArrowUp`, `ArrowDown`, `Home`, and `End`). On signed-out public pages, clicking the logo links directly back to the homepage.
-- **Menu sections and visibility**:
-  - **Home** and **My Page** (when your account has an attached personal page).
-  - **Messages** (managed accounts only, with an unread indicator dot when new messages are waiting; hidden for public accounts and demo guests), **Active Tasks** (`/tasks/index`), **Forms** (requires Forms **View**), **Users** (requires Users access), **Analytics** (Administrators/Owner when Site Activity or AI Observability is enabled), **Admin** (Administrators/Owner), **Help** (`/help/`), and **Manual**.
-  - **Account Settings** (opens **My Page → Settings**; hidden for demo guests) and **Sign out**.
-- **Header utilities (top right)**:
-  - **Search & Quick-Jump (`Ctrl/Cmd+K` or `/`)**: Focuses **Search...** from anywhere outside open dialogs and text inputs (including the Form Builder). Opening an empty search box shows **Recently viewed** items (up to 10) and permission-filtered **Go to** destinations; typing 1 character filters locally, and 2+ characters search accessible records and Help articles while keeping matching **Go to** destinations available (click **×** to clear; press `Escape` twice to close and blur; see [Searching Lagniappe](/help/search)).
-  - **Offline status**: Appears whenever you are disconnected, pending offline changes are waiting to sync, or a sync conflict needs attention (with a count badge for pending items or conflicts). Click it to open the **Offline & Sync** modal with per-item **Retry**, **Discard**, and **Open page** controls.
-  - **Notifications**: Shows your unread count badge, links to unread direct messages (`N new message(s)`), offers **Message a user** (when permitted) and **Clear all notifications** (clears ordinary notifications only, not unread messages), shows relative timestamps, dismisses ordinary notifications when you open them, supports deleting individual items, paginates with **Load older notifications**, and includes a **Notification email settings** footer shortcut.
+When signed in, clicking the brand logo and menu chevron (top left) opens the **Navigation menu** (keyboard navigation supports `ArrowUp`, `ArrowDown`, `Home`, and `End`). On signed-out public pages, clicking the logo links directly back to the homepage.
+
+### Menu sections and visibility
+
+| Item | Visibility | Notes |
+| --- | --- | --- |
+| **Home**, **My Page** | Signed-in users | **My Page** appears when your account has an attached personal page. |
+| **Messages** | Managed accounts | Shows an unread indicator dot when new messages are waiting; hidden for public accounts and demo guests. |
+| **Active Tasks** (`/tasks/index`) | Signed-in users | Lists all active tasks across accessible pages. |
+| **Forms** | Users with Forms **View** | Opens the Forms directory. |
+| **Users** | Users with Users access | Opens the Users directory. |
+| **Analytics** | Administrators & Owner | Shown when Site Activity or AI Observability is enabled. |
+| **Admin** | Administrators & Owner | Opens Site Settings, Imports, Backups, and Admin tools. |
+| **Help** (`/help/`) & **Manual** | Signed-in users | Opens the reference directory or the guided User Manual. |
+| **Account Settings** & **Sign out** | Signed-in users | **Account Settings** opens **My Page → Settings** (hidden for demo guests). |
+
+### Header utilities (top right)
+
+- **Search & Quick-Jump (`Ctrl/Cmd+K` or `/`)**: Focuses **Search...** from anywhere outside open dialogs and text inputs (including the Form Builder). Opening an empty search box shows **Recently viewed** items (up to 10) and permission-filtered **Go to** destinations; typing 1 character filters locally, and 2+ characters search accessible records and Help articles while keeping matching **Go to** destinations available (click **×** to clear; press `Escape` twice to close and blur; see [Searching Lagniappe](/help/search)).
+- **Offline status**: Appears whenever you are disconnected, pending offline changes are waiting to sync, or a sync conflict needs attention (with a count badge for pending items or conflicts). Click it to open the **Offline & Sync** modal with per-item **Retry**, **Discard**, and **Open page** controls.
+- **Notifications**: Shows your unread count badge, links to unread direct messages (`N new message(s)`), offers **Message a user** (when permitted) and **Clear all notifications** (clears ordinary notifications only, not unread messages), shows relative timestamps, dismisses ordinary notifications when you open them, supports deleting individual items, paginates with **Load older notifications**, and includes a **Notification email settings** footer shortcut.
 
 ## Home panels and shortcuts
 
-- **Workspace cards**: Home organizes **My Page**, **Starred**, **Pages**, **Notes**, **Tasks**, **Projects**, and **Categories**, alongside **Manual**, **Plans & Reports** (for managed accounts with AI access), and **Automations** (for managed accounts with **Ask** or **Create** AI access). On a brand-new site, the Owner also sees a dismissible **Your Starter Workspace** welcome banner. Home lists support step-by-step **Previous** / **Next** pagination.
-- **Counts, expanding, and quick creation**:
-  - Section headers expand and collapse their lists, and an adjacent **+** button opens creation controls where permitted. Clicking an empty **Pages**, **Tasks**, **Projects**, or **Categories** panel automatically opens its creation form when you have permission.
-  - **My Page** displays a count of all open personal and assigned tasks; **Tasks** displays the count of tasks due soon (overdue or within 7 days) and offers **Due Soon**, **All**, and **No Due Date** tabs (plus an **All Active Tasks →** link and **Undo** toasts after completing non-recurring tasks or snoozing); **Notes** shows the note count plus a **New note** unread dot, inline editing, and one-click promotion of text notes to a **Task**, **Page**, or **AI Plan**; **Starred** shows your total pinned count.
+Home organizes **My Page**, **Starred**, **Pages**, **Notes**, **Tasks**, **Projects**, and **Categories**, alongside **Manual**, **Plans & Reports** (for managed accounts with AI access), and **Automations** (for managed accounts with **Ask** or **Create** AI access). On a brand-new site, the Owner also sees a dismissible **Your Starter Workspace** welcome banner. Home lists support step-by-step **Previous** / **Next** pagination.
+
+### Counts, expanding, and quick creation
+
+- **Expand & create**: Section headers expand and collapse their lists, and an adjacent **+** button opens creation controls where permitted. Clicking an empty **Pages**, **Tasks**, **Projects**, or **Categories** panel automatically opens its creation form when you have permission.
+- **My Page & Tasks**: **My Page** displays a count of all open personal and assigned tasks. **Tasks** displays the count of tasks due soon (overdue or within 7 days) and offers **Due Soon**, **All**, and **No Due Date** tabs, an **All Active Tasks →** link, and **Undo** toasts after completing non-recurring tasks or snoozing.
+- **Notes & Starred**: **Notes** shows the note count plus a **New note** unread dot, inline editing, and one-click promotion of text notes to a **Task**, **Page**, or **AI Plan**. **Starred** shows your total pinned count.
+
+### Starred, Plans & Reports, and Automations
+
 - **Starred shortcuts**: Star frequently visited pages, categories, projects, or files to pin them under **Home → Starred** (10 items per page). Deleted or newly inaccessible items stay visible as placeholders so you can still unstar them.
-- **Plans & Reports and Automations**: **Plans & Reports** offers **+** (**Create a Plan** for **Create** tier, or **Ask AI** for **Ask** tier), **Active** (also surfacing Automation runs waiting for review), **Executed**, and **Answers** tabs with tab-wide **Delete all**, and **`Ctrl/Cmd+Enter`** submission. **Automations** lets you launch saved AI prompts with their Play button, delete an automation directly from its card, or create new ones with **+**.
+- **Plans & Reports**: Offers **+** (**Create a Plan** for **Create** tier, or **Ask AI** for **Ask** tier), **Active** (also surfacing Automation runs waiting for review), **Executed**, and **Answers** tabs with tab-wide **Delete all**, and **`Ctrl/Cmd+Enter`** submission.
+- **Automations**: Launch saved AI prompts with their Play button, delete an automation directly from its card, or create new ones with **+**.
 
 ## Tabs, tables, and finding Help
 

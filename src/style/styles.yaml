@@ -680,6 +680,10 @@ help:
     surfaces: [server]
     hooks: [help-content]
     css: [src/style/content.css]
+  pill:
+    classes: text-xs px-2.5 py-1 rounded border border-base-light/50 bg-surface text-base-dark hover:border-page-default/60 hover:bg-page-bg/50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default
+    intent: anchor jump pill for help categories and article sections
+    surfaces: [server]
 
 home:
   card:

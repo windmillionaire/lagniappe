@@ -31,13 +31,16 @@ Both `AI_ENABLED` and `EXTERNAL_AI_ENABLED` must be enabled on the installation,
 
 ## Connecting via Remote MCP or the REST API
 
-- **Remote MCP (OAuth 2.0 + PKCE)**:
-  - Add this site's MCP server URL to your assistant and start sign-in from the assistant. Your browser redirects to Lagniappe's **AI connections** consent screen (`/oauth/authorize`), where you verify the displayed account email and choose **Allow** (or **Cancel**). No local package installation is required.
-  - Supports **6** separately revocable OAuth clients: **ChatGPT**, **Codex**, **Antigravity**, **Claude**, **Claude Code**, and **Pi**. Dynamic Client Registration (DCR) is **not** supported — use the REST API with a personal API key for other clients.
-  - Access tokens last **8 hours** and refresh tokens last **30 days**. Signing out of Lagniappe in the browser does **not** disconnect OAuth clients — review or disconnect anytime under **Navigation menu → Account Settings → Manage AI connections** (**Revoke ... access**).
-- **REST API (API key)**:
-  - Open **Navigation menu → Account Settings → External agent API** and click **Generate API key** (**Regenerate API key** / **Revoke API key** once active). Each user has **1 active key** (`lgn_` prefix, shown once, expires after **30 days**, up to **5 generate/revoke changes per hour**, Bearer authentication only).
-  - Point HTTP-capable tools to `/api/v1/client-skill.md` (requires your Bearer API key). Store API keys in secret configuration, never in shared prompts or repository files.
+### Remote MCP (OAuth 2.0 + PKCE)
+
+- Add this site's MCP server URL to your assistant and start sign-in from the assistant. Your browser redirects to Lagniappe's **AI connections** consent screen (`/oauth/authorize`), where you verify the displayed account email and choose **Allow** (or **Cancel**). No local package installation is required.
+- Supports **6** separately revocable OAuth clients: **ChatGPT**, **Codex**, **Antigravity**, **Claude**, **Claude Code**, and **Pi**. Dynamic Client Registration (DCR) is **not** supported — use the REST API with a personal API key for other clients.
+- Access tokens last **8 hours** and refresh tokens last **30 days**. Signing out of Lagniappe in the browser does **not** disconnect OAuth clients — review or disconnect anytime under **Navigation menu → Account Settings → Manage AI connections** (**Revoke ... access**).
+
+### REST API (API key)
+
+- Open **Navigation menu → Account Settings → External agent API** and click **Generate API key** (**Regenerate API key** / **Revoke API key** once active). Each user has **1 active key** (`lgn_` prefix, shown once, expires after **30 days**, up to **5 generate/revoke changes per hour**, Bearer authentication only).
+- Point HTTP-capable tools to `/api/v1/client-skill.md` (requires your Bearer API key). Store API keys in secret configuration, never in shared prompts or repository files.
 
 ## Read-only tools vs. Plans and automatic execution
 
@@ -48,5 +51,14 @@ Both `AI_ENABLED` and `EXTERNAL_AI_ENABLED` must be enabled on the installation,
 ## Permissions, rate limits, and plan caps
 
 - **Independent of site AI tier**: External AI connections work regardless of your on-site **None / Ask / Create** tier because external clients use their own model provider, while your Lagniappe workspace permissions and restrictions remain strictly enforced (disabling External AI blocks existing keys and OAuth grants immediately).
-- **Rate limits**: **60 requests/minute**, **100 Plan starts/hour**, and **100 URL image fetches/hour** (**10/minute per target host**).
-- **Plan caps**: **100 tool calls/plan**, **100 actions/plan**, **10 files/plan** (**30 MiB/file**, **50 MiB total**; **10 MiB** max for Page Images and inline document images), **64 KiB** instructions, **1 MiB** JSON envelope, and **750 KiB** serialized artifact/migration guard (**512 KiB** HTML artifact). See [Create a Plan](/help/ai_tools) for browser review and execution.
+
+### Limits and caps
+
+| Category | Limit |
+| --- | --- |
+| **Rate limits** | **60 requests/minute**, **100 Plan starts/hour**, and **100 URL image fetches/hour** (**10/minute per target host**) |
+| **Plan size** | **100 tool calls/plan**, **100 actions/plan**, **64 KiB** instructions, **1 MiB** JSON envelope |
+| **Files & images** | **10 files/plan** (**30 MiB/file**, **50 MiB total**); **10 MiB** max for Page Images and inline document images |
+| **Artifacts & migrations** | **750 KiB** serialized artifact/migration guard; **512 KiB** HTML artifact |
+
+See [Create a Plan](/help/ai_tools) for browser review and execution.

@@ -148,6 +148,55 @@ def test_import_data_renders_nested_step_sublists():
     assert ' - On Page imports' not in top_items[2].get_text()
 
 
+def test_reference_topics_avoid_flattened_sublists_and_dangling_header_bullets():
+    shallow_sublist = re.compile(r'^ {1,3}(?:[-*]|\d+\.) ')
+    for topic in reference.topics().values():
+        bad_lines = [
+            (line_no, line)
+            for line_no, line in enumerate(topic.markdown.splitlines(), start=1)
+            if shallow_sublist.match(line)
+        ]
+        assert not bad_lines, (
+            f'{topic.id} uses 1-3 space list indentation (Python-Markdown flattens '
+            f'nested lists unless indented 4 spaces): {bad_lines}'
+        )
+        soup = BeautifulSoup(reference.topic_html(topic.id), 'html.parser')
+        dangling_headers = [
+            ' '.join(item.stripped_strings)
+            for item in soup.find_all('li')
+            if not item.find(['ul', 'ol']) and ' '.join(item.stripped_strings).endswith(':')
+        ]
+        assert not dangling_headers, (
+            f'{topic.id} has dangling label-only list items (promote to ### headings '
+            f'or indent nested items 4 spaces): {dangling_headers}'
+        )
+        for table in soup.find_all('table'):
+            assert table.select('thead th'), f'{topic.id} table is missing <thead><th> headers'
+            assert table.select('tbody tr'), f'{topic.id} table is missing <tbody> rows'
+
+
+def test_topic_section_blocks_keep_subheadings_in_card_and_deduplicate_anchors(monkeypatch):
+    source = (
+        b'---\ntitle: Sample\n---\nSummary paragraph.\n\n'
+        b'## Overview\n\n### Subsection\n\n- Item\n\n'
+        b'## Overview\n\nSecond card.\n'
+    )
+    monkeypatch.setattr(reference, '_sources', lambda: (('sample', source),))
+    article_blocks = reference.topic_section_blocks('sample')
+    assert len(article_blocks) == 3
+    assert article_blocks[0].anchor is None and article_blocks[0].title is None
+    assert article_blocks[1].title == 'Overview'
+    assert article_blocks[1].anchor == 'help-section-overview'
+    assert '<h3>Subsection</h3>' in article_blocks[1].html
+    assert article_blocks[2].title == 'Overview'
+    assert article_blocks[2].anchor == 'help-section-overview-2'
+
+    modal_blocks = reference.topic_section_blocks('sample', embedded=True)
+    assert len(modal_blocks) == 3
+    assert '<h3>Overview</h3>' in modal_blocks[1].html
+    assert '<h4>Subsection</h4>' in modal_blocks[1].html
+
+
 def test_context_is_separate_and_requires_authenticated_user(monkeypatch):
     monkeypatch.setattr(CONFIG, 'AI_EMAIL_PUBLIC', {'enabled': True, 'addresses': {'ai': 'ai@private.example'}})
     monkeypatch.setattr(CONFIG, 'AI_ENABLED', True)

@@ -40,12 +40,15 @@ See [Tables and Inline Editing](/help/tables) for sorting, column filters, pagin
 
 ## Exact editable vs. non-editable columns
 
-- **Editable inline**:
-  - Built-in fields: **Name** (empty page names are rejected), task **Due Date** (overwrites `due_date` directly without preserving `postponed_from`), and task **Completed**.
-  - Form fields: **Input** (all 6 subtypes: `Text`, `Phone Number`, `Number`, `Email`, `Date`, `Time`), **Checkbox**, **Select** (single and multi-select), and **Radio Group**.
-- **Not editable inline (open the full page or task instead)**:
-  - Built-in fields: `Description`, `Assigned To`, `Assigned By`, `Completed On`, `Completed By`, `Schedule`, `Page`, `Project`, `Model Task`, `Categories`, `Form`, `Files`, `Linked Pages`, `Status`, `Created`, `Modified`, and `Image`.
-  - Form fields: **Text** (`Textarea`), **Table**, **Link** (External and Internal), **Bookmark**, **Location**, **Signature**, **Document** (`html`), **Status**, and **Todo List**.
+### Editable inline
+
+- **Built-in fields**: **Name** (empty page names are rejected), task **Due Date** (overwrites `due_date` directly without preserving `postponed_from`), and task **Completed**.
+- **Form fields**: **Input** (all 6 subtypes: `Text`, `Phone Number`, `Number`, `Email`, `Date`, `Time`), **Checkbox**, **Select** (single and multi-select), and **Radio Group**.
+
+### Not editable inline (open the full page or task instead)
+
+- **Built-in fields**: `Description`, `Assigned To`, `Assigned By`, `Completed On`, `Completed By`, `Schedule`, `Page`, `Project`, `Model Task`, `Categories`, `Form`, `Files`, `Linked Pages`, `Status`, `Created`, `Modified`, and `Image`.
+- **Form fields**: **Text** (`Textarea`), **Table**, **Link** (External and Internal), **Bookmark**, **Location**, **Signature**, **Document** (`html`), **Status**, and **Todo List**.
 
 ## Limits, conflicts, and offline behavior
 

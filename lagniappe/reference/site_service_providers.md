@@ -30,20 +30,25 @@ Opening a provider link opens in a new tab (Google Cloud links open pre-scoped t
 
 ## Links included in Service Providers
 
-- **Always shown (11 links)**:
-  - **Google Cloud Console**: Project overview and access to services without dedicated cards (such as Secret Manager and Firestore/Datastore).
-  - **App Engine**: Application versions, runtime logs, traffic, and instance metrics.
-  - **Identity Platform**: Configured sign-in providers and authentication accounts.
-  - **Cloud Tasks**: Background task queues (auto-reopening, deferred AI jobs, imports, email notifications).
-  - **Document AI**: OCR processor used for PDF and image text extraction.
-  - **OAuth Credentials**: Google OAuth client credentials used for sign-in.
-  - **IAM & Service Accounts**: Project IAM roles and runtime service account permissions.
-  - **Cloud Storage**: Managed storage buckets for uploaded files, backups, and public assets.
-  - **Billing**: Project usage, budgets, and hosting spend.
-  - **Google Cloud APIs**: Enabled APIs, quotas, and error rates.
-  - **Redis Cloud**: Managed Redis search and cache dashboard.
-- **Conditional link**:
-  - **Cloudflare DNS**: Appears only when both `CLOUDFLARE_ACCOUNT_ID` and `CUSTOM_DOMAIN` are configured.
+### Always shown (11 links)
+
+| Provider | What you manage there |
+| --- | --- |
+| **Google Cloud Console** | Project overview and access to services without dedicated cards (such as Secret Manager and Firestore/Datastore). |
+| **App Engine** | Application versions, runtime logs, traffic, and instance metrics. |
+| **Identity Platform** | Configured sign-in providers and authentication accounts. |
+| **Cloud Tasks** | Background task queues (auto-reopening, deferred AI jobs, imports, email notifications). |
+| **Document AI** | OCR processor used for PDF and image text extraction. |
+| **OAuth Credentials** | Google OAuth client credentials used for sign-in. |
+| **IAM & Service Accounts** | Project IAM roles and runtime service account permissions. |
+| **Cloud Storage** | Managed storage buckets for uploaded files, backups, and public assets. |
+| **Billing** | Project usage, budgets, and hosting spend. |
+| **Google Cloud APIs** | Enabled APIs, quotas, and error rates. |
+| **Redis Cloud** | Managed Redis search and cache dashboard. |
+
+### Conditional and external links
+
+- **Cloudflare DNS**: Appears only when both `CLOUDFLARE_ACCOUNT_ID` and `CUSTOM_DOMAIN` are configured.
 - **Services opened outside this panel**: Non-Cloudflare DNS registrars, SMTP / Resend email dashboards, Secret Manager, Firestore/Datastore, and Sentry do not have dedicated cards here — open them via **Google Cloud Console** or the provider's own site.
 
 ## Applying external changes and cloud IAM boundaries

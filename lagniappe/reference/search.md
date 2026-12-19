@@ -46,9 +46,14 @@ Press **`Ctrl/Cmd+K`** or **`/`** anywhere outside open modals and text inputs (
 
 ## What is indexed vs. not indexed
 
-- **Indexed**: Non-reserved **Categories**, **Pages** (excluding signed-in public users' personal pages), **Projects**, **Tasks** (both active and **completed** — completed tasks show a checked icon), **Model Tasks**, attached **Files** (filename always; extracted text from PDFs, images, plain text, and `.docx`/`.xlsx` files plus AI summaries and retrieval terms when their search-indexing option is enabled in [Uploading Files](/help/upload_file)), non-reserved **Forms**, non-public **Users**, **Help** articles, and **User Groups** (shown under **All** when you have Users/group view access; no dedicated facet tab).
-- **Indexed form values (4 field types only)**: Only **Input (Text)**, **Text (Textarea)**, **Todo List**, and text/textarea **Table** cells are indexed in Search. **Select**, **Radio Group**, **Checkbox**, **Number**, **Date**, **Time**, **Email**, **Phone Number**, **Link**/**Bookmark**, **Location**, **Signature**, **Document**, and **Status** fields are **not** indexed in Search — use [Category and Project Filters](/help/filters) to query those exact values.
-- **Not indexed**: **Notes** (Home or Page), **Task completion history**, **Messages & Notifications**, **AI Plans & Reports**, **Automations**, public users' personal pages, reserved system records (`Uncategorized Pages`, `Users` category, reserved forms), and any record you lack permission to view.
+| Scope | Included / Excluded |
+| --- | --- |
+| **Indexed records** | Non-reserved **Categories**, **Pages** (excluding signed-in public users' personal pages), **Projects**, **Tasks** (both active and **completed** — completed tasks show a checked icon), **Model Tasks**, attached **Files** (filename always; extracted text from PDFs, images, plain text, and `.docx`/`.xlsx` files plus AI summaries and retrieval terms when search indexing is enabled in [Uploading Files](/help/upload_file)), non-reserved **Forms**, non-public **Users**, **Help** articles, and **User Groups** (shown under **All** when you have Users/group view access; no dedicated facet tab). |
+| **Indexed form values (4 types only)** | **Input (Text)**, **Text (Textarea)**, **Todo List**, and text/textarea **Table** cells only. |
+| **Not indexed** | **Notes** (Home or Page), **Task completion history**, **Messages & Notifications**, **AI Plans & Reports**, **Automations**, public users' personal pages, reserved system records (`Uncategorized Pages`, `Users` category, reserved forms), non-text form field types (**Select**, **Radio Group**, **Checkbox**, **Number**, **Date**, **Time**, **Email**, **Phone Number**, **Link**/**Bookmark**, **Location**, **Signature**, **Document**, **Status**), and any record you lack permission to view. |
+
+> [!TIP]
+> To query exact non-text form values (Select, Radio Group, Checkbox, Number, Date, Time, Links, and Table sub-columns), use [Category and Project Filters](/help/filters) instead of global Search.
 
 ## Ranking, Help articles, and record pickers
 

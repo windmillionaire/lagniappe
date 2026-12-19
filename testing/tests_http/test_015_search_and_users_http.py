@@ -821,6 +821,26 @@ def test_nav_menu_includes_help_topics_and_help_macros_embed_target_blank(
         assert manual_link is not None and manual_link.get("target") == "_blank"
         assert all_topics_link is not None and all_topics_link.get("target") == "_blank"
 
+    nav_resp = client.get("/help/navigation")
+    assert nav_resp.status_code == 200
+    nav_soup = BeautifulSoup(nav_resp.get_data(as_text=True), "html.parser")
+    toc = nav_soup.select_one("nav[data-role='help-toc']")
+    assert toc is not None
+    toc_links = toc.select("a[href^='#help-section-']")
+    assert len(toc_links) >= 3
+    for link in toc_links:
+        target_id = str(link["href"]).removeprefix("#")
+        assert nav_soup.select_one(f".help-section#{target_id}") is not None
+    assert nav_soup.select(".help-section h3")
+    assert nav_soup.select(".help-section table thead th")
+
+    modal_resp = client.get("/reference/section/navigation")
+    assert modal_resp.status_code == 200
+    modal_soup = BeautifulSoup(modal_resp.get_data(as_text=True), "html.parser")
+    assert modal_soup.select_one("nav[data-role='help-toc']") is None
+    assert not modal_soup.select(".help-section[id]")
+    assert modal_soup.select(".help-section h4")
+
 
 @pytest.mark.http
 def test_curated_help_triggers_exist_and_all_topics_resolve():
@@ -844,9 +864,9 @@ def test_curated_help_triggers_exist_and_all_topics_resolve():
         "task_scheduling",
         "offline",
         "search",
-        "navigation",
         "external_ai",
     ):
         assert f'"{topic_id}"' in corpus or f"'{topic_id}'" in corpus
+    assert "navigation" in topics()
     for topic_id in topics():
         assert get_topic(topic_id).id == topic_id

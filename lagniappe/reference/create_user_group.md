@@ -23,8 +23,8 @@ Only **Administrators and the Owner** can create and configure User Groups. Beca
 1. Open **Navigation menu → Users → User Groups** and click **New Group** (`+`) to open **New User Group**.
 2. Enter a clear **Group Name** and click **Create User Group**. The exact lowercase name `public` is reserved and cannot be used.
 3. In the group's **Permissions** screen that opens immediately, configure the **3 global sections** (**Models**, **Forms**, **Users**) and/or the **4 specific sections** (**User Groups**, **Categories**, **Projects**, **Pages**), then click **Update User Group**.
-   - New groups start with **Forms: View** selected and **Models** and **Users** set to **None**.
-   - Only **Models: Create** hides the specific **Categories**, **Projects**, and **Pages** sections within a group — so you can combine broad `Models: View` (or `None`) with specific Category, Project, or Page overrides inside one group (see [Permissions](/help/permissions)).
+    - New groups start with **Forms: View** selected and **Models** and **Users** set to **None**.
+    - Only **Models: Create** hides the specific **Categories**, **Projects**, and **Pages** sections within a group — so you can combine broad `Models: View` (or `None`) with specific Category, Project, or Page overrides inside one group (see [Permissions](/help/permissions)).
 4. Assign teammates to the group when [Creating Users](/help/create_user) or anytime under their [User Settings](/help/user_settings).
 
 ## Design tips
