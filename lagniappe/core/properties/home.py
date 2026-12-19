@@ -1,5 +1,5 @@
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Self
 
 if TYPE_CHECKING:
@@ -431,7 +431,10 @@ class ToolsList(HomeProperty):
         )
         self._server_filtered = False
         self._counts: dict[str, int] | None = None
+        self._deletable_counts: dict[str, int] | None = None
         self._total_count: int | None = None
+        self._has_more_reports = False
+        self._snapshot_at: str | None = None
 
     @property
     def server_filtered(self) -> bool:
@@ -444,6 +447,24 @@ class ToolsList(HomeProperty):
         if super().list is UNSET:
             _ = self.list
         return self._counts
+
+    @property
+    def deletable_counts(self) -> dict[str, int] | None:
+        if super().list is UNSET:
+            _ = self.list
+        return self._deletable_counts
+
+    @property
+    def has_more_reports(self) -> bool:
+        if super().list is UNSET:
+            _ = self.list
+        return self._has_more_reports
+
+    @property
+    def snapshot_at(self) -> str | None:
+        if super().list is UNSET:
+            _ = self.list
+        return self._snapshot_at
 
     @property
     def total_count(self) -> int | None:
@@ -480,6 +501,7 @@ class ToolsList(HomeProperty):
                     loaded, _needs_review_automation_reports(self._user)
                 )
             self._list = loaded
+            self._snapshot_at = datetime.now(UTC).isoformat()
             self.cursor = db.next_cursor
             return self._list
 
@@ -517,11 +539,22 @@ class ToolsList(HomeProperty):
         loaded = _merge_reports_by_created(
             loaded, _needs_review_automation_reports(self._user)
         )
+        from ..tools.ai.report_history import is_report_deletable_in_tab
+
         counts = {"active": 0, "executed": 0, "answers": 0}
+        deletable_counts = {"active": 0, "executed": 0, "answers": 0}
         for report in loaded:
-            counts[_report_category(report)] += 1
+            category = _report_category(report)
+            counts[category] += 1
+            if isinstance(report, Entities.REPORT) and is_report_deletable_in_tab(
+                report, category, check_migration=False
+            ):
+                deletable_counts[category] += 1
         self._counts = counts
+        self._deletable_counts = deletable_counts
         self._total_count = len(loaded)
+        self._has_more_reports = has_more_scan
+        self._snapshot_at = datetime.now(UTC).isoformat()
 
         if len(loaded) <= REPORT_PAGE_SIZE and not has_more_scan:
             self._server_filtered = False

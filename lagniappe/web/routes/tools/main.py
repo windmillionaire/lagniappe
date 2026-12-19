@@ -763,7 +763,9 @@ def delete_report(key: str) -> ResponseReturnValue:
 @tools.route("/reports/executed", methods=["DELETE"])
 @logged_in
 def delete_executed_reports() -> ResponseReturnValue:
-    if getattr(current_user, "is_public", False):
+    if getattr(current_user, "is_public", False) or getattr(
+        current_user, "is_demo_guest", False
+    ):
         abort(403)
     data = request.get_json(silent=True)
     keys = data.get("keys") if isinstance(data, dict) else None
@@ -773,4 +775,49 @@ def delete_executed_reports() -> ResponseReturnValue:
         return responses.error("Provide the report keys to delete.")
     return responses.json_response(
         report_history.delete_executed_reports(authenticated_user(), keys)
+    )
+
+
+@tools.route("/reports/bulk", methods=["DELETE"])
+@logged_in
+def delete_reports_bulk() -> ResponseReturnValue:
+    if getattr(current_user, "is_public", False) or getattr(
+        current_user, "is_demo_guest", False
+    ):
+        abort(403)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return responses.error("Provide the report category to delete.")
+
+    category = data.get("category")
+    if not isinstance(category, str) or category not in report_history.REPORT_TABS:
+        return responses.error("Provide a valid report category to delete.")
+
+    raw_before = data.get("before")
+    before = None
+    if raw_before is not None:
+        if not isinstance(raw_before, str) or not raw_before.strip():
+            return responses.error("Invalid snapshot timestamp.")
+        try:
+            from datetime import datetime
+
+            before = datetime.fromisoformat(raw_before.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return responses.error("Invalid snapshot timestamp.")
+
+    raw_visible = data.get("visible_keys", [])
+    if raw_visible is None:
+        raw_visible = []
+    if not isinstance(raw_visible, list) or any(
+        not isinstance(key, str) or not key.strip() for key in raw_visible
+    ):
+        return responses.error("Invalid visible report keys.")
+
+    return responses.json_response(
+        report_history.delete_reports_for_tab(
+            authenticated_user(),
+            category,
+            before=before,
+            visible_keys=raw_visible,
+        )
     )

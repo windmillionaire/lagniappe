@@ -441,10 +441,49 @@ export class AutomationList extends BaseList {
 	onAfterSwap() {
 		this._activeCapture?.cancel();
 		this._activeCapture = null;
+		for (const timer of this._pollTimers?.values() ?? []) {
+			clearTimeout(timer);
+		}
+		this._pollTimers?.clear();
 		for (const unsubscribe of this._pollUnsubscribers?.values() ?? []) {
 			unsubscribe();
 		}
 		this._pollUnsubscribers?.clear();
+		for (const lifecycle of this._pollLifecycles?.values() ?? []) {
+			lifecycle.destroy();
+		}
+		this._pollLifecycles?.clear();
+		for (const timer of this._elapsedTimers?.values() ?? []) {
+			clearInterval(timer);
+		}
+		this._elapsedTimers?.clear();
+		const presentKeys = new Set(
+			Array.from(
+				this.target.querySelectorAll<HTMLElement>(
+					"[data-role='automation-item']",
+				),
+				(item) => item.dataset.automationKey,
+			).filter((key): key is string => Boolean(key)),
+		);
+		for (const key of Array.from(this._runStartedAt?.keys() ?? [])) {
+			if (!presentKeys.has(key)) this._runStartedAt.delete(key);
+		}
+		for (const key of Array.from(this._recentFeedback?.keys() ?? [])) {
+			if (!presentKeys.has(key)) this._recentFeedback.delete(key);
+		}
+	}
+
+	async onDeleteLoadError(status?: number) {
+		if (this._destroyed) return;
+		if (status === 404) {
+			const homeView = this.view as {
+				_refreshHomeWidget?(
+					component: AutomationComponent,
+					widget: AutomationList,
+				): Promise<unknown>;
+			};
+			await homeView._refreshHomeWidget?.(this.component, this);
+		}
 	}
 
 	syncPollingSubscription() {

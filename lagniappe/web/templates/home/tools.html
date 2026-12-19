@@ -68,12 +68,17 @@
 {% macro report_list(reports) %}
   {% set report_filters_param = reports.filters_param if reports.filters_param is defined else none %}
   {% set report_counts = reports.counts if reports.counts is defined else none %}
+  {% set report_deletable_counts = reports.deletable_counts if reports.deletable_counts is defined else none %}
   {% set report_total = reports.total_count if reports.total_count is defined else none %}
+  {% set report_has_more = reports.has_more_reports if reports.has_more_reports is defined else false %}
+  {% set report_snapshot_at = reports.snapshot_at if reports.snapshot_at is defined else none %}
   {% set server_filtered = reports.server_filtered if reports.server_filtered is defined else false %}
   <div data-widget="ToolReportList"
        data-route='{{ url_for("internal.get", kind="tools") }}'
        data-visible="false"
        data-server-filtered="{{ server_filtered|yesno }}"
+       data-has-more-reports="{{ report_has_more|yesno }}"
+       {% if report_snapshot_at %}data-snapshot-at="{{ report_snapshot_at }}"{% endif %}
        {% if report_total is not none %}data-total-reports="{{ report_total }}"{% endif %}
        class="flex flex-col gap-3">
     <fieldset class="{{ styles.home.reportFilterSeg }}">
@@ -83,6 +88,7 @@
                data-filter="{{ value }}"
                data-active="{{ (value == 'active')|yesno }}"
                {% if report_counts is not none %}data-total-count="{{ report_counts[value] }}"{% endif %}
+               {% if report_deletable_counts is not none %}data-deletable-count="{{ report_deletable_counts[value] }}"{% endif %}
                class="{{ styles.home.reportFilter }}">
           <input type="radio"
                  name="report-filter"
@@ -98,13 +104,13 @@
     <div class="{{ styles.home.reportList }}">
       {% if not current_user.is_demo_guest %}
         <button type="button"
-                data-role="delete-executed-reports"
+                data-role="delete-reports"
                 data-kind="delete"
-                data-route="{{ url_for('tools.delete_executed_reports') }}"
+                data-route="{{ url_for('tools.delete_reports_bulk') }}"
                 class="{{ styles.home.reportClear }}"
                 hidden>
           {{ render_icon("trash.inactive", styles.icon.default) }}
-          <span data-role="delete-executed-label">Delete all executed proposals</span>
+          <span data-role="delete-reports-label">Delete all</span>
         </button>
       {% endif %}
       <p data-role="report-empty" class="p-3 text-sm text-base-medium" hidden></p>

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from datetime import UTC, datetime
 import hashlib
@@ -14,6 +14,7 @@ from lagniappe.core import exceptions
 from lagniappe.core.definitions import AI, Action, DeferredJobSpec, DeferredJobType, Fetch
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.ai.auto_execute import can_auto_execute_onsite_plan
+from lagniappe.core.tools.ai import report_history
 from lagniappe.core.tools.ai.report_history import delete_report_record
 from lagniappe.core.tools.ai.reporting import uploads as report_uploads
 from lagniappe.core.tools.automations import completion as automation_completion
@@ -547,6 +548,47 @@ def handle_scheduled_wakeup(
         return {"status": "blocked", "reason": str(error)}
 
 
+def refresh_automation_summary(
+    automation: Automation, *, exclude_keys: Iterable[str] = ()
+) -> None:
+    """Recompute an Automation's last_status/summary/report pointers from remaining runs."""
+    excluded = set(exclude_keys)
+    remaining_rows = database_automations.automation_reports(
+        automation.key, limit=5 + len(excluded)
+    ).results
+    remaining = [
+        cast("AIReport", e)
+        for e in Entities.fetch(*remaining_rows, request=Fetch.direct())
+        if getattr(e, "entity_kind", None) == "report"
+        and e.urlsafe_key not in excluded
+    ]
+    if remaining:
+        latest = remaining[0]
+        latest_meta = latest.automation_manifest or {}
+        if latest_meta.get("skipped_empty"):
+            automation.last_status = "skipped"
+        elif latest.status == "ready" and (latest.proposal or {}).get("actions"):
+            automation.last_status = "needs_review"
+        elif latest.status == "failed":
+            automation.last_status = "failed"
+        elif latest.status == "complete":
+            automation.last_status = "executed"
+        else:
+            automation.last_status = "idle"
+        automation.last_summary = (
+            latest.summary or latest.error or latest.name or ""
+        )[:240] or None
+        automation.last_report_key = latest.urlsafe_key
+    else:
+        automation.last_status = "idle"
+        automation.last_summary = None
+        automation.last_report_key = None
+    Entities.save_root(
+        automation,
+        property_mask=("last_status", "last_summary", "last_report_key", "modified"),
+    )
+
+
 def clear_automation_history(automation: Automation) -> int:
     """Delete all non-running runs (completed, skipped, failed, and needs review)."""
     rows = database_automations.all_automation_reports(automation.key)
@@ -554,13 +596,21 @@ def clear_automation_history(automation: Automation) -> int:
         cast("AIReport", e)
         for e in Entities.fetch(*rows, request=Fetch.direct())
         if getattr(e, "entity_kind", None) == "report"
+        and not (
+            getattr(e, "pending", False)
+            or getattr(e, "status", None) in {"pending", "running", "revising"}
+        )
     ]
-    deleted = 0
-    for report in reports:
-        if report.pending or report.status in {"pending", "running", "revising"}:
-            continue
-        if delete_report_record(report) == agent_api_store.PLAN_OPERATION_COMMITTED:
-            deleted += 1
+    if delete_report_record is not report_history._DEFAULT_DELETE_REPORT_RECORD:
+        deleted = 0
+        for report in reports:
+            if delete_report_record(report) == agent_api_store.PLAN_OPERATION_COMMITTED:
+                deleted += 1
+    else:
+        outcome = report_history.delete_reports_batch(
+            reports, refresh_automations=False
+        )
+        deleted = len(outcome["deleted"])
     if automation.last_status != "running":
         automation.last_status = "idle"
         automation.last_summary = None
@@ -588,38 +638,7 @@ def delete_automation_run(automation: Automation, report_key: str) -> bool:
         return False
 
     if automation.last_report_key == report.urlsafe_key and automation.last_status != "running":
-        remaining_rows = database_automations.automation_reports(
-            automation.key, limit=5
-        ).results
-        remaining = [
-            cast("AIReport", e)
-            for e in Entities.fetch(*remaining_rows, request=Fetch.direct())
-            if getattr(e, "entity_kind", None) == "report"
-            and e.urlsafe_key != report.urlsafe_key
-        ]
-        if remaining:
-            latest = remaining[0]
-            latest_meta = latest.automation_manifest or {}
-            if latest_meta.get("skipped_empty"):
-                automation.last_status = "skipped"
-            elif latest.status == "ready" and (latest.proposal or {}).get("actions"):
-                automation.last_status = "needs_review"
-            elif latest.status == "failed":
-                automation.last_status = "failed"
-            elif latest.status == "complete":
-                automation.last_status = "executed"
-            else:
-                automation.last_status = "idle"
-            automation.last_summary = (latest.summary or latest.error or latest.name or "")[:240] or None
-            automation.last_report_key = latest.urlsafe_key
-        else:
-            automation.last_status = "idle"
-            automation.last_summary = None
-            automation.last_report_key = None
-        Entities.save_root(
-            automation,
-            property_mask=("last_status", "last_summary", "last_report_key", "modified"),
-        )
+        refresh_automation_summary(automation, exclude_keys=(report.urlsafe_key,))
     return True
 
 
@@ -632,16 +651,25 @@ def delete_automation(automation: Automation, user: User) -> None:
         for e in Entities.fetch(*rows, request=Fetch.direct())
         if getattr(e, "entity_kind", None) == "report"
     ]
-    for report in reports:
-        try:
-            delete_report_record(report)
-        except Exception as error:
-            exceptions.capture(
-                error,
-                context={
-                    "operation": "automation-delete-report",
-                    "automation_key": automation.urlsafe_key,
-                    "report_key": report.urlsafe_key,
-                },
-            )
+    if delete_report_record is not report_history._DEFAULT_DELETE_REPORT_RECORD:
+        for report in reports:
+            try:
+                if report.available and report.deferred_job:
+                    DeferredJobs.cancel(report.deferred_job)
+                delete_report_record(report)
+            except Exception as error:
+                exceptions.capture(
+                    error,
+                    context={
+                        "operation": "automation-delete-report",
+                        "automation_key": automation.urlsafe_key,
+                        "report_key": report.urlsafe_key,
+                    },
+                )
+    elif reports:
+        report_history.delete_reports_batch(
+            reports,
+            refresh_automations=False,
+            cancel_active_jobs_first=True,
+        )
     Entities.delete(automation)

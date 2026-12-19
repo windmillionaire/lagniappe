@@ -1269,3 +1269,108 @@ def test_start_automation_run_enables_originals_first_only_for_voice_or_image_up
     )
     assert started is True
     assert bool(report.db.get("originals_first")) is expected_originals_first
+
+
+def test_delete_automation_cancels_active_jobs_retries_stale_and_clears_history_in_batch(
+    monkeypatch,
+):
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.ai import report_history
+    from lagniappe.core.tools.automations import runner as automation_runner
+    from lagniappe.core.tools.database import agent_api as agent_api_store
+    from testing.utility.ai_report_fakes import _patch_fake_keys, _test_user
+
+    _patch_fake_keys(monkeypatch)
+    owner = _test_user("auto-del-owner")
+    automation = _make_automation(trigger="daily")
+    automation.scheduled_task_name = "sched-task-1"
+
+    running_report = Entities.REPORT.create(
+        {
+            "user": owner,
+            "parent": automation,
+            "status": "running",
+            "origin": "automation",
+            "deferred_job": {"key": "active-job-1"},
+            "proposal": {"summary": "Running", "actions": []},
+        }
+    )
+    done_report = Entities.REPORT.create(
+        {
+            "user": owner,
+            "parent": automation,
+            "status": "complete",
+            "origin": "automation",
+            "proposal": {"summary": "Done", "actions": []},
+        }
+    )
+
+    cancelled_schedules: list[str] = []
+    cancelled_jobs: list[object] = []
+    deleted_entities: list[object] = []
+    commit_attempts: dict[str, int] = {}
+
+    monkeypatch.setattr(
+        automation_runner.automation_scheduler,
+        "cancel_scheduled_task",
+        lambda name: cancelled_schedules.append(name),
+    )
+    monkeypatch.setattr(
+        automation_runner.database_automations,
+        "all_automation_reports",
+        lambda _k: [running_report.key, done_report.key],
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *keys, **_kw: [
+            item
+            for item in (running_report, done_report)
+            if item.key in keys or item.urlsafe_key in keys
+        ],
+    )
+    monkeypatch.setattr(
+        report_history.Entities,
+        "fetch_one",
+        lambda key, **_kw: running_report if key == running_report.key else None,
+    )
+    monkeypatch.setattr(
+        report_history.DeferredJobs,
+        "cancel",
+        lambda job: cancelled_jobs.append(job),
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.tools.ai.reporting.schema_updates.migration_pending",
+        lambda _r: False,
+    )
+
+    from lagniappe.core.definitions import MutationOperation, MutationPlan
+
+    def fake_commit(report, _snapshot, *entities):
+        key = report.urlsafe_key
+        commit_attempts[key] = commit_attempts.get(key, 0) + 1
+        # Simulate job cancellation mutating running_report so the first delete sees STALE.
+        if report is running_report and commit_attempts[key] == 1:
+            return agent_api_store.PLAN_OPERATION_STALE, MutationPlan(
+                MutationOperation.DELETE, effects=[]
+            )
+        return agent_api_store.PLAN_OPERATION_COMMITTED, MutationPlan(
+            MutationOperation.DELETE, effects=[]
+        )
+
+    monkeypatch.setattr(
+        report_history.external_operations, "commit_plan_delete_if_idle", fake_commit
+    )
+    monkeypatch.setattr(
+        automation_runner.Entities,
+        "delete",
+        lambda *entities: deleted_entities.extend(entities),
+    )
+
+    automation_runner.delete_automation(automation, owner)
+
+    assert cancelled_schedules == ["sched-task-1"]
+    assert cancelled_jobs[0] == {"key": "active-job-1"}
+    assert commit_attempts[running_report.urlsafe_key] == 2
+    assert commit_attempts[done_report.urlsafe_key] == 1
+    assert deleted_entities == [automation]

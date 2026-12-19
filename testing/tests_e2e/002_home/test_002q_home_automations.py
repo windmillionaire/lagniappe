@@ -743,3 +743,109 @@ def test_automation_detail_edit_menu_actions_and_run_history(get_admin):
     finally:
         user.mobile = False
         _delete_entities(*(run.key for run in seeded_runs), automation.key)
+
+
+# @template home/automations.html::automation_list
+# @template home/automations.html::automation_item
+# @template layouts/delete.html::delete_action
+def test_home_automation_list_delete_removes_in_place_and_syncs_reports(
+    get_admin, get_user
+):
+    suffix = _suffix()
+    user = get_user(
+        UserDefinition(
+            name=f"Home Auto Delete {suffix}",
+            email=f"home-auto-delete-{suffix}@example.test",
+            ai_access=AI.CREATE,
+        ),
+        creator=get_admin(),
+    )
+    owner = _owner(user)
+    automation = Entities.AUTOMATION.create(
+        user=owner,
+        name=f"Home Deletable Auto {suffix}",
+        prompt="Create a daily summary plan.",
+        trigger="manual",
+        execution_mode="review",
+        inputs={"types": []},
+        delivery={"notify": False, "email_self": False, "skip_if_empty": False},
+        enabled=True,
+    )
+    Entities.save(automation)
+
+    review_report = Entities.REPORT.create(
+        {
+            "parent": automation,
+            "user": owner,
+            "name": f"Needs Review Plan {suffix}",
+            "instructions": automation.prompt,
+            "origin": "automation",
+            "automation_manifest": {
+                "automation_key": automation.urlsafe_key,
+                "automation_name": automation.name,
+                "trigger_source": "manual",
+                "execution_mode": "review",
+            },
+            "status": "ready",
+            "pending": False,
+            "summary": "Reviewable automation plan.",
+            "proposal": {
+                "summary": "Reviewable automation plan.",
+                "actions": [{"type": "needs_review", "data": {}}],
+            },
+        }
+    )
+    Entities.save(review_report)
+    automation.last_status = "needs_review"
+    automation.last_report_key = review_report.urlsafe_key
+    Entities.save(automation)
+    Entities.touch(owner)
+
+    try:
+        home = user.go(SitePages.HOME)
+        reports_panel = home.report_list
+        expect(reports_panel.get_by_role("link", name=review_report.name)).to_be_visible()
+
+        list_panel = _open_automation_list(user, home)
+        row = list_panel.locator(
+            f"[data-role='automation-item'][data-automation-key='{automation.urlsafe_key}']"
+        )
+        expect(row).to_be_visible()
+        delete_trigger = row.locator("button[lp-delete]")
+        expect(delete_trigger).to_be_visible()
+
+        # Escape and Cancel preserve the automation.
+        delete_trigger.click()
+        modal = Modal(user.page)
+        expect(modal.element).to_be_visible()
+        modal.dismiss_escape()
+        expect(row).to_be_visible()
+        assert Entities.fetch_one(automation.key, request=Fetch.direct()) is not None
+
+        delete_trigger.click()
+        expect(modal.element).to_be_visible()
+        modal.close()
+        expect(row).to_be_visible()
+        assert Entities.fetch_one(automation.key, request=Fetch.direct()) is not None
+
+        # Confirming delete removes the card in place on Home and clears its review report.
+        delete_trigger.click()
+        expect(modal.element).to_be_visible()
+        with expect_successful_response(
+            user.page,
+            method="DELETE",
+            path=f"/automations/{automation.urlsafe_key}",
+        ):
+            modal.delete()
+
+        expect(modal.element).to_be_hidden()
+        expect(user.page).to_have_url(re.compile(r"/$"))
+        expect(row).to_have_count(0)
+        expect(list_panel).to_contain_text("No automations yet")
+        expect(
+            reports_panel.get_by_role("link", name=review_report.name)
+        ).to_have_count(0)
+        assert Entities.fetch_one(automation.key, request=Fetch.direct()) is None
+        assert Entities.fetch_one(review_report.key, request=Fetch.direct()) is None
+    finally:
+        _delete_entities(review_report.key, automation.key)

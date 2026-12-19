@@ -162,3 +162,265 @@ def test_bulk_delete_scopes_ownership_state_snapshot_and_partial_failures(monkey
         "failed": [],
     }
     assert touched == [owner]
+
+
+def test_delete_reports_for_tab_enforces_tab_snapshot_and_in_progress_guards(
+    monkeypatch,
+):
+    from datetime import UTC, datetime, timedelta
+
+    _patch_fake_keys(monkeypatch)
+    owner, other = _test_user("tab-owner"), _test_user("tab-other")
+    t0 = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    before = t0 + timedelta(minutes=1)
+    after = t0 + timedelta(minutes=5)
+
+    def make_report(
+        *,
+        tool="create",
+        status="ready",
+        user=owner,
+        created=t0,
+        modified=t0,
+        pending=False,
+        available=True,
+        origin="web",
+        deferred_job=None,
+    ):
+        proposal = (
+            {"summary": "Answer", "actions": []}
+            if tool == "answer"
+            else {"summary": "Plan", "actions": [{"type": "needs_review", "data": {}}]}
+        )
+        rep = Entities.REPORT.create(
+            {
+                "user": user,
+                "status": status,
+                "pending": pending,
+                "origin": origin,
+                "deferred_job": deferred_job,
+                "proposal": proposal,
+            }
+        )
+        rep.created = created
+        rep.modified = modified
+        if not available:
+            monkeypatch.setattr(type(rep), "available", property(lambda self: self is not rep))
+        return rep
+
+    ready = make_report(status="ready")
+    failed = make_report(status="failed")
+    pending = make_report(status="pending", pending=True)
+    revising = make_report(status="revising")
+    running = make_report(status="running")
+    undoing = make_report(status="undoing")
+    api_busy = make_report(status="ready", origin="api", deferred_job={"key": "j1"})
+    post_snap = make_report(status="ready", created=after, modified=after)
+    visible_post = make_report(status="ready", created=after, modified=after)
+    executed = make_report(status="complete")
+    answer_done = make_report(tool="answer", status="complete")
+    answer_pending = make_report(tool="answer", status="pending", pending=True)
+    foreign = make_report(status="ready", user=other)
+
+    all_rows = [
+        ready,
+        failed,
+        pending,
+        revising,
+        running,
+        undoing,
+        api_busy,
+        post_snap,
+        visible_post,
+        executed,
+        answer_done,
+        answer_pending,
+        foreign,
+    ]
+    deleted_batches: list[list[object]] = []
+
+    monkeypatch.setattr(
+        report_history,
+        "_scan_all_user_reports",
+        lambda _user, *, include_automation_reviews: list(all_rows),
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.tools.ai.reporting.schema_updates.migration_pending",
+        lambda _report: False,
+    )
+    monkeypatch.setattr(
+        report_history,
+        "delete_reports_batch",
+        lambda reports, *, user=None, **_kw: deleted_batches.append(list(reports))
+        or {
+            "deleted": [r.urlsafe_key for r in reports],
+            "skipped": [],
+            "failed": [],
+        },
+    )
+
+    active_res = report_history.delete_reports_for_tab(
+        owner, "active", before=before, visible_keys=[visible_post.urlsafe_key]
+    )
+    assert set(active_res["deleted"]) == {
+        ready.urlsafe_key,
+        failed.urlsafe_key,
+        visible_post.urlsafe_key,
+    }
+    assert active_res["skipped_in_progress"] == 5  # pending, revising, running, undoing, api_busy
+    assert post_snap.urlsafe_key not in active_res["deleted"]
+    assert executed.urlsafe_key not in active_res["deleted"]
+    assert foreign.urlsafe_key not in active_res["deleted"]
+
+    executed_res = report_history.delete_reports_for_tab(owner, "executed", before=before)
+    assert executed_res["deleted"] == [executed.urlsafe_key]
+    assert executed_res["skipped_in_progress"] == 0
+
+    answers_res = report_history.delete_reports_for_tab(owner, "answers", before=before)
+    assert answers_res["deleted"] == [answer_done.urlsafe_key]
+    assert answers_res["skipped_in_progress"] == 1
+
+
+def test_delete_reports_batch_aggregates_refs_blobs_post_commit_and_automation_refresh(
+    monkeypatch,
+):
+    from lagniappe.core.definitions import (
+        MutationEffect,
+        MutationEffectType,
+        MutationOperation,
+        MutationPhase,
+        MutationPlan,
+    )
+    from lagniappe.core.tools.automations import runner as automation_runner
+
+    _patch_fake_keys(monkeypatch)
+    owner = _test_user("batch-owner")
+    auto_key = "auto-key-1"
+
+    rep1 = Entities.REPORT.create(
+        {
+            "user": owner,
+            "status": "ready",
+            "origin": "automation",
+            "automation_manifest": {"automation_key": auto_key},
+            "proposal": {"summary": "R1", "actions": [{"type": "needs_review", "data": {}}]},
+        }
+    )
+    rep2 = Entities.REPORT.create(
+        {
+            "user": owner,
+            "status": "ready",
+            "origin": "automation",
+            "automation_manifest": {"automation_key": auto_key},
+            "proposal": {"summary": "R2", "actions": [{"type": "needs_review", "data": {}}]},
+        }
+    )
+    shared_in_batch = SimpleNamespace(
+        key="file-shared-batch",
+        has_references=False,
+        db={"report_refs": [rep1.urlsafe_key, rep2.urlsafe_key]},
+    )
+    shared_outside = SimpleNamespace(
+        key="file-shared-outside",
+        has_references=False,
+        db={"report_refs": [rep1.urlsafe_key, "survivor-report"]},
+    )
+    rep1.properties.input_files._value = [shared_in_batch, shared_outside]
+    rep2.properties.input_files._value = [shared_in_batch]
+    rep1.upload_manifest = [
+        {"token": "signed-u1", "path": "temp/u1.png", "generation": 7}
+    ]
+    monkeypatch.setattr(
+        report_history.storage_assets,
+        "load_direct_upload_token",
+        lambda token, **_kw: {"path": "temp/u1.png", "visibility": "private"}
+        if token == "signed-u1"
+        else None,
+    )
+
+    automation = Entities.AUTOMATION(testing=True)
+    automation._key = auto_key
+    automation.last_report_key = rep1.urlsafe_key
+    automation.last_status = "needs_review"
+
+    fetch_calls: list[tuple[object, ...]] = []
+    commit_entities: list[tuple[object, ...]] = []
+    post_commit_plans: list[MutationPlan] = []
+    blob_calls: list[tuple[list[str], list[str], list[dict[str, object]]]] = []
+    refreshed: list[tuple[object, set[str]]] = []
+
+    def fake_fetch(*keys, **_kw):
+        fetch_calls.append(keys)
+        results = []
+        for k in keys:
+            if k == "survivor-report":
+                results.append(SimpleNamespace(urlsafe_key="survivor-report"))
+            elif k == auto_key:
+                results.append(automation)
+        return results
+
+    def fake_commit(current, _snapshot, *entities):
+        commit_entities.append(entities)
+        plan = MutationPlan(
+            MutationOperation.DELETE,
+            effects=[
+                MutationEffect(
+                    MutationEffectType.CACHE_DELETE,
+                    MutationPhase.POST_COMMIT,
+                    entity=current,
+                ),
+                MutationEffect(
+                    MutationEffectType.BLOB_DELETE,
+                    MutationPhase.POST_COMMIT,
+                    path=f"files/{current.urlsafe_key}.bin",
+                    visibility="private",
+                ),
+            ],
+        )
+        return "committed", plan
+
+    monkeypatch.setattr(Entities, "fetch", fake_fetch)
+    monkeypatch.setattr(Entities, "touch", lambda _u: None)
+    monkeypatch.setattr(
+        "lagniappe.core.tools.ai.reporting.schema_updates.migration_pending",
+        lambda _r: False,
+    )
+    monkeypatch.setattr(
+        report_history.external_operations, "commit_plan_delete_if_idle", fake_commit
+    )
+    monkeypatch.setattr(
+        report_history,
+        "execute_post_commit",
+        lambda plan: post_commit_plans.append(plan),
+    )
+    monkeypatch.setattr(
+        report_history.database_utility,
+        "delete_blobs",
+        lambda priv, pub, *, generation_deletes=(): blob_calls.append(
+            (list(priv), list(pub), list(generation_deletes))
+        ),
+    )
+    monkeypatch.setattr(
+        automation_runner,
+        "refresh_automation_summary",
+        lambda auto, *, exclude_keys=(): refreshed.append((auto, set(exclude_keys))),
+    )
+
+    result = report_history.delete_reports_batch([rep1, rep2], user=owner)
+
+    assert result == {"deleted": [rep1.urlsafe_key, rep2.urlsafe_key], "skipped": [], "failed": []}
+    # Prefetched external report_refs in 1 call (only "survivor-report") + 1 call for affected automations.
+    assert fetch_calls == [("survivor-report",), (auto_key,)]
+    # shared_in_batch is deleted because all referencing reports are in this batch; shared_outside is kept.
+    assert shared_in_batch in commit_entities[0]
+    assert shared_outside not in commit_entities[0]
+    # Post-commit non-blob effects and blob deletes are each flushed once for the whole batch.
+    assert len(post_commit_plans) == 1
+    assert len(post_commit_plans[0].effects) == 2
+    assert len(blob_calls) == 1
+    priv, pub, gens = blob_calls[0]
+    assert set(priv) == {f"files/{rep1.urlsafe_key}.bin", f"files/{rep2.urlsafe_key}.bin"}
+    assert pub == []
+    assert gens == [{"path": "temp/u1.png", "visibility": "private", "generation": 7}]
+    # Affected parent Automation summary refreshed once with both deleted keys excluded.
+    assert refreshed == [(automation, {rep1.urlsafe_key, rep2.urlsafe_key})]

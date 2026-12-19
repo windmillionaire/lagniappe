@@ -96,7 +96,7 @@
     </ol>
     {% call disclosure("Find or remove a saved report", "Active, Executed, and Answers views on Home.", "history", "page") %}
       <p>Switch between <strong>Active</strong> (in progress or awaiting review), <strong>Executed</strong> (completed proposals), and <strong>Answers</strong> (saved answers without workspace changes). Your browser remembers the last tab you chose, and the badge counts show all loaded reports in each tab.</p>
-      <p>Open a report’s title menu to rename or delete it. On the <strong>Executed</strong> tab, you can also clear completed proposals in bulk with <strong>Delete all executed proposals</strong> (or <strong>Delete executed proposals on this page</strong> when paginated). Deleting reports removes report-only uploads while leaving workspace changes already applied untouched.</p>
+      <p>Open a report’s title menu to rename or delete it. Each tab also includes a <strong>Delete all</strong> action (<strong>Delete all active proposals</strong>, <strong>Delete all executed proposals</strong>, or <strong>Delete all answers</strong>) that clears all eligible items across the tab while keeping any in-progress runs. Deleting reports removes report-only uploads while leaving workspace changes already applied untouched.</p>
     {% endcall %}
     {% call disclosure("Use AI while editing", "Forms, documents, images, files, and interactive tools.", "edit", "form") %}
       <ul class="list-disc space-y-2 ps-5">

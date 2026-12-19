@@ -2327,3 +2327,103 @@ def test_bulk_report_delete_rechecks_ownership_and_validates_input(
     assert deleted_keys == [own.urlsafe_key]
     assert set(store) == {foreign.urlsafe_key, ask.urlsafe_key, active.urlsafe_key}
     assert touched == [user]
+
+
+def test_delete_reports_bulk_validates_payload_enforces_guest_guard_and_forwards_snapshot(
+    monkeypatch,
+    authenticated_http_client,
+):
+    """DELETE /tools/reports/bulk validates category/snapshot/visible_keys and blocks public & demo guests."""
+    _patch_entity_keys(monkeypatch)
+    user = _make_user(
+        email="bulk-tab-owner@example.test",
+        urlsafe_key="bulk-tab-owner-key",
+        page_key="bulk-tab-owner-page",
+        is_admin=False,
+        is_owner=False,
+        ai_access=AI.NONE,
+    )
+    calls: list[dict[str, object]] = []
+
+    def fake_delete_for_tab(actor, category, *, before=None, visible_keys=()):
+        calls.append(
+            {
+                "actor": actor,
+                "category": category,
+                "before": before,
+                "visible_keys": list(visible_keys),
+            }
+        )
+        return {
+            "deleted": ["rep-1"],
+            "skipped": [],
+            "failed": [],
+            "skipped_in_progress": 1,
+        }
+
+    monkeypatch.setattr(report_history, "delete_reports_for_tab", fake_delete_for_tab)
+
+    client = authenticated_http_client(user)
+    token = _csrf_token(client)
+    headers = {"X-CSRFToken": token, "X-Lagniappe-Request": "true"}
+
+    for invalid in (
+        {},
+        {"category": "invalid"},
+        {"category": "active", "before": "not-a-timestamp"},
+        {"category": "active", "before": 123},
+        {"category": "active", "visible_keys": "k1"},
+        {"category": "active", "visible_keys": [""]},
+    ):
+        bad = client.delete("/tools/reports/bulk", json=invalid, headers=headers)
+        assert bad.status_code == 422, invalid
+
+    response = client.delete(
+        "/tools/reports/bulk",
+        json={
+            "category": "active",
+            "before": "2026-12-18T12:34:56Z",
+            "visible_keys": ["rep-1", "rep-2"],
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert response.get_json() == {
+        "deleted": ["rep-1"],
+        "skipped": [],
+        "failed": [],
+        "skipped_in_progress": 1,
+    }
+    assert len(calls) == 1
+    assert calls[0]["actor"] is user
+    assert calls[0]["category"] == "active"
+    assert calls[0]["before"] == datetime(2026, 12, 18, 12, 34, 56, tzinfo=UTC)
+    assert calls[0]["visible_keys"] == ["rep-1", "rep-2"]
+
+    demo_user = _make_user(
+        email="demo-guest@example.test",
+        urlsafe_key="demo-guest-key",
+        page_key="demo-guest-page",
+        is_admin=False,
+        is_owner=False,
+        ai_access=AI.NONE,
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.entities.user.CONFIG.DEMO_GUEST_EMAIL",
+        "demo-guest@example.test",
+    )
+    demo_client = authenticated_http_client(demo_user)
+    demo_token = _csrf_token(demo_client)
+    demo_headers = {"X-CSRFToken": demo_token, "X-Lagniappe-Request": "true"}
+    assert (
+        demo_client.delete(
+            "/tools/reports/bulk", json={"category": "executed"}, headers=demo_headers
+        ).status_code
+        == 403
+    )
+    assert (
+        demo_client.delete(
+            "/tools/reports/executed", json={"keys": ["k1"]}, headers=demo_headers
+        ).status_code
+        == 403
+    )

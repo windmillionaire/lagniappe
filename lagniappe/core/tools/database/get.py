@@ -378,6 +378,26 @@ def page_files(page_key: Identifier) -> list[Entity]:
     )
 
 
+def pages_files(page_keys: Iterable[Identifier]) -> list[Entity]:
+    """Fetch Files owned directly by any of the given Pages in IN-chunked batches."""
+    keys = list(
+        dict.fromkeys(
+            k for raw in page_keys if (k := datastore_key(raw)) is not None
+        )
+    )
+    if not keys:
+        return []
+    if len(keys) == 1:
+        return page_files(keys[0])
+    rows: list[Entity] = []
+    for offset in range(0, len(keys), IN_QUERY_CHUNK_SIZE):
+        chunk = keys[offset : offset + IN_QUERY_CHUNK_SIZE]
+        rows.extend(
+            Query(KINDS.files).filter(Filter().contains("page", chunk)).fetch_all()
+        )
+    return rows
+
+
 def ingress_files() -> list[Entity]:
     """Fetch all file entities with type 'ingress'."""
     return Query(KINDS.files).filter(Filter().eq("type", "ingress")).fetch_all()
@@ -506,9 +526,35 @@ def page_tasks_with_history(page: _Keyed) -> list[Entity]:
     """Fetch tasks currently owned by the page and their complete history."""
     f = Filter().eq("type", "task").eq("page", page.key)
     tasks = Query(KINDS.instances).filter(f).fetch_all()
+    if not tasks:
+        return []
     # A snapshot records the page at completion. Its task ancestor owns it
     # even after the task moves to another page.
-    return tasks + [row for task in tasks for row in task_history(task)]
+    if len(tasks) == 1:
+        return tasks + task_history(tasks[0])
+    return tasks + tasks_history(task.key for task in tasks if task.key is not None)
+
+
+def pages_tasks(page_keys: Iterable[Identifier]) -> list[Entity]:
+    """Fetch Tasks owned directly by any of the given Pages in IN-chunked batches."""
+    keys = list(
+        dict.fromkeys(
+            k for raw in page_keys if (k := datastore_key(raw)) is not None
+        )
+    )
+    if not keys:
+        return []
+    rows: list[Entity] = []
+    for offset in range(0, len(keys), IN_QUERY_CHUNK_SIZE):
+        chunk = keys[offset : offset + IN_QUERY_CHUNK_SIZE]
+        rows.extend(
+            row
+            for row in Query(KINDS.instances)
+            .filter(Filter().contains("page", chunk))
+            .fetch_all()
+            if row.get("type") == "task"
+        )
+    return rows
 
 
 def user_task_count(page: _Keyed) -> int:
@@ -569,6 +615,30 @@ def open_assigned_tasks(
 def task_history(task: _Keyed) -> list[Entity]:
     """Fetch all history entries for a task."""
     return Query(KINDS.history).ancestor(task.key).fetch_all()
+
+
+def tasks_history(task_keys: Iterable[Identifier]) -> list[Entity]:
+    """Fetch all TaskHistory rows owned by any of the given Tasks in IN-chunked batches."""
+    keys = list(
+        dict.fromkeys(
+            k for raw in task_keys if (k := datastore_key(raw)) is not None
+        )
+    )
+    if not keys:
+        return []
+    if len(keys) == 1:
+        return Query(KINDS.history).ancestor(keys[0]).fetch_all()
+    seen: dict[Key, Entity] = {}
+    for offset in range(0, len(keys), IN_QUERY_CHUNK_SIZE):
+        chunk = keys[offset : offset + IN_QUERY_CHUNK_SIZE]
+        for row in (
+            Query(KINDS.history)
+            .filter(Filter().contains("task", chunk))
+            .fetch_all()
+        ):
+            if row.key is not None and row.get("type") in {None, "task_history"}:
+                seen[row.key] = row
+    return list(seen.values())
 
 
 def latest_task_history(task: _Keyed) -> Entity | None:
@@ -730,6 +800,30 @@ def page_notes(page: Identifier) -> list[Entity]:
     return activity(page, types="note")
 
 
+def pages_notes(page_keys: Iterable[Identifier]) -> list[Entity]:
+    """Fetch notes attached to any of the given Pages in IN-chunked batches."""
+    keys = list(
+        dict.fromkeys(
+            k for raw in page_keys if (k := datastore_key(raw)) is not None
+        )
+    )
+    if not keys:
+        return []
+    if len(keys) == 1:
+        return page_notes(keys[0])
+    rows: list[Entity] = []
+    for offset in range(0, len(keys), IN_QUERY_CHUNK_SIZE):
+        chunk = keys[offset : offset + IN_QUERY_CHUNK_SIZE]
+        rows.extend(
+            row
+            for row in Query(KINDS.activity)
+            .filter(Filter().contains("parent", chunk))
+            .fetch_all()
+            if row.get("type") == "note"
+        )
+    return rows
+
+
 def notes_by_user(user: Identifier) -> list[Entity]:
     """Fetch notes authored by ``user`` across Home and Page surfaces."""
     user_key = datastore_key(user)
@@ -857,6 +951,73 @@ def mention_markers(document: Identifier) -> list[Key]:
         .fetch_all()
         if row.key is not None
     ]
+
+
+def documents_mention_markers(documents: Iterable[Identifier]) -> list[Key]:
+    """Return MentionMarker keys for multiple Page or Project documents in IN-chunked batches."""
+    keys = list(
+        dict.fromkeys(
+            k for raw in documents if (k := datastore_key(raw)) is not None
+        )
+    )
+    if not keys:
+        return []
+    if len(keys) == 1:
+        return mention_markers(keys[0])
+    markers: list[Key] = []
+    for offset in range(0, len(keys), IN_QUERY_CHUNK_SIZE):
+        chunk = keys[offset : offset + IN_QUERY_CHUNK_SIZE]
+        markers.extend(
+            row.key
+            for row in Query(KINDS.mention_markers)
+            .filter(Filter().contains("document", chunk))
+            .keys_only()
+            .fetch_all()
+            if row.key is not None
+        )
+    return markers
+
+
+def pages_references(
+    page_keys: Iterable[Identifier],
+) -> tuple[list[Entity], list[Entity]]:
+    """Fetch surviving Tasks and Pages referencing any of ``page_keys`` in IN-chunked batches."""
+    keys = list(
+        dict.fromkeys(
+            k for raw in page_keys if (k := datastore_key(raw)) is not None
+        )
+    )
+    if not keys:
+        return [], []
+    deleting_set = set(keys)
+    tasks_seen: dict[Key, Entity] = {}
+    pages_seen: dict[Key, Entity] = {}
+    for offset in range(0, len(keys), IN_QUERY_CHUNK_SIZE):
+        chunk = keys[offset : offset + IN_QUERY_CHUNK_SIZE]
+        for row in (
+            Query(KINDS.instances)
+            .filter(Filter().contains("linked_pages", chunk))
+            .fetch_all()
+        ):
+            if row.key is None:
+                continue
+            row_type = row.get("type")
+            if row_type == "task" and row.get("page") not in deleting_set:
+                tasks_seen[row.key] = row
+            elif row_type == "page" and row.key not in deleting_set:
+                pages_seen[row.key] = row
+        for row in (
+            Query(KINDS.instances)
+            .filter(Filter().contains("assigned_to", chunk))
+            .fetch_all()
+        ):
+            if (
+                row.key is not None
+                and row.get("type") == "task"
+                and row.get("page") not in deleting_set
+            ):
+                tasks_seen[row.key] = row
+    return list(tasks_seen.values()), list(pages_seen.values())
 
 
 def tasks_referencing_page(page: Identifier) -> list[Entity]:

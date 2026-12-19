@@ -699,6 +699,17 @@ export default class Home extends Core {
 		}
 	}
 
+	async refreshAutomations() {
+		const automationsComponent = this.getComponent(
+			document.getElementById("automations"),
+		);
+		if (!automationsComponent) return;
+		const automationsWidget = automationsComponent.widgets.AutomationList;
+		if (automationsWidget?.loaded) {
+			await this._refreshHomeWidget(automationsComponent, automationsWidget);
+		}
+	}
+
 	async _refreshStarred() {
 		const starredComponent = this.getComponent(
 			document.getElementById("starred"),

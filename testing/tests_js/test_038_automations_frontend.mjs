@@ -1433,3 +1433,79 @@ test("test_automation_form_collects_bound_target_and_slug_preview", async (t) =>
 	assert.equal(cleared.target_kind, null);
 	assert.equal(cleared.target_key, null);
 });
+
+test("test_automation_list_on_after_swap_cleans_timers_and_handles_404_delete_load", async (t) => {
+	createBrowser(t, {
+		html: `<div id="automations" lp-component>
+			<div data-widget="AutomationList" data-route="/l/get/automations" data-visible="true">
+				<ul data-role="automation-items">
+					<li lp-entity data-kind="automation" data-key="auto-keep" data-role="automation-item" data-automation-key="auto-keep" data-status="idle"></li>
+				</ul>
+			</div>
+		</div>`,
+	});
+	const { AutomationList } = await import(
+		"../../src/script/widgets/automations.ts"
+	);
+	const compElt = document.querySelector("#automations");
+	const target = compElt.querySelector("[data-widget='AutomationList']");
+	let refreshCalls = 0;
+	const component = { elt: compElt, name: "automations", active: null };
+	const list = new AutomationList({
+		target,
+		name: "AutomationList",
+		component,
+		view: {
+			addFlash() {},
+			async _refreshHomeWidget() {
+				refreshCalls += 1;
+				return true;
+			},
+		},
+	});
+	component.active = list;
+
+	let destroyedLifecycle = false;
+	const clearedTimeouts = [];
+	const clearedIntervals = [];
+	const origClearTimeout = globalThis.clearTimeout;
+	const origClearInterval = globalThis.clearInterval;
+	globalThis.clearTimeout = (id) => clearedTimeouts.push(id);
+	globalThis.clearInterval = (id) => clearedIntervals.push(id);
+	t.after(() => {
+		globalThis.clearTimeout = origClearTimeout;
+		globalThis.clearInterval = origClearInterval;
+	});
+
+	list._pollTimers.set("auto-gone", 101);
+	list._elapsedTimers.set("auto-gone", 202);
+	list._pollLifecycles.set("auto-gone", {
+		destroy() {
+			destroyedLifecycle = true;
+		},
+	});
+	list._runStartedAt.set("auto-gone", 1000);
+	list._runStartedAt.set("auto-keep", 2000);
+	list._recentFeedback.set("auto-gone", { text: "old" });
+	list._recentFeedback.set("auto-keep", { text: "keep" });
+
+	list.onAfterSwap();
+
+	assert.deepEqual(clearedTimeouts, [101]);
+	assert.deepEqual(clearedIntervals, [202]);
+	assert.equal(destroyedLifecycle, true);
+	assert.equal(list._pollTimers.size, 0);
+	assert.equal(list._elapsedTimers.size, 0);
+	assert.equal(list._pollLifecycles.size, 0);
+	assert.equal(list._runStartedAt.has("auto-gone"), false);
+	assert.equal(list._runStartedAt.has("auto-keep"), true);
+	assert.equal(list._recentFeedback.has("auto-gone"), false);
+	assert.equal(list._recentFeedback.has("auto-keep"), true);
+
+	await list.onDeleteLoadError(500);
+	assert.equal(refreshCalls, 0);
+	await list.onDeleteLoadError(404);
+	assert.equal(refreshCalls, 1);
+
+	list.destroy();
+});

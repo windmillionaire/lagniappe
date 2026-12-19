@@ -640,3 +640,158 @@ def test_automations_targets_endpoint_passes_search_query(
         ],
     }
     assert queries == [("old", 15)]
+
+
+@pytest.mark.parametrize(
+    "case,expected_status",
+    [
+        ("unauthenticated", 401),
+        ("wrong-issuer", 401),
+        ("wrong-caller", 401),
+        ("unknown-key", 400),
+        ("traversal-path", 400),
+        ("leading-slash", 400),
+        ("bad-visibility", 400),
+        ("too-many-items", 400),
+        ("transient-failure", 503),
+        ("valid", 200),
+    ],
+)
+def test_process_delete_blobs_oidc_validation_and_retry_contract(
+    monkeypatch, case, expected_status
+):
+    from lagniappe.core.tools.database import blob_cleanup
+
+    monkeypatch.setattr(
+        process_routes,
+        "CONFIG",
+        SimpleNamespace(INTERNAL_CALLER_SERVICE_ACCOUNT_EMAIL="tasks@example.test"),
+    )
+    verifier = Mock(
+        return_value={
+            "iss": (
+                "https://evil.example"
+                if case == "wrong-issuer"
+                else "https://accounts.google.com"
+            ),
+            "email": (
+                "other@example.test"
+                if case == "wrong-caller"
+                else "tasks@example.test"
+            ),
+        }
+    )
+    monkeypatch.setattr(process_routes.id_token, "verify_oauth2_token", verifier)
+
+    delete_mock = Mock(
+        return_value=["transient gcs error"] if case == "transient-failure" else []
+    )
+    monkeypatch.setattr(blob_cleanup, "delete_blobs", delete_mock)
+    monkeypatch.setattr(process_routes.exceptions, "capture", Mock())
+
+    payloads = {
+        "unknown-key": {"private_paths": ["a.txt"], "extra": True},
+        "traversal-path": {"private_paths": ["files/../secret.txt"]},
+        "leading-slash": {"public_paths": ["/leading.png"]},
+        "bad-visibility": {
+            "generation_deletes": [
+                {"path": "temp/a.txt", "visibility": "internal", "generation": 1}
+            ]
+        },
+        "too-many-items": {
+            "private_paths": [
+                f"files/f-{i}.bin"
+                for i in range(blob_cleanup.BLOB_DELETE_MAX_TASK_ITEMS + 1)
+            ]
+        },
+    }
+    payload = payloads.get(
+        case,
+        {
+            "private_paths": ["files/a.bin"],
+            "public_paths": ["public/b.jpg"],
+            "generation_deletes": [
+                {"path": "temp/c.png", "visibility": "private", "generation": 17}
+            ],
+        },
+    )
+    headers = {} if case == "unauthenticated" else {"Authorization": "Bearer test-oidc"}
+
+    with app.test_client() as client:
+        response = client.post("/process/delete-blobs", json=payload, headers=headers)
+
+    assert response.status_code == expected_status
+    if case == "valid":
+        assert response.get_json() == {"success": True}
+        delete_mock.assert_called_once_with(
+            ["files/a.bin"],
+            ["public/b.jpg"],
+            generation_deletes=[
+                {"path": "temp/c.png", "visibility": "private", "generation": 17}
+            ],
+            allow_async=False,
+        )
+    elif case == "transient-failure":
+        assert response.get_json() == {"success": False, "retry": True}
+        delete_mock.assert_called_once()
+    else:
+        delete_mock.assert_not_called()
+
+
+def test_automation_item_renders_delete_control_only_when_allowed(monkeypatch):
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.definitions import Action
+
+    owner = SimpleNamespace(
+        is_authenticated=True,
+        is_active=True,
+        is_public=False,
+        is_demo_guest=False,
+        key="user-1",
+        hash="owner-hash",
+        timezone="UTC",
+        access=lambda _tier: True,
+    )
+    raw = DatastoreEntity(Key("automation", 99, project="test-project"))
+    raw.update({"type": "automation", "name": "Morning Digest"})
+    automation = Entities.AUTOMATION(raw)
+    automation.name = "Morning Digest"
+    automation.prompt = "Summarize tasks"
+    automation.trigger = "manual"
+    automation.inputs = {"types": []}
+    automation.execution_mode = "answer_only"
+    automation.delivery = {"notify": False, "email_self": False, "skip_if_empty": False}
+    automation.enabled = True
+    automation.last_status = "idle"
+    automation.properties.user._value = owner
+
+    monkeypatch.setattr("flask_login.utils._get_user", lambda: owner)
+
+    automation.allowed = lambda action, user=None: True  # type: ignore[method-assign]
+    with app.test_request_context("/"):
+        allowed_html = render_template_string(
+            '{% from "home/automations.html" import automation_item with context %}'
+            "{{ automation_item(a) }}",
+            a=automation,
+        )
+    soup = BeautifulSoup(allowed_html, "html.parser")
+    card = soup.select_one('[data-role="automation-item"]')
+    assert card is not None
+    assert card.has_attr("lp-entity")
+    assert card["data-kind"] == "automation"
+    assert card["data-key"] == automation.urlsafe_key
+    assert card.has_attr("data-fingerprint")
+    delete_btn = card.select_one("button[lp-delete]")
+    assert delete_btn is not None
+    assert delete_btn["aria-label"] == "Delete Morning Digest"
+
+    automation.allowed = lambda action, user=None: action is not Action.DELETE  # type: ignore[method-assign]
+    with app.test_request_context("/"):
+        denied_html = render_template_string(
+            '{% from "home/automations.html" import automation_item with context %}'
+            "{{ automation_item(a) }}",
+            a=automation,
+        )
+    denied_soup = BeautifulSoup(denied_html, "html.parser")
+    assert denied_soup.select_one("button[lp-delete]") is None

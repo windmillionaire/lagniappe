@@ -41,7 +41,14 @@ def report_snapshot(report: AIReport) -> dict[str, object]:
     return deepcopy(dict(report.db))
 
 
-def _commit_plan_if_idle(report, expected_report, plan, *, active_job=None):
+def _commit_plan_if_idle(
+    report,
+    expected_report,
+    plan,
+    *,
+    active_job=None,
+    run_post_commit: bool = True,
+):
     writes = prepare_durable_writes(plan)
     deletes = [
         effect.entity
@@ -61,20 +68,21 @@ def _commit_plan_if_idle(report, expected_report, plan, *, active_job=None):
         return outcome
 
     consume_mutation_intents(plan)
-    try:
-        execute_post_commit(plan)
-    except Exception as error:
-        # Durable state already committed. Rebuildable cache/blob effects use
-        # the same failure isolation as ordinary entity mutation execution.
-        exceptions.capture(
-            error,
-            context={
-                "agent_api": {
-                    "phase": "browser_plan_mutation_post_commit",
-                    "report_key": getattr(report, "urlsafe_key", None),
-                }
-            },
-        )
+    if run_post_commit:
+        try:
+            execute_post_commit(plan)
+        except Exception as error:
+            # Durable state already committed. Rebuildable cache/blob effects use
+            # the same failure isolation as ordinary entity mutation execution.
+            exceptions.capture(
+                error,
+                context={
+                    "agent_api": {
+                        "phase": "browser_plan_mutation_post_commit",
+                        "report_key": getattr(report, "urlsafe_key", None),
+                    }
+                },
+            )
     return outcome
 
 
@@ -94,6 +102,20 @@ def delete_plan_if_idle(report: AIReport, expected_report: Mapping[str, object],
         *(entities or (report,)),
     )
     return _commit_plan_if_idle(report, expected_report, plan)
+
+
+def commit_plan_delete_if_idle(
+    report: AIReport, expected_report: Mapping[str, object], *entities: Entity
+):
+    """Commit a guarded Plan delete and return ``(outcome, plan)`` without post-commit I/O."""
+    plan = plan_mutation(
+        MutationOperation.DELETE,
+        *(entities or (report,)),
+    )
+    outcome = _commit_plan_if_idle(
+        report, expected_report, plan, run_post_commit=False
+    )
+    return outcome, plan
 
 
 class ExternalPlanError(Exception):
@@ -218,6 +240,7 @@ def claimed_plan_save(report: AIReport, *, phase: str, operation_id: str, claim_
 __all__ = [
     "ExternalPlanError",
     "claimed_plan_save",
+    "commit_plan_delete_if_idle",
     "delete_plan_if_idle",
     "raise_plan_operation_error",
     "release_plan_operation_claim",

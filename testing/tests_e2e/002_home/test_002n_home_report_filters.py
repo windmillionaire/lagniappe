@@ -99,7 +99,7 @@ def test_report_filters_persist_and_follow_live_status(
     _filter_radio(panel, "answers").focus()
     user.page.keyboard.press("ArrowLeft")
     expect(_filter_radio(panel, "executed")).to_be_checked()
-    expect(panel.locator("[data-role='delete-executed-reports']")).to_be_visible()
+    expect(panel.locator("[data-role='delete-reports']")).to_be_visible()
     expect(panel.get_by_role("link", name=done.name)).to_be_visible()
     assert panel.bounding_box()["width"] <= user.page.viewport_size["width"]
 
@@ -173,7 +173,7 @@ def test_delete_executed_reports_confirms_snapshot_and_preserves_workspace(
     unfinished = _report(user)
     panel = _open_reports(user)
     _executed_only(panel)
-    clear = panel.locator("[data-role='delete-executed-reports']")
+    clear = panel.locator("[data-role='delete-reports']")
     clear.click()
     dialog = user.page.get_by_role("dialog", name="Delete executed proposals")
     expect(dialog).to_contain_text("Delete 1 executed proposal?")
@@ -192,22 +192,26 @@ def test_delete_executed_reports_confirms_snapshot_and_preserves_workspace(
     pending_deletes = []
     # Include service-worker-owned requests when holding the server response.
     user.page.context.route(
-        "**/tools/reports/executed", lambda route: pending_deletes.append(route)
+        "**/tools/reports/bulk", lambda route: pending_deletes.append(route)
     )
     try:
         with user.page.context.expect_event(
-            "request", predicate=lambda request: request.url.endswith("/tools/reports/executed")
+            "request", predicate=lambda request: request.url.endswith("/tools/reports/bulk")
         ):
             confirm.click()
         expect(confirm).to_be_disabled()
+        expect(dialog.get_by_role("button", name="Cancel")).to_be_disabled()
         assert len(pending_deletes) == 1
-        assert pending_deletes[0].request.post_data_json == {"keys": [report.urlsafe_key]}
+        body = pending_deletes[0].request.post_data_json
+        assert body["category"] == "executed"
+        assert body["visible_keys"] == [report.urlsafe_key]
+        assert isinstance(body["before"], str) and body["before"]
         with user.page.context.expect_event(
-            "response", predicate=lambda response: response.url.endswith("/tools/reports/executed")
+            "response", predicate=lambda response: response.url.endswith("/tools/reports/bulk")
         ) as response:
             pending_deletes.pop().continue_()
     finally:
-        user.page.context.unroute("**/tools/reports/executed")
+        user.page.context.unroute("**/tools/reports/bulk")
     assert response.value.status == 200
     expect(dialog).to_be_hidden()
     expect(panel.get_by_role("link", name=report.name)).not_to_be_attached()
@@ -220,7 +224,7 @@ def test_delete_executed_reports_confirms_snapshot_and_preserves_workspace(
         assert Entities.fetch_one(survivor.key, request=Fetch.root()) is not None
 
     clear.click()
-    with user.page.expect_response("**/tools/reports/executed"):
+    with user.page.expect_response("**/tools/reports/bulk"):
         dialog.get_by_role("button", name="Delete 1 proposal", exact=True).click()
     expect(dialog).to_be_hidden()
     expect(panel.locator("[data-role='report-empty']")).to_have_text(
@@ -232,6 +236,17 @@ def test_delete_executed_reports_confirms_snapshot_and_preserves_workspace(
     expect(_filter(panel, "executed")).to_have_attribute("data-active", "true")
     _filter(panel, "answers").click()
     expect(panel.get_by_role("link", name=answer.name)).to_be_visible()
+    expect(clear).to_be_visible()
+    expect(clear).to_contain_text("Delete all answers")
+    clear.click()
+    answers_dialog = user.page.get_by_role("dialog", name="Delete answers")
+    expect(answers_dialog).to_contain_text("Delete 1 answer?")
+    with user.page.expect_response("**/tools/reports/bulk"):
+        answers_dialog.get_by_role("button", name="Delete 1 answer", exact=True).click()
+    expect(answers_dialog).to_be_hidden()
+    expect(panel.locator("[data-role='report-empty']")).to_have_text("No answers.")
+    assert Entities.fetch_one(answer.key, request=Fetch.root()) is None
+    assert Entities.fetch_one(unfinished.key, request=Fetch.root()) is not None
 
 
 # @template home/tools.html::report_list
@@ -269,6 +284,14 @@ def test_home_plans_pagination_filter_reset_and_bulk_delete_refill(
                     name=f"Active plan {index + 1:02d} {suffix}",
                 )
             )
+        pending_active = _report(
+            user,
+            tool="create",
+            status="pending",
+            pending=True,
+            name=f"Pending active plan {suffix}",
+        )
+        created_reports.append(pending_active)
         answer = _report(
             user,
             tool="answer",
@@ -283,16 +306,18 @@ def test_home_plans_pagination_filter_reset_and_bulk_delete_refill(
         previous_button = panel.locator(
             "[data-role='report-pagination'] button[lp-control='previous']"
         )
-        clear_button = panel.locator("[data-role='delete-executed-reports']")
+        clear_button = panel.locator("[data-role='delete-reports']")
 
         expect(panel).to_have_attribute("data-server-filtered", "true")
-        expect(_filter(panel, "active").locator("[data-role='report-count']")).to_have_text("2")
+        expect(_filter(panel, "active").locator("[data-role='report-count']")).to_have_text("3")
         expect(_filter(panel, "executed").locator("[data-role='report-count']")).to_have_text("12")
         expect(_filter(panel, "answers").locator("[data-role='report-count']")).to_have_text("1")
-        expect(visible_items).to_have_count(2)
+        expect(visible_items).to_have_count(3)
         expect(next_button).to_have_count(0)
+        expect(clear_button).to_be_visible()
+        expect(clear_button).to_contain_text("Delete all active proposals")
 
-        # Switch to Executed: page 1 renders 10 items with pagination and page-scoped bulk delete.
+        # Switch to Executed: page 1 renders 10 items with pagination and tab-wide bulk delete.
         with expect_successful_response(
             user.page,
             method="GET",
@@ -308,7 +333,7 @@ def test_home_plans_pagination_filter_reset_and_bulk_delete_refill(
         expect(next_button).to_have_attribute("data-route", re.compile(r"filters=executed"))
         expect(previous_button).to_have_count(0)
         expect(clear_button).to_be_visible()
-        expect(clear_button).to_contain_text("Delete executed proposals on this page")
+        expect(clear_button).to_contain_text("Delete all executed proposals")
 
         # Advance to page 2 (remaining 2 executed proposals).
         with expect_successful_response(
@@ -349,13 +374,13 @@ def test_home_plans_pagination_filter_reset_and_bulk_delete_refill(
         expect(next_button).to_be_visible()
         expect(previous_button).to_have_count(0)
 
-        # Bulk delete the 10 executed proposals on page 1 and verify clean refill of the remaining 2.
+        # Bulk delete removes all 12 executed proposals across both pages in one action.
         clear_button.click()
         modal = Modal(user.page)
         expect(modal.element).to_be_visible()
-        expect(modal.element).to_contain_text("Delete 10 executed proposals?")
+        expect(modal.element).to_contain_text("Delete all 12 executed proposals?")
         confirm = modal.element.get_by_role(
-            "button", name="Delete 10 proposals", exact=True
+            "button", name="Delete 12 proposals", exact=True
         )
         expect(confirm).to_be_visible()
 
@@ -369,19 +394,48 @@ def test_home_plans_pagination_filter_reset_and_bulk_delete_refill(
             expect_successful_response(
                 user.page,
                 method="DELETE",
-                path="/tools/reports/executed",
+                path="/tools/reports/bulk",
             ) as delete_response,
         ):
             confirm.click()
 
-        assert len(delete_response.value.json()["deleted"]) == 10
+        assert len(delete_response.value.json()["deleted"]) == 12
         expect(modal.element).to_be_hidden()
-        expect(visible_items).to_have_count(2)
-        expect(panel.locator("[data-role='report-empty']")).to_be_hidden()
-        expect(_filter(panel, "executed").locator("[data-role='report-count']")).to_have_text("2")
+        expect(visible_items).to_have_count(0)
+        expect(panel.locator("[data-role='report-empty']")).to_have_text(
+            "No executed proposals."
+        )
+        expect(_filter(panel, "executed").locator("[data-role='report-count']")).to_have_text("0")
         expect(panel.locator("[data-role='report-pagination']")).to_have_count(0)
+        expect(clear_button).to_be_hidden()
+
+        # Switch to Active: bulk delete removes the 2 ready plans while preserving the 1 pending plan.
+        _filter(panel, "active").click()
+        expect(visible_items).to_have_count(3)
         expect(clear_button).to_be_visible()
-        expect(clear_button).to_contain_text("Delete all executed proposals")
+        clear_button.click()
+        expect(modal.element).to_be_visible()
+        expect(modal.element).to_contain_text("Delete all 2 active proposals?")
+        expect(modal.element).to_contain_text(
+            "1 in-progress proposal will not be deleted."
+        )
+        with expect_successful_response(
+            user.page,
+            method="DELETE",
+            path="/tools/reports/bulk",
+        ) as active_delete_response:
+            modal.element.get_by_role(
+                "button", name="Delete 2 proposals", exact=True
+            ).click()
+
+        active_payload = active_delete_response.value.json()
+        assert len(active_payload["deleted"]) == 2
+        assert active_payload["skipped_in_progress"] == 1
+        expect(modal.element).to_be_hidden()
+        expect(visible_items).to_have_count(1)
+        expect(panel.get_by_role("link", name=pending_active.name)).to_be_visible()
+        expect(clear_button).to_be_hidden()
+        assert Entities.fetch_one(pending_active.key, request=Fetch.root()) is not None
     finally:
         for report in created_reports:
             saved = Entities.fetch_one(report.key, request=Fetch.direct())

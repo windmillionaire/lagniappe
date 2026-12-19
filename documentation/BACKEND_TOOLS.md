@@ -167,9 +167,10 @@ provider adapter to the audited inventory.
 
 `tools/services/task_queue.py` creates deterministic OIDC-authenticated Cloud
 Tasks and deletes known task names. Shared deferred work targets
-`/process/jobs`; ingress, filter-cache refresh, notification email, and task
-uncompletion retain focused process routes. Production accepts a dispatch only
-when the provider returns a task identity.
+`/process/jobs`; ingress, filter-cache refresh, notification email, task
+uncompletion, scheduled automation wakeups, and post-commit blob cleanup
+(`/process/delete-blobs`) retain focused process routes. Production accepts a
+dispatch only when the provider returns a task identity.
 
 `tools/services/identity_platform.py` owns server-side account and token
 operations; see [AUTHENTICATION.md](AUTHENTICATION.md). `places.py` owns Places

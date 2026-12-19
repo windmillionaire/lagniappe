@@ -407,7 +407,12 @@
 {% endmacro %}
 
 {% macro automation_item(automation) %}
-  <li data-role="automation-item"
+  <li lp-entity
+      data-key="{{ automation.urlsafe_key }}"
+      data-fingerprint="{{ automation.fingerprint }}"
+      data-name="{{ automation.name }}"
+      data-kind="automation"
+      data-role="automation-item"
       data-automation-key="{{ automation.urlsafe_key }}"
       data-inputs='{{ automation.input_types|tojson }}'
       data-text-placeholder="{{ automation.text_placeholder }}"
@@ -443,15 +448,20 @@
         </div>
         {{ automation_status_pill(automation) }}
       </div>
-      <button type="button"
-              data-role="automation-play"
-              data-kind="default"
-              aria-label="Run {{ automation.name }}"
-              title="Run now"
-              {% if automation.last_status == "running" %}aria-busy="true"{% endif %}
-              class="{{ styles.toggle.container }} shrink-0">
-        {{ render_icon("run.active", styles.icon.default) }}
-      </button>
+      <div class="{{ styles.home.card.actions }} shrink-0">
+        <button type="button"
+                data-role="automation-play"
+                data-kind="default"
+                aria-label="Run {{ automation.name }}"
+                title="Run now"
+                {% if automation.last_status == "running" %}aria-busy="true"{% endif %}
+                class="{{ styles.toggle.container }} shrink-0">
+          {{ render_icon("run.active", styles.icon.default) }}
+        </button>
+        {% if automation.allowed(Action.DELETE) %}
+          {{ controls.delete(label='Delete ' ~ automation.name) }}
+        {% endif %}
+      </div>
     </div>
     <div data-role="automation-progress"
          class="flex flex-col gap-1 text-xs text-base-medium"

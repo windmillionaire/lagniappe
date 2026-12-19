@@ -1,7 +1,7 @@
 {% extends "layouts/delete.html" %}
 
 {% block name -%}
-  <span id="report-delete-title">Delete executed proposals</span>
+  <span id="report-delete-title">Delete reports</span>
 {%- endblock name %}
 
 {% block description -%}
@@ -10,5 +10,5 @@
 {%- endblock description %}
 
 {% block button -%}
-  {{ delete_action(url_for('tools.delete_executed_reports'), "Delete proposals", role="confirm-delete-reports") }}
+  {{ delete_action(url_for('tools.delete_reports_bulk'), "Delete reports", role="confirm-delete-reports") }}
 {%- endblock button %}

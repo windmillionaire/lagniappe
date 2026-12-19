@@ -1168,3 +1168,249 @@ def test_delete_collector_cascades_mentions_and_task_references(monkeypatch):
     assert any(s.entity.key == surviving_task_key for s in collector.survivors)
     assert surviving_task.assigned_to is None
     assert page_key not in (surviving_task.db.get("linked_pages") or [])
+
+
+@pytest.mark.unit
+def test_delete_collector_category_pages_batches_multi_page_cascades_and_survivor_repairs(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.tools.database import get as database_get
+
+    def _key(kind: str, entity_id: str, *, parent: Key | None = None) -> Key:
+        return Key(kind, entity_id, parent=parent, project="test-project")
+
+    cat_del = TestEntities.get("CATEGORY", {"name": "Doomed Cat", "hash": "catdel01"})
+    cat_keep = TestEntities.get("CATEGORY", {"name": "Keep Cat", "hash": "catkep01"})
+
+    page_a = TestEntities.get("PAGE", {"name": "Page A", "hash": "pgbat101"})
+    page_a.categories = [cat_del]
+    page_b = TestEntities.get("PAGE", {"name": "Page B", "hash": "pgbat102"})
+    page_b.categories = [cat_del]
+    page_shared = TestEntities.get("PAGE", {"name": "Shared Page", "hash": "pgbat103"})
+    page_shared.categories = [cat_del, cat_keep]
+    page_shared.model = cat_del
+
+    task_a = TestEntities.get("TASK", {"name": "Task A", "hash": "tskbat11"})
+    task_a.properties.page._value = page_a
+    task_a.db["page"] = page_a.key
+    task_a.properties.assigned_to._value = None
+    task_a.properties.project._value = None
+    task_a.properties.linked_pages._value = []
+
+    task_b = TestEntities.get("TASK", {"name": "Task B", "hash": "tskbat12"})
+    task_b.properties.page._value = page_b
+    task_b.db["page"] = page_b.key
+    task_b.properties.assigned_to._value = None
+    task_b.properties.project._value = None
+    task_b.properties.linked_pages._value = []
+
+    hist_key = _key("task_history", "hist-1")
+    hist_row = DatastoreEntity(key=hist_key)
+    hist_row.update(type="task_history", task=task_a.key, page=page_shared.key)
+    hist = Entities.TASK_HISTORY(hist_row)
+
+    file_a = TestEntities.get("FILE", {"name": "File A", "hash": "filbat11"})
+    file_b = TestEntities.get("FILE", {"name": "File B", "hash": "filbat12"})
+    marker_key = _key("mention_markers", "m-batch")
+
+    surviving_task_key = _key("instances", "task-survive")
+    surviving_task_row = DatastoreEntity(key=surviving_task_key)
+    surviving_task_row.update(
+        type="task",
+        name="Surviving Task",
+        page=page_shared.key,
+        linked_pages=[page_a.key, page_b.key],
+        assigned_to=page_b.key,
+    )
+    surviving_task = Entities.TASK(surviving_task_row)
+
+    ref_page_key = _key("instances", "page-ref")
+    ref_page_row = DatastoreEntity(key=ref_page_key)
+    ref_page_row.update(
+        type="page",
+        name="Referencing Page",
+        active=True,
+        linked_pages=[page_a.key, page_shared.key],
+    )
+    ref_page = Entities.PAGE(ref_page_row)
+
+    class RawRow(dict):
+        def __init__(self, entity):
+            super().__init__(entity.db)
+            self.key = entity.key
+
+    calls: dict[str, list[object]] = {
+        "pages_notes": [],
+        "documents_mention_markers": [],
+        "pages_tasks": [],
+        "tasks_history": [],
+        "tasks_files": [],
+        "pages_references": [],
+        "pages_files": [],
+        "files_references": [],
+    }
+
+    monkeypatch.setattr(
+        database_get,
+        "pages",
+        lambda _cat, **_kw: SimpleNamespace(
+            results=[RawRow(page_a), RawRow(page_b), RawRow(page_shared)]
+        ),
+    )
+    monkeypatch.setattr(
+        database_get,
+        "pages_notes",
+        lambda keys: calls["pages_notes"].append(list(keys)) or [],
+    )
+    monkeypatch.setattr(
+        database_get,
+        "documents_mention_markers",
+        lambda keys: calls["documents_mention_markers"].append(list(keys)) or [marker_key],
+    )
+    monkeypatch.setattr(
+        database_get,
+        "pages_tasks",
+        lambda keys: calls["pages_tasks"].append(list(keys)) or [RawRow(task_a), RawRow(task_b)],
+    )
+    monkeypatch.setattr(
+        database_get,
+        "tasks_history",
+        lambda keys: calls["tasks_history"].append(list(keys)) or [hist_row],
+    )
+    monkeypatch.setattr(
+        database_get,
+        "tasks_files",
+        lambda keys: calls["tasks_files"].append(list(keys)) or [file_a.key],
+    )
+    monkeypatch.setattr(
+        database_get,
+        "pages_references",
+        lambda keys: calls["pages_references"].append(list(keys)) or ([surviving_task_row], [ref_page_row]),
+    )
+    monkeypatch.setattr(
+        database_get,
+        "pages_files",
+        lambda keys: calls["pages_files"].append(list(keys)) or [file_b.key],
+    )
+    monkeypatch.setattr(
+        database_get,
+        "files_references",
+        lambda keys: calls["files_references"].append(list(keys)) or [],
+    )
+    monkeypatch.setattr(
+        database_get,
+        "file_references",
+        lambda key: calls["files_references"].append([key]) or [],
+    )
+    monkeypatch.setattr(
+        database_get,
+        "page_tasks_with_history",
+        lambda *_a, **_kw: pytest.fail("per-page task query should not run for multi-page batch"),
+    )
+    monkeypatch.setattr(
+        database_get,
+        "page_files",
+        lambda *_a, **_kw: pytest.fail("per-page file query should not run for multi-page batch"),
+    )
+
+    by_key = {
+        page_a.key: page_a,
+        page_b.key: page_b,
+        page_shared.key: page_shared,
+        task_a.key: task_a,
+        task_b.key: task_b,
+        hist.key: hist,
+        file_a.key: file_a,
+        file_b.key: file_b,
+        surviving_task.key: surviving_task,
+        ref_page.key: ref_page,
+    }
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *items, **_kw: [
+            by_key[getattr(item, "key", item)]
+            for item in items
+            if getattr(item, "key", item) in by_key
+        ],
+    )
+
+    collector = DeleteCollector(Entities)
+    collector.category_pages(cat_del)
+
+    # Every batched query ran exactly once for the two deleting pages.
+    for name in (
+        "pages_notes",
+        "documents_mention_markers",
+        "pages_tasks",
+        "pages_references",
+        "pages_files",
+    ):
+        assert len(calls[name]) == 1, name
+        assert set(calls[name][0]) == {page_a.key, page_b.key}
+    assert len(calls["tasks_history"]) == 1
+    assert set(calls["tasks_history"][0]) == {task_a.key, task_b.key}
+    assert len(calls["tasks_files"]) == 1
+    assert set(calls["tasks_files"][0]) == {task_a.key, task_b.key}
+
+    deleted_keys = {entity.key for entity in collector.to_delete}
+    assert {
+        page_a.key,
+        page_b.key,
+        task_a.key,
+        task_b.key,
+        hist.key,
+        file_a.key,
+        file_b.key,
+        marker_key,
+    } <= deleted_keys
+    assert page_shared.key not in deleted_keys
+
+    survivor_keys = {s.entity.key for s in collector.survivors}
+    assert {page_shared.key, surviving_task.key, ref_page.key} <= survivor_keys
+    assert page_shared.db.get("categories") == [cat_keep.key]
+    assert page_shared.db.get("model") is None
+    assert surviving_task.assigned_to is None
+    assert "linked_pages" not in surviving_task.db
+    assert ref_page.db.get("linked_pages") == [page_shared.key]
+
+
+@pytest.mark.unit
+def test_plan_delete_batches_multiple_root_pages_and_tasks(monkeypatch):
+    page_a = TestEntities.get("PAGE", {"name": "Root A", "hash": "pgrta001"})
+    page_b = TestEntities.get("PAGE", {"name": "Root B", "hash": "pgrtb002"})
+    task_a = TestEntities.get("TASK", {"name": "Root Task A", "hash": "tskrta01"})
+    task_b = TestEntities.get("TASK", {"name": "Root Task B", "hash": "tskrtb02"})
+
+    batched_pages: list[list[object]] = []
+    batched_tasks: list[list[object]] = []
+
+    monkeypatch.setattr(
+        DeleteCollector,
+        "pages",
+        lambda self, pages, *, force=False: batched_pages.append(list(pages)),
+    )
+    monkeypatch.setattr(
+        DeleteCollector,
+        "tasks",
+        lambda self, tasks: batched_tasks.append(list(tasks)),
+    )
+    monkeypatch.setattr(
+        DeleteCollector,
+        "page",
+        lambda *_a, **_kw: pytest.fail("single-page collector should not be called"),
+    )
+
+    plan_mutation(
+        MutationOperation.DELETE,
+        page_a,
+        page_b,
+        task_a,
+        task_b,
+        registry=Entities,
+    )
+    assert batched_pages == [[page_a, page_b]]
+    assert batched_tasks == [[task_a, task_b]]

@@ -143,6 +143,194 @@ class DeleteCollector:
                 reason="category-delete-page-unlink",
             )
 
+    def pages(self, pages: Iterable[Page], *, force: bool = False) -> None:
+        """Collect deletes and survivor repairs for multiple Pages in batched queries."""
+        deleting: list[Page] = []
+        for page in pages:
+            if force or not page.categories:
+                deleting.append(page)
+            else:
+                self.repair(
+                    page,
+                    "categories",
+                    "model",
+                    "requires",
+                    property_updates=("requires", "modified"),
+                    reason="category-delete-page-unlink",
+                )
+        if not deleting:
+            return
+        if len(deleting) == 1:
+            self.page(deleting[0], force=True)
+            return
+
+        page_keys = [page.key for page in deleting if page.key is not None]
+        deleting_key_set = set(page_keys)
+        deleting_by_key = {page.key: page for page in deleting if page.key is not None}
+
+        if page_keys:
+            note_rows = database_get.pages_notes(page_keys)
+            if note_rows:
+                for note in self.entities.fetch(*note_rows, request=Fetch.direct()):
+                    if isinstance(note, self.entities.NOTE):
+                        self.note(note)
+            for marker_key in database_get.documents_mention_markers(page_keys):
+                self.delete(self.entities.MENTION_MARKER(marker_key))
+
+        loaded_users: dict[Key | None, User] = {}
+        missing_user_keys: list[Key] = []
+        for page in deleting:
+            user_relation = cast("PageUser | None", page.properties.get("user"))
+            if not user_relation:
+                continue
+            if user_relation.is_set and user_relation.value is not None:
+                user = user_relation.value
+                loaded_users[user.key] = user
+            elif user_relation.key is not None and user_relation.key not in loaded_users:
+                missing_user_keys.append(user_relation.key)
+        if missing_user_keys:
+            for entity in self.entities.fetch(*missing_user_keys, request=Fetch.direct()):
+                if isinstance(entity, self.entities.USER):
+                    loaded_users[entity.key] = entity
+        if loaded_users:
+            self.users_messages(loaded_users.values())
+            for user in loaded_users.values():
+                self.delete(user)
+
+        for page in deleting:
+            self.delete(page)
+
+        if page_keys:
+            task_rows = database_get.pages_tasks(page_keys)
+            history_rows = (
+                database_get.tasks_history(
+                    row.key for row in task_rows if row.key is not None
+                )
+                if task_rows
+                else []
+            )
+            all_task_rows = [*task_rows, *history_rows]
+            live_tasks: list[Task] = []
+            if all_task_rows:
+                for task in self.entities.fetch(*all_task_rows, request=Fetch.direct()):
+                    if not isinstance(
+                        task, (self.entities.TASK, self.entities.TASK_HISTORY)
+                    ):
+                        continue
+                    self.delete(task)
+                    self.task_owners(task)
+                    if isinstance(task, self.entities.TASK):
+                        live_tasks.append(task)
+            if len(live_tasks) == 1:
+                self.task_files(live_tasks[0])
+            elif live_tasks:
+                self.tasks_files(live_tasks)
+
+            ref_task_rows, ref_page_rows = database_get.pages_references(page_keys)
+            if ref_task_rows:
+                for task in self.entities.fetch(*ref_task_rows, request=Fetch.direct()):
+                    if not isinstance(task, self.entities.TASK):
+                        continue
+                    repaired: list[str] = []
+                    linked_pages = task.db.get("linked_pages")
+                    if isinstance(linked_pages, list) and any(
+                        key in deleting_key_set for key in linked_pages
+                    ):
+                        for key in list(linked_pages):
+                            if key in deleting_by_key:
+                                task.properties.linked_pages.remove(deleting_by_key[key])
+                        current_linked = task.db.get("linked_pages")
+                        if isinstance(current_linked, list):
+                            remaining = [
+                                key
+                                for key in current_linked
+                                if key not in deleting_key_set
+                            ]
+                            if remaining:
+                                task.db["linked_pages"] = remaining
+                            else:
+                                task.db.pop("linked_pages", None)
+                        repaired.append("linked_pages")
+                    if task.properties.assigned_to.key in deleting_key_set:
+                        task.assigned_to = None
+                        repaired.append("assigned_to")
+                    if repaired:
+                        self.repair(task, *repaired, reason="page-delete-task-unlink")
+            if ref_page_rows:
+                for referencing in self.entities.fetch(
+                    *ref_page_rows, request=Fetch.direct()
+                ):
+                    if not isinstance(referencing, self.entities.PAGE):
+                        continue
+                    linked_pages = referencing.db.get("linked_pages")
+                    if isinstance(linked_pages, list) and any(
+                        key in deleting_key_set for key in linked_pages
+                    ):
+                        for key in list(linked_pages):
+                            if key in deleting_by_key:
+                                referencing.properties.linked_pages.remove(
+                                    deleting_by_key[key]
+                                )
+                        current_linked = referencing.db.get("linked_pages")
+                        if isinstance(current_linked, list):
+                            remaining = [
+                                key
+                                for key in current_linked
+                                if key not in deleting_key_set
+                            ]
+                            if remaining:
+                                referencing.db["linked_pages"] = remaining
+                            else:
+                                referencing.db.pop("linked_pages", None)
+                        self.repair(
+                            referencing,
+                            "linked_pages",
+                            reason="page-delete-page-unlink",
+                        )
+
+        linked_target_keys: list[Key] = []
+        seen_target_keys: set[Key] = set()
+        for page in deleting:
+            raw_linked = page.db.get("linked_pages")
+            if not isinstance(raw_linked, list):
+                continue
+            for key in raw_linked:
+                if (
+                    key is not None
+                    and key not in deleting_key_set
+                    and key not in seen_target_keys
+                ):
+                    seen_target_keys.add(key)
+                    linked_target_keys.append(key)
+        if linked_target_keys:
+            for target in self.entities.fetch(*linked_target_keys, request=Fetch.direct()):
+                if isinstance(target, self.entities.PAGE):
+                    self.repair(target, reason="page-delete-linked-page-invalidation")
+
+        if page_keys:
+            file_rows = database_get.pages_files(page_keys)
+            if file_rows:
+                self._delete_files(file_rows)
+
+    def tasks(self, tasks: Iterable[Task]) -> None:
+        """Collect deletes, history, and owned files for multiple root Tasks in batched queries."""
+        task_list = list(tasks)
+        if not task_list:
+            return
+        if len(task_list) == 1:
+            self.collect(task_list[0])
+            return
+        for task in task_list:
+            self.delete(task)
+            self.task_owners(task)
+        self.tasks_files(task_list)
+        task_keys = [task.key for task in task_list if task.key is not None]
+        if task_keys:
+            history_rows = database_get.tasks_history(task_keys)
+            if history_rows:
+                for history in self.entities.fetch(*history_rows, request=Fetch.direct()):
+                    self.delete(history)
+
     def _delete_files(self, rows: Iterable[Identifier]) -> None:
         files = [
             entity
@@ -276,6 +464,28 @@ class DeleteCollector:
             request=Fetch.direct(),
         )
         for conversation in conversations:
+            if isinstance(conversation, self.entities.MESSAGE_CONVERSATION):
+                self._message_conversations[conversation.key] = conversation
+
+    def users_messages(self, users: Iterable[User]) -> None:
+        unseen = [
+            user
+            for user in users
+            if user and user.key is not None and user.key not in self._message_users
+        ]
+        if not unseen:
+            return
+        if len(unseen) == 1:
+            self.user_messages(unseen[0])
+            return
+        for user in unseen:
+            self._message_users.add(user.key)
+        conversation_keys = database_messaging.users_message_conversation_keys(unseen)
+        if not conversation_keys:
+            return
+        for conversation in self.entities.fetch(
+            *conversation_keys, request=Fetch.direct()
+        ):
             if isinstance(conversation, self.entities.MESSAGE_CONVERSATION):
                 self._message_conversations[conversation.key] = conversation
 
@@ -469,12 +679,20 @@ class DeleteCollector:
             for page in self.entities.fetch(*entities, request=Fetch.direct())
             if isinstance(page, self.entities.PAGE)
         ]
+        if not pages:
+            return
+        deleting: list[Page] = []
+        surviving: list[Page] = []
         for page in pages:
             if any(owner.key != category.key for owner in page.categories):
                 page.properties.categories.remove(category)
-                self.page(page)
+                surviving.append(page)
             else:
-                self.page(page, force=True)
+                deleting.append(page)
+        for page in surviving:
+            self.page(page)
+        if deleting:
+            self.pages(deleting, force=True)
 
     def collect(self, entity: Entity) -> None:
         delete_planner_for(entity).collect(entity, self)
@@ -677,8 +895,26 @@ def plan_delete(
         registry,
         preserve_user_pages=preserve_user_pages,
     )
+    root_pages = [
+        cast("Page", entity)
+        for entity in entities
+        if getattr(entity, "entity_kind", None) == "page"
+    ]
+    root_tasks = [
+        cast("Task", entity)
+        for entity in entities
+        if getattr(entity, "entity_kind", None) == "task"
+    ]
+    batched_ids: set[int] = set()
+    if len(root_pages) > 1:
+        collector.pages(root_pages, force=True)
+        batched_ids.update(id(entity) for entity in root_pages)
+    if len(root_tasks) > 1:
+        collector.tasks(root_tasks)
+        batched_ids.update(id(entity) for entity in root_tasks)
     for entity in entities:
-        collector.collect(entity)
+        if id(entity) not in batched_ids:
+            collector.collect(entity)
     collector.finalize_message_conversations()
 
     deleted = _unique_entities(collector.to_delete)

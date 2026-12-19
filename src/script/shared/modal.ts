@@ -76,12 +76,15 @@ export class Modal {
 	declare _listenersAttached: boolean;
 	declare _backdropFallbackAttached: boolean;
 	declare _backdropDown: boolean;
+	declare _busy: boolean;
+	declare _closedByBeforeBusy: string | null;
 	declare _modal: ModalElement | null;
 	declare _previousFocus: HTMLElement | null;
 	declare trigger: ModalTrigger | null | undefined;
 	declare view: ModalView | null | undefined;
 	declare click: (event: MouseEvent) => void;
 	declare _onClose: () => void;
+	declare _onCancel: (event: Event) => void;
 	declare _onPointerDown: (event: PointerEvent) => void;
 	declare _onPointerUp: (event: PointerEvent) => void;
 	declare key: string | null;
@@ -91,6 +94,8 @@ export class Modal {
 		this._listenersAttached = false;
 		this._backdropFallbackAttached = false;
 		this._backdropDown = false;
+		this._busy = false;
+		this._closedByBeforeBusy = null;
 		this._modal = null;
 		this._previousFocus = null;
 		this.trigger = trigger;
@@ -100,10 +105,16 @@ export class Modal {
 			if (!this._modal) return;
 			void this.remove();
 		};
+		this._onCancel = (event: Event) => {
+			if (this._busy) {
+				event.preventDefault();
+			}
+		};
 		this._onPointerDown = (event: PointerEvent) => {
 			const modal = this._modal;
 			this._backdropDown = Boolean(
-				modal &&
+				!this._busy &&
+					modal &&
 					event.button === 0 &&
 					modal.getAttribute("closedby") === "any" &&
 					event.target === modal &&
@@ -113,7 +124,8 @@ export class Modal {
 		this._onPointerUp = (event: PointerEvent) => {
 			const modal = this._modal;
 			const shouldDismiss = Boolean(
-				this._backdropDown &&
+				!this._busy &&
+					this._backdropDown &&
 					modal &&
 					event.button === 0 &&
 					modal.getAttribute("closedby") === "any" &&
@@ -142,6 +154,7 @@ export class Modal {
 		const modal = this.modal;
 		if (this._destroyed || this._listenersAttached || !modal) return;
 		modal.addEventListener("close", this._onClose);
+		modal.addEventListener("cancel", this._onCancel);
 		modal.addEventListener("click", this.click);
 		if (!supportsClosedBy()) {
 			modal.addEventListener("pointerdown", this._onPointerDown);
@@ -150,6 +163,29 @@ export class Modal {
 		}
 		modal._lp_modal = this;
 		this._listenersAttached = true;
+	}
+
+	setBusy(busy: boolean) {
+		this._busy = busy;
+		const modal = this._modal;
+		if (!modal) return;
+		const closeBtn = modal.querySelector<HTMLButtonElement>(
+			"[lp-control='close']",
+		);
+		if (busy) {
+			if (this._closedByBeforeBusy === null) {
+				this._closedByBeforeBusy = modal.getAttribute("closedby") ?? "any";
+			}
+			modal.setAttribute("closedby", "none");
+			modal.setAttribute("aria-busy", "true");
+			if (closeBtn) closeBtn.disabled = true;
+		} else {
+			const restore = this._closedByBeforeBusy ?? "any";
+			this._closedByBeforeBusy = null;
+			modal.setAttribute("closedby", restore);
+			modal.removeAttribute("aria-busy");
+			if (closeBtn) closeBtn.disabled = false;
+		}
 	}
 
 	_resolveFocusTarget(
@@ -173,6 +209,7 @@ export class Modal {
 		const modal = this._modal;
 		if (this._listenersAttached && modal) {
 			modal.removeEventListener("close", this._onClose);
+			modal.removeEventListener("cancel", this._onCancel);
 			modal.removeEventListener("click", this.click);
 			if (this._backdropFallbackAttached) {
 				modal.removeEventListener("pointerdown", this._onPointerDown);
@@ -181,6 +218,8 @@ export class Modal {
 			}
 			this._listenersAttached = false;
 		}
+		this._busy = false;
+		this._closedByBeforeBusy = null;
 		this._backdropDown = false;
 		if (modal?._lp_modal === this) delete modal._lp_modal;
 		if (modal?.open) {
@@ -210,6 +249,7 @@ export class Modal {
 	}
 
 	_click(event: MouseEvent) {
+		if (this._busy) return;
 		const target = event.target;
 		if (!(target instanceof Element)) return;
 		if (target.closest("[lp-control='close']")) {
@@ -220,6 +260,7 @@ export class Modal {
 
 	async remove() {
 		if (!this.modal) return;
+		this._busy = false;
 		await withTransition(
 			() => {
 				this._detach();
@@ -344,8 +385,62 @@ export class Modal {
 	}
 }
 
+const SLOW_DELETE_NOTICE_MS = 2000;
+
 export class DeleteModal extends Modal {
 	declare deleteButton: HTMLButtonElement | null | undefined;
+	declare _deleting: boolean;
+	declare _slowTimer: ReturnType<typeof setTimeout> | null;
+
+	constructor(view?: ModalView | null, trigger?: ModalTrigger | null) {
+		super(view, trigger);
+		this._deleting = false;
+		this._slowTimer = null;
+	}
+
+	_clearSlowTimer() {
+		if (this._slowTimer !== null) {
+			clearTimeout(this._slowTimer);
+			this._slowTimer = null;
+		}
+	}
+
+	_setSlowStatus(visible: boolean) {
+		const statusEl = this.modal?.querySelector<HTMLElement>(
+			"[data-role='delete-status']",
+		);
+		if (!statusEl) return;
+		statusEl.textContent = visible ? "Deleting… this may take a moment." : "";
+		statusEl.hidden = !visible;
+	}
+
+	_showError(message: string | null) {
+		const modal = this.modal;
+		if (!modal) return;
+		let errorEl = modal.querySelector<HTMLElement>(
+			"[data-role='delete-error']",
+		);
+		if (!errorEl && message) {
+			const container =
+				modal.querySelector<HTMLElement>("section > div") ||
+				modal.querySelector<HTMLElement>("#modal-content") ||
+				modal;
+			errorEl = document.createElement("p");
+			errorEl.dataset.role = "delete-error";
+			errorEl.setAttribute("role", "alert");
+			errorEl.className = "mt-3 text-delete-default text-sm";
+			container.appendChild(errorEl);
+		}
+		if (!errorEl) return;
+		errorEl.textContent = message || "";
+		errorEl.hidden = !message;
+	}
+
+	override _detach(restoreFocus = true) {
+		this._clearSlowTimer();
+		this._deleting = false;
+		super._detach(restoreFocus);
+	}
 
 	async init() {
 		const trigger = this.trigger;
@@ -414,14 +509,25 @@ export class DeleteModal extends Modal {
 
 	async delete() {
 		const { deleteButton, modal } = this;
-		if (!deleteButton || !modal) return;
+		if (this._deleting || !deleteButton || !modal) return;
 		const spinner = deleteButton.querySelector<HTMLElement>("#spinner");
+		this._deleting = true;
 		try {
 			const route = deleteButton.dataset.route;
 			if (!spinner || !route)
 				throw new Error("Delete action is missing its spinner or route");
 			deleteButton.disabled = true;
 			spinner.dataset.visible = "true";
+			this.setBusy(true);
+			this._showError(null);
+			this._setSlowStatus(false);
+			this._clearSlowTimer();
+			this._slowTimer = setTimeout(() => {
+				this._slowTimer = null;
+				if (!this._destroyed && this._deleting) {
+					this._setSlowStatus(true);
+				}
+			}, SLOW_DELETE_NOTICE_MS);
 			const options = Array.from(
 				modal.querySelectorAll<HTMLInputElement>("[data-delete-option][name]"),
 			);
@@ -431,13 +537,24 @@ export class DeleteModal extends Modal {
 					)
 				: null;
 
-			const response = await request.delete(route, data);
+			const response = await request.delete(route, data, {
+				replaceErrorPage: false,
+			});
+			this._clearSlowTimer();
+			this._setSlowStatus(false);
 			if (!response?.ok) {
+				this._deleting = false;
+				this.setBusy(false);
 				deleteButton.disabled = false;
 				spinner.dataset.visible = "false";
+				this._showError(
+					response?.error || "Could not delete. Please try again.",
+				);
 				return;
 			}
 
+			this._deleting = false;
+			this.setBusy(false);
 			await this.remove();
 			const returnUrl = this.trigger?.dataset.returnUrl;
 			if (returnUrl) {
@@ -447,8 +564,17 @@ export class DeleteModal extends Modal {
 
 			await this.view?.reconcileChange?.({ type: "delete", key: this.key });
 		} catch (error) {
+			this._clearSlowTimer();
+			this._setSlowStatus(false);
+			this._deleting = false;
+			this.setBusy(false);
 			deleteButton.disabled = false;
 			if (spinner) spinner.dataset.visible = "false";
+			this._showError(
+				error instanceof Error && error.message
+					? error.message
+					: "Could not delete. Please try again.",
+			);
 			captureError(error, deleteButton, this.view?.dataset);
 		}
 	}
