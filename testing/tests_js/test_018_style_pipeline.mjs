@@ -521,6 +521,8 @@ test("test_page_photo_stays_hidden_until_view_initialization_on_all_viewports", 
 	const stateCss = readFileSync("./src/style/state.css", "utf8");
 	const photoRule =
 		/\[lp-view\]\[data-kind="page"\]:not\(\[initialized\]\)\s*#photo\s*\{\s*display:\s*none;\s*\}/;
+	const headerWidthRule =
+		/\[lp-view\]\[data-kind="page"\]\[data-has-image="true"\]:not\(\[initialized\]\)\s*\{\s*visibility:\s*hidden;\s*\}/;
 	const mobileMediaStart = stateCss.indexOf("@media (width < 640px)");
 
 	assert.ok(mobileMediaStart > 0, "Expected mobile first-paint media query");
@@ -528,5 +530,10 @@ test("test_page_photo_stays_hidden_until_view_initialization_on_all_viewports", 
 		stateCss.slice(0, mobileMediaStart),
 		photoRule,
 		"Page #photo must stay hidden before initialization on desktop as well as mobile",
+	);
+	assert.match(
+		stateCss.slice(0, mobileMediaStart),
+		headerWidthRule,
+		"Pages with an image must stay hidden until startup resolves max-w-7xl vs max-w-5xl",
 	);
 });

@@ -7,9 +7,13 @@
 	display: none;
 }
 
-/* Photo visibility depends on saved hide/tab state resolved during startup. */
+/* Photo visibility and view width depend on saved hide/tab state resolved during startup. */
 [lp-view][data-kind="page"]:not([initialized]) #photo {
 	display: none;
+}
+
+[lp-view][data-kind="page"][data-has-image="true"]:not([initialized]) {
+	visibility: hidden;
 }
 
 @media (width < 640px) {
