@@ -26,12 +26,22 @@
             {{ menus.project_action("Rename", "edit", "rename", "project") }}
             {{ menus.project_action("Edit description" if project.description else "Add description", "textarea", "description", "project", "description-action-label") }}
           {% endif %}
+          {{ menus.divider() }}
+          {% if can_star %}{{ menus.star(is_starred(project)) }}{% endif %}
+          {{ menus.share_via_message() }}
+          {{ menus.ask_ai(project.urlsafe_key, "project", project.name, "project") }}
           {{ menus.download_link("Export tasks CSV", url_for('projects.export_csv', key=project.urlsafe_key)) }}
+          {% if (Resource.SITE.allowed(Action.VIEW) or project.allowed(Action.CREATE)) and not current_user.is_public %}
+            {{ menus.download_link("Download CSV template", url_for('files.ingress_template', project=project.urlsafe_key)) }}
+          {% endif %}
+          {% if Resource.SITE.allowed(Action.EDIT) %}
+            {{ menus.link("Import CSV", url_for('home.admin', tab='ingress'), kind="file", icon="upload") }}
+          {% endif %}
           {% if has_document %}
             {{ menus.download_link("Download document (.md)", url_for('projects.export_document', key=project.urlsafe_key, format='md'), kind="project") }}
             {{ menus.download_link("Download document (.html)", url_for('projects.export_document', key=project.urlsafe_key, format='html'), kind="project") }}
           {% endif %}
-          {% if can_star %}{{ menus.star(is_starred(project)) }}{% endif %}
+          {{ menus.divider() }}
           {% if project.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
         {% endcall %}{%- endif -%}
       </span>

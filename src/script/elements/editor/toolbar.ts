@@ -132,6 +132,7 @@ export class Toolbar {
 	declare windowClick: Toolbar["_windowClick"];
 	declare editorClick: Toolbar["_editorClick"];
 	declare editorKeydown: Toolbar["_editorKeydown"];
+	declare documentKeydown: Toolbar["_documentKeydown"];
 	declare editorLinkEdit: Toolbar["_editorLinkEdit"];
 	declare formSubmit: Toolbar["_formSubmit"];
 	declare formKeydown: Toolbar["_formKeydown"];
@@ -185,11 +186,16 @@ export class Toolbar {
 		this.windowClick = this._windowClick.bind(this);
 		this.editorClick = this._editorClick.bind(this);
 		this.editorKeydown = this._editorKeydown.bind(this);
+		this.documentKeydown = this._documentKeydown.bind(this);
 		this.editorLinkEdit = this._editorLinkEdit.bind(this);
 		this.formSubmit = this._formSubmit.bind(this);
 		this.formKeydown = this._formKeydown.bind(this);
 		this.submitFormOption = this._submitFormOption.bind(this);
 		this.toggleForm = this._toggleForm.bind(this);
+	}
+
+	get readonly() {
+		return Boolean(this.document.readonly);
 	}
 
 	get aiStatus() {
@@ -229,18 +235,24 @@ export class Toolbar {
 		this.element.tabIndex = -1;
 		this.element.dataset.role = "toolbar";
 		this.element.dataset.openForm = "false";
+		if (this.readonly) this.element.dataset.readonly = "true";
 		this.element.className = `${STYLES.editor.toolbar.container[this.kind]} ${STYLES.editor.toolbar.iconContext}`;
 
 		this._createTools();
 		this.controllers = new EditorUIControllers(this).init();
-		this.element.addEventListener("submit", this.formSubmit);
 		this.element.addEventListener("keydown", this.formKeydown);
 		this.editor.on("transaction", this.editorState);
 		this.editorDom = this.editor.view.dom;
-		this.editorDom.addEventListener("click", this.editorClick);
 		this.editorDom.addEventListener("keydown", this.editorKeydown);
-		this.editorDom.addEventListener("editor-link-edit", this.editorLinkEdit);
+		if (!this.readonly) {
+			this.element.addEventListener("submit", this.formSubmit);
+			this.editorDom.addEventListener("click", this.editorClick);
+			this.editorDom.addEventListener("editor-link-edit", this.editorLinkEdit);
+		}
 		document.addEventListener("click", this.windowClick, { capture: true });
+		if (this.kind === "page" || this.kind === "project") {
+			document.addEventListener("keydown", this.documentKeydown);
+		}
 	}
 
 	async flushDocumentBeforeAI() {
@@ -291,18 +303,61 @@ export class Toolbar {
 		this.editor.commands.focus();
 	}
 
+	_isShortcutActive() {
+		if (this._destroyed || !this.element?.isConnected || this.element.inert) {
+			return false;
+		}
+		if (this.element.closest("[data-visible='false'], [hidden], [inert]")) {
+			return false;
+		}
+		if (
+			document.querySelector(
+				"dialog[open], [role='dialog'][data-visible='true']",
+			)
+		) {
+			return false;
+		}
+		return true;
+	}
+
+	async _documentKeydown(event: KeyboardEvent) {
+		if (event.defaultPrevented || !(event.ctrlKey || event.metaKey)) return;
+		const key = event.key.toLowerCase();
+		if (event.altKey || event.shiftKey || key !== "f") return;
+		if (!this._isShortcutActive()) return;
+		const target = event.target instanceof Element ? event.target : null;
+		if (
+			target &&
+			!this.document.target?.contains(target) &&
+			target.closest("input, textarea, select, [contenteditable='true']")
+		) {
+			return;
+		}
+		event.preventDefault();
+		event.stopPropagation();
+		await this.openFindReplace(false);
+	}
+
 	async _editorKeydown(event: KeyboardEvent) {
 		if (!(event.ctrlKey || event.metaKey)) return;
 		const key = event.key.toLowerCase();
-		if (!event.altKey && !event.shiftKey && key === "k") {
-			event.preventDefault();
-			event.stopPropagation();
-			await this.openForm("addLink");
-		} else if (!event.altKey && !event.shiftKey && key === "f") {
+		if (!event.altKey && !event.shiftKey && key === "f") {
 			event.preventDefault();
 			event.stopPropagation();
 			await this.openFindReplace(false);
-		} else if (key === "h" || (event.altKey && key === "f")) {
+		} else if (
+			!this.readonly &&
+			!event.altKey &&
+			!event.shiftKey &&
+			key === "k"
+		) {
+			event.preventDefault();
+			event.stopPropagation();
+			await this.openForm("addLink");
+		} else if (
+			!this.readonly &&
+			(key === "h" || (event.altKey && key === "f"))
+		) {
 			event.preventDefault();
 			event.stopPropagation();
 			await this.openFindReplace(true);
@@ -314,7 +369,7 @@ export class Toolbar {
 		if (this._destroyed) return;
 		const form = this.forms.findReplace;
 		if (this.element.dataset.openForm === "findReplace" && form?.active) {
-			form.openWithMode?.(showReplace);
+			form.openWithMode?.(showReplace && !this.readonly);
 		}
 	}
 
@@ -350,6 +405,13 @@ export class Toolbar {
 
 	_editorState() {
 		if (this._destroyed || this.editor.isDestroyed) return;
+		if (this.readonly) {
+			for (const option of Object.values(this.options)) {
+				option.syncActive?.();
+			}
+			this._syncOutlineVisibility();
+			return;
+		}
 
 		const style = this.editor.getAttributes("textStyle");
 		this.forms.setColor?.setActiveColor?.(style.color);
@@ -485,16 +547,23 @@ export class Toolbar {
 		const toolRow = document.createElement("div");
 		toolRow.className = `@container/toolbar-row ${STYLES.editor.toolbar.section}`;
 		toolRow.setAttribute("role", "toolbar");
-		toolRow.setAttribute("aria-label", "Document formatting");
+		toolRow.setAttribute(
+			"aria-label",
+			this.readonly ? "Document tools" : "Document formatting",
+		);
 
-		const primaryTools = document.createElement("div");
-		primaryTools.className = "contents";
-		toolRow.appendChild(primaryTools);
+		let primaryTools: HTMLDivElement | null = null;
+		let menuTools: HTMLDivElement | null = null;
+		if (!this.readonly) {
+			primaryTools = document.createElement("div");
+			primaryTools.className = "contents";
+			toolRow.appendChild(primaryTools);
 
-		const menuTools = document.createElement("div");
-		menuTools.className = "contents";
-		menuTools.dataset.role = "toolbar-menus";
-		toolRow.appendChild(menuTools);
+			menuTools = document.createElement("div");
+			menuTools.className = "contents";
+			menuTools.dataset.role = "toolbar-menus";
+			toolRow.appendChild(menuTools);
+		}
 
 		const utilityTools = document.createElement("div");
 		utilityTools.className = STYLES.editor.toolbar.utilities;
@@ -522,8 +591,9 @@ export class Toolbar {
 
 		const findButton = document.createElement("button");
 		findButton.type = "button";
-		findButton.title = "Find & Replace";
-		findButton.setAttribute("aria-label", "Find & Replace");
+		const findLabel = this.readonly ? "Find in document" : "Find & Replace";
+		findButton.title = findLabel;
+		findButton.setAttribute("aria-label", findLabel);
 		findButton.setAttribute("aria-pressed", "false");
 		findButton.dataset.active = "false";
 		findButton.dataset.action = "findReplace";
@@ -537,7 +607,7 @@ export class Toolbar {
 
 		utilityTools.append(outlineButton, findButton);
 		this.element.appendChild(toolRow);
-		if (!this.document.draftOnly) {
+		if (!this.readonly && !this.document.draftOnly) {
 			const status = document.createElement("span");
 			status.dataset.role = "save-status";
 			status.dataset.saveState = "idle";
@@ -550,13 +620,15 @@ export class Toolbar {
 			if (this._saveState !== "idle") this.setSaveState(this._saveState);
 		}
 
-		for (const tool of TOOLBAR_TOOLS) {
-			const button = this._createToolbarButton(tool);
-			if (button) primaryTools.append(button);
-		}
-		for (const [key, menu] of Object.entries(TOOLBAR_MENUS)) {
-			const button = this._createToolbarMenu(key, menu);
-			if (button) menuTools.append(button);
+		if (primaryTools && menuTools) {
+			for (const tool of TOOLBAR_TOOLS) {
+				const button = this._createToolbarButton(tool);
+				if (button) primaryTools.append(button);
+			}
+			for (const [key, menu] of Object.entries(TOOLBAR_MENUS)) {
+				const button = this._createToolbarMenu(key, menu);
+				if (button) menuTools.append(button);
+			}
 		}
 		for (const tool of TOOLBAR_UTILITY_TOOLS) {
 			const button = this._createToolbarButton(tool);
@@ -746,5 +818,6 @@ export class Toolbar {
 		this.element?.removeEventListener("submit", this.formSubmit);
 		this.element?.removeEventListener("keydown", this.formKeydown);
 		document.removeEventListener("click", this.windowClick, { capture: true });
+		document.removeEventListener("keydown", this.documentKeydown);
 	}
 }

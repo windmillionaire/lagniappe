@@ -406,3 +406,138 @@ test("test_document_outline_visibility_navigation_and_focus_mode_docking", async
 		editor.destroy();
 	}
 });
+
+test("test_readonly_document_toolbar_shows_only_utility_tools_and_find_without_replace", async (t) => {
+	createBrowser(t, { html: "<div></div>" });
+	const { independentEditor } = await import(
+		"../../src/script/elements/editor/editor.ts"
+	);
+	const { Toolbar } = await import(
+		"../../src/script/elements/editor/toolbar.ts"
+	);
+
+	const tabWrapper = document.body.appendChild(document.createElement("div"));
+	tabWrapper.dataset.visible = "true";
+	const widget = tabWrapper.appendChild(document.createElement("div"));
+	const editorHost = widget.appendChild(document.createElement("div"));
+	const editor = independentEditor(
+		editorHost,
+		"<h1>Overview</h1><p>Findable phrase here.</p><h2>Details</h2><p>More text.</p>",
+		{ editable: false },
+	);
+	const toolbar = new Toolbar({
+		target: widget,
+		container: editorHost,
+		editor,
+		kind: "page",
+		readonly: true,
+	});
+	toolbar.init();
+	widget.prepend(toolbar.element);
+
+	try {
+		assert.equal(toolbar.element.dataset.readonly, "true");
+		assert.equal(
+			toolbar.element.querySelector("[data-role='toolbar-menus']"),
+			null,
+		);
+		assert.equal(
+			toolbar.element.querySelector("[data-role='save-status']"),
+			null,
+		);
+		const utilityButtons = Array.from(
+			toolbar.element.querySelectorAll(
+				"[data-role='toolbar-utilities'] > button",
+			),
+		).map((btn) => btn.title);
+		assert.deepEqual(utilityButtons, [
+			"Document Outline",
+			"Find in document",
+			"Toggle Focus",
+		]);
+		const outlineBtn = toolbar.element.querySelector(
+			"button[data-action='documentOutline']",
+		);
+		assert.equal(outlineBtn.hidden, false);
+
+		// Cmd/Ctrl+F at document level opens Find-only bar on read-only docs (where editor DOM cannot focus).
+		const findShortcut = new window.KeyboardEvent("keydown", {
+			key: "f",
+			ctrlKey: true,
+			bubbles: true,
+			cancelable: true,
+		});
+		document.dispatchEvent(findShortcut);
+		assert.equal(findShortcut.defaultPrevented, true);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		const findPanel = toolbar.element.querySelector(
+			"[data-role='editor-find-replace']",
+		);
+		assert.ok(findPanel);
+		assert.equal(toolbar.element.dataset.openForm, "findReplace");
+		assert.equal(
+			findPanel.querySelector("button[data-action='toggle-replace']").hidden,
+			true,
+		);
+		assert.equal(
+			findPanel.querySelector("[data-role='replace-row']").hidden,
+			true,
+		);
+
+		// Hidden Document tab must not hijack Cmd/Ctrl+F.
+		await toolbar.closeForm("findReplace");
+		tabWrapper.dataset.visible = "false";
+		const hiddenShortcut = new window.KeyboardEvent("keydown", {
+			key: "f",
+			ctrlKey: true,
+			bubbles: true,
+			cancelable: true,
+		});
+		document.dispatchEvent(hiddenShortcut);
+		assert.equal(hiddenShortcut.defaultPrevented, false);
+		tabWrapper.dataset.visible = "true";
+
+		// Outline jump uses sticky resting top + height instead of unstuck rect.bottom.
+		outlineBtn.click();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		assert.ok(toolbar.outline?.visible);
+		let scrolledTo = null;
+		window.scrollTo = (opts) => {
+			scrolledTo = opts;
+		};
+		toolbar.element.style.position = "sticky";
+		toolbar.element.style.top = "64px";
+		toolbar.element.getBoundingClientRect = () => ({
+			top: 240,
+			bottom: 304,
+			height: 64,
+			left: 0,
+			right: 1280,
+			width: 1280,
+			x: 0,
+			y: 240,
+			toJSON() {},
+		});
+		const h2El = editor.view.dom.querySelector("h2");
+		h2El.getBoundingClientRect = () => ({
+			top: 900,
+			bottom: 932,
+			height: 32,
+			left: 0,
+			right: 800,
+			width: 800,
+			x: 0,
+			y: 900,
+			toJSON() {},
+		});
+		const items = Array.from(
+			toolbar.outline.panel.querySelectorAll("button[data-heading-pos]"),
+		);
+		items[1].click();
+		// 900 - (64 sticky top + 64 height) - 16 gap = 756 (not 900 - 304 - 16 = 580)
+		assert.equal(scrolledTo?.top, 756);
+	} finally {
+		toolbar.destroy();
+		editor.destroy();
+	}
+});

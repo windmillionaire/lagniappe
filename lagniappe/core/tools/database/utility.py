@@ -384,23 +384,24 @@ def delete_entities(entities: Iterable[DomainEntity]) -> None:
 
 
 def delete_blobs(
-    private_paths: Sequence[str], public_paths: Sequence[str]
+    private_paths: Sequence[str],
+    public_paths: Sequence[str],
+    *,
+    generation_deletes: Sequence[dict[str, object]] = (),
+    allow_async: bool = True,
 ) -> list[str]:
     """Delete post-commit storage blobs and return provider error messages."""
-    errors = []
+    from . import blob_cleanup
 
-    def record_error(error):
-        errors.append(str(error))
-
-    if private_paths:
-        DATA.private_bucket.delete_blobs(
-            [path for path in private_paths if path], on_error=record_error
-        )
-    if public_paths:
-        DATA.public_bucket.delete_blobs(
-            [path for path in public_paths if path], on_error=record_error
-        )
-    return errors
+    return blob_cleanup.delete_blobs(
+        private_paths,
+        public_paths,
+        generation_deletes=cast(
+            "Sequence[blob_cleanup.GenerationBlobDelete]", generation_deletes
+        ),
+        allow_async=allow_async,
+        data_services=DATA,
+    )
 
 
 def update_site_fingerprints(*entities: Mapping[str, object]) -> list[Entity]:

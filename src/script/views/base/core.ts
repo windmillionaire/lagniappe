@@ -199,6 +199,15 @@ export default class Core extends ShellView {
 	declare private _pollingReconcileRunner: CoalescingRunner<void> | null;
 	declare private _offlineReplayTask: Promise<number> | null;
 	declare private _offlineColdListener: EventListener | null;
+	declare private _offlineWorkListener: EventListener | null;
+	declare private _beforeUnloadListener:
+		| ((event: BeforeUnloadEvent) => void)
+		| null;
+	declare _offlineSummary: {
+		mutationCount: number;
+		conflictCount: number;
+		syncCount: number;
+	};
 
 	constructor(node: ViewRoot) {
 		super(node);
@@ -231,6 +240,13 @@ export default class Core extends ShellView {
 		this._pollingReconcileRunner = null;
 		this._offlineReplayTask = null;
 		this._offlineColdListener = null;
+		this._offlineWorkListener = null;
+		this._beforeUnloadListener = null;
+		this._offlineSummary = {
+			mutationCount: 0,
+			conflictCount: 0,
+			syncCount: 0,
+		};
 		this.blurred = false;
 		this.blurredAt = null;
 	}
@@ -259,8 +275,45 @@ export default class Core extends ShellView {
 	init(): Promise<this> | Promise<void>;
 	async init() {
 		await super.init();
+		const mode = document
+			.querySelector("meta[name='mode']")
+			?.getAttribute("content");
+		if (mode !== "public") {
+			if (!this._offlineWorkListener) {
+				this._offlineWorkListener = () => {
+					void this.syncOfflineIndicator();
+				};
+				window.addEventListener(
+					"offline-work-changed",
+					this._offlineWorkListener,
+				);
+			}
+			if (!this._beforeUnloadListener) {
+				this._beforeUnloadListener = (event: BeforeUnloadEvent) => {
+					if (!this.hasUnsavedChanges()) return;
+					event.preventDefault();
+					event.returnValue = "";
+				};
+				window.addEventListener("beforeunload", this._beforeUnloadListener);
+			}
+		}
 		initializeCoreServices(this);
 		return this;
+	}
+
+	hasUnsavedChanges(): boolean {
+		for (const component of Object.values(this.components ?? {})) {
+			for (const widget of Object.values(component.widgets ?? {})) {
+				if (
+					widget &&
+					widget.unsavedState === true &&
+					widget.target?.isConnected !== false
+				) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	reportStartupError(
@@ -476,19 +529,114 @@ export default class Core extends ShellView {
 		this.offline = !this.online;
 	}
 
+	_renderOfflineIndicator(isOffline: boolean) {
+		if (!this.offlineIndicator) return;
+		const { mutationCount, conflictCount, syncCount } = this._offlineSummary;
+		const pendingTotal = mutationCount + syncCount;
+		const visible = isOffline || pendingTotal > 0 || conflictCount > 0;
+		this.offlineIndicator.dataset.visible = visible ? "true" : "false";
+		this.offlineIndicator.setAttribute(
+			"aria-hidden",
+			visible ? "false" : "true",
+		);
+		this.offlineIndicator.tabIndex = visible ? 0 : -1;
+
+		let label = "Offline status";
+		if (conflictCount > 0) {
+			label = `Sync conflict — ${conflictCount} ${conflictCount === 1 ? "item needs" : "items need"} review`;
+		} else if (isOffline && pendingTotal > 0) {
+			label = `Offline — ${pendingTotal} pending ${pendingTotal === 1 ? "change" : "changes"}`;
+		} else if (!isOffline && pendingTotal > 0) {
+			label = `Syncing — ${pendingTotal} pending ${pendingTotal === 1 ? "change" : "changes"}`;
+		}
+		this.offlineIndicator.setAttribute("aria-label", label);
+		this.offlineIndicator.title = label;
+
+		const badge = this.offlineIndicator.querySelector<HTMLElement>(
+			"[data-role='offline-badge']",
+		);
+		if (badge) {
+			if (conflictCount > 0) {
+				badge.dataset.state = "conflict";
+				badge.textContent = String(conflictCount);
+			} else if (pendingTotal > 0) {
+				badge.dataset.state = "pending";
+				badge.textContent = String(pendingTotal);
+			} else {
+				badge.dataset.state = "hidden";
+				badge.textContent = "";
+			}
+		}
+	}
+
+	async syncOfflineIndicator(
+		summary?: Partial<{
+			mutationCount: number;
+			conflictCount: number;
+			syncCount: number;
+		}>,
+	) {
+		if (this._destroyed) return;
+		if (summary) {
+			this._offlineSummary = {
+				mutationCount:
+					summary.mutationCount ?? this._offlineSummary.mutationCount,
+				conflictCount:
+					summary.conflictCount ?? this._offlineSummary.conflictCount,
+				syncCount: summary.syncCount ?? this._offlineSummary.syncCount,
+			};
+		} else {
+			const queueRecords = Array.isArray(this.offlineQueue?.records)
+				? this.offlineQueue.records
+				: null;
+			const queueConflicts = Array.isArray(this.offlineQueue?.conflicts)
+				? this.offlineQueue.conflicts
+				: queueRecords
+					? queueRecords.filter((record) => Boolean(record.conflict_state))
+					: null;
+			if (queueRecords) {
+				this._offlineSummary.mutationCount = queueRecords.length;
+			}
+			if (queueConflicts) {
+				this._offlineSummary.conflictCount = queueConflicts.length;
+			}
+			try {
+				const { inspectOfflineWork } = await import(
+					"../../shared/offlineWork.ts"
+				);
+				if (this._destroyed) return;
+				const inspected = await inspectOfflineWork(this);
+				if (this._destroyed) return;
+				const liveRecords = Array.isArray(this.offlineQueue?.records)
+					? this.offlineQueue.records
+					: null;
+				const liveConflicts = Array.isArray(this.offlineQueue?.conflicts)
+					? this.offlineQueue.conflicts
+					: liveRecords
+						? liveRecords.filter((record) => Boolean(record.conflict_state))
+						: null;
+				this._offlineSummary = {
+					mutationCount: liveRecords
+						? liveRecords.length
+						: inspected.mutationCount,
+					conflictCount: liveConflicts
+						? liveConflicts.length
+						: inspected.conflictCount,
+					syncCount: inspected.syncCount,
+				};
+			} catch {
+				// Best-effort badge refresh.
+			}
+		}
+		this._renderOfflineIndicator(!this.online);
+	}
+
 	get offline() {
 		return !this.online;
 	}
 
 	set offline(offline) {
-		if (this.offlineIndicator) {
-			this.offlineIndicator.dataset.visible = offline ? "true" : "false";
-			this.offlineIndicator.setAttribute(
-				"aria-hidden",
-				offline ? "false" : "true",
-			);
-			this.offlineIndicator.tabIndex = offline ? 0 : -1;
-		}
+		this._renderOfflineIndicator(Boolean(offline));
 		this.elt.dispatchEvent(
 			new CustomEvent("offline-status", {
 				detail: { offline: Boolean(offline) },
@@ -763,11 +911,29 @@ export default class Core extends ShellView {
 			const route = button.dataset.route;
 			if (!widgetName || !route) return;
 			const component = this.getComponent(widgetElt);
+			if (!component) return;
 			void (async () => {
-				const response = await request.get(route);
-				if (this._destroyed || !response || component?._destroyed) return;
-				const loaded = component?.widgets[widgetName];
+				const loaded = component.widgets[widgetName] as
+					| ((typeof component.widgets)[string] & {
+							paginate?(
+								direction: "previous" | "next",
+								route: string,
+								load: (url: string) => Promise<unknown>,
+							): Promise<boolean>;
+					  })
+					| undefined;
 				if (!loaded) return;
+				if (typeof loaded.paginate === "function") {
+					button.disabled = true;
+					try {
+						await loaded.paginate(control, route, (url) => request.get(url));
+					} finally {
+						if (button.isConnected) button.disabled = false;
+					}
+					return;
+				}
+				const response = await request.get(route);
+				if (this._destroyed || !response || component._destroyed) return;
 				if (loaded.prepareRefresh) {
 					const commit = await loaded.prepareRefresh(response);
 					if (!commit || this._destroyed || component._destroyed) return;
@@ -1057,6 +1223,17 @@ export default class Core extends ShellView {
 
 	destroy() {
 		super.destroy();
+		if (this._offlineWorkListener) {
+			window.removeEventListener(
+				"offline-work-changed",
+				this._offlineWorkListener,
+			);
+			this._offlineWorkListener = null;
+		}
+		if (this._beforeUnloadListener) {
+			window.removeEventListener("beforeunload", this._beforeUnloadListener);
+			this._beforeUnloadListener = null;
+		}
 		this._pollingReconcileRunner?.destroy();
 		this._reconcileRunner?.destroy();
 		this.SubmissionManager?.destroy();

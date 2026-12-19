@@ -71,3 +71,47 @@ def _complete_task(action, report, user, created, context=None):
             note="Recorded completion in task history and reopened the next occurrence.",
         )
     return task, [task], metadata
+
+
+def _reopen_task(action, report, user, created, context=None):
+    task = _resolve_entity(_data(action).get("task"), created, expected=Entities.TASK)
+    _require_allowed(
+        task.allowed(Action.EDIT, user=user),
+        "You do not have permission to reopen this task.",
+    )
+    context = context or {}
+    for dependency in action.get("depends_on") or []:
+        prior = context.get("action_records", {}).get(dependency) or {}
+        if prior.get("status") != "complete":
+            raise exceptions.ValidationError(
+                "Required prior updates did not finish; this task was not reopened."
+            )
+    if not task.completed:
+        return (
+            task,
+            [],
+            {
+                "note": "Task was already open; no changes made.",
+                "completion_state": _completion_state(task),
+            },
+        )
+    history_key = _prepared_output_key(
+        context,
+        suffix=":history",
+        record_key="history_output_key",
+    )
+    previous_histories = {history.urlsafe_key for history in task.new_history_created}
+    task.uncomplete(history_key=history_key)
+    histories = [
+        history
+        for history in task.new_history_created
+        if history.urlsafe_key not in previous_histories
+    ]
+    metadata = {
+        "note": "Reopened completed task and archived completion to task history.",
+        "completion_state": _completion_state(task),
+        "task_state_fingerprint": _task_state_fingerprint(task),
+    }
+    if histories:
+        metadata["created_histories"] = [_entity_result(history) for history in histories]
+    return task, [task], metadata

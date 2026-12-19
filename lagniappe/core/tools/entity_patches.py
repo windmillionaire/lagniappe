@@ -237,6 +237,11 @@ def _copy_entity(entity):
     result._db = deepcopy(entity.db)
     result.attach(entity.related_entities)
     result._mutation_intents = list(entity.mutation_intents)
+    if entity.entity_kind == "task":
+        if getattr(entity, "_completion_transition", None) is not None:
+            result._completion_transition = deepcopy(entity._completion_transition)
+        if getattr(entity, "_completion_write_guards", None):
+            result._completion_write_guards = deepcopy(entity._completion_write_guards)
     if entity.entity_kind == "file":
         result._processes = deepcopy(entity._processes)
     if isinstance(result, Entities.PROJECT):

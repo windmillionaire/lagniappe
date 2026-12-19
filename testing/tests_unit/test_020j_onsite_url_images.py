@@ -444,20 +444,21 @@ def test_onsite_planner_tool_loop_stages_verifies_commits_only_used_image_and_re
                 usage_metadata=None,
             )
 
-        # Turn 2: Inspect the preview parts sent to Gemini and return the proposal.
-        tool_turn = contents[-2]
-        preview_turn = contents[-1]
+        # Turn 2: Inspect the tool responses and preview parts sent to Gemini in one user turn.
+        user_turn = contents[-1]
+        assert user_turn.role == "user"
         tool_payloads = [
             json.loads(p.function_response.response["result"])
-            for p in tool_turn.parts
+            for p in user_turn.parts
+            if getattr(p, "function_response", None) is not None
         ]
         bad_ref = tool_payloads[0]["report_file_ref"]
         good_ref = tool_payloads[1]["report_file_ref"]
 
         # Both labeled inline previews were attached in the user turn.
-        preview_texts = [p.text for p in preview_turn.parts if getattr(p, "text", None)]
+        preview_texts = [p.text for p in user_turn.parts if getattr(p, "text", None)]
         preview_blobs = [
-            p.inline_data for p in preview_turn.parts if getattr(p, "inline_data", None)
+            p.inline_data for p in user_turn.parts if getattr(p, "inline_data", None)
         ]
         assert f"Fetched image preview for {bad_ref}:" in preview_texts
         assert f"Fetched image preview for {good_ref}:" in preview_texts

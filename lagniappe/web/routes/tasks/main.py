@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from flask import Request
     from flask.typing import ResponseReturnValue
     from lagniappe.core.entities import types as models
@@ -10,7 +11,7 @@ if TYPE_CHECKING:
     from lagniappe.web.auth import EntityContext
     from typing import Unpack
 
-from flask import abort, g, request, get_template_attribute, url_for
+from flask import abort, g, make_response, render_template, request, get_template_attribute, url_for
 from flask_login import current_user
 
 from lagniappe.core import exceptions
@@ -21,12 +22,15 @@ from lagniappe.core.definitions import (
     FetchReason,
     Resource,
 )
+from lagniappe.core.properties.home import normalize_task_scope
 from lagniappe.core.properties.task_scheduling import ScheduleType
 from lagniappe.core.properties.base_property import Property
 from lagniappe.core.entities import Entities, index
 from lagniappe.core.tools import dates
 from lagniappe.core.properties.schema import SchemaFields
 from lagniappe.core.tools.forms.definitions import history_groups, history_values_for
+from lagniappe.core.tools.forms.history_series import build_task_history_series
+from lagniappe.core.tools.database import task_history as task_history_db
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools import collaboration
 from lagniappe.core.tools.auth.references import (
@@ -609,6 +613,20 @@ def update_direct(
     return direct_uploads.direct_upload_response()
 
 
+def _apply_requested_schedule(
+    task: models.Task, form: Mapping[str, object]
+) -> None:
+    if _ai_schedule_requested(form):
+        require_ai_access(AI.CREATE)
+
+    schedule = task.properties.schedule.update(form)
+    if isinstance(schedule, ScheduleType) and schedule.generate:
+        schedule.create()
+
+    if isinstance(schedule, ScheduleType) and schedule.error:
+        raise exceptions.ValidationError(schedule.error)
+
+
 @tasks.route("<key>/create", methods=["POST"])
 @permission(Resource.PAGE, Action.EDIT)
 def create(
@@ -624,15 +642,10 @@ def create(
     if request.form.get("explain") or request.form.get("role") == "explain":
         return responses.error("Initial Prompt is no longer available.")
 
-    if _ai_schedule_requested(request.form):
-        require_ai_access(AI.CREATE)
-
-    schedule = task.properties.schedule.update(request.form)
-    if isinstance(schedule, ScheduleType) and schedule.generate:
-        schedule.create()
-
-    if isinstance(schedule, ScheduleType) and schedule.error:
-        return responses.error(schedule.error)
+    try:
+        _apply_requested_schedule(task, request.form)
+    except exceptions.ValidationError as e:
+        return responses.error(str(e))
 
     task.save()
     task.updated = False
@@ -647,17 +660,20 @@ def personal(
 ) -> ResponseReturnValue:
     """Create a quick task on the current user's own page (from home)."""
     page = kwargs["entity"]
+    if _ai_schedule_requested(request.form):
+        require_ai_access(AI.CREATE)
     try:
         create_data = task_data(request, page)
         task = Entities.TASK.save_idempotent(
             create_data,
             actor=authenticated_user(),
             offline_id=request.form.get("offline-id"),
+            prepare=lambda created: _apply_requested_schedule(created, request.form),
         )
     except exceptions.ValidationError as e:
         return responses.error(str(e))
 
-    return _home_task_response(task)
+    return _home_task_response(task, scope=request.form.get("scope"))
 
 
 @tasks.route("<key>/archived-submission", methods=["GET"])
@@ -718,7 +734,94 @@ def history(
         ),
     }
     template = get_template_attribute("tasks/history.html", "completion_history")
-    return template(groups, pagination=pagination), 200
+    expand_url = url_for("tasks.history_view", key=task.urlsafe_key)
+    total_with_current = total + (1 if task.completed else 0)
+    return template(
+        groups,
+        pagination=pagination,
+        expand_url=expand_url,
+        total_with_current=total_with_current,
+    ), 200
+
+
+@tasks.route("<key>/history/data", methods=["GET"])
+@permission(Resource.TASK, Action.VIEW, no_store=True)
+def history_data(
+    key: str, **kwargs: Unpack[EntityContext[models.Task]]
+) -> ResponseReturnValue:
+    task = kwargs["entity"]
+    requested_limit = request.args.get("limit", type=int)
+    limit = (
+        max(1, min(requested_limit, task_history_db.SERIES_MAX_LIMIT))
+        if requested_limit is not None
+        else task_history_db.SERIES_MAX_LIMIT
+    )
+    payload = build_task_history_series(
+        task,
+        limit=limit,
+        user_timezone=str(dates.user_timezone()),
+        can_edit=bool(task.allowed(Action.EDIT)),
+    )
+    etag = payload["etag"]
+    g.NO_CACHE = False
+    g.fingerprint = etag
+    if request.if_none_match.contains(etag):
+        response = make_response("", 304)
+        response.headers["Cache-Control"] = "private, no-cache"
+        return response
+    response = make_response(responses.json_response(payload))
+    response.headers["Cache-Control"] = "private, no-cache"
+    return response
+
+
+def _schedule_summary_label(schedule: object) -> str:
+    if not isinstance(schedule, dict):
+        return ""
+    recurring = schedule.get("recurring")
+    if isinstance(recurring, dict) and recurring.get("interval") and recurring.get("unit"):
+        interval = int(recurring["interval"])
+        unit = str(recurring["unit"])
+        return f"Every {interval} {unit}{'s' if interval != 1 else ''} after completion"
+    scheduled = schedule.get("scheduled")
+    if isinstance(scheduled, dict):
+        return str(scheduled.get("user_prompt") or scheduled.get("mode") or "").strip()
+    periodic = schedule.get("periodic")
+    if isinstance(periodic, dict):
+        return str(periodic.get("user_prompt") or periodic.get("description") or "").strip()
+    return ""
+
+
+@tasks.route("<key>/history/view", methods=["GET"])
+@permission(Resource.TASK, Action.VIEW, no_store=True)
+def history_view(
+    key: str, **kwargs: Unpack[EntityContext[models.Task]]
+) -> ResponseReturnValue:
+    task = load_route_entity(kwargs["entity"], request=Fetch.direct())
+    page = task.page if getattr(task.properties.page, "is_set", False) else None
+    project = task.project if getattr(task.properties.project, "is_set", False) else None
+    schedule_summary = _schedule_summary_label(task.schedule)
+    page_url = (
+        url_for("pages.view", key=page.urlsafe_key, tab="tasks")
+        if page is not None and page.urlsafe_key
+        else None
+    )
+    project_url = (
+        url_for("projects.view", key=project.urlsafe_key)
+        if project is not None and project.urlsafe_key
+        else None
+    )
+    return render_template(
+        "tasks/history_view.html",
+        task=task,
+        page=page,
+        page_url=page_url,
+        project=project,
+        project_url=project_url,
+        schedule_summary=schedule_summary,
+        can_edit=bool(task.allowed(Action.EDIT)),
+        data_url=url_for("tasks.history_data", key=task.urlsafe_key),
+        back_url=page_url or url_for("tasks.task_index"),
+    )
 
 
 @tasks.route("<key>/completion-details", methods=["GET"])
@@ -736,10 +839,16 @@ def completion_details(
     return responses.form_submission(entity, original=isinstance(entity, Entities.TASK))
 
 
-def _home_task_response(task):
+def _home_task_response(task, scope: str | None = None):
+    normalized = normalize_task_scope(scope)
     due = task.properties.due_date.value
-    if not task.completed and scheduling.due_in_home_task_window(due):
-        return responses.home_task(task)
+    if not task.completed:
+        if normalized == "all":
+            return responses.home_task(task)
+        if normalized == "unscheduled" and due is None:
+            return responses.home_task(task)
+        if normalized == "due" and scheduling.due_in_home_task_window(due):
+            return responses.home_task(task)
 
     return responses.home_task_removed(task)
 
@@ -853,6 +962,18 @@ def _stale_occurrence() -> ResponseReturnValue:
     )
 
 
+def _apply_due_date_restore(task: models.Task, form: Mapping[str, str]) -> None:
+    restore_due = form.get("restoreDueDate", "").strip()
+    restore_postponed = form.get("restorePostponedFrom", "").strip()
+    task.due_date = restore_due or None
+    if restore_postponed:
+        task.db["postponed_from"] = (
+            task.properties.due_date.set_utc_datetime(restore_postponed)
+        )
+    else:
+        task.db.pop("postponed_from", None)
+
+
 @tasks.route("/<key>/complete", methods=["PUT"])
 @permission(Resource.TASK, Action.EDIT)
 def complete(
@@ -872,7 +993,7 @@ def complete(
                 actor=authenticated_user(), operation_id=operation_id, expected_occurrence=expected
             )
             if state == "replay":
-                return _home_task_response(task)
+                return _home_task_response(task, scope=request.form.get("scope"))
             if state == "stale":
                 return _stale_occurrence()
             if task.form:
@@ -884,6 +1005,8 @@ def complete(
             task.uncomplete(
                 submission_source=request.form.get("completion_submission", "modified"),
             )
+            if request.form.get("restore") == "true":
+                _apply_due_date_restore(task, request.form)
         task.save()
     except exceptions.MutationConflict as e:
         if completed and operation_id and expected:
@@ -894,14 +1017,14 @@ def complete(
             if not isinstance(current, Entities.TASK) or not current.allowed(Action.EDIT):
                 abort(404)
             if current.completion_receipt == task.completion_receipt:
-                return _home_task_response(current)
+                return _home_task_response(current, scope=request.form.get("scope"))
             if current.fingerprint != expected:
                 return _stale_occurrence()
         return responses.error(str(e))
-    except (exceptions.TaskCompletionError, exceptions.ValidationError) as e:
+    except (exceptions.TaskCompletionError, exceptions.ValidationError, ValueError) as e:
         return responses.error(str(e))
 
-    return _home_task_response(task)
+    return _home_task_response(task, scope=request.form.get("scope"))
 
 
 @tasks.route("/<key>/change-due-date", methods=["PUT"])
@@ -914,12 +1037,18 @@ def change_due_date(
         request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
     )
 
-    value = request.form.get("newDueDate")
-    if value is None:
-        task.due_date = None
+    if request.form.get("restore") == "true":
+        try:
+            _apply_due_date_restore(task, request.form)
+        except ValueError as error:
+            return responses.error(str(error))
     else:
-        task.postpone(value)
+        value = request.form.get("newDueDate")
+        if value is None or value == "null":
+            task.due_date = None
+        else:
+            task.postpone(value)
 
     task.save()
 
-    return _home_task_response(task)
+    return _home_task_response(task, scope=request.form.get("scope"))

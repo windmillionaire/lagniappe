@@ -1030,7 +1030,7 @@ def test_stale_schema_plan_keeps_review_and_explains_recovery(get_admin, get_use
     expect(report_page.proposal_actions).to_have_count(2)
     for index in range(2):
         expect(report_page.proposal_actions.nth(index)).to_have_attribute("data-skipped", "false")
-    expect(user.page.get_by_role("button", name="Revise Plan", exact=True)).to_have_count(0 if origin == "api" else 1)
+    expect(user.page.get_by_role("button", name="Revise Plan", exact=True)).to_have_count(1)
 
     # The live error has breathing room above it and before Execute Proposal.
     gaps = run_form.evaluate("""form => {

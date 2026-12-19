@@ -1,6 +1,3 @@
-from collections.abc import Sequence
-from typing import cast
-
 from ..definitions import FieldType, FilterOptions, Ordering
 from ..exceptions import ValidationError
 from ..mixins import AIMixin, ColumnMixin, FilterMixin
@@ -57,23 +54,33 @@ class Checkbox(ColumnMixin, AIMixin, FilterMixin, SchemaProperty[bool]):
 
     @property
     def sort_value(self) -> bool | None:
-        return self.filter_value
+        if not self.is_set:
+            return None
+        return bool(self.value)
 
     @property
     def column_value(self) -> bool | None:
-        return self.filter_value
+        if not self.is_set:
+            return None
+        return bool(self.value)
 
     # Ingress Attributes
     def validate_import(self, value: object) -> None:
         try:
-            if value:
-                value = str(cast(Sequence[object], value)[0]).lower().strip()
-                if value in ["false", "0", "no", "n"]:
+            if isinstance(value, (list, tuple)):
+                raw = value[0] if value else None
+            else:
+                raw = value
+            if isinstance(raw, bool):
+                self.value = raw
+            elif raw not in (None, ""):
+                text = str(raw).lower().strip()
+                if text in {"false", "0", "no", "n", "off"}:
                     self.value = False
-                elif value:
+                elif text:
                     self.value = True
                 else:
-                    raise ValueError
+                    self.value = False
             else:
                 self.value = False
         except ValidationError as e:
@@ -88,7 +95,7 @@ class Checkbox(ColumnMixin, AIMixin, FilterMixin, SchemaProperty[bool]):
     def ai_value(self) -> bool | None:
         if not self.is_set:
             return None
-        return self.filter_value
+        return bool(self.value)
 
     @property
     def filter_value(self) -> bool | None:

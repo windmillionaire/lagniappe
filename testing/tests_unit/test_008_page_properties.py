@@ -797,3 +797,136 @@ def test_page_image_asset_lifecycle_and_projections():
     assert image.column_value is None
     assert image.filter_value is False
     assert image.sort_value is False
+
+
+@pytest.mark.unit
+def test_page_save_submission_reconciles_links_and_persists_linked_pages(monkeypatch):
+    import json
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from config.datastore import encode_urlsafe_key
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.mutations.delete import DeleteCollector
+    from lagniappe.core.tools.database import get as database_get
+
+    def _ds_row(kind: str, entity_id: str, data: dict[str, object]) -> DatastoreEntity:
+        row = DatastoreEntity(key=Key(kind, entity_id, project="test-project"))
+        row.update(data)
+        return row
+
+    target_page = Entities.PAGE(
+        _ds_row(
+            "instances",
+            "target-1",
+            {"type": "page", "name": "Renamed Target", "hash": "tgt1", "active": True},
+        )
+    )
+    deleted_key = Key("instances", "deleted-1", project="test-project")
+    deleted_urlsafe = encode_urlsafe_key(deleted_key)
+
+    form = Entities.FORM(
+        _ds_row(
+            "models",
+            "link-form",
+            {
+                "type": "form",
+                "name": "Links",
+                "form_type": "page",
+                "schema": [
+                    {
+                        "id": "primary_ref",
+                        "type": "link",
+                        "location": "in",
+                        "title": "Primary Ref",
+                    },
+                    {
+                        "id": "stale_ref",
+                        "type": "link",
+                        "location": "in",
+                        "title": "Stale Ref",
+                    },
+                    {
+                        "id": "self_ref",
+                        "type": "link",
+                        "location": "in",
+                        "title": "Self Ref",
+                    },
+                ],
+            },
+        )
+    )
+    source_page = Entities.PAGE(
+        _ds_row(
+            "instances",
+            "source-1",
+            {
+                "type": "page",
+                "name": "Source Page",
+                "hash": "src1",
+                "active": True,
+                "form": form.key,
+                "submission": json.dumps(
+                    {
+                        "primary_ref": {
+                            "id": target_page.urlsafe_key,
+                            "name": "Old Name",
+                            "hash": "tgt1",
+                            "kind": "page",
+                        },
+                        "stale_ref": {
+                            "id": deleted_urlsafe,
+                            "name": "Gone Page",
+                            "hash": "gone1",
+                            "kind": "page",
+                        },
+                        "self_ref": {
+                            "id": encode_urlsafe_key(
+                                Key("instances", "source-1", project="test-project")
+                            ),
+                            "name": "Source Page",
+                            "hash": "src1",
+                            "kind": "page",
+                        },
+                    }
+                ),
+            },
+        )
+    )
+    source_page.properties.form._value = form
+
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *keys, request=None, **_kw: [
+            target_page for k in keys if k == target_page.key
+        ],
+    )
+    source_page.save_submission()
+
+    saved_sub = json.loads(source_page.db["submission"])
+    assert saved_sub["primary_ref"]["name"] == "Renamed Target"
+    assert "stale_ref" not in saved_sub
+    assert source_page.db["linked_pages"] == [target_page.key]
+
+    # Delete cascade cleans linked_pages on referencing Page
+    monkeypatch.setattr(
+        database_get,
+        "referencing_pages",
+        lambda p, **_kw: [source_page.db] if p.key == target_page.key else [],
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *items, request=None, **_kw: [
+            source_page
+            for item in items
+            if getattr(item, "key", item) == source_page.key
+        ],
+    )
+    collector = DeleteCollector(Entities)
+    collector.page_page_references(target_page)
+    assert "linked_pages" not in source_page.db
+    assert any(
+        s.entity is source_page and "linked_pages" in s.properties
+        for s in collector.survivors
+    )

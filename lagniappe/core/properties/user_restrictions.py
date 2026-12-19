@@ -357,6 +357,7 @@ class Restrictions(Property[list[str], "User"]):
             "can_create_pages": can_create_pages,
             "can_create_model_tasks": can_create_models or can_edit_projects,
             "can_update_pages": can_edit_pages,
+            "can_update_projects": can_edit_projects,
             "can_update_tasks": can_edit_tasks,
             "can_update_forms": can_edit_forms,
             "can_delete_pages": can_delete_pages,
@@ -462,10 +463,13 @@ class Restrictions(Property[list[str], "User"]):
         )
         if not can_initiate_messages and not is_demo_guest and self._session_enabled():
             owner = cache.get_owner_projection()
-            can_initiate_messages = bool(
-                owner
-                and owner.get("allow_messages_and_mentions")
-                and owner.get("key") != self.entity.urlsafe_key
+            can_initiate_messages = any(
+                bool(
+                    projection
+                    and projection.get("allow_messages_and_mentions")
+                    and projection.get("key") != self.entity.urlsafe_key
+                )
+                for projection in (owner, *cache.get_admin_projections())
             )
         category_edit = (
             []

@@ -22,9 +22,17 @@ from .base_db import DBProperty
 from .base_property import Property
 from .base_filters import Filters
 from .common_related import AttachedForm, RelatedForm, RelatedModelTask
-from .common_entity import Name
-from .task_dates import Completed, DueDate
-from .task_related import AssignedTo, HasSignature, HasStatus, TaskCategories
+from .common_entity import Created, Description, Modified, Name
+from .task_dates import Completed, CompletedOn, DueDate
+from .task_related import (
+    AssignedBy,
+    AssignedTo,
+    CompletedBy,
+    HasSignature,
+    HasStatus,
+    TaskCategories,
+    TaskPage,
+)
 
 
 class ModelTasks(RelatedEntityListMixin["ModelTask"], Property[list["ModelTask"], "Project"]):
@@ -80,12 +88,19 @@ class ProjectFilters(Filters["Project"]):
         self.filter_kind = "task"
         self.filter_fields = [
             Name,
+            Description,
+            TaskPage,
             TaskCategories,
             AssignedTo,
+            AssignedBy,
             DueDate,
             Completed,
+            CompletedOn,
+            CompletedBy,
             HasSignature,
             HasStatus,
+            Created,
+            Modified,
         ]
 
     @property

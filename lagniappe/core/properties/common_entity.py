@@ -217,7 +217,7 @@ class Description(CacheMixin, ColumnMixin, AIMixin, FilterMixin, DBProperty[str]
         return "description"
 
 
-class Created(DateMixin, ColumnMixin, FilterMixin, DBProperty[datetime]):
+class Created(DateMixin, AIMixin, ColumnMixin, FilterMixin, DBProperty[datetime]):
     """Entity creation timestamp. Read-only after creation.
 
     Set:
@@ -234,6 +234,10 @@ class Created(DateMixin, ColumnMixin, FilterMixin, DBProperty[datetime]):
     _label = "Created"
     _icon = "date"
 
+    @property
+    def ai_key(self) -> str:
+        return self.id
+
     def update(self) -> None:
         if super().value:
             return
@@ -246,7 +250,7 @@ class Created(DateMixin, ColumnMixin, FilterMixin, DBProperty[datetime]):
     _editable = False
 
 
-class Modified(DateMixin, ColumnMixin, FilterMixin, DBProperty[datetime]):
+class Modified(DateMixin, AIMixin, ColumnMixin, FilterMixin, DBProperty[datetime]):
     """Entity last-modified timestamp.
 
     Set:
@@ -262,6 +266,10 @@ class Modified(DateMixin, ColumnMixin, FilterMixin, DBProperty[datetime]):
     _id = "modified"
     _label = "Modified"
     _icon = "date"
+
+    @property
+    def ai_key(self) -> str:
+        return self.id
 
     def update(self) -> None:
         self._write_db_value(datetime.now(UTC))

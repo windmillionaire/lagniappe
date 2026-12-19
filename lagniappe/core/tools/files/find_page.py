@@ -19,8 +19,13 @@ FUZZY_MATCH_THRESHOLD = 80
 WEAK_MATCH_THRESHOLD = 90
 
 
-def find_page(value: object, match_field_label: str = "Name", fuzzy: bool | None = False, error_label: str | None = None) -> PageMatch:
-    """Find a page by name or cached form-field snippet for CSV imports."""
+def find_page(
+    value: object,
+    match_field_label: str = "Name",
+    fuzzy: bool | None = False,
+    error_label: str | None = None,
+) -> PageMatch:
+    """Find a page by name or cached text form-field value for CSV imports."""
     result: PageMatch = {"id": None, "warnings": [], "errors": []}
     lookup_value = _lookup_value(value)
     label = error_label or match_field_label
@@ -29,9 +34,17 @@ def find_page(value: object, match_field_label: str = "Name", fuzzy: bool | None
         result["errors"].append(f"No page found for {label}: '{lookup_value}'")
         return result
 
-    search_results = cache.kind_search(
-        lookup_value, "page", Restriction.UNRESTRICTED, Restriction.BELONGS_TO_ALL
-    )
+    if match_field_label.lower() == "name":
+        search_results = cache.kind_search(
+            lookup_value, "page", Restriction.UNRESTRICTED, Restriction.BELONGS_TO_ALL
+        )
+    else:
+        search_results = cache.page_field_search(
+            lookup_value,
+            match_field_label,
+            Restriction.UNRESTRICTED,
+            Restriction.BELONGS_TO_ALL,
+        )
     candidates = _page_candidates(search_results, match_field_label)
 
     if not candidates:
@@ -61,7 +74,7 @@ def find_page(value: object, match_field_label: str = "Name", fuzzy: bool | None
     return result
 
 
-def _lookup_value(value):
+def _lookup_value(value: object) -> str | None:
     if isinstance(value, list):
         value = " ".join(
             str(item).strip()
@@ -73,7 +86,7 @@ def _lookup_value(value):
     return value or None
 
 
-def _page_candidates(search_results, match_field_label):
+def _page_candidates(search_results, match_field_label) -> dict[str, str]:
     if match_field_label.lower() == "name":
         return {r["name"]: r["id"] for r in search_results if r.get("name")}
 

@@ -173,6 +173,14 @@ const FEATURE_CHUNK_MODULES = {
 		"widgets/tables/sorting.mjs",
 		"widgets/tables/visibility.mjs",
 	],
+	"table-aggregation": [
+		"widgets/tables/aggregationMath.mjs",
+		"widgets/tables/aggregation.mjs",
+	],
+	"history-charts": [
+		"widgets/charts/chartMath.mjs",
+		"widgets/charts/historyCharts.mjs",
+	],
 	"page-tools": [
 		"widgets/documentSettings.mjs",
 		"widgets/pagePhoto.mjs",
@@ -716,6 +724,8 @@ const PRECACHE_CORE_CHUNKS = new Set([
 	"chunks/ui-resources.js",
 	"chunks/ui-controls.js",
 	"chunks/modal.js",
+	"chunks/toast.js",
+	"chunks/noteEditor.js",
 	"chunks/upstreamUnavailable.js",
 	"chunks/offline.js",
 	"chunks/offline-replay.js",

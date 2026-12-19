@@ -74,16 +74,19 @@
       <li>
         <strong>Prepare a clean <code>.csv</code> or <code>.tsv</code> file</strong>
         with one type of record per file and a clear header row. To match an
-        existing form automatically, open a category’s or form’s actions menu
-        and choose <strong>Download CSV template</strong> for a ready-to-fill
-        header file.
+        existing form automatically, open a category’s, project’s, model task’s,
+        or form’s actions menu (for users with Create permission) and choose
+        <strong>Download CSV template</strong> for a ready-to-fill header file.
       </li>
       <li>
         <strong>Upload and map columns</strong> in
-        <strong>Admin → Import Data</strong>. Choose <strong>Page</strong> or
-        <strong>Task</strong>, pick or create a form, and match columns to form
-        fields. On page imports, you can also map a long-form notes or Markdown
-        column straight into each page’s <strong>Document</strong>.
+        <strong>Admin → Import Data</strong> (or via <strong>Import CSV</strong>
+        in a Category or Project actions menu). Choose <strong>Page</strong> or
+        <strong>Task</strong>, pick or create a form (choosing a
+        <strong>Multi-value separator</strong> if needed on existing forms), and
+        match columns to form fields. On page imports, you can also map a
+        long-form notes or Markdown column straight into each page’s
+        <strong>Document</strong>.
       </li>
       <li>
         <strong>Review and run.</strong> Check
@@ -172,7 +175,7 @@
       Administrators also have two built-in views for keeping an active site
       healthy after updates or checking how it’s being used.
     </p>
-    {% call disclosure("Apply Updates and Refresh Cache", "In-app data migrations and rebuilding the Redis search index.", "siteSettings", "task") %}
+    {% call disclosure("Apply Updates, Refresh Cache, and health checks", "In-app data migrations, Redis index rebuilds, Workspace Health, and SMTP testing.", "siteSettings", "task") %}
       <ul class="list-disc space-y-2 ps-5">
         <li>
           <strong>Apply Updates</strong> (under
@@ -181,11 +184,22 @@
           attention, inspect the listed record links and retry once fixed.
         </li>
         <li>
-          <strong>Refresh Cache</strong> rebuilds the Redis search index and
-          packaged Help entries from your stored records. Use it after an
-          upgrade or a Redis reset rather than as routine upkeep; searches may
-          return partial results while it runs. It stays disabled until pending
-          site updates finish.
+          <strong>Refresh Cache</strong> rebuilds the Redis search index,
+          filter projections, and packaged Help entries from your stored
+          records. Use it after an upgrade or a Redis reset rather than as
+          routine upkeep; searches may return partial results while it runs. It
+          stays disabled until pending site updates finish.
+        </li>
+        <li>
+          <strong>Workspace Health</strong> (<strong>Run health check</strong>)
+          scans on demand for dead group references (with one-click
+          <strong>Clean up dead group references</strong>), invited users who
+          have never signed in, unused forms, and auto-paused automations.
+        </li>
+        <li>
+          <strong>Email &amp; SMTP</strong> summarizes outbound SMTP and inbound
+          AI Email status and includes <strong>Send test email to me</strong> to
+          verify mail delivery directly from the browser.
         </li>
       </ul>
     {% endcall %}
@@ -193,10 +207,11 @@
       <p>
         Open <strong>Navigation → Analytics</strong> (Administrators and Owner)
         to review optional <strong>Site Activity</strong> (page views, public
-        views, logins, and top pages) and <strong>AI Observability</strong>
-        (generation counts, tokens, breakdowns by workflow and model, and any
-        in-flight or stale AI calls). Both panels include controls to prune older
-        records.
+        views including <code>/public/</code>, logins, and clickable
+        <strong>Top Pages</strong> grouped cleanly across slug and title
+        changes) and <strong>AI Observability</strong> (generation counts,
+        tokens, breakdowns by workflow and model, and any in-flight or stale AI
+        calls). Both panels include controls to prune older records.
       </p>
     {% endcall %}
   </section>

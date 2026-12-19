@@ -15,6 +15,7 @@ from lagniappe.core.tools.database import get as database_get
 
 from ..page_document import DOC_IMAGE_PREFIX
 from ..references import HASH_REFERENCE_REGEX, hash_reference
+from ..reporting.contracts.actions import DOCUMENT_ACTION_TYPES
 from ..reporting.document_images import extract_document_markdown_image_refs
 from ..reporting.execution.failures import public_failure_reason
 from .validation import _walk_strings
@@ -168,7 +169,7 @@ def public_plan_proposal(report: AIReport, user: User | None = None) -> dict[str
         action.pop("_page_image", None)
         action.pop("_artifact_update", None)
         data = action.get("data") if isinstance(action, dict) else None
-        if isinstance(data, dict) and action.get("type") in {"create_page", "append_page_document", "replace_page_document"}:
+        if isinstance(data, dict) and action.get("type") in DOCUMENT_ACTION_TYPES:
             data.pop("document", None)
     public.pop("answer_html", None)
     if user is not None:

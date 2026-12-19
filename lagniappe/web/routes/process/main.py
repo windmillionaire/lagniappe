@@ -276,6 +276,7 @@ def ingress() -> ResponseReturnValue:
             create_process_notification(
                 {"user_key": user_key} if isinstance(user_key, str) else {},
                 f"Data import complete for {file.name}",
+                target=file.category or file.project or file,
             )
         elif outcome.dispatch_next:
             try:
@@ -339,6 +340,72 @@ def reconcile_restrictions() -> ResponseReturnValue:
         exceptions.capture(error, context={"operation": "reconcile-restrictions"})
         return jsonify({"success": False, "retry": True}), 503
     return jsonify({"success": True})
+
+
+@process.route("/delete-blobs", methods=["POST"])
+def delete_blobs() -> ResponseReturnValue:
+    """Execute one bounded Cloud Tasks chunk of post-commit Cloud Storage blob deletions."""
+    from lagniappe.core.tools.database import blob_cleanup
+
+    payload: dict[str, object] = g.process_payload
+    allowed_keys = {"private_paths", "public_paths", "generation_deletes"}
+    if not set(payload) <= allowed_keys:
+        return jsonify({"success": False, "error": "Invalid blob cleanup payload."}), 400
+
+    raw_private = payload.get("private_paths", [])
+    raw_public = payload.get("public_paths", [])
+    raw_gen = payload.get("generation_deletes", [])
+    if (
+        not isinstance(raw_private, list)
+        or not isinstance(raw_public, list)
+        or not isinstance(raw_gen, list)
+    ):
+        return jsonify({"success": False, "error": "Invalid blob cleanup payload."}), 400
+
+    total = len(raw_private) + len(raw_public) + len(raw_gen)
+    if total > blob_cleanup.BLOB_DELETE_MAX_TASK_ITEMS:
+        return jsonify({"success": False, "error": "Blob cleanup batch too large."}), 400
+
+    private_paths: list[str] = []
+    for raw in raw_private:
+        validated = blob_cleanup.validate_blob_path(raw)
+        if validated is None:
+            return jsonify({"success": False, "error": "Invalid private blob path."}), 400
+        private_paths.append(validated)
+
+    public_paths: list[str] = []
+    for raw in raw_public:
+        validated = blob_cleanup.validate_blob_path(raw)
+        if validated is None:
+            return jsonify({"success": False, "error": "Invalid public blob path."}), 400
+        public_paths.append(validated)
+
+    generation_deletes: list[blob_cleanup.GenerationBlobDelete] = []
+    for raw in raw_gen:
+        normalized = blob_cleanup.normalize_generation_delete(raw)
+        if normalized is None:
+            return jsonify(
+                {"success": False, "error": "Invalid generation blob delete entry."}
+            ), 400
+        generation_deletes.append(normalized)
+
+    errors = blob_cleanup.delete_blobs(
+        private_paths,
+        public_paths,
+        generation_deletes=generation_deletes,
+        allow_async=False,
+    )
+    if errors:
+        exceptions.capture(
+            RuntimeError(f"Blob cleanup failed for {len(errors)} object(s)."),
+            context={
+                "operation": "process-delete-blobs",
+                "error_count": len(errors),
+                "sample_error": errors[0],
+            },
+        )
+        return jsonify({"success": False, "retry": True}), 503
+    return jsonify({"success": True}), 200
 
 
 @process.route("/automation-run", methods=["POST"])

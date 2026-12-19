@@ -984,3 +984,132 @@ test("test_filter_bar_retries_saved_filters_after_transient_load_failure", async
 	await widget.toggleSavedPopover();
 	assert.equal(calls, 2);
 });
+
+test("test_baselist_handles_offline_page_note_queue_and_cancel", async (t) => {
+	createBrowser(t, {
+		html: `<ul data-widget="BaseList" data-offline-surface="page" data-route="/pages/p1/notes" data-persistent="true"></ul>`,
+	});
+	const { BaseList } = await import(
+		"../../src/script/elements/base/baseList.ts"
+	);
+	const ul = document.querySelector("ul");
+	const list = new BaseList({
+		target: ul,
+		name: "BaseList",
+		component: { active: null },
+		view: { addFlash() {} },
+	});
+	list.init();
+
+	const record = {
+		id: "rec-1",
+		kind: "note",
+		action: "create",
+		route: "/pages/p1/notes",
+		client_key: "offline:rec-1",
+		fields: [
+			["body", "Offline page note"],
+			["visibility", "everyone"],
+		],
+	};
+	const queue = {
+		field: (rec, name) => rec.fields.find(([k]) => k === name)?.[1] || "",
+		response: (element) => {
+			const doc = document.implementation.createHTMLDocument("");
+			doc.body.appendChild(element);
+			return { ok: true, html: doc };
+		},
+	};
+
+	const queuedResponse = list.handleOfflineQueue({
+		phase: "queued",
+		queue,
+		record,
+	});
+	assert.ok(queuedResponse?.html);
+	list.created(queuedResponse);
+	list.postreconcile();
+	assert.equal(ul.querySelectorAll("li[data-key='offline:rec-1']").length, 1);
+	assert.match(ul.textContent, /Offline page note/);
+	assert.match(ul.textContent, /Pending sync/);
+
+	await list.handleOfflineQueue({ phase: "cancelled", queue, record });
+	assert.equal(ul.querySelectorAll("li[data-key='offline:rec-1']").length, 0);
+	list.destroy();
+});
+
+test("test_base_list_paginate_steps_back_one_page_at_a_time", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div id="pages">
+				<ul data-widget="HomePageList" data-route="/l/get/pages" data-visible="true">
+					<li data-key="p1">Page 1</li>
+					<button type="button" lp-control="next" data-route="/l/get/pages?cursor=c1">Next</button>
+				</ul>
+			</div>
+		`,
+	});
+	const { BaseList } = await esmock(
+		"../../src/script/elements/base/baseList.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: async (cb) => cb(),
+			},
+		},
+	);
+
+	const pages = {
+		"/l/get/pages": `<ul data-widget="HomePageList" data-route="/l/get/pages" data-visible="true"><li data-key="p1">Page 1</li><button type="button" lp-control="next" data-route="/l/get/pages?cursor=c1">Next</button></ul>`,
+		"/l/get/pages?cursor=c1": `<ul data-widget="HomePageList" data-route="/l/get/pages" data-visible="true"><li data-key="p2">Page 2</li><button type="button" lp-control="previous" data-route="/l/get/pages">Prev</button><button type="button" lp-control="next" data-route="/l/get/pages?cursor=c2">Next</button></ul>`,
+		"/l/get/pages?cursor=c2": `<ul data-widget="HomePageList" data-route="/l/get/pages" data-visible="true"><li data-key="p3">Page 3</li><button type="button" lp-control="previous" data-route="/l/get/pages">Prev</button></ul>`,
+	};
+	const loadedUrls = [];
+	const loader = async (url) => {
+		loadedUrls.push(url);
+		const frag = document.createElement("div");
+		frag.innerHTML = pages[url];
+		return { ok: true, html: frag };
+	};
+
+	const target = document.querySelector("[data-widget='HomePageList']");
+	const list = new BaseList({
+		target,
+		name: "HomePageList",
+		component: { active: null },
+		view: { addFlash() {} },
+		visible: true,
+	});
+
+	// Page 1 -> Page 2 -> Page 3.
+	await list.paginate("next", "/l/get/pages?cursor=c1", loader);
+	assert.equal(list.target.querySelector("li").dataset.key, "p2");
+	assert.equal(
+		list.target.querySelector("[lp-control='previous']").dataset.route,
+		"/l/get/pages",
+	);
+
+	await list.paginate("next", "/l/get/pages?cursor=c2", loader);
+	assert.equal(list.target.querySelector("li").dataset.key, "p3");
+	assert.equal(
+		list.target.querySelector("[lp-control='previous']").dataset.route,
+		"/l/get/pages?cursor=c1",
+	);
+
+	// Previous steps back to Page 2 (not Page 1!), then Page 1.
+	await list.paginate("previous", "/l/get/pages", loader);
+	assert.equal(list.target.querySelector("li").dataset.key, "p2");
+	assert.equal(
+		list.target.querySelector("[lp-control='previous']").dataset.route,
+		"/l/get/pages",
+	);
+
+	await list.paginate("previous", "/l/get/pages", loader);
+	assert.equal(list.target.querySelector("li").dataset.key, "p1");
+	assert.equal(list.target.querySelector("[lp-control='previous']"), null);
+	assert.deepEqual(loadedUrls, [
+		"/l/get/pages?cursor=c1",
+		"/l/get/pages?cursor=c2",
+		"/l/get/pages?cursor=c1",
+		"/l/get/pages",
+	]);
+});

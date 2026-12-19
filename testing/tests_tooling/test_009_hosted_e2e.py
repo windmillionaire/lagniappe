@@ -1421,8 +1421,19 @@ def test_hosted_image_upload_boundary_excludes_local_credentials_and_results():
 
     assert not any(line.startswith("#!include:") for line in all_lines)
     assert ".gcloudignore" not in ignore_lines
+    assert ".agents" not in ignore_lines
+    assert ".agents/" not in ignore_lines
     assert "testing/" not in ignore_lines
     assert "/testing/" not in ignore_lines
+    dockerignore_lines = {
+        line.strip()
+        for line in (REPOSITORY_ROOT / ".dockerignore")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
+    assert ".agents" not in dockerignore_lines
+    assert ".agents/" not in dockerignore_lines
     assert {
         ".git",
         ".env",

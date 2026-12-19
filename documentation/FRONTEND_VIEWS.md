@@ -100,11 +100,21 @@ saved documents retain the document surface.
 `views/base/index.ts` extends Core for User, Form, Category, and Task indexes.
 It owns the tools component, inline table editing, and mobile controls.
 
-`widgets/tables/` owns `IndexTable` and its sorting, editing, visibility, and
-mobile controls. Each has a focused module loaded through the existing widget
-registry names. `widgets/taskHistory.ts` owns task-history embedded tables,
-reusing `EmbeddedTable` from `elements/base/baseTable.ts`, which also owns the
-shared `BaseTable`.
+`widgets/tables/` owns `IndexTable` and its sorting, editing, visibility,
+aggregation (`aggregation.ts` + `aggregationMath.ts`, split into the lazy
+`table-aggregation` chunk), and mobile controls. Each has a focused module
+loaded through the existing widget registry names. `widgets/taskHistory.ts` owns
+inline task-history embedded tables (with an `Expand` link to the full-page
+view and without inline aggregation footers), reusing `EmbeddedTable` from
+`elements/base/baseTable.ts`, which also owns the shared `BaseTable`.
+
+`TableAggregation` mounts an opt-in Summary `<tfoot>` row (desktop sticky
+footer / mobile top summary card) on tables marked `data-aggregatable="true"`
+when toggled via `button[data-role="table-summary-toggle"]`. On Category and
+Project tables it calculates strictly over loaded/visible DOM rows with zero
+extra network fetches, surfacing a partial-load scope badge (`N loaded`) when
+more continuation chunks remain. Preferences persist per table in
+`localStorage`.
 
 Large tables have two readiness stages. `TableVisibilityState` applies saved
 column visibility before first paint. Category page indexes render the initial
@@ -148,6 +158,24 @@ index view and the lazy visibility panel, which shares the view's state instance
   Starting a ready report rechecks that reviewed forms and submissions still
   match saved state; a stale review stays `ready` (leaving proposal actions
   visible) rather than launching a job.
+- **Expanded Task History (`views/taskHistory.ts`):** Dedicated `ShellView`
+  (`data-kind="task_history"`) rendered at `/tasks/<key>/history/view`. Fetches
+  the compact ETag-cached `/tasks/<key>/history/data` series payload once,
+  unifies columns across form generations, filters by date presets (`30d`,
+  `90d`, `1y`, `All`), custom `DatePicker` bounds, search, and column filters,
+  renders windowed table pages (50/100/250 rows), opens the existing
+  `/tasks/<key>/completion-details` read-only modal on row click, and mounts
+  `TableAggregation` open by default over the full active window. Its optional
+  `HistoryChartsPanel` (`widgets/charts/historyCharts.ts` + `chartMath.ts`)
+  lives in the lazy `history-charts` chunk and renders zero-dependency SVG
+  charts (numeric/time line + OLS trendline + 7d/30d moving averages +
+  raw/weekly/monthly rollups + LTTB downsampling + per-metric goal lines +
+  form-generation dividers, stacked synced multi-metric comparison panels and
+  X-vs-Y scatter plots with ±1 lag alignment and adaptive Pearson/group
+  correlation KPIs, `Shade by` phase bands / colored & shaped points / split
+  category lines / stacked cadence bars with interactive click-to-solo legends,
+  boolean rate & streaks, categorical total or weekly/monthly stacked views,
+  and completion cadence) synced live to the active window.
 - **Page photo:** Page owns image visibility state (persisted in local storage
   for desktop; mobile uses the Image tab without coupling desktop visibility).
   `PagePhoto` activates only when visible/selected, owns image mutations, and

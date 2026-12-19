@@ -6,6 +6,7 @@
       {% if notes is not none or not page.has_notes %}loaded{% endif %}
       data-persistent="true"
       data-visible="false"
+      data-offline-surface="page"
       data-route="{{ url_for('pages.get_notes', key=page.urlsafe_key) }}"
       class="{{ styles.note.list.page }}">
     {% if notes is not none %}
@@ -24,7 +25,7 @@
        data-kind="note"
        class="{{ styles.note.section }}">
     {% if page.allowed(Action.EDIT) %}
-      {{ note_ui.composer(url_for('pages.create_note', key=page.urlsafe_key), 'page-notes:BaseList', 'page-notes:BaseList', 'page') }}
+      {{ note_ui.composer(url_for('pages.create_note', key=page.urlsafe_key), 'page-notes:BaseList', 'page-notes:BaseList', 'page', true) }}
     {% endif %}
     {{ note_list(page) }}
   </div>

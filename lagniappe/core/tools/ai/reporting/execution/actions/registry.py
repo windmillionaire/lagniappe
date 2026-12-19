@@ -2,12 +2,12 @@
 from ...contracts.actions import ALLOWED_ACTIONS, DELETE_TARGETS, REPORT_ACTION_DATA_CONTRACTS
 from ...entity_updates import UPDATE_TARGETS, execute_update_action
 from .base import ReportActionAdapter
-from .entities import _create_form, _create_category, _create_project, _create_model_task, _create_page, _create_note, _delete_entity, _move_task, _suggest_page_deletion, _skip_action, _needs_review_action
+from .entities import _create_form, _create_category, _create_project, _create_model_task, _create_page, _create_note, _update_note, _delete_note, _delete_entity, _move_task, _suggest_page_deletion, _skip_action, _needs_review_action
 from .files import _attach_file, _create_artifact, _move_file, _remove_page_image, _set_page_image, _summarize_file, _update_artifact
 from .forms import _update_form_schema
 from .tasks import _create_task
 from .documents import _append_page_document
-from .task_completion import _complete_task
+from .task_completion import _complete_task, _reopen_task
 
 REPORT_ACTION_ADAPTERS = {adapter.action_type: adapter for adapter in (
     *(ReportActionAdapter(name, execute_update_action, uses_context=True) for name in UPDATE_TARGETS),
@@ -20,7 +20,10 @@ REPORT_ACTION_ADAPTERS = {adapter.action_type: adapter for adapter in (
     ReportActionAdapter("create_task", _create_task, uses_context=True),
     ReportActionAdapter("append_page_document", _append_page_document, uses_context=True),
     ReportActionAdapter("replace_page_document", _append_page_document, uses_context=True),
+    ReportActionAdapter("append_project_document", _append_page_document, uses_context=True),
+    ReportActionAdapter("replace_project_document", _append_page_document, uses_context=True),
     ReportActionAdapter("complete_task", _complete_task, uses_context=True),
+    ReportActionAdapter("reopen_task", _reopen_task, uses_context=True),
     ReportActionAdapter("move_task", _move_task),
     ReportActionAdapter("move_file", _move_file),
     ReportActionAdapter("update_form_schema", _update_form_schema, uses_context=True),
@@ -30,6 +33,8 @@ REPORT_ACTION_ADAPTERS = {adapter.action_type: adapter for adapter in (
     ReportActionAdapter("set_page_image", _set_page_image, uses_context=True),
     ReportActionAdapter("remove_page_image", _remove_page_image, uses_context=True),
     ReportActionAdapter("create_note", _create_note, uses_context=True),
+    ReportActionAdapter("update_note", _update_note, uses_context=True),
+    ReportActionAdapter("delete_note", _delete_note, uses_context=True),
     ReportActionAdapter("suggest_page_deletion", _suggest_page_deletion),
     ReportActionAdapter("summarize_file", _summarize_file),
     ReportActionAdapter("skip", _skip_action),

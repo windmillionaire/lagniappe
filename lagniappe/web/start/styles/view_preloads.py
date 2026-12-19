@@ -17,11 +17,13 @@ VIEW_PRELOADS = {
 	"automation": [
 		"/chunks/views/automation.js",
 		"/chunks/automationForm.js",
+		"/chunks/automationTargetPicker.js",
 		"/chunks/connectivity.js",
 		"/chunks/core-foundation.js",
 		"/chunks/entity-foundation.js",
 		"/chunks/foundation.js",
 		"/chunks/inlineRename.js",
+		"/chunks/modalShell.js",
 		"/chunks/ui-resources.js",
 		"/chunks/upstreamUnavailable.js"
 	],
@@ -34,6 +36,7 @@ VIEW_PRELOADS = {
 		"/chunks/forms.js",
 		"/chunks/foundation.js",
 		"/chunks/modal.js",
+		"/chunks/modalShell.js",
 		"/chunks/polling.js",
 		"/chunks/protocol.js",
 		"/chunks/ui-controls.js",
@@ -63,10 +66,15 @@ VIEW_PRELOADS = {
 	],
 	"index": [
 		"/chunks/views/index.js",
+		"/chunks/categoryHeader.js",
 		"/chunks/connectivity.js",
 		"/chunks/core-foundation.js",
+		"/chunks/entityHeader.js",
 		"/chunks/foundation.js",
 		"/chunks/index-foundation.js",
+		"/chunks/inlineRename.js",
+		"/chunks/protocol.js",
+		"/chunks/ui-resources.js",
 		"/chunks/upstreamUnavailable.js"
 	],
 	"manual": [
@@ -99,8 +107,11 @@ VIEW_PRELOADS = {
 		"/chunks/connectivity.js",
 		"/chunks/core-foundation.js",
 		"/chunks/entity-foundation.js",
+		"/chunks/entityHeader.js",
 		"/chunks/foundation.js",
+		"/chunks/inlineRename.js",
 		"/chunks/protocol.js",
+		"/chunks/ui-resources.js",
 		"/chunks/upstreamUnavailable.js"
 	],
 	"report": [
@@ -110,6 +121,7 @@ VIEW_PRELOADS = {
 		"/chunks/entity-foundation.js",
 		"/chunks/foundation.js",
 		"/chunks/inlineRename.js",
+		"/chunks/modalShell.js",
 		"/chunks/ui-resources.js",
 		"/chunks/upstreamUnavailable.js"
 	],
@@ -119,12 +131,34 @@ VIEW_PRELOADS = {
 		"/chunks/foundation.js",
 		"/chunks/upstreamUnavailable.js"
 	],
-	"user": [
-		"/chunks/views/user.js",
+	"taskHistory": [
+		"/chunks/views/taskHistory.js",
+		"/chunks/categoryHeader.js",
+		"/chunks/columnPopover.js",
 		"/chunks/connectivity.js",
 		"/chunks/core-foundation.js",
+		"/chunks/entityHeader.js",
 		"/chunks/foundation.js",
 		"/chunks/index-foundation.js",
+		"/chunks/inlineRename.js",
+		"/chunks/modalShell.js",
+		"/chunks/protocol.js",
+		"/chunks/table-aggregation.js",
+		"/chunks/ui-controls.js",
+		"/chunks/ui-resources.js",
+		"/chunks/upstreamUnavailable.js"
+	],
+	"user": [
+		"/chunks/views/user.js",
+		"/chunks/categoryHeader.js",
+		"/chunks/connectivity.js",
+		"/chunks/core-foundation.js",
+		"/chunks/entityHeader.js",
+		"/chunks/foundation.js",
+		"/chunks/index-foundation.js",
+		"/chunks/inlineRename.js",
+		"/chunks/protocol.js",
+		"/chunks/ui-resources.js",
 		"/chunks/upstreamUnavailable.js"
 	]
 }

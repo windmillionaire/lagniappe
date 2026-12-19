@@ -80,6 +80,7 @@ test("test_frontend_entries_and_startup_budget_contract", () => {
 		"project",
 		"report",
 		"results",
+		"taskHistory",
 		"user",
 	]);
 	assert.equal(VIEW_REGISTRY.category.entry, VIEW_REGISTRY.form.entry);

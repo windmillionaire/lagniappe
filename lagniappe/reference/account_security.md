@@ -38,7 +38,7 @@ Authentication runs through **Google Identity Platform**. Open **Navigation menu
 
 - **External agent API** *(managed accounts only, when External AI is enabled)*: Each user can hold **at most one active API key** (`lgn_` prefix, **30-day** expiration, up to **5 generate/revoke changes per hour**). **Generate API key** displays the full secret once; once active, **Regenerate API key** replaces and immediately invalidates the old key, and **Revoke API key** disables it immediately.
 - **Manage AI connections** *(when Remote MCP is enabled)*: Opens `/oauth/connection` to inspect and revoke individual OAuth clients (**Revoke ... access** across **ChatGPT**, **Codex**, **Antigravity**, **Claude**, **Claude Code**, and **Pi**; **8-hour** access tokens, **30-day** refresh tokens). Granting new OAuth access is always initiated from the external assistant itself (which opens the **AI connections** **Allow** / **Cancel** consent screen). See [External AI Connections](/help/external_ai).
-- **Owner inbound controls**: On the Owner's own settings, **Allow managed users to** toggles **Send messages and mention me** and **Assign tasks to me** independently (both default to off).
+- **Administrator & Owner inbound controls**: On an Administrator's or Owner's own settings, **Allow managed users to** toggles **Send messages and mention me** and **Assign tasks to me** independently (both default to off).
 
 ## Ending your session
 

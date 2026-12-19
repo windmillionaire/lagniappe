@@ -70,10 +70,19 @@ function fixture(ToolReportList) {
 		querySelector(selector) {
 			const key = selector.match(/^\[data-key="(.+)"\]$/)?.[1];
 			if (key) return items.find((item) => item.dataset.key === key) || null;
+			const filterMatch = selector.match(
+				/^\[data-role='report-filter'\]\[data-filter='(\w+)'\]$/,
+			);
+			if (filterMatch) {
+				return (
+					buttons.find((button) => button.dataset.filter === filterMatch[1]) ||
+					null
+				);
+			}
 			return (
 				{
 					"[data-role='report-empty']": empty,
-					"[data-role='delete-executed-reports']": clear,
+					"[data-role='delete-reports']": clear,
 					"[data-role='report-delete-result']": result,
 					"[data-role='report-items']": {
 						prepend: (...rows) => items.unshift(...rows),
@@ -93,6 +102,7 @@ function fixture(ToolReportList) {
 			flashed.push(row.dataset.key);
 		},
 		async _refreshHomeWidget() {},
+		async refreshAutomations() {},
 	};
 	const widget = new ToolReportList({
 		target,
@@ -255,17 +265,24 @@ test("test_report_filters_count_hidden_categories_and_empty_selections", async (
 		f.buttons.map((button) => button.count.textContent),
 		["1", "1", "1"],
 	);
-	assert.equal(f.clear.hidden, true);
+	assert.equal(f.clear.hidden, false);
 	for (const selection of ["active", "executed", "answers"]) {
 		f.widget.filter = selection;
 		f.widget._renderFilters();
-		assert.equal(f.clear.hidden, selection !== "executed");
+		assert.equal(f.clear.hidden, false);
 		assert.equal(f.empty.hidden, true);
 		assert.deepEqual(
 			f.buttons.map((button) => button.radio.checked),
 			["active", "executed", "answers"].map((value) => value === selection),
 		);
 	}
+
+	// In-progress items alone do not enable the bulk delete button.
+	ready.dataset.status = "pending";
+	f.widget.filter = "active";
+	f.widget._renderFilters();
+	assert.equal(f.clear.hidden, true);
+	ready.dataset.status = "ready";
 
 	f.widget.filter = "executed";
 	executed.remove();
@@ -301,12 +318,12 @@ test("test_report_filters_count_hidden_categories_and_empty_selections", async (
 	assert.equal(state.getStored(), "answers");
 });
 
-test("test_paginated_report_list_clarifies_page_scoped_empty_and_delete_labels", async () => {
+test("test_paginated_report_list_uses_tab_wide_delete_labels_across_all_tabs", async () => {
 	const state = await loadToolReportList();
 	const f = fixture(state.ToolReportList);
 	const clearLabel = { textContent: "" };
 	f.clear.querySelector = (selector) =>
-		selector === "[data-role='delete-executed-label']" ? clearLabel : null;
+		selector === "[data-role='delete-reports-label']" ? clearLabel : null;
 	const originalQuery = f.target.querySelector.bind(f.target);
 	f.target.querySelector = (selector) => {
 		if (selector === "[lp-control='next'], [lp-control='previous']") {
@@ -314,19 +331,33 @@ test("test_paginated_report_list_clarifies_page_scoped_empty_and_delete_labels",
 		}
 		return originalQuery(selector);
 	};
+	f.add("ready-1", "proposal", "ready");
 	f.add("done-1", "proposal", "complete");
+	f.add("answer-1", "answer", "complete");
 	f.widget.filter = "active";
 	f.widget._renderFilters();
-	assert.equal(f.empty.hidden, false);
-	assert.equal(f.empty.textContent, "No active proposals on this page.");
+	assert.equal(f.clear.hidden, false);
+	assert.equal(clearLabel.textContent, "Delete all active proposals");
 
 	f.widget.filter = "executed";
 	f.widget._renderFilters();
 	assert.equal(f.clear.hidden, false);
-	assert.equal(
-		clearLabel.textContent,
-		"Delete executed proposals on this page",
+	assert.equal(clearLabel.textContent, "Delete all executed proposals");
+
+	f.widget.filter = "answers";
+	f.widget._renderFilters();
+	assert.equal(f.clear.hidden, false);
+	assert.equal(clearLabel.textContent, "Delete all answers");
+
+	// Empty paginated tab still clarifies page-scoped empty state.
+	f.items.splice(
+		f.items.findIndex((item) => item.dataset.key === "ready-1"),
+		1,
 	);
+	f.widget.filter = "active";
+	f.widget._renderFilters();
+	assert.equal(f.empty.hidden, false);
+	assert.equal(f.empty.textContent, "No active proposals on this page.");
 });
 
 test("test_bulk_delete_recovers_from_partial_and_network_failures", async (t) => {
@@ -338,70 +369,177 @@ test("test_bulk_delete_recovers_from_partial_and_network_failures", async (t) =>
 	});
 	const state = await loadToolReportList();
 	const f = fixture(state.ToolReportList);
-	f.widget.filter = "executed";
-	f.add("deleted", "proposal", "complete");
-	f.add("failed", "proposal", "complete");
-	f.add("new-arrival", "proposal", "complete");
+	f.widget.filter = "active";
+	f.target.dataset.snapshotAt = "2026-12-18T12:00:00+00:00";
+	f.add("deleted", "proposal", "ready");
+	f.add("failed", "proposal", "ready");
+	f.add("new-arrival", "proposal", "ready");
+	const refreshAutomations = t.mock.method(f.widget.view, "refreshAutomations");
 	const spinner = { dataset: { visible: "false" } };
 	const confirm = { querySelector: () => spinner };
 	const error = {};
+	const statusEl = { textContent: "", hidden: true };
+	const busyStates = [];
 	const modal = {
 		modal: {
-			querySelector: (selector) =>
-				selector.includes("error") ? error : confirm,
+			querySelector: (selector) => {
+				if (selector.includes("error")) return error;
+				if (selector.includes("delete-status")) return statusEl;
+				return confirm;
+			},
+		},
+		setBusy(busy) {
+			busyStates.push(busy);
 		},
 		async remove() {
 			this.modal = null;
 		},
 	};
-	request.delete = async (route, data) => {
-		assert.equal(route, "/tools/reports/executed");
-		assert.deepEqual(Array.from(data.keys), ["deleted", "failed", "changed"]);
+	request.delete = async (route, data, options) => {
+		assert.equal(route, "/tools/reports/bulk");
+		assert.deepEqual(data, {
+			category: "active",
+			before: "2026-12-18T12:00:00+00:00",
+			visible_keys: ["deleted", "failed", "changed"],
+		});
+		assert.equal(options?.replaceErrorPage, false);
 		assert.equal(confirm.disabled, true);
 		assert.equal(spinner.dataset.visible, "true");
+		assert.equal(busyStates.at(-1), true);
 		return {
 			ok: true,
 			deleted: ["deleted"],
 			skipped: ["changed"],
+			skipped_in_progress: 1,
 			failed: ["failed"],
 		};
 	};
-	await f.widget._deleteExecuted(
+	await f.widget._deleteReports(
+		"active",
 		["deleted", "failed", "changed"],
-		"/tools/reports/executed",
+		"/tools/reports/bulk",
 		modal,
 	);
 	assert.deepEqual(
 		f.items.map((item) => item.dataset.key),
 		["failed", "new-arrival"],
 	);
+	assert.match(f.result.textContent, /1 in-progress item was kept/);
 	assert.match(f.result.textContent, /1 could not be deleted/);
 	assert.equal(f.clear.disabled, false);
 	assert.equal(spinner.dataset.visible, "false");
+	assert.deepEqual(busyStates, [true, false]);
+	assert.equal(refreshAutomations.mock.callCount(), 1);
 
 	modal.modal = {
-		querySelector: (selector) => (selector.includes("error") ? error : confirm),
+		querySelector: (selector) => {
+			if (selector.includes("error")) return error;
+			if (selector.includes("delete-status")) return statusEl;
+			return confirm;
+		},
 	};
 	for (const failure of ["network", "http"]) {
 		request.delete = async () => {
 			assert.equal(confirm.disabled, true);
 			assert.equal(spinner.dataset.visible, "true");
 			if (failure === "network") throw new Error("offline");
-			return { ok: false };
+			return { ok: false, error: "Server busy" };
 		};
-		await f.widget._deleteExecuted(
+		await f.widget._deleteReports(
+			"executed",
 			["failed"],
-			"/tools/reports/executed",
+			"/tools/reports/bulk",
 			modal,
 		);
 		assert.equal(error.hidden, false);
 		assert.equal(confirm.disabled, false);
 		assert.equal(spinner.dataset.visible, "false");
+		assert.equal(busyStates.at(-1), false);
 		assert.deepEqual(
 			f.items.map((item) => item.dataset.key),
 			["failed", "new-arrival"],
 		);
 	}
+	// Failed/executed deletes did not re-trigger refreshAutomations.
+	assert.equal(refreshAutomations.mock.callCount(), 1);
+});
+
+test("test_report_bulk_delete_modal_copy_handles_in_progress_and_overflow_counts", async (t) => {
+	createBrowser(t, {
+		html: `<div id="tools" lp-component data-report-user="user-1">
+			<div data-widget="ToolReportList" data-server-filtered="true" data-has-more-reports="true" data-total-reports="205">
+				<label data-role="report-filter" data-filter="active" data-total-count="4" data-deletable-count="2">
+					<input type="radio" name="report-filter" value="active" checked />
+					<span data-role="report-count">4</span>
+				</label>
+				<label data-role="report-filter" data-filter="executed" data-total-count="12" data-deletable-count="12">
+					<input type="radio" name="report-filter" value="executed" />
+					<span data-role="report-count">12</span>
+				</label>
+				<label data-role="report-filter" data-filter="answers" data-total-count="1" data-deletable-count="1">
+					<input type="radio" name="report-filter" value="answers" />
+					<span data-role="report-count">1</span>
+				</label>
+				<button type="button" data-role="delete-reports" data-route="/tools/reports/bulk">
+					<span data-role="delete-reports-label">Delete all</span>
+				</button>
+				<ul data-role="report-items">
+					<li lp-entity data-kind="report" data-key="a1" data-output-kind="proposal" data-status="ready"></li>
+					<li lp-entity data-kind="report" data-key="a2" data-output-kind="proposal" data-status="pending"></li>
+				</ul>
+				<template data-role="report-delete-template">
+					<dialog id="modal">
+						<div id="modal-content">
+							<h2 id="report-delete-title">Delete reports</h2>
+							<p data-role="report-delete-description"></p>
+							<p data-role="report-delete-error" hidden></p>
+							<p data-role="delete-status" hidden></p>
+							<button type="button" lp-control="close">Cancel</button>
+							<button type="button" data-role="confirm-delete-reports">
+								<span id="spinner" data-visible="false"></span>
+								<span data-role="text">Delete</span>
+							</button>
+						</div>
+					</dialog>
+				</template>
+			</div>
+		</div>`,
+	});
+	const { ToolReportList } = await loadToolReportList();
+	const componentElt = document.querySelector("#tools");
+	const target = componentElt.querySelector("[data-widget='ToolReportList']");
+	const widget = new ToolReportList({
+		target,
+		component: { elt: componentElt, active: null },
+		view: {
+			online: true,
+			addFlash() {},
+			async _refreshHomeWidget() {},
+		},
+		name: "ToolReportList",
+		visible: true,
+	});
+	const trigger = target.querySelector("[data-role='delete-reports']");
+	widget.filter = "active";
+	await widget._openDelete(trigger);
+	const dialog = document.querySelector("dialog#modal");
+	assert.ok(dialog);
+	assert.equal(
+		dialog.querySelector("#report-delete-title")?.textContent,
+		"Delete active proposals",
+	);
+	assert.match(
+		dialog.querySelector("[data-role='report-delete-description']")
+			?.textContent || "",
+		/Delete all 2\+ active proposals\?.*2 in-progress proposals will not be deleted\./,
+	);
+	assert.equal(
+		dialog.querySelector(
+			"[data-role='confirm-delete-reports'] [data-role='text']",
+		)?.textContent,
+		"Delete 2+ proposals",
+	);
+	widget.destroy();
 });
 
 test("test_server_filtered_report_list_threads_filters_on_segment_change", async (t) => {

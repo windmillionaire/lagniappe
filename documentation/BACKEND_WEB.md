@@ -185,8 +185,12 @@ lowercase snake_case IDs. There are no aliases: `create_form` is canonical and
 
 Each file starts with YAML front matter containing `title` and optional `related`
 (canonical IDs). Begin
-the body with a standalone summary paragraph, then use level-two or deeper
-headings. Describe what the user does, what happens next, and how the interface
+the body with a standalone summary paragraph, then use level-two (`##`) section
+headings and level-three (`###`) in-card subheadings rather than label-only
+parent bullets. Indent genuine nested sub-lists with **4 spaces** (Python-Markdown
+flattens 1–3 space nested lists). Prefer compact Markdown tables for lookup
+matrices and GFM callouts (`> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`) for
+high-signal caveats. Describe what the user does, what happens next, and how the interface
 shows it. Name the actual button, message, badge, or disabled state. Avoid vague
 instructions such as "make sure it saved" or "check completion" without saying
 where and what to look for. Explain automatic behavior directly instead of asking
@@ -196,9 +200,12 @@ and help/manual links; Jinja and live installation values do not belong in bodie
 
 `reference.topics()` loads an immutable source catalog without Flask or Redis.
 `topic_html()` uses the existing Markdown/SafeHTML policies and adjusts headings
-when embedded in a modal. Related help links retain their `/help/` URLs. `topic_sections()`
-groups that body into sanitized introduction and detail fragments for template wrappers;
-those visual wrappers are never included in search or AI Markdown.
+(`h2`→`h3`, `h3`→`h4`, …) when embedded in a modal. Related help links retain
+their `/help/` URLs. `topic_sections()` and `topic_section_blocks()` group that
+body into sanitized introduction and detail fragments (splitting only on top-level
+section headings so `###` subheadings stay inside their card, with deterministic
+section anchors powering full-page `/help/<topic_id>` jump pills); those visual
+wrappers are never included in search or AI Markdown.
 
 The manual is authored independently in `web/templates/manual/content/`. It
 introduces the product with explanations, examples, a Quickstart tour, and

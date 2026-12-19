@@ -80,9 +80,16 @@ type FormTaskDeferredOperations = Partial<
 
 type FormWidgetView = NonNullable<ConstructorParameters<typeof Modal>[0]> & {
 	elt?: HTMLElement | null;
+	key?: string | null;
 	kind?: string | null;
 	offline?: boolean;
 	offlineQueue?: Pick<OfflineQueue, "presentFor"> | null;
+	PollingCoordinator?: {
+		boost?(
+			id: string,
+			options?: { durationMs?: number; pollAfterMs?: number },
+		): boolean;
+	} | null;
 	DeferredOperations?: FormTaskDeferredOperations | null;
 	EditWatcher?: FormEditWatcher | null;
 	ensureEditWatcher?(): Promise<FormEditWatcher | null | undefined>;
@@ -126,6 +133,7 @@ export interface LocalRevisionOptions {
 	remoteSnapshot?: string | null;
 	markUnsaved?: boolean;
 	selectedSubmission?: FormSubmission;
+	draft?: RevisionDraft | null;
 }
 
 export interface RevisionDraft {
@@ -541,6 +549,10 @@ export class FormWidget extends Widget<
 		return true;
 	}
 
+	hasRemoteMetadataChange(_response: FormRevisionResponse): boolean {
+		return false;
+	}
+
 	extractCurrentNonSchemaFields(): Record<string, string[]> {
 		const generation = this.target?.dataset?.formGeneration;
 		return generation !== undefined ? { "form-generation": [generation] } : {};
@@ -833,11 +845,14 @@ export class FormWidget extends Widget<
 			remoteSnapshot = null,
 			markUnsaved = false,
 			selectedSubmission = undefined,
+			draft = undefined,
 		}: LocalRevisionOptions = {},
 	) {
 		const wasUnsaved = this.unsavedState === true;
 		const wasQueued = this.form?._queued === true;
-		const local = this.buildLocalRevision(response);
+		const local = draft
+			? this.buildLocalRevision(response, draft)
+			: this.buildLocalRevision(response);
 		if (selectedSubmission !== undefined) {
 			local.response.submission = selectedSubmission;
 		}
@@ -973,6 +988,9 @@ export class FormWidget extends Widget<
 				continue;
 			const values = fields.get(control.name) || [];
 			if (control instanceof HTMLInputElement) {
+				if (control.type !== "hidden" && control.closest?.("[lp-select]")) {
+					continue;
+				}
 				if (["checkbox", "radio"].includes(control.type)) {
 					const checked = values.includes(control.value);
 					control.checked = checked;

@@ -976,3 +976,117 @@ test("test_replacement_choices_and_explanations_match_component_types", async (t
 		target.remove();
 	}
 });
+
+test("test_builder_header_warns_about_saved_filter_impact_on_migration", async (t) => {
+	createBrowser(t, {
+		url: "https://lagniappe.test/forms/form-1/edit",
+		html: `
+			<div id="builder-root">
+				<span id="form-name-display">Tracker</span>
+				<input id="form-name-input" value="Tracker" />
+				<input id="form-name-hidden" value="Tracker" />
+				<button type="button" data-saved="false">Save</button>
+				<div id="notification"></div>
+				<button type="button" id="preview-toggle"></button>
+				<div id="preview-panel"></div>
+			</div>
+		`,
+	});
+
+	if (typeof HTMLDialogElement !== "undefined") {
+		HTMLDialogElement.prototype.showModal = function () {
+			this.setAttribute("open", "");
+		};
+		HTMLDialogElement.prototype.close = function (val) {
+			this.returnValue = val || "";
+			this.removeAttribute("open");
+			this.dispatchEvent(new Event("close"));
+		};
+	}
+
+	const requests = [];
+	const { Header } = await esmock(
+		"../../src/script/views/builder/panels/header.ts",
+		{
+			"../../src/script/shared/index.ts": {
+				captureError: () => {},
+				request: {
+					post: async (url, body) => {
+						requests.push({ method: "POST", url, body });
+						if (url.endsWith("/filter-impact")) {
+							return {
+								ok: true,
+								affected_total: 2,
+								restricted_count: 1,
+								visible: [
+									{
+										key: "flt-1",
+										name: "Open Issues",
+										parent_name: "Support",
+										parent_kind: "category",
+										action: "delete",
+										dropped_fields: ["Legacy Field"],
+										pruned_options: [],
+									},
+								],
+							};
+						}
+						return { ok: true };
+					},
+					put: async (url, body) => {
+						requests.push({ method: "PUT", url, body });
+						return { ok: true };
+					},
+				},
+			},
+		},
+	);
+
+	const root = document.getElementById("builder-root");
+	const builder = {
+		elt: root,
+		key: "form-1",
+		kind: "form",
+		creating: false,
+		name: "Tracker",
+		formType: "page",
+		dirty: true,
+		schema: [],
+		saving: false,
+		migrationMode: true,
+		saveEndpoint: "/forms/form-1/save",
+		buildSavePayload: () => {
+			const fd = new FormData();
+			fd.set("schema", "[]");
+			fd.set("migration", JSON.stringify({ version: 1 }));
+			return fd;
+		},
+		showError: () => {},
+		clearError: () => {},
+		successfulResponse: () => true,
+		applySaveResult: () => {},
+	};
+
+	const header = new Header(builder);
+	const confirmPromise = header._checkSavedFilterImpact(
+		"/forms/form-1/filter-impact",
+		[],
+	);
+	await new Promise((r) => setTimeout(r, 20));
+
+	const dialog = document.querySelector("dialog");
+	assert.ok(dialog, "Impact confirmation modal should open");
+	assert.match(dialog.textContent, /Open Issues/);
+	assert.match(
+		dialog.textContent,
+		/\+ 1 saved filter in a restricted category or project/,
+	);
+
+	const confirmBtn = dialog.querySelector(
+		"[data-role='confirm-filter-impact-submit']",
+	);
+	assert.ok(confirmBtn);
+	confirmBtn.click();
+	assert.equal(await confirmPromise, true);
+	assert.equal(requests[0].url, "/forms/form-1/filter-impact");
+});

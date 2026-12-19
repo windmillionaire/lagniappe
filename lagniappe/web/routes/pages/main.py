@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -22,6 +23,7 @@ from lagniappe.core.properties.base_property import Property
 from lagniappe.core.entities import Entities
 from lagniappe.core.definitions.asset import ImageAsset
 from lagniappe.core.definitions import AI
+from lagniappe.core.tools.database import assets as database_assets
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import site as site_database
 from lagniappe.core.tools.deferred_jobs.locks import (
@@ -29,7 +31,7 @@ from lagniappe.core.tools.deferred_jobs.locks import (
     DOCUMENT_AI_LOCK_SCOPE,
     deferred_job_lock_key,
 )
-from lagniappe.core.tools.site import public_documents
+from lagniappe.core.tools.site import public_documents, public_files
 from lagniappe.core.tools.auth.references import (
     SubmittedReferenceResolver,
     UNAVAILABLE_REFERENCE_ERROR,
@@ -283,6 +285,16 @@ def _page_data(
         Action.VIEW, user=current_user
     ):
         selected_form = current_form
+    if (
+        page is not None
+        and selected_form is not None
+        and getattr(selected_form, "key", None) != getattr(current_form, "key", None)
+        and selected_form.properties.restricted_to.stored
+        and (page.is_public or _page_has_public_files(page))
+    ):
+        raise ValidationError(
+            "This page or one of its files is public. Make them private before attaching a restricted form."
+        )
 
     model = loaded.get(category.urlsafe_key) if category else None
     page_data: PageData = {
@@ -307,6 +319,12 @@ def _page_data(
         page_data["ai_access"] = form.get("ai_access")
     if "notification_email_mode" in form:
         page_data["notification_email_mode"] = form.get("notification_email_mode")
+    category_keys = ("collaboration", "tasks", "ai")
+    if any(f"notification_email_cat_{cat}" in form for cat in category_keys):
+        page_data["notification_email_categories"] = {
+            cat: form.get(f"notification_email_cat_{cat}") == "true"
+            for cat in category_keys
+        }
     if "allow_site_email" in form:
         page_data["allow_site_email"] = form.get("allow_site_email") == "true"
     if "allow_auto_execute" in form:
@@ -659,9 +677,25 @@ def delete(
     return responses.ok()
 
 
+def _delete_blob_quietly(blob_ref: tuple[str, str] | None) -> None:
+    if not blob_ref:
+        return
+    path, visibility = blob_ref
+    try:
+        database_assets.delete_file(path, visibility)
+    except Exception as error:
+        exceptions.capture(
+            error,
+            context={"operation": "page-preview-blob-cleanup", "path": path},
+        )
+
+
 def _apply_page_visibility(
-    page: models.Page, form
-) -> public_visibility.VisibilityApplyResult[None]:
+    page: models.Page,
+    form,
+    *,
+    prepared_preview=None,
+) -> public_visibility.VisibilityApplyResult[tuple[str, str]]:
     making_public = form.get("visibility") == "public"
     if making_public and bool(page.restricted_to):
         return public_visibility.VisibilityApplyResult(
@@ -671,23 +705,68 @@ def _apply_page_visibility(
         )
     old_slug = page.public_settings.get("slug")
     new_slug = old_slug
+    staged_blob: tuple[str, str] | None = None
+    replaced_blob: tuple[str, str] | None = None
     page.is_public = making_public
     if form.get("public-settings-present") == "true":
+        remove_uploaded = form.get("remove-preview-image") == "true"
         preview = form.get("preview-image-asset") or None
         directory_category = form.get("directory-category") or None
-        valid_images = {
-            image.name for image in public_documents.document_images(page)
-        }
-        if preview and preview not in valid_images:
-            return public_visibility.VisibilityApplyResult(
-                error=responses.error(
-                    "Preview image must be used in this page's document."
-                ),
-                old_slug=old_slug,
-                new_slug=old_slug,
+        existing_preview_def = page.assets.get(
+            public_documents.PAGE_PREVIEW_ASSET_NAME
+        )
+        existing_preview_blob = (
+            (
+                str(existing_preview_def["path"]),
+                str(existing_preview_def.get("visibility") or "private"),
             )
+            if isinstance(existing_preview_def, dict) and existing_preview_def.get("path")
+            else None
+        )
+
+        if prepared_preview is not None:
+            prepared_preview.seek(0)
+            saved_asset = page.save_asset(
+                prepared_preview,
+                public_documents.PAGE_PREVIEW_ASSET_NAME,
+                "image",
+                visibility="private",
+                isolated=True,
+            )
+            if saved_asset is None:
+                return public_visibility.VisibilityApplyResult(
+                    error=responses.error("Unable to save preview image."),
+                    old_slug=old_slug,
+                    new_slug=old_slug,
+                )
+            staged_blob = (saved_asset.path, saved_asset.visibility.value)
+            if existing_preview_blob and existing_preview_blob[0] != saved_asset.path:
+                replaced_blob = existing_preview_blob
+            preview = public_documents.PAGE_PREVIEW_ASSET_REF
+        elif remove_uploaded and existing_preview_blob:
+            page.assets.pop(public_documents.PAGE_PREVIEW_ASSET_NAME, None)
+            page.db["assets"] = json.dumps(page.assets)
+            replaced_blob = existing_preview_blob
+            if preview == public_documents.PAGE_PREVIEW_ASSET_REF:
+                preview = None
+
+        if preview:
+            valid_images = {
+                choice["name"]
+                for choice in public_documents.page_preview_images(page)
+            }
+            if preview not in valid_images:
+                _delete_blob_quietly(staged_blob)
+                return public_visibility.VisibilityApplyResult(
+                    error=responses.error(
+                        "Preview image must belong to this page."
+                    ),
+                    old_slug=old_slug,
+                    new_slug=old_slug,
+                )
         valid_categories = {category.urlsafe_key for category in page.categories}
         if directory_category and directory_category not in valid_categories:
+            _delete_blob_quietly(staged_blob)
             return public_visibility.VisibilityApplyResult(
                 error=responses.error(
                     "Directory category must be attached to this page."
@@ -704,6 +783,7 @@ def _apply_page_visibility(
                 directory_category=directory_category,
             )
         except ValidationError as error:
+            _delete_blob_quietly(staged_blob)
             return public_visibility.VisibilityApplyResult(
                 error=responses.error(error),
                 old_slug=old_slug,
@@ -712,7 +792,12 @@ def _apply_page_visibility(
         new_slug = page.public_settings.get("slug")
     if page.is_public:
         _ = page.public_id
-    return public_visibility.VisibilityApplyResult(old_slug=old_slug, new_slug=new_slug)
+    return public_visibility.VisibilityApplyResult(
+        old_slug=old_slug,
+        new_slug=new_slug,
+        staged_ref=staged_blob,
+        replaced_ref=replaced_blob,
+    )
 
 
 @pages.route("<key>/visibility", methods=["GET", "PUT"])
@@ -728,6 +813,14 @@ def visibility(
     if request.method == "GET":
         return responses.page_document_settings(page)
 
+    raw_upload = request.files.get("preview-image-upload")
+    prepared_preview = None
+    if raw_upload is not None and getattr(raw_upload, "filename", ""):
+        try:
+            prepared_preview = public_files.prepare_file_preview_upload(raw_upload)
+        except ValidationError as error:
+            return responses.error(error)
+
     def _reload_page(current: models.Page) -> models.Page | None:
         # Concurrent document syncs advance `assets`; reload once before reporting conflict.
         fresh = Entities.fetch_one(current.key, request=Fetch.direct())
@@ -736,9 +829,13 @@ def visibility(
     saved_page, error_response = public_visibility.save_visibility_with_slug_retry(
         page,
         entity_kind="page",
-        apply_fn=lambda current: _apply_page_visibility(current, request.form),
+        apply_fn=lambda current: _apply_page_visibility(
+            current, request.form, prepared_preview=prepared_preview
+        ),
         reload_fn=_reload_page,
         conflict_message="This page changed while saving visibility settings. Please try again.",
+        on_staged_cleanup=_delete_blob_quietly,
+        on_replaced_cleanup=_delete_blob_quietly,
     )
     if error_response is not None:
         return error_response
@@ -774,6 +871,17 @@ def public(public_id: str) -> ResponseReturnValue:
         return redirect(url_for("home.public_slug", slug=slug), code=302)
 
     return responses.public_document(page)
+
+
+@pages.route("public/<public_id>/preview", methods=["GET", "HEAD"])
+def public_preview(public_id: str) -> ResponseReturnValue:
+    page = _fetch_public_page(public_id)
+    if not page:
+        abort(404)
+    resolved = public_documents.resolve_page_preview_image(page)
+    if resolved is None:
+        abort(404)
+    return responses.public_binary_asset(resolved.asset, resolved.content_type)
 
 
 @pages.route("public/<public_id>/images/<asset_name>", methods=["GET", "HEAD"])

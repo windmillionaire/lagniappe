@@ -146,6 +146,7 @@ not copied between route bundles.
 | `page-tools`, `project-tools`, `home-tools` | Their routes preload these tools. Page tools include photo/document settings; Project tools include model tasks. |
 | `task-tools`, `user-tools` | Task form/history/settings/list tools on demand; User Index creation/permissions tools. Personal user settings stay separate. |
 | `index-tools`, `filters` | Table display, sorting, columns and mobile controls on table-index routes; filter tools on demand. Inline editing stays separate. |
+| `table-aggregation`, `history-charts` | Opt-in table summary row (`Σ`) and lazy zero-dependency SVG Task History charts/trendlines; loaded only when toggled open or restored from saved preferences. (`taskHistory` is a dedicated view entry under `chunks/views/`.) |
 | `admin-tools`, `builder-controls` | Preloaded only on their Admin/Builder routes. Builder HTML controls remain lazy. |
 | `offline-replay`, `account` | Queue/replay helpers and account utilities retain their existing lazy activation. The tiny offline-work probe, polling and sync remain independent. |
 

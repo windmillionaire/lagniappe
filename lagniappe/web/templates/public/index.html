@@ -5,10 +5,20 @@
 {% block og_image_meta %}{% endblock og_image_meta %}
 {% block twitter_card %}summary{% endblock twitter_card %}
 {% block twitter_image_meta %}{% endblock twitter_image_meta %}
+{% block head_extra %}
+  <meta name="analytics" content="{{ CONFIG.ANALYTICS|yesno }}">
+  <meta name="analytics-action" content="public_view">
+  <meta name="analytics-title" content="{{ metadata.title }}">
+{% endblock head_extra %}
 {% block icon_extra %}{% endblock icon_extra %}
-{% block scripts %}{% endblock scripts %}
+{% block scripts %}
+  {% if CONFIG.ANALYTICS %}
+    <script type="module" src="/script.js?v={{ CONFIG.BUILD_ID }}"></script>
+  {% endif %}
+{% endblock scripts %}
 
 {% block body %}
+  {% if CONFIG.ANALYTICS %}<input id="token" type="hidden" value="{{ csrf_token() }}" />{% endif %}
   {{ public_nav(login_url=login_url) }}
   <main class="min-h-full pt-16 pb-16 text-base-dark px-4 sm:px-6 lg:px-8">
     <div class="mx-auto max-w-4xl py-6 sm:mt-6">

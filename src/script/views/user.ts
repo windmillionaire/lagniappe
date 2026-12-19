@@ -69,6 +69,11 @@ export default class Users extends EntityIndex {
 
 	_groupSelector(groupKey: string | null) {
 		if (!groupKey) return null;
+		if (groupKey === "public") {
+			return this.elt.querySelector<HTMLButtonElement>(
+				"#user-groups button[lp-show='user-groups:PublicPermissions']",
+			);
+		}
 		return Array.from(
 			this.elt.querySelectorAll<HTMLButtonElement>(
 				"#user-groups button[data-key][lp-show^='user-groups:GroupPermissions/']",
@@ -81,9 +86,12 @@ export default class Users extends EntityIndex {
 		if (component?.name !== "user-groups") return;
 
 		const active = component.active;
-		this._replaceGroupUrl(
-			active && "target" in active ? active.target?.dataset.key : null,
-		);
+		const target = active && "target" in active ? active.target : null;
+		const groupParam =
+			target?.dataset.widget === "PublicPermissions"
+				? "public"
+				: (target?.dataset.key ?? null);
+		this._replaceGroupUrl(groupParam);
 	}
 
 	_replaceGroupUrl(groupKey: string | null = null) {

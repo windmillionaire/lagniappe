@@ -10,12 +10,24 @@ if TYPE_CHECKING:
 
 from google.genai import types
 
-from lagniappe.core.definitions import Action, Fetch, FetchReason
+from lagniappe.core.definitions import (
+    Action,
+    Fetch,
+    FetchReason,
+    FileConsumer,
+    FileConsumerLimitError,
+    enforce_file_consumer,
+)
 from lagniappe.core.definitions.asset import FileAsset
 from lagniappe.core.entities import Entities
 from lagniappe.core.exceptions import ValidationError
 from lagniappe.core.tools.database import assets as storage_assets
 from lagniappe.core.tools.files.artifacts import read_artifact_html
+from lagniappe.core.tools.files.ooxml import (
+    OOXMLExtractionError,
+    extract_ooxml,
+    is_supported_ooxml,
+)
 
 GET_FILE = types.FunctionDeclaration(
     name="get_file",
@@ -76,6 +88,31 @@ def execute_get_file(args: Mapping[str, object], user: User, *, external: bool =
     elif getattr(entity, "is_artifact", False):
         with contextlib.suppress(ValidationError):
             result["content"] = read_artifact_html(entity)
+    elif is_supported_ooxml(
+        filename=getattr(entity, "filename", None),
+        mimetype=getattr(entity, "mimetype", None),
+    ):
+        asset = entity.get_asset("file") if hasattr(entity, "get_asset") else None
+        if asset:
+            with contextlib.suppress(
+                AttributeError, FileConsumerLimitError, OOXMLExtractionError, ValueError
+            ):
+                filename = getattr(entity, "filename", None)
+                mimetype = getattr(entity, "mimetype", None)
+                enforce_file_consumer(
+                    getattr(asset, "size", None),
+                    FileConsumer.OOXML_EXTRACTION,
+                    filename=filename,
+                )
+                raw = asset.get()
+                if isinstance(raw, (bytes, bytearray, memoryview)):
+                    extracted = extract_ooxml(
+                        raw,
+                        filename=filename,
+                        mimetype=mimetype,
+                    )
+                    if extracted and str(extracted.text or "").strip():
+                        result["content"] = extracted.text
 
     include_original = _truthy(args.get("include_original"))
     file_part = entity.properties.file.uri_to_ai

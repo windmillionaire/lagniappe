@@ -1171,3 +1171,110 @@ def test_model_order_rejects_invalid_membership_and_readonly_users(
     )
     assert readonly_resp.status_code == 403
     assert [model.order for model in models] == [1, 2, 3]
+
+
+@pytest.mark.http
+def test_form_restrictions_blocks_when_form_has_public_exposure(
+    monkeypatch, authenticated_http_client
+):
+    from flask import session as flask_session
+    from flask_wtf.csrf import generate_csrf
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.web import app as flask_app
+    from lagniappe.web import auth as web_auth
+    from lagniappe.web.routes.forms import main as forms_main
+
+    form_row = DatastoreEntity(
+        key=Key("models", "pub-form", project="test-forms-http")
+    )
+    form_row.update(type="form", name="Public Form", form_type="page", schema=[])
+    form = Entities.FORM(form_row)
+    admin_row = DatastoreEntity(
+        key=Key("users", "admin-form-rest", project="test-forms-http")
+    )
+    admin_row.update(type="user", email="admin@example.invalid", name="Admin", admin=True)
+    admin = Entities.USER(admin_row)
+
+    saves = []
+    monkeypatch.setattr(Entities, "save", lambda *items, **_kw: saves.extend(items))
+    monkeypatch.setattr(
+        web_auth,
+        "_load_request_context",
+        lambda key=None, **_kw: (admin, form if key == form.urlsafe_key else None),
+    )
+    monkeypatch.setattr(forms_main, "authenticated_user", lambda: admin)
+    monkeypatch.setattr(forms_main, "_form_has_public_exposure", lambda _form: True)
+
+    with flask_app.test_request_context():
+        csrf_token = generate_csrf()
+        raw_csrf = flask_session["csrf_token"]
+    client = authenticated_http_client(admin, session_values={"csrf_token": raw_csrf})
+
+    resp = client.put(
+        f"/forms/{form.urlsafe_key}/restrictions",
+        data={"admin": "true"},
+        headers={"X-CSRFToken": csrf_token},
+    )
+    assert resp.status_code == 422
+    assert "public" in resp.get_data(as_text=True).lower()
+    assert saves == []
+
+
+@pytest.mark.http
+def test_time_and_internal_link_filter_badges_render_cleanly():
+    """Time filter float timestamps and Link(in) entity badges render without crashing."""
+    from datetime import datetime
+    from flask import get_template_attribute
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities.condition import Condition
+    from lagniappe.web import app as flask_app
+    from lagniappe.web.start.formatters import format_time
+
+    ts = datetime.strptime("18:15", "%H:%M").timestamp()
+    assert format_time(ts) == "06:15 PM"
+    assert format_time(None) == ""
+    assert format_time(False) == ""
+    assert format_time("07:30") == "07:30"
+
+    form_row = DatastoreEntity(
+        key=Key("models", "frm-bdg", project="test-forms-http")
+    )
+    form_row.update(
+        type="form",
+        hash="frmw1bdg",
+        name="Badge Form",
+        form_type="page",
+        schema=[
+            {"id": "t1", "type": "input", "input": "time", "title": "Time"},
+            {"id": "l1", "type": "link", "location": "in", "title": "Related Page"},
+        ],
+    )
+    form = Entities.FORM(form_row)
+    target_row = DatastoreEntity(
+        key=Key("instances", "pg-fil1", project="test-forms-http")
+    )
+    target_row.update(type="page", hash="pgw1fil1", name="Files", active=True)
+    target = Entities.PAGE(target_row)
+
+    time_cond = Condition()
+    time_cond.entity = form
+    time_cond.field = "t1"
+    time_cond.set_value(["18:15"], default_comparator="EQUALS")
+
+    link_cond = Condition()
+    link_cond.entity = form
+    link_cond.field = "l1"
+    link_cond.entity_map[target.hash] = target
+    link_cond.set_value([target.hash], default_comparator="EQUALS")
+
+    with flask_app.test_request_context("/"):
+        render_badge = get_template_attribute("badge.html", "badge")
+        time_html = str(render_badge(time_cond.details))
+        link_html = str(render_badge(link_cond.details))
+
+    assert time_cond.value == ts
+    assert "06:15 PM" in time_html
+    assert "Files" in link_html
+    assert target.hash not in link_html

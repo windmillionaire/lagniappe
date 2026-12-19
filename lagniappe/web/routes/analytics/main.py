@@ -107,15 +107,19 @@ ACTION_LABELS = {
     "delete": "Delete",
 }
 ROUTE_ICON_KEYS = {
+    "analytics": "analytics",
     "assets": "files",
+    "automations": "automations",
     "categories": "category",
     "files": "files",
     "filters": ("filter", "list"),
     "forms": "form",
+    "home": "home",
     "manual": "manual",
     "pages": "page",
     "process": "status",
     "projects": "project",
+    "public": "public",
     "reference": "overview",
     "tasks": "tasks",
     "users": "group",
@@ -131,6 +135,7 @@ ROUTE_KINDS = {
     "pages": "page",
     "process": "file",
     "projects": "project",
+    "public": "page",
     "reference": "page",
     "tasks": "task",
     "users": "user",
@@ -520,7 +525,7 @@ def _action_label(action):
 
 
 def _route_icon(prefix):
-    key = ROUTE_ICON_KEYS.get(prefix, prefix)
+    key = ROUTE_ICON_KEYS.get(prefix, "analytics")
     return ".".join(key) if isinstance(key, tuple) else key or "analytics"
 
 
@@ -795,10 +800,12 @@ def _dashboard(
         if event.get("user_hash") or event.get("user_email")
     }
     visitor_days: set[tuple[date, str]] = set()
-    top_pages: Counter[tuple[str, str]] = Counter()
-    page_visitor_days: dict[tuple[str, str], set[tuple[date, str]]] = defaultdict(set)
-    page_reads: dict[tuple[str, str], list[int]] = defaultdict(list)
-    page_scrolls: dict[tuple[str, str], list[int]] = defaultdict(list)
+    top_pages: Counter[str] = Counter()
+    page_display: dict[str, tuple[str, str, bool]] = {}
+    page_display_created: dict[str, datetime | None] = {}
+    page_visitor_days: dict[str, set[tuple[date, str]]] = defaultdict(set)
+    page_reads: dict[str, list[int]] = defaultdict(list)
+    page_scrolls: dict[str, list[int]] = defaultdict(list)
 
     referrers: Counter[str] = Counter()
     countries: Counter[str] = Counter()
@@ -823,9 +830,21 @@ def _dashboard(
 
         if action in VIEW_ACTIONS:
             view_event_count += 1
-            path = event.get("path") or "/"
-            label = event.get("page_title") or path or "Untitled"
-            page_key = (path, label)
+            path = str(event.get("path") or "/")
+            label = str(event.get("page_title") or path or "Untitled")
+            public_id = str(event.get("public_id") or "").strip()
+            page_key = f"public:{public_id}" if public_id else f"path:{path}"
+            is_public_event = bool(
+                public_id or action == "public_view" or path.startswith("/public")
+            )
+            event_created = _event_datetime(event)
+            prev_created = page_display_created.get(page_key)
+            if page_key not in page_display or (
+                event_created is not None
+                and (prev_created is None or event_created > prev_created)
+            ):
+                page_display[page_key] = (path, label, is_public_event)
+                page_display_created[page_key] = event_created
             top_pages[page_key] += 1
             visitor_id = (
                 event.get("visitor_hash")
@@ -936,16 +955,22 @@ def _dashboard(
     # Include quiet days, starting at the first retained event for All Time.
     days = _PERIOD_DAYS.get(period, (now.date() - first_day).days + 1)
     top_page_rows = []
-    for (path, title), count in top_pages.most_common(8):
-        reads = page_reads[(path, title)]
-        scrolls = page_scrolls[(path, title)]
+    for page_key, count in top_pages.most_common(8):
+        path, title, is_public_page = page_display[page_key]
+        reads = page_reads[page_key]
+        scrolls = page_scrolls[page_key]
+        safe_href = (
+            path if path.startswith("/") and not path.startswith("//") else None
+        )
         top_page_rows.append(
             {
                 "path": path,
                 "title": title,
+                "href": safe_href,
+                "is_public": is_public_page,
                 "count": count,
                 "avg_daily_visitors": (
-                    None if limited else len(page_visitor_days[(path, title)]) / days
+                    None if limited else len(page_visitor_days[page_key]) / days
                 ),
                 "median_read_label": _format_duration(_percentile(reads, 0.5)),
                 "avg_scroll_depth": (

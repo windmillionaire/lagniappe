@@ -270,6 +270,7 @@ class VerifyImport(ProcessProperty["Ingress"]):
         index_field_choice: str | None
         page_form_id: str | None
         fuzzy_page: bool | None
+        combine_history: bool | None
 
     process_id = "workflow"
     section_id = "verify_import"
@@ -280,6 +281,7 @@ class VerifyImport(ProcessProperty["Ingress"]):
         "index_field_choice",
         "page_form_id",
         "fuzzy_page",
+        "combine_history",
     )
 
     @property

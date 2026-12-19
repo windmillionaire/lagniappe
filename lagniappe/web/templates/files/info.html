@@ -1,4 +1,5 @@
 {% import 'controls.html' as controls %}
+{% import 'pages/restrictions.html' as restrictions %}
 
 {% macro info_form(file) %}
   <form lp-update
@@ -32,6 +33,7 @@
         <input type="hidden" name="owner-control" value="true">
       </div>
     {% endif %}
+    {{ restrictions.access_summary_card(file, "Inherited access") }}
     {{ controls.edited_marker(url_for('files.info', key=file.urlsafe_key)) }}
     <button type="submit" class="{{ styles.button.submit }}"></button>
   </form>

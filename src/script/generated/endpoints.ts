@@ -51,6 +51,10 @@ export const ENDPOINTS = {
 	TaskForm: ({ key }: KeyedSettings) => ({
 		latestHistorySubmission: `/tasks/${key}/history/latest-submission`,
 	}),
+	TaskHistoryView: ({ key }: KeyedSettings) => ({
+		data: `/tasks/${key}/history/data`,
+		completionDetails: (entryKey: string) => `/tasks/${entryKey}/completion-details`,
+	}),
 	TaskUpload: (settings: KeyedSettings) => ({
 		upload: `/tasks/${settings.key}/upload-file`,
 		remove: (fileKey: string) => `/tasks/${settings.key}/files/${fileKey}`,

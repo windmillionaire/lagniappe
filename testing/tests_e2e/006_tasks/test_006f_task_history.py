@@ -1132,12 +1132,42 @@ def test_combine_task_form_filters_compatible_tasks(get_admin, get_user):
 
         user.go(linked_page)
         _ = linked_page.task_list
-        combine_form = _open_combine_form(user, linked_source)
+        linked_source.wait_for_load()
+        linked_trigger = linked_source.element.get_by_role(
+            "button", name="Task actions"
+        )
+        linked_trigger.evaluate("el => el.scrollIntoView({ block: 'center' })")
+        linked_trigger.click()
+        linked_menu = user.page.get_by_role("menu", name="Task actions")
+        expect(linked_menu).to_be_visible()
         expect(
-            combine_form.get_by_role("checkbox", name=linked_page_peer.entity.name)
-        ).to_be_visible()
+            linked_menu.get_by_role("menuitem", name="Combine with Task")
+        ).to_have_count(0)
+        expect(
+            linked_source.element.locator("[data-widget='TaskCombine']")
+        ).to_have_count(0)
+        user.page.keyboard.press("Escape")
+
+        combine_form = _open_combine_form(user, linked_page_peer)
+        expect(
+            combine_form.get_by_role("checkbox", name=linked_source.entity.name)
+        ).to_have_count(0)
         expect(
             combine_form.get_by_role("checkbox", name=no_model_peer.entity.name)
+        ).to_have_count(0)
+
+        # A task on a different page with the same form is excluded from combine targets.
+        shared_form = model_two.form
+        same_page_form_source = track_task(
+            user, page, "Combine form source", form=shared_form
+        )
+        other_page_same_form = track_task(
+            user, linked_page.entity, "Combine cross-page same form", form=shared_form
+        )
+        user.go(same_page_form_source)
+        combine_form = _open_combine_form(user, same_page_form_source)
+        expect(
+            combine_form.get_by_role("checkbox", name=other_page_same_form.entity.name)
         ).to_have_count(0)
     finally:
         _delete_entities(*created_tasks)
@@ -1377,3 +1407,217 @@ def test_task_history_paginates_beyond_ten_entries_and_columns_escape(get_admin)
         expect(history.locator("tbody > tr[lp-entity]")).to_have_count(10)
     finally:
         _delete_entities(task, *extra_records, page_resource)
+
+
+# @template tasks/history.html::completion_history
+def test_expanded_task_history_summary_and_light_svg_charts(get_admin):
+    user = get_admin()
+    token = uuid4().hex[:8]
+    page_resource = Page(
+        user=user,
+        definition=replace(
+            Pages.test_create_page_task.value.definition,
+            name=f"Expanded History Page {token}",
+        ),
+    ).create()
+    form = Entities.FORM.create(
+        {
+            "name": f"Expanded History Form {token}",
+            "form-type": "task",
+            "schema": [
+                {"id": "weight", "type": "input", "input": "number", "title": "Weight"},
+                {"id": "workout", "type": "checkbox", "title": "Workout"},
+                {
+                    "id": "energy",
+                    "type": "select",
+                    "title": "Energy",
+                    "options": [
+                        {"value": "High", "label": "High"},
+                        {"value": "Steady", "label": "Steady"},
+                        {"value": "Low", "label": "Low"},
+                    ],
+                },
+            ],
+        }
+    )
+    form.save()
+
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    task = _create_combine_task(
+        user,
+        page_resource.entity,
+        f"Daily Health Log {token}",
+        form=form,
+        submission={"weight": 184, "workout": False, "energy": "Low"},
+    )
+    extra_records = []
+    try:
+        # Archive one completion through the real domain flow so task.has_history is set,
+        # then re-complete as the live Current occurrence and seed the remaining history.
+        task.entity.complete(user=user.entity)
+        task.entity.completed_on = now - timedelta(days=110)
+        task.entity.uncomplete()
+        task.entity.save()
+
+        task.entity = Entities.fetch_one(
+            task.key,
+            request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+        )
+        task.entity.submission = {"weight": 172, "workout": True, "energy": "High"}
+        task.entity.complete(user=user.entity)
+        task.entity.completed_on = now
+        task.entity.save()
+
+        task_entity = Entities.fetch_one(
+            task.key,
+            request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+        )
+        history_seed = [
+            (5, 174, True, "High"),
+            (12, 176, True, "Steady"),
+            (25, 178, False, "Steady"),
+            (50, 180, True, "Steady"),
+            (80, 182, True, "Low"),
+        ]
+        extra_records = [
+            Entities.TASK_HISTORY.create(
+                task_entity,
+                {
+                    "name": task_entity.name,
+                    "form": form,
+                    "generation": 0,
+                    "submission": {
+                        "weight": weight,
+                        "workout": workout,
+                        "energy": energy,
+                    },
+                    "completed_on": now - timedelta(days=days_ago),
+                    "created": now - timedelta(days=days_ago),
+                },
+            )
+            for days_ago, weight, workout, energy in history_seed
+        ]
+        Entities.save(*extra_records)
+
+        # Inline drawer shows Expand (7) link and keeps aggregation out of inline drawer.
+        user.go(task)
+        history = _open_history(task)
+        expect(history.locator("tfoot[data-role='table-aggregation']")).to_have_count(0)
+        expand_link = history.locator("a[data-role='history-expand']")
+        expect(expand_link).to_be_visible()
+        expect(expand_link).to_contain_text("Expand")
+        expect(expand_link).to_have_attribute("href", f"/tasks/{task.key}/history/view")
+
+        # Navigate to full-page Expanded Task History view.
+        with expect_successful_response(
+            user.page, method="GET", path=f"/tasks/{task.key}/history/data"
+        ):
+            expand_link.click()
+
+        view = user.locate("[lp-view][data-kind='task_history']")
+        expect(view).to_have_attribute("initialized", "")
+        expect(view.locator("[data-role='history-window-summary']")).to_contain_text(
+            "7 completions"
+        )
+        expect(view.locator("[data-role='history-current-badge']")).to_be_visible()
+
+        # Full-window Summary footer is active by default and reacts to date presets.
+        table = view.locator("#task-history-table")
+        tfoot = table.locator("tfoot[data-role='table-aggregation']")
+        expect(tfoot).to_be_visible()
+        weight_trigger = tfoot.locator(
+            "td[data-column='weight'] button[data-role='aggregation-trigger']"
+        )
+        weight_trigger.click()
+        menu = user.page.locator("[data-role='aggregation-popover']:popover-open")
+        expect(menu).to_be_visible()
+        menu.locator("button[data-op='average']").click()
+        expect(weight_trigger).to_contain_text("178")
+
+        # Open lazy SVG Charts panel and verify numeric line + trendline + 7d avg + rollup.
+        charts_toggle = view.locator("button[data-role='history-charts-toggle']")
+        charts_host = view.locator("[data-role='history-charts-host']")
+        expect(charts_host).to_be_hidden()
+
+        charts_toggle.click()
+        expect(charts_host).to_be_visible()
+        expect(charts_toggle).to_have_attribute("data-active", "true")
+        expect(charts_host.locator("svg[data-chart-kind='numeric']")).to_be_visible()
+        expect(charts_host.locator("[data-chart-layer='trendline']")).to_be_visible()
+        expect(charts_host.locator("circle[data-chart-point='true']")).to_have_count(7)
+
+        charts_host.locator("button[data-overlay='ma7']").click()
+        expect(charts_host.locator("[data-chart-layer='ma7']")).to_be_visible()
+
+        # Period preset 30d updates both Summary and Chart live with zero extra fetches.
+        view.locator("button[data-role='history-period'][data-period='30d']").click()
+        expect(view.locator("[data-role='history-window-summary']")).to_contain_text(
+            "4 of 7 completions"
+        )
+        expect(weight_trigger).to_contain_text("175")
+        expect(charts_host.locator("circle[data-chart-point='true']")).to_have_count(4)
+
+        view.locator("button[data-role='history-period'][data-period='all']").click()
+        expect(charts_host.locator("circle[data-chart-point='true']")).to_have_count(7)
+
+        # Switch chart modes via SelectBox combobox: Monthly rollup, Workout, Energy, Cadence.
+        charts_host.locator(
+            "button[data-role='chart-rollup-option'][data-value='monthly']"
+        ).click()
+        expect(
+            charts_host.locator("button[data-role='chart-reducer-option'][data-value='sum']")
+        ).to_be_visible()
+
+        def select_chart_metric(label: str):
+            combobox = charts_host.locator(
+                "[data-role='chart-metric-combobox'] input[role='combobox']"
+            )
+            expect(combobox).to_be_visible()
+            combobox.click()
+            expect(combobox).to_have_attribute("aria-controls", re.compile(r".+"))
+            panel_id = combobox.get_attribute("aria-controls")
+            listbox = user.page.locator(f"[role='listbox'][id='{panel_id}']")
+            expect(listbox).to_be_visible()
+            listbox.locator("[role='option']", has_text=label).click()
+
+        select_chart_metric("Workout")
+        expect(charts_host.locator("svg[data-chart-kind='boolean']")).to_be_visible()
+        expect(charts_host.locator("[data-role='chart-kpis']")).to_contain_text(
+            "Current Streak"
+        )
+
+        # Filtering a column updates the chart and displays the active filter badge in the legend.
+        table.locator("thead th[data-column='energy']").click()
+        sort_row = table.locator("thead tr[data-widget='TableSorting']")
+        sort_row.locator("input[type='checkbox'][name='High']").set_checked(True)
+        filter_badge = charts_host.locator("[data-role='chart-active-filters']")
+        expect(filter_badge).to_be_visible()
+        expect(filter_badge).to_contain_text("Energy: High")
+        table.locator("thead th[data-column='energy'] button[data-toggle='filter']").click()
+        expect(filter_badge).to_have_count(0)
+
+        select_chart_metric("Energy")
+        expect(charts_host.locator("svg[data-chart-kind='categorical']")).to_be_visible()
+        expect(charts_host.locator("rect[data-chart-bar='true']")).to_have_count(3)
+
+        select_chart_metric("Completion cadence")
+        expect(charts_host.locator("svg[data-chart-kind='cadence']")).to_be_visible()
+
+        # Clicking a table row opens the completion details modal.
+        first_row = table.locator("tbody > tr[data-entry-key]").first
+        first_row.click()
+        modal = user.page.locator("dialog[data-role='history-completion-modal']")
+        expect(modal).to_be_visible()
+        expect(modal).to_contain_text("172")
+        modal.locator("button[lp-control='close']").click()
+        expect(modal).to_have_count(0)
+
+        # Reload persists Charts open state and selected metric.
+        user.page.reload()
+        reloaded_view = user.locate("[lp-view][data-kind='task_history']")
+        expect(reloaded_view).to_have_attribute("initialized", "")
+        reloaded_charts = reloaded_view.locator("[data-role='history-charts-host']")
+        expect(reloaded_charts).to_be_visible()
+        expect(reloaded_charts.locator("svg[data-chart-kind='cadence']")).to_be_visible()
+    finally:
+        _delete_entities(task, *extra_records, form, page_resource)

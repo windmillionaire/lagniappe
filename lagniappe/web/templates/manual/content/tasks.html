@@ -55,8 +55,11 @@
       Open the page the work belongs to, such as <em>Bed 4</em>. Under
       <strong>Tasks</strong>, type a name in <strong>add a task…</strong> and
       choose <strong>Add</strong>. For a personal reminder, use the quick entry
-      under <strong>Tasks</strong> on <strong>Home</strong> to add it directly
-      to <strong>My Page</strong>.
+      under <strong>Tasks</strong> on <strong>Home</strong> (where you can
+      switch between <strong>Due Soon</strong>, <strong>All</strong>, and
+      <strong>No Due Date</strong> tabs or jump to
+      <strong>All Active Tasks</strong>) to add it directly to
+      <strong>My Page</strong>.
     </p>
     <p>
       Once a task is created, open its <strong>+</strong>
@@ -87,7 +90,9 @@
     {% call callout("tip") %}
       <strong>Just need to push one visit?</strong> Use
       <strong>Change due date</strong> on Home to postpone the current due date
-      without changing the underlying repeat rule.
+      without changing the underlying repeat rule — and click
+      <strong>Undo</strong> in the confirmation toast if you change your mind
+      after snoozing or completing a non-recurring Home task.
     {% endcall %}
   </section>
 
@@ -120,12 +125,31 @@
       Automatic reopening archives the original; reopening manually lets you
       choose which version to archive when both exist.
     </p>
+    <p>
+      Want to analyze trends over time? Click <strong>Expand</strong> inside the
+      inline <strong>History</strong> panel to open the full-page
+      <strong>Expanded Task History</strong> view. It unifies compatible columns
+      across form versions, filters by date presets (<strong>30d</strong>,
+      <strong>90d</strong>, <strong>1y</strong>, <strong>All</strong>) or search,
+      computes summary calculations across the full filtered window with the
+      <strong>Σ</strong> summary row, opens a read-only detail modal when you
+      click any row, and offers a <strong>Charts</strong> toggle for interactive
+      SVG charts — numeric and time-of-day lines with trendlines, 7-day/30-day
+      moving averages, and per-metric <strong>Goal</strong> lines;
+      <strong>Compare</strong> mode with stacked synced panels, X-vs-Y
+      <strong>Scatter</strong> plots, ±1 lag alignment, and adaptive correlation
+      or group-average stats; <strong>Shade by</strong> phase bands, colored
+      points, split lines, and click-to-solo legends; boolean completion-rate
+      streaks; total or weekly/monthly categorical breakdowns; and completion
+      cadence.
+    </p>
   </section>
 
   <section class="space-y-4">
     {{ heading("Share work across pages", anchor="projects") }}
     <p>
-      <strong>Assign a task</strong> to let a teammate view and edit that work.
+      <strong>Assign a task</strong> to let a teammate view and edit that work
+      (when they complete it, you’ll receive a completion notification).
       Assignment alone doesn’t open up the rest of <em>Bed 4</em>, and page or
       form restrictions still apply.
     </p>

@@ -14,6 +14,7 @@ import type {
 import Core, { type ReconcileChange } from "./base/core.ts";
 
 const MESSAGE_POLL_SUBSCRIPTION = "view:channel:messages";
+const COMPACT_MESSAGES_QUERY = "(max-width: 639px)";
 
 const MESSAGE_LINK_ICONS: Record<string, string> = {
 	home: "home",
@@ -106,6 +107,7 @@ export default class Messages extends Core {
 	declare replyOperationId?: string;
 	declare _conversationSelectorClick?: (event: MouseEvent) => void;
 	declare _messagesMobileResize?: EventListener;
+	declare _compactQuery?: MediaQueryList | null;
 	declare _messageRefresh?: Promise<boolean> | null;
 	declare _conversationDropdownPromise?: Promise<Dropdown | null> | null;
 	declare _pendingPollBoost?: boolean;
@@ -173,6 +175,10 @@ export default class Messages extends Core {
 			durationMs: 60_000,
 			pollAfterMs: 2_000,
 		});
+	}
+
+	_isCompactLayout() {
+		return Boolean(this.mobile || this._compactQuery?.matches);
 	}
 
 	async init() {
@@ -258,8 +264,12 @@ export default class Messages extends Core {
 				}
 			}
 		});
+		this._compactQuery =
+			typeof window !== "undefined" && typeof window.matchMedia === "function"
+				? window.matchMedia(COMPACT_MESSAGES_QUERY)
+				: null;
 		this._conversationSelectorClick = (event) => {
-			if (!this.mobile || this.conversationDropdown) return;
+			if (!this._isCompactLayout() || this.conversationDropdown) return;
 			event.preventDefault();
 			event.stopPropagation();
 			void this.runColdAction(
@@ -271,7 +281,7 @@ export default class Messages extends Core {
 		};
 		this.selector.addEventListener("click", this._conversationSelectorClick);
 		this._messagesMobileResize = () => {
-			if (this.mobile) {
+			if (this._isCompactLayout()) {
 				void this._ensureConversationDropdown();
 			} else {
 				this.conversationDropdown?.destroy?.();
@@ -279,6 +289,10 @@ export default class Messages extends Core {
 			}
 		};
 		this.elt.addEventListener("mobile-resize", this._messagesMobileResize);
+		this._compactQuery?.addEventListener?.(
+			"change",
+			this._messagesMobileResize,
+		);
 		this.history.addEventListener("click", (event) => {
 			const target = event.target as Element | null;
 			const startButton = target?.closest?.<HTMLButtonElement>(
@@ -304,6 +318,16 @@ export default class Messages extends Core {
 			"submit",
 			(event) => void this.sendReply(event),
 		);
+		this.replyTextarea.addEventListener("keydown", (event: KeyboardEvent) => {
+			if (
+				(event.metaKey || event.ctrlKey) &&
+				!event.altKey &&
+				event.key === "Enter"
+			) {
+				event.preventDefault();
+				this.replyForm.requestSubmit();
+			}
+		});
 		const preferredTarget = initialConversation || storedConversation || null;
 		const [, prefetchedHistory] = await Promise.all([
 			this.loadConversations(),
@@ -324,7 +348,7 @@ export default class Messages extends Core {
 		);
 		this.preferredConversation = candidates[0] || null;
 		this.renderConversationSelector();
-		if (this.mobile && candidates.length) {
+		if (this._isCompactLayout() && candidates.length) {
 			await this._ensureConversationDropdown();
 		}
 		let opened = false;
@@ -457,7 +481,7 @@ export default class Messages extends Core {
 			"../elements/combobox/dropdown.ts"
 		)
 			.then(({ Dropdown }) => {
-				if (this._destroyed || !this.mobile) return null;
+				if (this._destroyed || !this._isCompactLayout()) return null;
 				this.conversationDropdown = new Dropdown(this.selector).init({
 					items: [],
 					matchReferenceWidth: true,
@@ -684,7 +708,7 @@ export default class Messages extends Core {
 		this.renderHeader();
 		this.renderMessages(response.messages || []);
 		this.renderConversations();
-		if (this.mobile && !this.conversationDropdown) {
+		if (this._isCompactLayout() && !this.conversationDropdown) {
 			await this._ensureConversationDropdown();
 			if (!this._isSelectionCurrent(selection)) return false;
 		}
@@ -699,12 +723,29 @@ export default class Messages extends Core {
 
 	renderHeader() {
 		if (!this.current) return;
-		const title = document.createElement("span");
-		title.className = "font-semibold";
-		title.textContent = this.current.peer.deleted
-			? `${this.current.peer.name} (deleted)`
-			: this.current.peer.name;
-		this.header.replaceChildren(title);
+		const peer = this.current.peer;
+		const label = peer.deleted ? `${peer.name} (deleted)` : peer.name;
+		const pageUrl =
+			!peer.deleted &&
+			typeof peer.page_url === "string" &&
+			peer.page_url.startsWith("/pages/")
+				? peer.page_url
+				: null;
+		if (pageUrl) {
+			const link = document.createElement("a");
+			link.href = pageUrl;
+			link.dataset.kind = "user";
+			link.dataset.role = "message-peer-link";
+			link.className =
+				"font-semibold text-user-default hover:underline focus-visible:outline-none focus-visible:underline";
+			link.textContent = label;
+			this.header.replaceChildren(link);
+		} else {
+			const title = document.createElement("span");
+			title.className = "font-semibold";
+			title.textContent = label;
+			this.header.replaceChildren(title);
+		}
 		this.renderReply();
 	}
 
@@ -995,7 +1036,12 @@ export default class Messages extends Core {
 		}
 		if (this._messagesMobileResize) {
 			this.elt.removeEventListener("mobile-resize", this._messagesMobileResize);
+			this._compactQuery?.removeEventListener?.(
+				"change",
+				this._messagesMobileResize,
+			);
 		}
+		this._compactQuery = null;
 		this.conversationDropdown?.destroy?.();
 		this.conversationDropdown = null;
 		super.destroy();

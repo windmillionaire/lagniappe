@@ -92,9 +92,19 @@ def _record_error(entity, error):
         identifier = str(key)
     kind = raw.get("type") or raw.get("kind")
     routes = {"page": "pages", "task": "tasks", "form": "forms", "file": "files",
-              "category": "categories", "project": "projects", "user": "users"}
+              "category": "categories", "project": "projects"}
     detail = {"key": identifier, "message": str(error) or type(error).__name__}
-    if isinstance(kind, str) and kind in routes and key is not None:
+    if kind == "user":
+        page_key = raw.get("page")
+        if page_key is not None:
+            try:
+                page_id = encode_urlsafe_key(page_key)
+            except (AttributeError, TypeError, ValueError):
+                page_id = None
+            if page_id:
+                detail["url"] = f"/pages/{page_id}"
+                detail["link_label"] = raw.get("name") or "Open user"
+    elif isinstance(kind, str) and kind in routes and key is not None:
         detail["url"] = f"/{routes[kind]}/{identifier}"
         detail["link_label"] = raw.get("name") or f"Open {kind}"
     return detail

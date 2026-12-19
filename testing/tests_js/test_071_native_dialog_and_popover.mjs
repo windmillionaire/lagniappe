@@ -611,3 +611,56 @@ test("test_modal_shell_builder_and_offline_modal_close_button_delegation", async
 	assert.equal(dialog.isConnected, false);
 	assert.equal(document.activeElement, trigger);
 });
+
+test("test_entity_menu_collapses_dividers_and_dropdown_renders_native_hr", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div data-key="p1">
+				<span lp-menu="title">
+					<button type="button" data-role="menu-trigger">Menu</button>
+					<span data-role="menu-items" hidden>
+						<hr data-menu-divider hidden />
+						<button type="button" data-menu-item>Rename</button>
+						<hr data-menu-divider hidden />
+						<hr data-menu-divider hidden />
+						<button type="button" data-menu-item disabled>Hidden Action</button>
+						<hr data-menu-divider hidden />
+						<button type="button" data-menu-item>Share</button>
+						<hr data-menu-divider hidden />
+					</span>
+				</span>
+			</div>
+		`,
+	});
+
+	const { EntityMenu } = await import(
+		"../../src/script/elements/entityMenu.ts"
+	);
+	const { Dropdown } = await import(
+		"../../src/script/elements/combobox/dropdown.ts"
+	);
+
+	const menu = new EntityMenu({});
+	const container = document.querySelector("[lp-menu='title']");
+	const items = menu._items(container);
+
+	assert.equal(items.length, 2);
+	assert.equal(items[0].dividerBefore, false);
+	assert.equal(items[1].dividerBefore, true);
+
+	const trigger = container.querySelector("[data-role='menu-trigger']");
+	const dropdown = new Dropdown(trigger).init({
+		items,
+		popupRole: "menu",
+		optionRole: "menuitem",
+	});
+	dropdown._renderOptions();
+	const hrs = dropdown.panel.querySelectorAll("hr");
+	const menuItems = dropdown.panel.querySelectorAll("[role='menuitem']");
+	assert.equal(hrs.length, 1);
+	assert.equal(hrs[0].getAttribute("aria-hidden"), "true");
+	assert.equal(menuItems.length, 2);
+	assert.equal(menuItems[0].dataset.index, "0");
+	assert.equal(menuItems[1].dataset.index, "1");
+	dropdown.destroy();
+});

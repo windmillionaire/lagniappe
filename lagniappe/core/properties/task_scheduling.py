@@ -15,6 +15,7 @@ from ..tools import dates
 from ..tools.ai import dates as ai_dates
 from ..tools.tasks import scheduling
 from ..exceptions import AIException, capture
+from ..mixins import AIMixin
 from .base_process import ProcessProperty
 from .base_property import Property
 
@@ -164,7 +165,7 @@ class Scheduled(ScheduleType):
             self.error = "Please provide a description"
 
 
-class Schedule(Property[dict[str, object], "Task"]):
+class Schedule(AIMixin, Property[dict[str, object], "Task"]):
     """Orchestrator for task scheduling (recurring, periodic, scheduled).
 
     Delegates to the active schedule type's ProcessProperty. Provides
@@ -181,6 +182,24 @@ class Schedule(Property[dict[str, object], "Task"]):
     _id = "schedule"
     _schedule = None
     _types = ("recurring", "periodic", "scheduled")
+
+    @property
+    def ai_key(self) -> str:
+        return "schedule"
+
+    @property
+    def ai_value(self) -> dict[str, object] | None:
+        active = self.active
+        if not active:
+            return None
+        result: dict[str, object] = {"kind": active.section_id}
+        for attr in active.attributes:
+            val = getattr(active, attr, None)
+            if val is None:
+                continue
+            out_key = "pattern_type" if attr == "type" else attr
+            result[out_key] = val
+        return result
 
     @property
     def value(self) -> dict[str, object]:  # ty: ignore[incompatible-property-override] -- The coordinator exposes its live section read-only.

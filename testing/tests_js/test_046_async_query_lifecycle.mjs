@@ -350,7 +350,7 @@ test("test_modal_owns_exact_node_and_rejects_late_attachment", async (t) => {
 	assert.equal(first.open, true);
 	assert.equal(first.matches(":modal"), true);
 	assert.equal(listeners.size, 0);
-	assert.equal(modalListeners.size, 2);
+	assert.equal(modalListeners.size, 3);
 	await modal.remove();
 	assert.equal(first.open, false);
 	assert.equal(first.isConnected, false);
@@ -662,7 +662,7 @@ test("test_offline_and_revision_modals_expose_dialog_aria_semantics", async (t) 
 	trigger.dataset.role = "offline";
 	document.body.append(trigger);
 
-	const offline = new OfflineModal({}, trigger);
+	const offline = new OfflineModal({ online: false }, trigger);
 	await offline.attach();
 	const dialog = document.querySelector("dialog#modal");
 	assert.ok(dialog instanceof HTMLDialogElement);
@@ -672,7 +672,10 @@ test("test_offline_and_revision_modals_expose_dialog_aria_semantics", async (t) 
 	assert.equal(dialog.getAttribute("role"), null);
 	assert.equal(dialog.getAttribute("aria-modal"), null);
 	assert.equal(dialog.getAttribute("aria-labelledby"), "modal-title");
-	assert.equal(dialog.querySelector("#modal-title")?.textContent, "Offline");
+	assert.equal(
+		dialog.querySelector("#modal-title")?.textContent,
+		"Offline & Sync",
+	);
 	assert.equal(
 		dialog.querySelector("button[lp-control='close']")?.getAttribute("type"),
 		"button",
@@ -720,4 +723,92 @@ test("test_offline_and_revision_modals_expose_dialog_aria_semantics", async (t) 
 	);
 	revisionModal.destroy();
 	marker.remove();
+});
+
+test("test_delete_modal_locks_dismissal_in_flight_and_surfaces_inline_errors", async (t) => {
+	createBrowser(t);
+	let pendingDelete = null;
+	const capturedErrors = [];
+	const requestOptions = [];
+	const { DeleteModal } = await esmock.strict(
+		"../../src/script/shared/modal.ts",
+		{
+			"../../src/script/shared/errors.ts": {
+				captureError: (error) => capturedErrors.push(error),
+			},
+			"../../src/script/shared/request.ts": {
+				request: {
+					get: async () => {
+						const doc = new DOMParser().parseFromString(
+							'<dialog id="modal"><div id="modal-content">' +
+								'<section><div><p data-role="delete-error" role="alert" hidden></p>' +
+								'<p data-role="delete-status" role="status" hidden></p></div></section>' +
+								'<button type="button" lp-control="close">Cancel</button>' +
+								'<button type="button" data-role="delete" data-route="/categories/cat-1">' +
+								'<span id="spinner" data-visible="false"></span>Delete</button>' +
+								"</div></dialog>",
+							"text/html",
+						);
+						return { ok: true, html: doc };
+					},
+					delete: async (_route, _data, options) => {
+						requestOptions.push(options);
+						return await new Promise((resolve) => {
+							pendingDelete = resolve;
+						});
+					},
+				},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (callback) => {
+					callback();
+					return Promise.resolve(true);
+				},
+			},
+		},
+	);
+
+	const host = document.createElement("div");
+	host.setAttribute("lp-entity", "");
+	host.dataset.key = "cat-1";
+	const trigger = document.createElement("button");
+	host.append(trigger);
+	document.body.append(host);
+
+	const modal = new DeleteModal({}, trigger);
+	await modal.init();
+	const dialog = document.querySelector("dialog#modal");
+	const closeBtn = dialog.querySelector("button[lp-control='close']");
+	const confirmBtn = dialog.querySelector("button[data-role='delete']");
+	const errorEl = dialog.querySelector("[data-role='delete-error']");
+	assert.equal(dialog.getAttribute("closedby"), "any");
+
+	const deletePromise = modal.delete();
+	assert.equal(confirmBtn.disabled, true);
+	assert.equal(closeBtn.disabled, true);
+	assert.equal(dialog.getAttribute("closedby"), "none");
+	assert.equal(dialog.getAttribute("aria-busy"), "true");
+
+	// Escape/cancel event is blocked while deletion is in flight.
+	const cancelEvent = new window.Event("cancel", { cancelable: true });
+	dialog.dispatchEvent(cancelEvent);
+	assert.equal(cancelEvent.defaultPrevented, true);
+	assert.equal(dialog.isConnected, true);
+
+	// Failed response unlocks dismissal, keeps modal open, and renders inline error.
+	pendingDelete({ ok: false, error: "Category is busy." });
+	await deletePromise;
+
+	assert.equal(requestOptions[0]?.replaceErrorPage, false);
+	assert.equal(dialog.isConnected, true);
+	assert.equal(dialog.getAttribute("closedby"), "any");
+	assert.equal(dialog.getAttribute("aria-busy"), null);
+	assert.equal(closeBtn.disabled, false);
+	assert.equal(confirmBtn.disabled, false);
+	assert.equal(errorEl.hidden, false);
+	assert.equal(errorEl.textContent, "Category is busy.");
+	assert.equal(capturedErrors.length, 0);
+
+	modal.destroy();
+	host.remove();
 });

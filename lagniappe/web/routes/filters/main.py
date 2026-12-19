@@ -102,6 +102,12 @@ def test(key: str, **kwargs: Unpack[EntityContext[Entity]]) -> ResponseReturnVal
     except FilterContractError as error:
         return _contract_error_response(error)
 
+    if request.values.get("mode") == "bar":
+        if not isinstance(entity, (Entities.CATEGORY, Entities.PROJECT)):
+            return responses.not_found("Filter parent not found")
+        temp_filter = Entities.FILTER.create(entity, compiled, temporary=True)
+        return responses.filter_bar_conditions(temp_filter)
+
     return _filter_results_response(entity, compiled)
 
 
@@ -179,6 +185,22 @@ def export_csv(
     return _export_compiled_filter_csv(parent, compiled)
 
 
+def _extract_filter_name() -> tuple[str | None, ResponseReturnValue | None]:
+    payload = request.get_json(silent=True)
+    if isinstance(payload, dict) and "name" in payload:
+        raw_name = payload.get("name")
+    else:
+        raw_name = request.values.get("name")
+    if raw_name is None:
+        return None, None
+    if not isinstance(raw_name, str):
+        return None, responses.bad_request("Filter name must be text.")
+    cleaned = raw_name.strip()
+    if len(cleaned) > 120:
+        return None, responses.error("Filter name must be 120 characters or fewer.")
+    return (cleaned or None), None
+
+
 @filters.route("<key>/save", methods=["POST"])
 @permission(requested=Action.EDIT)
 def save(key: str, **kwargs: Unpack[EntityContext[models.Category | models.Project]]) -> ResponseReturnValue:
@@ -188,10 +210,43 @@ def save(key: str, **kwargs: Unpack[EntityContext[models.Category | models.Proje
     except FilterContractError as error:
         return _contract_error_response(error)
 
-    new_filter = Entities.FILTER.create(entity, compiled)
+    name, error_response = _extract_filter_name()
+    if error_response is not None:
+        return error_response
+
+    new_filter = Entities.FILTER.create(entity, compiled, name=name)
     Entities.save(new_filter, entity)
 
     return responses.saved_filter_bar_item(new_filter)
+
+
+@filters.route("/<key>/rename", methods=["PATCH"])
+@permission(requested=Action.EDIT)
+def rename(
+    key: str, **kwargs: Unpack[EntityContext[models.Filter]]
+) -> ResponseReturnValue:
+    filter_entity = load_route_entity(
+        kwargs["entity"],
+        request=Fetch.direct(),
+    )
+    name, error_response = _extract_filter_name()
+    if error_response is not None:
+        return error_response
+
+    filter_entity.name = name
+    parent = filter_entity.parent
+    if parent is not None:
+        Entities.save(filter_entity, parent)
+    else:
+        Entities.save(filter_entity)
+
+    try:
+        filter_entity.compile(current_user)
+        filter_entity.unavailable = False
+    except exceptions.ValidationError:
+        filter_entity.unavailable = True
+
+    return responses.saved_filter_bar_item(filter_entity)
 
 
 @filters.route("<key>/get", methods=["GET"])

@@ -343,11 +343,14 @@ export class SubmissionManager {
 				await withTransition(
 					() => {
 						getSubmissionWidget(component)?.form?.queued?.();
+						component.enable?.();
 						this._clearActiveSubmitter();
 					},
 					{ label: "submission:queue-offline" },
 				);
 			} else {
+				component.showError?.("This action isn't available offline.");
+				component.enable?.();
 				this._clearActiveSubmitter();
 			}
 			return;
@@ -466,6 +469,8 @@ export class SubmissionManager {
 					this._clearActiveSubmitter();
 				}
 			} else {
+				component.showError?.("This action isn't available offline.");
+				component.enable?.();
 				this._clearActiveSubmitter();
 			}
 			return;

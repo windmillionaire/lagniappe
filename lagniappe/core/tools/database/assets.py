@@ -417,32 +417,60 @@ def delete_file_generation(path: str, visibility: str, generation: str | int) ->
         return False
 
 
-def delete_direct_upload(record: object) -> bool:
-    """Delete exactly one signed temporary upload, treating absence as success."""
+def resolve_direct_upload_delete(record: object) -> dict[str, object] | None:
+    """Validate one signed upload record and return its concrete blob delete spec."""
     try:
         if not isinstance(record, dict):
-            return False
+            return None
         payload = load_direct_upload_token(record.get("token"), max_age=None)
         submitted_path = record.get("path") or record.get("name")
         if submitted_path and submitted_path != payload["path"]:
-            return False
+            return None
         submitted_input = record.get("input_name")
         if (
             submitted_input
             and payload.get("input_name")
             and submitted_input != payload.get("input_name")
         ):
+            return None
+        visibility = payload.get("visibility") or DIRECT_UPLOAD_VISIBILITY
+        if visibility not in {"private", "public"}:
+            return None
+        raw_generation = record.get("generation")
+        generation: int | None
+        if raw_generation is None:
+            generation = None
+        elif isinstance(raw_generation, bool):
+            return None
+        else:
+            generation = int(raw_generation)
+        return {
+            "path": payload["path"],
+            "visibility": visibility,
+            "generation": generation,
+        }
+    except Exception:
+        return None
+
+
+def delete_direct_upload(record: object) -> bool:
+    """Delete exactly one signed temporary upload, treating absence as success."""
+    try:
+        resolved = resolve_direct_upload_delete(record)
+        if resolved is None:
             return False
-        blob = DATA.bucket(
-            payload.get("visibility") or DIRECT_UPLOAD_VISIBILITY
-        ).blob(payload["path"])
-        generation = record.get("generation")
+        blob = DATA.bucket(str(resolved["visibility"])).blob(str(resolved["path"]))
+        raw_generation = resolved["generation"]
+        generation: int | None = (
+            raw_generation if isinstance(raw_generation, int) else None
+        )
         if generation is None:
             blob.reload()
-            generation = blob.generation
+            reloaded = blob.generation
+            generation = int(reloaded) if reloaded is not None else None
         if generation is None:
             return False
-        blob.delete(if_generation_match=int(generation))
+        blob.delete(if_generation_match=generation)
         return True
     except google_exceptions.NotFound:
         return True

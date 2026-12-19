@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
 import esmock from "esmock";
 import { createBrowser } from "../utility/js/environment.mjs";
+
+registerHooks({
+	load(url, context, nextLoad) {
+		if (url.endsWith(".css")) {
+			return { format: "module", source: "", shortCircuit: true };
+		}
+		return nextLoad(url, context);
+	},
+});
 
 function replaceGlobal(t, name, value) {
 	const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -248,7 +258,7 @@ test("test_permission_sections_remove_button_updates_rows_and_visibility", async
 	try {
 		await control.init();
 		const usersSection = root.querySelector("[data-section='users']");
-		assert.equal(usersSection.dataset.visible, "false");
+		assert.equal(usersSection.dataset.visible, "true");
 
 		root.querySelector("button[data-role='remove-permission']").click();
 		await new Promise((resolve) => setTimeout(resolve, 0));
@@ -287,4 +297,143 @@ test("test_create_form_and_create_user_init_return_super_init_promise", async ()
 
 	assert.equal(new CreateForm().init(), sentinel);
 	assert.equal(new CreateUser().init(), sentinel);
+});
+
+test("test_permission_sections_allows_upgrade_overrides_and_disables_hidden_inputs", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div id="perm-root">
+				<div data-section="models">
+					<input type="radio" name="models" value="NONE" />
+					<input type="radio" name="models" value="VIEW" checked />
+					<input type="radio" name="models" value="CREATE" />
+				</div>
+				<div data-section="categories">
+					<input type="radio" name="cat1" value="EDIT" checked />
+					<button type="button" data-role="remove-permission">Remove</button>
+				</div>
+				<div data-section="users">
+					<input type="radio" name="users" value="VIEW" checked />
+					<input type="radio" name="users" value="DELETE" />
+				</div>
+				<div data-section="groups">
+					<ul data-role="permission-list">
+						<li><input type="radio" name="grp1" value="ASSIGN" checked /></li>
+					</ul>
+				</div>
+			</div>
+		`,
+	});
+
+	const { default: PermissionSections } = await import(
+		"../../src/script/forms/controls/permissionSections.ts"
+	);
+	const root = document.querySelector("#perm-root");
+	const control = new PermissionSections(root);
+
+	control.setVisibility();
+	const categories = root.querySelector("[data-section='categories']");
+	const users = root.querySelector("[data-section='users']");
+	const groups = root.querySelector("[data-section='groups']");
+
+	// Models = VIEW still allows category upgrade overrides, and Users + Groups stay visible together.
+	assert.equal(categories.dataset.visible, "true");
+	assert.equal(categories.querySelector("input").disabled, false);
+	assert.equal(users.dataset.visible, "true");
+	assert.equal(groups.dataset.visible, "true");
+
+	// Switching Models to CREATE hides categories AND disables its inputs so stale values never submit.
+	root.querySelector("[name='models'][value='CREATE']").checked = true;
+	root.querySelector("[name='users'][value='DELETE']").checked = true;
+	control.setVisibility();
+
+	assert.equal(categories.dataset.visible, "false");
+	assert.equal(categories.querySelector("input").disabled, true);
+	assert.equal(categories.querySelector("button").disabled, true);
+	assert.equal(groups.dataset.visible, "false");
+	assert.equal(groups.querySelector("input").disabled, true);
+});
+
+test("test_user_settings_preserves_ai_email_and_disables_email_categories_on_none", async (t) => {
+	createBrowser(t, {
+		html: `
+			<form data-widget="UserSettings"
+				data-name="Casey"
+				data-can-edit-name="true"
+				data-can-edit-notification-email="true"
+				data-notification-email-mode="DAILY">
+				<section data-role="user-card">
+					<div data-role="user-fields">
+						<div data-role="user-email"><input name="email" value="casey@example.com" readonly /></div>
+						<div data-role="user-groups-readonly">Groups</div>
+						<details data-role="effective-permissions"><summary>Effective permissions</summary></details>
+						<div data-role="notification-email"></div>
+						<div data-role="notification-email-categories">
+							<input type="checkbox" name="notification_email_cat_collaboration" checked />
+							<input type="checkbox" name="notification_email_cat_tasks" />
+							<input type="checkbox" name="notification_email_cat_ai" checked />
+						</div>
+						<fieldset data-role="ai-email-settings"><code>ai@mail.example.com</code></fieldset>
+					</div>
+				</section>
+			</form>
+		`,
+	});
+
+	const { UserSettings } = await import(
+		"../../src/script/widgets/userSettings.ts"
+	);
+	const form = document.querySelector("form");
+	const widget = new UserSettings({
+		target: form,
+		component: { elt: form, name: "info" },
+		view: { elt: form, online: true },
+	});
+	const mount = widget._ensureMount();
+	widget.buildHtml(mount);
+	widget._initNotificationEmailCategories(mount);
+
+	assert.ok(form.querySelector("[data-role='ai-email-settings']"));
+	assert.ok(form.querySelector("[data-role='user-groups-readonly']"));
+	assert.ok(form.querySelector("[data-role='effective-permissions']"));
+
+	const fd = widget.formData;
+	assert.equal(fd.get("notification_email_cat_collaboration"), "true");
+	assert.equal(fd.get("notification_email_cat_tasks"), "false");
+	assert.equal(fd.get("notification_email_cat_ai"), "true");
+
+	// Switching mode to NONE disables the category checkboxes.
+	const noneRadio = form.querySelector(
+		"[name='notification_email_mode'][value='NONE']",
+	);
+	noneRadio.checked = true;
+	noneRadio.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.equal(
+		form.querySelector("[name='notification_email_cat_collaboration']")
+			.disabled,
+		true,
+	);
+});
+
+test("test_users_view_group_public_selector_resolves_public_permissions", async (t) => {
+	createBrowser(t, {
+		url: "https://example.test/users/index?group=public",
+		html: `
+			<div lp-view data-kind="user">
+				<div id="tools" lp-component>
+					<div id="user-groups" lp-component>
+						<button type="button" lp-show="user-groups:PublicPermissions">Public</button>
+						<button type="button" data-key="g1" lp-show="user-groups:GroupPermissions/h1">Field</button>
+					</div>
+				</div>
+			</div>
+		`,
+	});
+	const { default: Users } = await import("../../src/script/views/user.ts");
+	const view = new Users(document.querySelector("[lp-view]"));
+	const target = view._defaultToolTarget(document.querySelector("#tools"));
+	assert.deepEqual(target, {
+		componentId: "user-groups",
+		widgetName: "PublicPermissions",
+	});
 });

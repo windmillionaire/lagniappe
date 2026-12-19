@@ -234,3 +234,100 @@ def test_check_link_and_send_message_with_link_http_contracts(
         "kind": "page",
     }
     assert recipient_agg["unread_message_count"] == 1
+
+
+@pytest.mark.http
+def test_messages_template_aligns_responsive_breakpoints_at_sm():
+    """Messages layout uses sm: breakpoints consistently with styles.entity.cards."""
+    from lagniappe.web import app as flask_app
+
+    source = flask_app.jinja_loader.get_source(
+        flask_app.jinja_env, "messages/index.html"
+    )[0]
+    assert "md:hidden" not in source
+    assert "md:block" not in source
+    assert "md:inline" not in source
+    assert "sm:hidden" in source
+    assert "sm:block" in source
+    assert "sm:inline" in source
+
+
+@pytest.mark.http
+def test_messages_unread_endpoint_reads_aggregate_and_blocks_public_users(
+    monkeypatch, authenticated_http_client
+):
+    from datetime import UTC, datetime
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.tools.database import notifications as database_notifications
+    from lagniappe.web import auth as web_auth
+
+    def _make_user(entity_id: str, *, name: str, public: bool = False):
+        now = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
+        page_row = DatastoreEntity(
+            Key("instances", f"page-{entity_id}", project="test-msg-http")
+        )
+        page_row.update(
+            {
+                "type": "page",
+                "name": name,
+                "hash": f"page-hash-{entity_id}",
+                "active": True,
+                "created": now,
+                "modified": now,
+            }
+        )
+        user_row = DatastoreEntity(Key("users", entity_id, project="test-msg-http"))
+        user_row.update(
+            {
+                "type": "user",
+                "email": f"{entity_id}@example.invalid",
+                "name": name,
+                "hash": f"hash-{entity_id}",
+                "admin": False,
+                "public": public,
+                "demo_guest": False,
+                "page": page_row.key,
+                "created": now,
+                "modified": now,
+            }
+        )
+        user = Entities.USER(user_row)
+        page = Entities.PAGE(page_row)
+        user.attach({page.key: page}, resolved_keys={page.key})
+        return user
+
+    member = _make_user("member-msg", name="Member", public=False)
+    public_user = _make_user("public-msg", name="Public", public=True)
+
+    # No aggregate row -> false / 0.
+    monkeypatch.setattr(
+        web_auth, "_load_request_context", lambda *_a, **_kw: (member, None)
+    )
+    client_member = authenticated_http_client(member)
+    monkeypatch.setattr(
+        database_notifications,
+        "get_notification_aggregate",
+        lambda _user: None,
+    )
+    res_zero = client_member.get("/l/messages/unread")
+    assert res_zero.status_code == 200
+    assert res_zero.get_json() == {"has_unread": False, "unread": 0}
+
+    # Unread messages present -> true / count.
+    monkeypatch.setattr(
+        database_notifications,
+        "get_notification_aggregate",
+        lambda _user: {"ordinary_count": 1, "unread_message_count": 3},
+    )
+    res_some = client_member.get("/l/messages/unread")
+    assert res_some.status_code == 200
+    assert res_some.get_json() == {"has_unread": True, "unread": 3}
+
+    # Public user blocked (403).
+    monkeypatch.setattr(
+        web_auth, "_load_request_context", lambda *_a, **_kw: (public_user, None)
+    )
+    client_pub = authenticated_http_client(public_user)
+    res_pub = client_pub.get("/l/messages/unread")
+    assert res_pub.status_code == 403

@@ -56,6 +56,11 @@ GET_FILE_SAFE_PROPERTIES: dict[str, dict[str, object]] = {
     "mimetype": {"type": "string"},
     "large": {"type": "boolean"},
     "summary": {"type": "string"},
+    "is_public": {"type": "boolean"},
+    "public_url": {"type": "string"},
+    "is_artifact": {"type": "boolean"},
+    "created": {"type": "string"},
+    "modified": {"type": "string"},
     "permissions": {
         "type": "object",
         "required": ["can_view", "can_edit", "can_create"],
@@ -109,6 +114,18 @@ SAFE_PLAN_SCHEMA = _model_projection(_WIRE["Plan"], (
     "preview_url", "review_url", "correction", "superseded_by", "output_kind", "file_usage",
     "proposal", "execution", "original_brief", "action_summary", "require_review",
 ))
+SAFE_PLAN_LIST_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["plans", "returned_count", "has_more", "next_cursor"],
+    "properties": {
+        "plans": {"type": "array", "maxItems": 50, "items": SAFE_PLAN_SCHEMA},
+        "returned_count": {"type": "integer", "minimum": 0, "maximum": 50},
+        "has_more": {"type": "boolean"},
+        "next_cursor": {"type": ["string", "null"]},
+    },
+}
+DELETE_PLAN_RESULT_SCHEMA = _WIRE["PlanDeleteReceipt"]
 SAFE_RECEIPT_SCHEMA = _model_projection(_WIRE["SubmissionReceipt"], (
     "id", "status", "preview_url", "review_url", "contract_version", "proposal_fingerprint",
     "action_summary", "operation", "execution",
@@ -289,6 +306,35 @@ PAGE_IMAGE_URL_RESULT_SCHEMA: dict[str, object] = {
     },
     "additionalProperties": False,
 }
+
+
+def _create_artifact_input_schema(*, execute_plan: bool = False) -> dict[str, object]:
+    wire_props = _WIRE["createArtifact"]["properties"]
+    properties: dict[str, object] = {
+        "plan_id": {"type": "string", "minLength": 1, "maxLength": 2048},
+        "page": {**wire_props["page"]},
+        "name": {**wire_props["name"]},
+        "html": {**wire_props["html"]},
+        "require_review": {
+            "type": "boolean",
+            "description": "When true, lock this Plan to browser review only.",
+        },
+    }
+    if execute_plan:
+        properties["execute"] = {
+            **wire_props["execute"],
+            "description": "When true, immediately start executing the submitted proposal (requires operation_id). Plans marked require_review still pause in ready state for browser review.",
+        }
+        properties["operation_id"] = {
+            **wire_props["operation_id"],
+            "description": "Stable operation ID (required when execute is true).",
+        }
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["plan_id", "page", "name", "html"],
+        "properties": properties,
+    }
 
 
 def _update_artifact_input_schema(*, execute_plan: bool = False) -> dict[str, object]:
@@ -761,6 +807,49 @@ def lifecycle_tools() -> tuple[ToolDefinition, ...]:
             READ_ANNOTATIONS,
         ),
         ToolDefinition(
+            "list_plans",
+            "List the current actor's external Plans in reverse chronological order without full proposal bodies. Filter optionally by lifecycle status and paginate with next_cursor. Call get_plan(plan_id, include_proposal=true) to inspect a specific proposal.",
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "status": {
+                        "type": "string",
+                        "enum": list(_WIRE["Plan"]["properties"]["status"]["enum"]),
+                        "description": "Optional lifecycle status filter.",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 50,
+                        "description": "Maximum number of plans to return (1-50, default 20).",
+                    },
+                    "cursor": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048,
+                        "description": "Opaque next_cursor token from a previous list_plans call.",
+                    },
+                },
+            },
+            SAFE_PLAN_LIST_SCHEMA,
+            "list_plans",
+            READ_ANNOTATIONS,
+        ),
+        ToolDefinition(
+            "delete_plan",
+            "Permanently delete an idle creator-owned external Plan and any unreferenced staged uploads. Refused while the Plan is running, revising, or waiting on a pending schema migration.",
+            _plan_id_input({}),
+            DELETE_PLAN_RESULT_SCHEMA,
+            "delete_plan",
+            ToolAnnotations(
+                read_only_hint=False,
+                destructive_hint=True,
+                idempotent_hint=False,
+                open_world_hint=True,
+            ),
+        ),
+        ToolDefinition(
             "get_plan_contract",
             "Load exact schemas for selected allowed actions; actions=[] returns a saved-answer schema with no changes. Use view=schema for a follow-up after receiving the plan context: it omits repeated workflow/inventory guidance. full includes context and, without actions, all schemas. The default summary includes context without schemas. Reuse selected schemas; refresh context for changed state/permissions. Submission uses the API's current validation and permissions.",
             _plan_id_input({
@@ -809,10 +898,7 @@ def lifecycle_tools() -> tuple[ToolDefinition, ...]:
             "hash of an editable Page and a self-contained HTML document with inline scripts, CSS, and data. "
             "The artifact appears in the Page's Files section once executed. Present preview_url for review "
             "or use execute_plan if authorized. For mixed requests, use a create_artifact action in submit_plan.",
-            _plan_id_input(
-                _WIRE["createArtifact"]["properties"],
-                required=tuple(_WIRE["createArtifact"]["required"]),
-            ),
+            _create_artifact_input_schema(execute_plan=False),
             SAFE_RECEIPT_SCHEMA,
             "create_artifact",
             START_ANNOTATIONS,
@@ -1075,6 +1161,15 @@ def build_tool_registry(catalog: Mapping[str, object], *, execute_plan: bool = F
                         "Pass execute=true with a stable operation_id to run safe proposals immediately, or call execute_plan with the returned fingerprint; poll get_plan for the outcome. Respect user requests for review by setting require_review=true.",
                     ),
                     input_schema=submit_schema,
+                )
+            elif tool.name == "create_artifact":
+                tool = replace(
+                    tool,
+                    description=tool.description.replace(
+                        "Present preview_url for review or use execute_plan if authorized.",
+                        "Pass execute=true with a stable operation_id to attach the artifact immediately, or call execute_plan with the returned fingerprint; respect user requests for review by setting require_review=true.",
+                    ),
+                    input_schema=_create_artifact_input_schema(execute_plan=True),
                 )
             elif tool.name == "update_artifact":
                 tool = replace(

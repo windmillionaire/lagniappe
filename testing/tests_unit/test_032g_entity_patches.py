@@ -1129,3 +1129,96 @@ def test_prepare_page_image_actions_verifies_unique_sources_in_action_order(monk
     assert proposal["actions"][0]["_page_image"] == {"replaces_existing": False, "content_type": "image/png"}
     assert proposal["actions"][1]["_page_image"] == {"replaces_existing": True, "content_type": "image/jpeg"}
     assert proposal["actions"][2]["_page_image"] == {"replaces_existing": False, "content_type": "image/png"}
+
+
+@pytest.mark.unit
+def test_reopen_task_followed_by_update_task_simulates_and_wires_dependency(monkeypatch):
+    from datetime import UTC, datetime
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.ai.reporting import entity_updates
+
+    page_row = DatastoreEntity(Key("instances", 10, project="test-project"))
+    page_row.update(
+        {"type": "page", "name": "Pump Room", "hash": "pumproom0001", "active": True}
+    )
+    page = Entities.PAGE(page_row)
+
+    task_row = DatastoreEntity(Key("instances", 11, project="test-project"))
+    task_row.update(
+        {
+            "type": "task",
+            "name": "Pump Inspection",
+            "hash": "pumpinsp0001",
+            "active": True,
+            "completed": True,
+            "completed_on": datetime(2026, 12, 1, tzinfo=UTC),
+            "due_date": datetime(2026, 12, 1, tzinfo=UTC),
+            "page": page.key,
+        }
+    )
+    task = Entities.TASK(task_row)
+    task.attach({page.key: page}, resolved_keys={page.key})
+    task.allowed = lambda action, user=None: True  # type: ignore[method-assign]
+    user = SimpleNamespace(
+        key="u1",
+        is_authenticated=True,
+        is_admin=True,
+        is_owner=True,
+        has_permission=lambda _entity, _action: True,
+    )
+
+    monkeypatch.setattr(
+        entity_updates.Entities,
+        "fetch",
+        staticmethod(lambda *ids, **_kw: [task]),
+    )
+
+    proposal = {
+        "summary": "Reopen and rename task",
+        "actions": [
+            {"id": "reopen_1", "type": "reopen_task", "data": {"task": task.urlsafe_key}},
+            {
+                "id": "update_1",
+                "type": "update_task",
+                "data": {
+                    "entity": task.urlsafe_key,
+                    "changes": {"name": "Pump Inspection v2"},
+                },
+            },
+        ],
+    }
+
+    entity_updates.prepare_entity_updates(proposal, user)  # type: ignore[arg-type]
+    update_action = proposal["actions"][1]
+    assert "reopen_1" in (update_action.get("depends_on") or [])
+    assert update_action["_entity_update"]["after"]["name"] == "Pump Inspection v2"
+
+
+@pytest.mark.unit
+def test_copy_entity_preserves_reopen_completion_transition_for_same_batch_update():
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.entity_patches import _copy_entity
+    from lagniappe.core.tools.forms.definitions import (
+        _completion_projection,
+        validate_completion_write,
+    )
+
+    task_row = DatastoreEntity(Key("instances", 905, project="test-project"))
+    task_row.update({"type": "task", "name": "Pump", "completed": False})
+    task = Entities.TASK(task_row)
+    persisted = {
+        "completed": True,
+        "completed_submission": {"version": 1},
+        "completed_on": None,
+    }
+    task._completion_transition = {"action": "reopen", "envelope": {"version": 1}}
+    task._completion_write_guards = [(task.key, _completion_projection(persisted))]
+
+    copied = _copy_entity(task)
+    assert copied._completion_transition == task._completion_transition
+    assert copied._completion_write_guards == task._completion_write_guards
+    validate_completion_write(copied, persisted)

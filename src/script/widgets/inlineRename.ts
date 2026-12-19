@@ -4,6 +4,7 @@ export type InlineRenameOutcome = "restore" | "keep-open" | "replaced";
 
 export interface InlineRenameContext {
 	titleSpan: HTMLElement;
+	showError: (message: string | null) => void;
 }
 
 export interface InlineRenameOptions {
@@ -65,8 +66,26 @@ export function startInlineRename(options: InlineRenameOptions) {
 	input.focus({ preventScroll: true });
 	input.select();
 
+	let errorEl: HTMLParagraphElement | null = null;
+	const showError = (message: string | null) => {
+		if (!message) {
+			errorEl?.remove();
+			errorEl = null;
+			return;
+		}
+		if (!errorEl) {
+			errorEl = document.createElement("p");
+			errorEl.dataset.role = "rename-error";
+			errorEl.setAttribute("role", "alert");
+			errorEl.className = "mt-1 text-sm font-medium text-delete-default";
+			form.appendChild(errorEl);
+		}
+		errorEl.textContent = message;
+	};
+
 	let finished = false;
 	const restore = () => {
+		showError(null);
 		form.remove();
 		titleSpan.hidden = false;
 		if (menuWrap) menuWrap.hidden = false;
@@ -80,10 +99,11 @@ export function startInlineRename(options: InlineRenameOptions) {
 			restore();
 			return;
 		}
+		showError(null);
 		input.disabled = true;
 		let outcome: InlineRenameOutcome | undefined;
 		try {
-			outcome = (await onSave(nextName, { titleSpan })) ?? undefined;
+			outcome = (await onSave(nextName, { titleSpan, showError })) ?? undefined;
 		} catch (error) {
 			restore();
 			throw error;
@@ -104,6 +124,9 @@ export function startInlineRename(options: InlineRenameOptions) {
 		e.preventDefault();
 		if (stopPropagation) e.stopPropagation();
 		void commit();
+	});
+	input.addEventListener("input", () => {
+		showError(null);
 	});
 	input.addEventListener("blur", () => {
 		void commit();

@@ -100,10 +100,14 @@ lifecycle. See [SYNC_DOCUMENTS.md](SYNC_DOCUMENTS.md).
 
 `Entities.delete()` uses the same planner/executor boundary. It:
 
-1. resolves cascade and survivor effects;
+1. resolves cascade and survivor effects (batching multi-page and multi-task
+   cascade queries via `IN`-chunked Datastore lookups);
 2. merges repeated survivor instances by key;
 3. commits survivor unlinks and durable deletes;
-4. runs cache, search, and blob cleanup; and
+4. runs cache, search, and blob cleanup (parallelized inline for small batches
+   and offloaded to OIDC-authenticated `POST /process/delete-blobs` Cloud Tasks
+   in chunks of 100 when more than 5 blobs are queued, with inline parallel
+   fallback); and
 5. returns a `MutationOutcome` that separates durable commit from post-commit
    completion.
 

@@ -1269,3 +1269,40 @@ def test_display_reference_resolver_skips_opaque_content_fields_and_string_depen
     cards = proposal_display_actions(report.properties.proposal)
     card_ids = {card.get("id") for card in cards}
     assert "a1" in card_ids
+
+
+@pytest.mark.unit
+def test_create_task_rejects_assigned_to_when_completed(monkeypatch):
+    from lagniappe.core import exceptions
+    from lagniappe.core.tools.ai import references as ai_references
+    from lagniappe.core.tools.ai.reporting.proposals.validation import validate_proposal
+
+    monkeypatch.setattr(
+        ai_references,
+        "normalize_hash_references",
+        lambda payload, **_kw: payload,
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.tools.ai.reporting.proposals.validation.normalize_hash_references",
+        lambda payload, **_kw: payload,
+    )
+    with pytest.raises(
+        exceptions.AIException, match="cannot assign a completed occurrence"
+    ):
+        validate_proposal(
+            {
+                "summary": "Bad task",
+                "actions": [
+                    {
+                        "type": "create_task",
+                        "data": {
+                            "page": "page-key-1",
+                            "name": "Already done",
+                            "completed": True,
+                            "assigned_to": "user-page-key-2",
+                        },
+                    }
+                ],
+            },
+            allowed_actions={"create_task"},
+        )

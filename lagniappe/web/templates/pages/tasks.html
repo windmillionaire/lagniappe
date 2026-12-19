@@ -40,7 +40,7 @@
          data-controls="true"
          data-help="tasks"
          data-route="{{ url_for('pages.tasks', key=page.urlsafe_key) }}"
-         class="{{ styles.list.container }}"></div>
+         class="-mt-px border-t border-base-light/50"></div>
   </div>
 {% endmacro %}
 
@@ -54,13 +54,13 @@
     {% if not page.tasks and not page.completed_tasks %}{{ task_empty(page) }}{% endif %}
   </ul>
   <div data-role="completed-header"
-       class="flex flex-row items-center justify-between gap-2 border-y border-base-light/50 px-4 py-3 -mt-px bg-base-bg"
+       class="flex flex-row items-center justify-between gap-2 border-t border-base-light/50 px-4 py-3 -mt-px bg-base-bg"
        data-visible="false">
     <span class="text-base-dark font-semibold">Completed Tasks</span>
     {{ controls.expand() }}
   </div>
   <ul data-role="completed-tasks"
-      class="divide-y divide-base-light/50 max-sm:divide-y-0 max-sm:space-y-3 max-sm:bg-base-bg/70 max-sm:p-3"
+      class="border-t border-base-light/50 divide-y divide-base-light/50 max-sm:divide-y-0 max-sm:space-y-3 max-sm:bg-base-bg/70 max-sm:p-3"
       data-visible="false">
     {% for t in page.completed_tasks %}{{ task(t, page) }}{% endfor %}
   </ul>
@@ -77,7 +77,7 @@
   {% set can_edit_chips = not form_readonly %}
   {% set show_form = completed or t.form %}
   {% set can_move = t.allowed(Action.EDIT) %}
-  {% set can_combine = t.allowed(Action.DELETE) %}
+  {% set can_combine = t.allowed(Action.DELETE) and t.page and t.page.key == page.key %}
   <li id="{{ t.hash }}"
       data-key="{{ t.urlsafe_key }}"
       data-hash="{{ t.hash }}"
@@ -145,8 +145,9 @@
                class="{{ styles.checkbox.default }} {{ 'outline-none' if t.readonly }}">
         {{ render_icon("check", (styles.checkbox.icon)) }}
       </div>
+      {% set can_share_task = current_user.is_authenticated and not current_user.is_public and not current_user.is_demo_guest and current_user.properties.restrictions.can_initiate_messages %}
       <div data-menu-anchor class="{{ styles.task.title }}">
-        <span class="font-semibold text-base-dark" data-role="title">{{ t.name }}</span>{%- if can_edit_chips or can_move or can_combine or t.allowed(Action.DELETE) -%}{%- call menus.title("Task actions", "ml-1") -%}
+        <span class="font-semibold text-base-dark" data-role="title">{{ t.name }}</span>{%- if can_edit_chips or can_move or can_combine or can_share_task or t.allowed(Action.DELETE) -%}{%- call menus.title("Task actions", "ml-1") -%}
             {% if can_edit_chips %}
               {{ menus.action("Rename", "edit", "rename", "task") }}
             {% endif %}
@@ -159,6 +160,11 @@
             {% if can_combine %}
               {{ menus.show("Combine with Task", "history", t.hash ~ ":TaskCombine", "task") }}
             {% endif %}
+            {{ menus.divider() }}
+            {% if can_share_task %}
+              {{ menus.share_via_message("/tasks/" ~ t.urlsafe_key) }}
+            {% endif %}
+            {{ menus.divider() }}
             {% if t.allowed(Action.DELETE) %}
               {{ menus.delete() }}
             {% endif %}
@@ -207,6 +213,7 @@
   <div data-widget="TaskHistory"
        lp-load
        data-kind="task"
+       data-help="task_history"
        data-visible="false"
        data-nav="false"
        data-controls="true"

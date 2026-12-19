@@ -53,6 +53,16 @@ def eligible_user(user: object) -> bool:
     )
 
 
+def category_enabled(user: object, category: object) -> bool:
+    """Return whether ``user`` allows notification email for ``category``."""
+    if not category or not isinstance(category, str):
+        return True
+    categories = getattr(user, "notification_email_categories", None)
+    if not isinstance(categories, dict):
+        return True
+    return bool(categories.get(category, True))
+
+
 def next_digest(user: User, now: datetime) -> datetime:
     zone = user_timezone(user)
     local_now = now.astimezone(zone)

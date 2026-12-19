@@ -11,10 +11,10 @@ from ..entities import Entities
 from ..tools.auth.context import current_context_user
 from .base_property import build_field
 from .base_columns import Columns
-from .common_entity import Description, Modified, Name
+from .common_entity import Created, Description, Modified, Name
 from .common_related import Categories, Projects
 from .form import FormType
-from .task_related import AssignedTo, CompletedBy, TaskFiles, TaskStatus
+from .task_related import AssignedBy, AssignedTo, CompletedBy, TaskFiles, TaskPage, TaskStatus
 from .task_dates import Completed, CompletedOn, DueDate
 from .user_related import Groups
 from .user_entity import Email, LastLogin
@@ -29,10 +29,15 @@ class TaskTable(Columns["Entity | Site"]):
         self.column_fields = [
             Completed,
             Name,
+            TaskPage,
             TaskStatus,
             Description,
             DueDate,
             AssignedTo,
+            AssignedBy,
+            CompletedOn,
+            CompletedBy,
+            Created,
             Modified,
         ]
         self.default_selected = (Completed, Name, DueDate, Modified)

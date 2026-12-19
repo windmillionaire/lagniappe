@@ -138,6 +138,32 @@ without a cursor or an invalid or expired cursor reads the current history
 and clamps the requested page to its bounds. Every request still checks
 current Task permissions.
 
+### Expanded Task History series (`/history/view` and `/history/data`)
+
+Long-running recurring tasks expose a full-page analytical view at
+`GET /tasks/<key>/history/view` backed by a compact typed JSON endpoint at
+`GET /tasks/<key>/history/data`.
+
+- `tools/database/task_history.py::fetch_series_rows` runs a bounded ancestor
+  query (default cap `2,000` archived `TaskHistory` rows, ordered newest-first
+  via the existing `completed_on DESC, created DESC` index) directly over raw
+  entity properties without `Fetch.nested` or `File` attachment loading,
+  combining them with the Task's live completed occurrence (`current: true`)
+  when `task.completed` is true.
+- `tools/forms/history_series.py` unifies columns across form generations by
+  merging fields with the same `field_id` and compatible `Ordering` (using the
+  latest generation's label), separating incompatible type changes with
+  generation-qualified IDs, and returning typed raw values alongside an ETag
+  fingerprint so unchanged histories return `304 Not Modified`.
+- The idempotent `THS-001` (`Backfill task history timestamps`, in
+  `tools/database/migration_steps/v3_0_task_history_timestamps.py`) 3.0.0
+  maintenance migration ensures every `TaskHistory` entity stores indexed,
+  timezone-aware UTC `completed_on` and `created` timestamps so
+  `fetch_series_rows` can query the composite `(-completed_on, -created, __key__)`
+  index directly; `completed_date` and `file_count` are derived dynamically in
+  `history_series.py`, and `fetch_series_rows` automatically falls back to a
+  bounded unordered scan plus local sort if unmigrated rows are detected.
+
 Ordinary answer/default edits and Form reassignment still require reopening a
 completed Task. A later transfer workflow may update flat current values on
 completed Tasks; it must preserve their envelopes and TaskHistory originals.

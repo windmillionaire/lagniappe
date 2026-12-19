@@ -38,6 +38,7 @@ export const VIEW_REGISTRY = Object.freeze({
 	analytics: { entry: "analytics", source: "./views/analytics.ts" },
 	admin: { entry: "admin", source: "./views/admin.ts" },
 	messages: { entry: "messages", source: "./views/messages.ts" },
+	task_history: { entry: "taskHistory", source: "./views/taskHistory.ts" },
 });
 
 export const VIEW_ENTRIES = Object.freeze(

@@ -35,6 +35,33 @@ function isHomeSectionId(value: unknown): value is HomeSectionId {
 	return typeof value === "string" && value in HOME_SECTIONS;
 }
 
+function splitNoteForPromotion(raw: string): {
+	title: string;
+	description: string;
+	fullText: string;
+} {
+	const fullText = raw.trim();
+	if (!fullText) return { title: "", description: "", fullText: "" };
+	const lines = fullText.split(/\r?\n/);
+	const firstLine = (lines[0] ?? "").trim();
+	const rest = lines.slice(1).join("\n").trim();
+	if (rest) {
+		return {
+			title: firstLine.slice(0, 120),
+			description: rest,
+			fullText,
+		};
+	}
+	if (firstLine.length > 120) {
+		return {
+			title: firstLine.slice(0, 120).trimEnd(),
+			description: firstLine,
+			fullText,
+		};
+	}
+	return { title: firstLine, description: "", fullText };
+}
+
 export default class Home extends Core {
 	declare _homePollUnsubscribers: Map<string, () => void>;
 	declare _openSections: Set<HomeSectionId>;
@@ -124,11 +151,16 @@ export default class Home extends Core {
 		return target?.dataset?.visible === "true";
 	}
 
-	_canRestoreWidget(sectionId: HomeSectionId, widget: LoadedWidget) {
+	_canRestoreWidget(
+		sectionId: HomeSectionId,
+		widget: LoadedWidget,
+		savedExplicitly = false,
+	) {
 		if (
 			sectionId === "notes" ||
 			sectionId === "tools" ||
-			sectionId === "automations"
+			sectionId === "automations" ||
+			(sectionId === "tasks" && savedExplicitly)
 		) {
 			return true;
 		}
@@ -151,11 +183,13 @@ export default class Home extends Core {
 		if (sections.length === 0) return;
 
 		await Promise.all(
-			sections.map((sectionId) => this._restoreSection(sectionId)),
+			sections.map((sectionId) =>
+				this._restoreSection(sectionId, saved !== null),
+			),
 		);
 	}
 
-	async _restoreSection(sectionId: HomeSectionId) {
+	async _restoreSection(sectionId: HomeSectionId, savedExplicitly = false) {
 		if (this._destroyed || this._interactedSections.has(sectionId)) return;
 		const elt = this._sectionElement(sectionId);
 		const component = this.getComponent(elt);
@@ -180,7 +214,7 @@ export default class Home extends Core {
 				!this._restoringSections.has(sectionId) ||
 				this._interactedSections.has(sectionId) ||
 				component.active ||
-				!this._canRestoreWidget(sectionId, widget)
+				!this._canRestoreWidget(sectionId, widget, savedExplicitly)
 			) {
 				return;
 			}
@@ -378,6 +412,56 @@ export default class Home extends Core {
 			}
 		} catch {
 			button.disabled = false;
+		}
+	}
+
+	async promoteNote(kind: "task" | "page" | "ai", rawBody: string) {
+		const { title, description, fullText } = splitNoteForPromotion(rawBody);
+		if (!fullText) return;
+
+		if (kind === "ai") {
+			await this._openStarterPlanPrompt(fullText);
+			this._sectionElement("tools")?.scrollIntoView?.({
+				block: "nearest",
+				behavior: "smooth",
+			});
+			return;
+		}
+
+		const sectionId = kind === "task" ? "tasks" : "pages";
+		const widgetName = kind === "task" ? "CreateUserTask" : "CreatePage";
+		const sectionElt = this._sectionElement(sectionId);
+		if (!sectionElt) return;
+		const component = this.getComponent(sectionElt);
+		const createTrigger = sectionElt.querySelector<HTMLElement>(
+			`button[lp-show='${sectionId}:${widgetName}']`,
+		);
+		if (component?.active?.name !== widgetName && createTrigger) {
+			await this.renderComponent(createTrigger);
+		}
+		const form = sectionElt.querySelector<HTMLFormElement>(
+			`form[data-widget='${widgetName}']`,
+		);
+		if (!form) return;
+
+		const nameInput =
+			form.querySelector<HTMLInputElement>("input[name='name']");
+		if (nameInput) {
+			nameInput.value = title;
+			nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+		}
+		const descInput = form.querySelector<HTMLTextAreaElement>(
+			"textarea[name='description']",
+		);
+		if (descInput) {
+			descInput.value = description;
+			descInput.dispatchEvent(new Event("input", { bubbles: true }));
+		}
+		sectionElt.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+		if (nameInput) {
+			nameInput.focus();
+			const end = nameInput.value.length;
+			nameInput.setSelectionRange?.(end, end);
 		}
 	}
 
@@ -604,6 +688,26 @@ export default class Home extends Core {
 			await this._refreshStarred();
 		}
 		if (changes.some(({ type }) => type === "delete")) this._hideEmptyLists();
+	}
+
+	async refreshToolReports() {
+		const toolsComponent = this.getComponent(document.getElementById("tools"));
+		if (!toolsComponent) return;
+		const toolsWidget = toolsComponent.widgets.ToolReportList;
+		if (toolsWidget?.loaded) {
+			await this._refreshHomeWidget(toolsComponent, toolsWidget);
+		}
+	}
+
+	async refreshAutomations() {
+		const automationsComponent = this.getComponent(
+			document.getElementById("automations"),
+		);
+		if (!automationsComponent) return;
+		const automationsWidget = automationsComponent.widgets.AutomationList;
+		if (automationsWidget?.loaded) {
+			await this._refreshHomeWidget(automationsComponent, automationsWidget);
+		}
 	}
 
 	async _refreshStarred() {

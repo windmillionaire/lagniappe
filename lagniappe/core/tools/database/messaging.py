@@ -19,7 +19,7 @@ from .transactions import retry_aborted
 from .utility import create_named_key, stored_key, stored_row
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
     from lagniappe.core.entities.user import User
 
     from .get import Identifier
@@ -300,6 +300,37 @@ def message_conversation_keys(participant: Identifier) -> list[Key]:
         .fetch_all()
     )
     return [stored_key(record) for record in records]
+
+
+def users_message_conversation_keys(participants: Iterable[Identifier]) -> list[Key]:
+    """Return deduplicated MessageConversation keys for multiple users in IN-chunked batches."""
+    from .get import IN_QUERY_CHUNK_SIZE
+
+    keys = list(
+        dict.fromkeys(
+            k for raw in participants if (k := datastore_key(raw)) is not None
+        )
+    )
+    if not keys:
+        return []
+    if len(keys) == 1:
+        return message_conversation_keys(keys[0])
+    seen: list[Key] = []
+    seen_set: set[Key] = set()
+    for offset in range(0, len(keys), IN_QUERY_CHUNK_SIZE):
+        chunk = keys[offset : offset + IN_QUERY_CHUNK_SIZE]
+        records = (
+            Query(KINDS.message_conversations)
+            .filter(Filter().contains("participants", chunk))
+            .keys_only()
+            .fetch_all()
+        )
+        for record in records:
+            key = stored_key(record)
+            if key not in seen_set:
+                seen_set.add(key)
+                seen.append(key)
+    return seen
 
 
 def message_keys(conversation: Identifier) -> list[Key]:

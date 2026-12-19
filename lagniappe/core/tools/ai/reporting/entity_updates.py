@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from lagniappe.core.entities import types as models
     from lagniappe.core.entities.entity import Entity
     from lagniappe.core.entities.project import Project
+    from lagniappe.core.entities.task import Task
     from lagniappe.core.tools.ai.reporting.contracts.actions import ActionData, ReportAction, ReportProposal
     from lagniappe.core.tools.ai.reporting.display.details import ProposalDetailCollector
     from lagniappe.core.tools.ai.reporting.execution.batch import WorkingEntities
@@ -189,6 +190,7 @@ def prepare_entity_updates(
     if user is None:
         raise ValidationError("An actor is required to review updates.")
     outputs = {}
+    reopened_actions: dict[str, str] = {}
     action_ids = {action_id for action in proposal["actions"] if (action_id := action.get("id"))}
     touched = set()
     for index, action in enumerate(proposal["actions"], 1):
@@ -202,7 +204,21 @@ def prepare_entity_updates(
         kind, data = action.get("type"), action.get("data", {})
         if action.get("skip"):
             continue
-        if kind in {"create_form", "create_project", "create_model_task"}:
+        if kind == "reopen_task":
+            task_ref = data.get("task")
+            if isinstance(task_ref, str) and task_ref:
+                task = _resolve(task_ref, "task", outputs, loaded_by_id=loaded_by_id)
+                reopened = cast("Task", _copy_entity(task))
+                if reopened.completed:
+                    reopened.completed = False
+                    reopened.completed_on = None
+                    reopened.due_date = None
+                    reopened.properties.submission._value = {}
+                outputs[action_id] = reopened
+                task_key = getattr(reopened, "urlsafe_key", None) or task_ref
+                outputs[task_key] = reopened
+                reopened_actions[task_key] = action_id
+        elif kind in {"create_form", "create_project", "create_model_task"}:
             entity_kind = {"create_form": "form", "create_project": "project", "create_model_task": "model"}[kind]
             row = StoredEntity(key=Key(entity_kind, "proposal-" + action_id, project="proposal-preview"))
             row.update(kind=entity_kind, name=data.get("name"), hash="proposal-" + action_id)
@@ -253,6 +269,10 @@ def prepare_entity_updates(
             touched.add(target_id)
             outputs[action_id] = prepared.entity
             outputs[target_id] = prepared.entity
+            if kind == "update_task" and target_id in reopened_actions:
+                dependencies = set(action.get("depends_on", []))
+                dependencies.add(reopened_actions[target_id])
+                action["depends_on"] = sorted(dependencies)
             # Ordering depends on all newly created models in that Project.
             changes = data.get("changes")
             if kind == "update_project" and isinstance(changes, dict) and "model_tasks" in changes:

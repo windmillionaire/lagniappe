@@ -14,6 +14,10 @@
         {% if public_context is not none %}
           data-public-settings='{{ public_context.settings|tojson }}'
           data-preview-images='{{ public_context.images|tojson }}'
+          data-allow-preview-upload="{{ public_context.allow_preview_upload|yesno }}"
+          data-has-uploaded-preview="{{ public_context.has_uploaded_preview|yesno }}"
+          data-private-links='{{ public_context.private_links|tojson }}'
+          {% if public_context.analytics_url %}data-analytics-url="{{ public_context.analytics_url }}"{% endif %}
           data-directory-categories='{{ public_context.directory_categories|tojson }}'
           data-site-indexing="{{ public_context.site_indexing|yesno }}"
           data-site-directory="{{ public_context.site_directory|yesno }}"
@@ -39,6 +43,7 @@
        data-parent-nav="tabs">
     {% if page.allowed(Action.PUBLISH) %}{{ document_settings(page, public_context) }}{% endif %}
     <div data-widget="CollaborativeDocument"
+         data-help="documents"
          data-cache-scope="{{ current_user.hash }}:{{ current_user.authorization_fingerprint }}"
          data-fullscreen="false"
          data-readonly="{{ page.readonly|yesno }}"

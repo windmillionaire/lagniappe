@@ -97,7 +97,7 @@ class Body(DBProperty[str]):
 
     @value.setter
     def value(self, value: str | None) -> None:
-        body = strip_tags(value).strip() if value else None
+        body = strip_tags(value, preserve_whitespace=True).strip() if value else None
         self._write_db_value(body)
 
 

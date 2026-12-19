@@ -513,19 +513,41 @@
     {% if dashboard.top_pages %}
       <ol class="divide-y divide-base-light/50 rounded-md border border-base-light/50">
         {% for page in dashboard.top_pages %}
-          <li class="flex flex-row items-center justify-between gap-4 px-3 py-2">
-            <div class="min-w-0">
-              <div class="truncate font-semibold text-base-dark">{{ page.title }}</div>
-              <div class="truncate text-sm text-base-medium">{{ page.path }}</div>
-              {% if page.avg_daily_visitors or page.median_read_label or page.avg_scroll_depth is not none %}
-                <div class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-base-medium tabular-nums">
-                  {% if page.avg_daily_visitors %}<span>{{ visitor_average(page.avg_daily_visitors) }} avg daily unique visitors</span>{% endif %}
-                  {% if page.median_read_label %}<span>· {{ page.median_read_label }} median read</span>{% endif %}
-                  {% if page.avg_scroll_depth is not none %}<span>· {{ page.avg_scroll_depth }}% avg scroll</span>{% endif %}
+          <li>
+            {% if page.href %}
+              <a href="{{ page.href }}"
+                 {% if page.is_public %}target="_blank" rel="noopener noreferrer"{% endif %}
+                 data-role="analytics-top-page-link"
+                 class="flex flex-row items-center justify-between gap-4 px-3 py-2 transition-colors hover:bg-page-bg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-page-default">
+                <div class="min-w-0">
+                  <div class="truncate font-semibold text-base-dark">{{ page.title }}</div>
+                  <div class="truncate text-sm text-base-medium">{{ page.path }}</div>
+                  {% if page.avg_daily_visitors or page.median_read_label or page.avg_scroll_depth is not none %}
+                    <div class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-base-medium tabular-nums">
+                      {% if page.avg_daily_visitors %}<span>{{ visitor_average(page.avg_daily_visitors) }} avg daily unique visitors</span>{% endif %}
+                      {% if page.median_read_label %}<span>· {{ page.median_read_label }} median read</span>{% endif %}
+                      {% if page.avg_scroll_depth is not none %}<span>· {{ page.avg_scroll_depth }}% avg scroll</span>{% endif %}
+                    </div>
+                  {% endif %}
                 </div>
-              {% endif %}
-            </div>
-            <span class="shrink-0 text-lg font-bold tabular-nums text-page-default">{{ "{:,}".format(page.count) if page.count is number else page.count }}</span>
+                <span class="shrink-0 text-lg font-bold tabular-nums text-page-default">{{ "{:,}".format(page.count) if page.count is number else page.count }}</span>
+              </a>
+            {% else %}
+              <div class="flex flex-row items-center justify-between gap-4 px-3 py-2">
+                <div class="min-w-0">
+                  <div class="truncate font-semibold text-base-dark">{{ page.title }}</div>
+                  <div class="truncate text-sm text-base-medium">{{ page.path }}</div>
+                  {% if page.avg_daily_visitors or page.median_read_label or page.avg_scroll_depth is not none %}
+                    <div class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-base-medium tabular-nums">
+                      {% if page.avg_daily_visitors %}<span>{{ visitor_average(page.avg_daily_visitors) }} avg daily unique visitors</span>{% endif %}
+                      {% if page.median_read_label %}<span>· {{ page.median_read_label }} median read</span>{% endif %}
+                      {% if page.avg_scroll_depth is not none %}<span>· {{ page.avg_scroll_depth }}% avg scroll</span>{% endif %}
+                    </div>
+                  {% endif %}
+                </div>
+                <span class="shrink-0 text-lg font-bold tabular-nums text-page-default">{{ "{:,}".format(page.count) if page.count is number else page.count }}</span>
+              </div>
+            {% endif %}
           </li>
         {% endfor %}
       </ol>
@@ -572,7 +594,10 @@
                    data-kind="{{ group.kind }}"
                    data-route="{{ url_for('analytics.events', prefix=group.prefix, period=period) }}">
             <summary class="{{ styles.disclosure.summary }} px-3 py-2 font-semibold text-base-dark">
-              <span>{{ group.label }}</span>
+              <span class="flex min-w-0 items-center gap-2">
+                {{ render_icon(group.icon, "icon-sm text-kind-default shrink-0") }}
+                <span class="truncate">{{ group.label }}</span>
+              </span>
               <span class="ml-auto mr-1 tabular-nums text-kind-default">{{ "{:,}".format(group.count) if group.count is number else group.count }}</span>
               {{ render_icon("down", styles.disclosure.chevron) }}
             </summary>

@@ -746,7 +746,9 @@ export class ImportData extends Widget<
 		});
 	}
 
-	_startImport() {
+	async _startImport() {
+		await this._stageUpdate;
+		if (this._destroyed) return null;
 		return request.post<IngressStageFields>(
 			this.endpoints.import(this.key),
 			{},

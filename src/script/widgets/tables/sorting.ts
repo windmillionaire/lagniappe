@@ -1,5 +1,6 @@
 import { primitives } from "../../elements/primitives.ts";
 import { STYLES } from "../../generated/styles.mjs";
+import { createIcon } from "../../shared/icons.ts";
 import { sessionStore } from "../../shared/storage.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import type ViewComponent from "../../views/base/component.ts";
@@ -155,7 +156,7 @@ export class TableSorting extends Widget<
 		else this._syncActiveSortColumns();
 	}
 
-	init() {
+	async init() {
 		if (this._destroyed || this.initialized) return;
 		this.initialized = true;
 
@@ -168,7 +169,8 @@ export class TableSorting extends Widget<
 
 		if (hasSavedSorts && saved && indexTable?.hasMore) {
 			this._registerColumns(null);
-			void this._restoreSavedAfterLoadAll(saved);
+			await this._restoreSavedAfterLoadAll(saved);
+			if (this._destroyed) return;
 		} else {
 			this._registerColumns(saved);
 			this._restoreLastReorderColumn(saved);
@@ -274,6 +276,7 @@ export class TableSorting extends Widget<
 		this.lastReorderColumn = null;
 		this._setSortingToggles();
 		this._registerColumns(null, { clearIndicators: true });
+		this.component.emitRowsFiltered?.();
 	}
 
 	/**
@@ -742,6 +745,7 @@ export class TableSorting extends Widget<
 		}
 
 		this._saveState();
+		this.component.emitRowsFiltered?.();
 	}
 
 	_createContainer(column: string) {
@@ -772,15 +776,56 @@ export class TableSorting extends Widget<
 		return section;
 	}
 
+	_closeBar() {
+		if (!this.visible) return;
+		void withTransition(
+			() => {
+				if (this._destroyed || !this.visible) return;
+				this.visible = false;
+				this.containers.forEach((candidate) => {
+					candidate.dataset.visible = "false";
+				});
+				this.modified = true;
+				if (this.component.active === this) {
+					this.component.active = null;
+				}
+				this.component.render(false);
+			},
+			{ label: "table-sorting:close" },
+		);
+	}
+
+	_createCloseButton() {
+		const wrap = document.createElement("div");
+		wrap.className = `${STYLES.form.header.controls} ml-auto shrink-0`;
+		const button = wrap.appendChild(document.createElement("button"));
+		button.type = "button";
+		button.dataset.role = "sort-bar-close";
+		button.dataset.kind = "close";
+		button.className = STYLES.toggle.container;
+		button.setAttribute("aria-label", "Close sort controls");
+		button.title = "Close";
+		button.appendChild(createIcon("close"));
+		button.addEventListener("click", (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			this._closeBar();
+		});
+		return wrap;
+	}
+
 	_createCheckboxElement(sort: CheckboxSort) {
 		const container = this.containers.get(sort.column);
 		if (!container) return;
 		if (sort.options === null) return;
 
 		if (!this.view.mobile) {
-			const label = container.appendChild(document.createElement("div"));
-			label.className = `${STYLES.table.filters.barLabel} mb-2`;
+			const header = container.appendChild(document.createElement("div"));
+			header.className = "mb-2 flex items-center justify-between gap-3";
+			const label = header.appendChild(document.createElement("div"));
+			label.className = STYLES.table.filters.barLabel;
 			label.textContent = this._columnTitle(sort.column);
+			header.appendChild(this._createCloseButton());
 		}
 		const element = container.appendChild(document.createElement("div"));
 
@@ -797,14 +842,21 @@ export class TableSorting extends Widget<
 	_createRadioElement(sort: RadioSort) {
 		const container = this.containers.get(sort.column);
 		if (!container) return;
-		const element = container.appendChild(document.createElement("fieldset"));
+		const host = this.view.mobile
+			? container
+			: container.appendChild(document.createElement("div"));
+		if (!this.view.mobile) {
+			host.className = "flex items-center justify-between gap-3";
+		}
+		const element = host.appendChild(document.createElement("fieldset"));
 		element.className = this.view.mobile
 			? `flex flex-row flex-wrap gap-2`
-			: `flex flex-row flex-wrap items-center gap-2.5`;
+			: `flex min-w-0 flex-1 flex-row flex-wrap items-center gap-2.5`;
 		if (!this.view.mobile) {
 			const label = element.appendChild(document.createElement("span"));
 			label.className = `${STYLES.table.filters.barLabel} mr-1`;
 			label.textContent = this._columnTitle(sort.column);
+			host.appendChild(this._createCloseButton());
 		}
 		sort.createOptions(element);
 	}

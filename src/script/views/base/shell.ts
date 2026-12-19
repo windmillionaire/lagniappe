@@ -2,11 +2,26 @@ import type { SearchBox } from "../../elements/combobox/search.ts";
 import type { Notifications } from "../../elements/notifications.ts";
 import { connectivity } from "../../shared/connectivity.ts";
 import type { PollingCoordinator } from "../../shared/polling.ts";
+import { recordRecentVisit } from "../../shared/storage.ts";
+import type { ToastHandle, ToastOptions } from "../../shared/toast.ts";
 import type Builder from "../builder/builder.ts";
 import type ViewComponent from "./component.ts";
 import type { SubmissionManager, ViewSubmitEvent } from "./submission.ts";
 
 const MOBILE_QUERY = "(max-width: 640px)";
+const RECENT_VISIT_KINDS: Readonly<Record<string, string>> = {
+	page: "page",
+	project: "project",
+	category: "category",
+	file: "file",
+	task: "task",
+	form: "form",
+	builder: "form",
+};
+const EDITABLE_TARGET_SELECTOR =
+	"input, textarea, select, [contenteditable='true'], [contenteditable=''], .ProseMirror";
+const RICH_EDITOR_SELECTOR =
+	"[contenteditable='true'], [contenteditable=''], .ProseMirror";
 
 export interface ViewRoot extends HTMLElement {
 	_lp_view?: ShellView | Builder;
@@ -112,6 +127,9 @@ export default class ShellView {
 	declare private _mobileQuery?: MediaQueryList;
 	declare private _resolvePublished?: (view: this) => void;
 	declare private _shellColdControl?: EventListener | null;
+	declare private _shellShortcutKeydown?:
+		| ((event: KeyboardEvent) => void)
+		| null;
 
 	constructor(node: ViewRoot) {
 		this.elt = node;
@@ -268,6 +286,116 @@ export default class ShellView {
 		this._shellColdControl = (event) => {
 			const { target } = event;
 			if (!hasClosest(target)) return;
+			if (event.type === "click") {
+				const copyBtn = target.closest<HTMLElement>("[data-copy-text]");
+				if (copyBtn) {
+					const text = copyBtn.dataset.copyText || "";
+					if (text) {
+						event.preventDefault();
+						event.stopPropagation();
+						void this._copyTextFromButton(copyBtn, text);
+						return;
+					}
+				}
+				const askAiBtn = target.closest<HTMLElement>("[data-ask-ai-scope-key]");
+				if (askAiBtn) {
+					event.preventDefault();
+					event.stopPropagation();
+					const popover = askAiBtn.closest<HTMLElement>("[popover]");
+					if (popover && typeof popover.hidePopover === "function") {
+						try {
+							popover.hidePopover();
+						} catch {
+							// Ignore if popover is already closed.
+						}
+					}
+					void import("../../shared/askAiModal.ts").then(
+						({ openAskAiModal }) => {
+							if (this._destroyed) return;
+							const canCreate = askAiBtn.dataset.askAiCanCreate === "true";
+							openAskAiModal({
+								route: askAiBtn.dataset.askAiRoute || "/tools/ai",
+								scopeKey: askAiBtn.dataset.askAiScopeKey || "",
+								scopeKind: askAiBtn.dataset.askAiScopeKind || "",
+								scopeName: askAiBtn.dataset.askAiScopeName || "",
+								canCreate,
+								canAuto: askAiBtn.dataset.askAiCanAuto === "true",
+								autoDefault: askAiBtn.dataset.askAiAutoDefault === "true",
+								onSubmitted: (reportUrl) => {
+									void this.showToast({
+										id: "ask-ai-submitted",
+										tone: "success",
+										message: "Submitted to AI.",
+										action: reportUrl
+											? {
+													label: "View",
+													onClick: () => window.location.assign(reportUrl),
+												}
+											: null,
+									});
+								},
+							});
+						},
+					);
+					return;
+				}
+				const shareMsgBtn = target.closest<HTMLElement>(
+					"[data-role='share-via-message']",
+				);
+				if (shareMsgBtn) {
+					event.preventDefault();
+					event.stopPropagation();
+					const popover = shareMsgBtn.closest<HTMLElement>("[popover]");
+					if (popover && typeof popover.hidePopover === "function") {
+						try {
+							popover.hidePopover();
+						} catch {
+							// Ignore if popover is already closed.
+						}
+					}
+					void import("../../elements/messageComposer.ts").then(
+						({ ensureMessageComposer }) => {
+							if (this._destroyed) return;
+							void ensureMessageComposer(this).open(null, shareMsgBtn, {
+								includePageLinkOption: true,
+								defaultIncludePageLink: true,
+								pageLinkOverride: shareMsgBtn.dataset.shareLink || null,
+							});
+						},
+					);
+					return;
+				}
+				const messageUserBtn = target.closest<HTMLElement>(
+					"[data-role='message-user-action']",
+				);
+				if (messageUserBtn) {
+					event.preventDefault();
+					event.stopPropagation();
+					const popover = messageUserBtn.closest<HTMLElement>("[popover]");
+					if (popover && typeof popover.hidePopover === "function") {
+						try {
+							popover.hidePopover();
+						} catch {
+							// Ignore if popover is already closed.
+						}
+					}
+					const recipientId = messageUserBtn.dataset.recipientId || "";
+					const recipientName = messageUserBtn.dataset.recipientName || "";
+					void import("../../elements/messageComposer.ts").then(
+						({ ensureMessageComposer }) => {
+							if (this._destroyed) return;
+							void ensureMessageComposer(this).open(
+								recipientId
+									? { id: recipientId, name: recipientName, available: true }
+									: null,
+								messageUserBtn,
+								{ includePageLinkOption: false },
+							);
+						},
+					);
+					return;
+				}
+			}
 			const search = target.closest("[lp-search]");
 			if (search && !this.SearchBox) {
 				const clearBtn = target.closest<HTMLButtonElement>(
@@ -314,6 +442,100 @@ export default class ShellView {
 		for (const type of ["input", "click"]) {
 			document.addEventListener(type, this._shellColdControl, true);
 		}
+		this._shellShortcutKeydown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented || event.altKey) return;
+			if (document.querySelector("dialog[open]")) return;
+			const search = document.querySelector<HTMLElement>("[lp-search]");
+			if (!search) return;
+			const target = event.target instanceof Element ? event.target : null;
+			const isModK =
+				(event.metaKey || event.ctrlKey) &&
+				!event.shiftKey &&
+				event.key.toLowerCase() === "k";
+			const isSlash =
+				!event.metaKey &&
+				!event.ctrlKey &&
+				!event.shiftKey &&
+				event.key === "/";
+			if (!isModK && !isSlash) return;
+			if (isModK && target?.closest(RICH_EDITOR_SELECTOR)) return;
+			if (isSlash && target?.closest(EDITABLE_TARGET_SELECTOR)) return;
+
+			event.preventDefault();
+			const input = search.querySelector<HTMLInputElement>("input[name='q']");
+			input?.focus();
+			input?.select();
+			if (this.SearchBox) {
+				void this.SearchBox.focusAndOpen();
+			} else {
+				void this.runColdAction(
+					search,
+					() => this.ensureSearchBox(),
+					(box) => box?.focusAndOpen(),
+					search,
+				);
+			}
+		};
+		document.addEventListener("keydown", this._shellShortcutKeydown);
+	}
+
+	_recordRecentVisit() {
+		const mode = document
+			.querySelector("meta[name='mode']")
+			?.getAttribute("content");
+		if (mode === "public" || !this.key || !this.kind) return;
+		const mappedKind = RECENT_VISIT_KINDS[this.kind];
+		if (!mappedKind) return;
+		const titleEl =
+			this.elt.querySelector<HTMLElement>(
+				"nav[data-nav='view'] [data-role='title'], [data-role='page-header'] [data-role='title'], #form-name-display, [data-role='title']",
+			) ?? null;
+		const name =
+			titleEl?.textContent?.trim() ||
+			this.elt.dataset.name?.trim() ||
+			document.title?.split(" - ")[0]?.trim() ||
+			"";
+		if (!name) return;
+		const url = window.location.pathname;
+		if (!url || url === "/") return;
+
+		const parent = this._extractRecentParent(mappedKind, name);
+
+		recordRecentVisit({
+			id: this.key,
+			url,
+			name,
+			kind: mappedKind,
+			parent,
+		});
+	}
+
+	_extractRecentParent(
+		mappedKind: string,
+		name: string,
+	): { name: string; kind: string } | null {
+		if (mappedKind !== "page" && mappedKind !== "task") return null;
+		const anchors = this.elt.querySelectorAll<HTMLAnchorElement>(
+			"nav[data-nav='view'] a[data-kind], [data-role='page-header'] a[data-kind]",
+		);
+		for (const anchor of anchors) {
+			if (
+				anchor.hasAttribute("data-menu-item") ||
+				anchor.closest(
+					"[data-menu-anchor], [lp-menu], [role='menu'], [popover], [data-role='actions']",
+				)
+			) {
+				continue;
+			}
+			const clone = anchor.cloneNode(true) as HTMLElement;
+			for (const icon of clone.querySelectorAll(".icon")) icon.remove();
+			const parentName = clone.textContent?.trim() || "";
+			const parentKind = anchor.dataset.kind || "";
+			if (parentName && parentKind && parentName !== name) {
+				return { name: parentName, kind: parentKind };
+			}
+		}
+		return null;
 	}
 
 	_activateSearchBox(box: SearchBox | null) {
@@ -324,11 +546,65 @@ export default class ShellView {
 	}
 
 	_removeColdControlListeners() {
-		if (!this._shellColdControl) return;
-		for (const type of ["input", "click"]) {
-			document.removeEventListener(type, this._shellColdControl, true);
+		if (this._shellColdControl) {
+			for (const type of ["input", "click"]) {
+				document.removeEventListener(type, this._shellColdControl, true);
+			}
+			this._shellColdControl = null;
 		}
-		this._shellColdControl = null;
+		if (this._shellShortcutKeydown) {
+			document.removeEventListener("keydown", this._shellShortcutKeydown);
+			this._shellShortcutKeydown = null;
+		}
+	}
+
+	async _copyTextFromButton(button: HTMLElement, text: string) {
+		try {
+			if (navigator.clipboard?.writeText) {
+				await navigator.clipboard.writeText(text);
+			} else {
+				const area = document.createElement("textarea");
+				area.value = text;
+				area.setAttribute("readonly", "");
+				area.style.position = "fixed";
+				area.style.opacity = "0";
+				document.body.appendChild(area);
+				area.select();
+				document.execCommand("copy");
+				area.remove();
+			}
+			const original =
+				button.dataset.copyOriginalLabel || button.textContent || "Copy";
+			button.dataset.copyOriginalLabel = original;
+			button.textContent = "Copied";
+			setTimeout(() => {
+				if (button.isConnected) {
+					button.textContent = original;
+				}
+			}, 1800);
+			void this.showToast({
+				id: "copy-text",
+				tone: "success",
+				message: "Copied to clipboard.",
+			});
+		} catch {
+			void this.showToast({
+				id: "copy-text-error",
+				tone: "error",
+				message: "Could not copy to clipboard.",
+			});
+		}
+	}
+
+	async showToast(options: ToastOptions): Promise<ToastHandle | null> {
+		if (this._destroyed) return null;
+		try {
+			const { showShellToast } = await import("../../shared/toast.ts");
+			if (this._destroyed) return null;
+			return showShellToast(options);
+		} catch {
+			return null;
+		}
 	}
 
 	async sync({ hidden = document.hidden }: ViewSyncOptions = {}) {
@@ -343,6 +619,7 @@ export default class ShellView {
 		this._published = true;
 		this.elt.setAttribute("initialized", "");
 		this.elt._lp_view = this;
+		this._recordRecentVisit();
 		markPerformance("lagniappe:view-ready");
 		this._resolvePublished?.(this);
 		if (!this.hasDeferredServices) {

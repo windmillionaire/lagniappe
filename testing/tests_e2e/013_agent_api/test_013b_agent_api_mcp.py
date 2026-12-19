@@ -39,6 +39,8 @@ LIFECYCLE_TOOLS = (
     "get_actor",
     "start_plan",
     "get_plan",
+    "list_plans",
+    "delete_plan",
     "get_plan_contract",
     "upload_local_files",
     "create_artifact",
@@ -59,11 +61,19 @@ LIFECYCLE_SCHEMA_SHA256 = {
     ),
     "start_plan": (
         "febc18d7d91a25de641e364d358574079883b24e81ad2b961c816667ac2115bb",
-        "5312421a48f3b7431265d55d5e1ab7f73287500ccb06010458890b7f8fe4b1c1",
+        "27eedcdbab603b39fc833c173477ee030af7f2837c136723c6d67260ae7a5e9e",
     ),
     "get_plan": (
         "6ddc49debd71ded568dc1b5928713313380901355a601ce131801d7a034fdc37",
-        "751950d175f24a7cdff346375b65eee48bc03cea87de60202d9314e2eacb460a",
+        "121b6009c50f92252cb2b598cb1c97c0a636f167664c8eebef4ac7f6f77a8405",
+    ),
+    "list_plans": (
+        "27965ad174f65b47982501478bf22c6c2adad45ca2f08e68e9feb41e73b864df",
+        "39767043d5c7b036fb2eca7ee034817d81b5dbbc1d29d591dcd2026af16cb7d6",
+    ),
+    "delete_plan": (
+        "79fdf3b7715ee289b81b9fcd675247783d2114e5b6882d555bfefa34681705c9",
+        "903153f1420814b417d6c338747037411dff2be7bc84e9958f27c64f1bda3c7e",
     ),
     "get_plan_contract": (
         "337cb97fa06d416268081a87b7a7f90574031467337bbc6806554a989ca0dde3",
@@ -71,10 +81,10 @@ LIFECYCLE_SCHEMA_SHA256 = {
     ),
     "upload_local_files": (
         "bd1236fbca284ec2a125afdbc0da60bbba3a30cac276cef82fdf7e1b1e432486",
-        "bf8e1588e9ae2338eb7a3cc5dfdcbf7b4ec041bab8b000738fe9c0f9d012941c",
+        "42b907b0898ffa55ac81a5e04bb0b0767b8831ab422a3f85990eb4f7ed03791c",
     ),
     "create_artifact": (
-        "3b25fd58d0fe6d758a82a6c725f8ed4ba24287367ce98a65b8cbf53b4311268c",
+        "a7171470d9f25edc69ae44a9bddc82a72abb5cddbb395f2c49bdc3e481b199d8",
         "e5eb96202c1ac458e651ef2e94ba399588dd1f36968a1d60127f136ebfcb0e4c",
     ),
     "update_artifact": (
@@ -83,7 +93,7 @@ LIFECYCLE_SCHEMA_SHA256 = {
     ),
     "page_image": (
         "c055d8fc72ec266cbdf35ba0a81933eb23c4071a4b7a59abe42c1f0757ccc909",
-        "5e9c411baca5d8c1325bed294e42af8de286b8cf45646846e14ddaf06a78cba1",
+        "0ad061f9c675156617eaf6ad9e3f215cd95effae566020101e1b2f7817ebdf90",
     ),
     "submit_plan": (
         "dd9ee98735d6b733ab37289d24e6bb18e7cbd584610223b99d6bfe983ee42ec9",
@@ -665,6 +675,11 @@ def _assert_catalog_matches_live_rest(tools: list[dict], catalog: dict) -> None:
         "mimetype",
         "large",
         "summary",
+        "is_public",
+        "public_url",
+        "is_artifact",
+        "created",
+        "modified",
         "permissions",
         "url",
         "content",
@@ -744,8 +759,8 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
             "/api/v1": {"get"},
             "/api/v1/client-skill.md": {"get"},
             "/api/v1/me": {"get"},
-            "/api/v1/plans": {"post"},
-            "/api/v1/plans/{plan_id}": {"get"},
+            "/api/v1/plans": {"get", "post"},
+            "/api/v1/plans/{plan_id}": {"get", "delete"},
             "/api/v1/plans/{plan_id}/artifacts": {"post", "patch"},
             "/api/v1/plans/{plan_id}/contract": {"get"},
             "/api/v1/plans/{plan_id}/page-image": {"post"},
@@ -856,6 +871,32 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
         }
         assert set(submission) == {"method", "url", "contract_version", "body", "rule"}
         assert "credential-thief.invalid" not in json.dumps(forwarded)
+
+        listed_plans = _json_response(
+            _request("GET", "/api/v1/plans?status=draft", token=owner_token),
+            200,
+        )
+        assert any(
+            item["id"] == invalid_plan["id"] and "proposal" not in item
+            for item in listed_plans["plans"]
+        )
+        deleted_plan = _json_response(
+            _request(
+                "DELETE",
+                f"/api/v1/plans/{invalid_plan['id']}",
+                token=owner_token,
+            ),
+            200,
+        )
+        assert deleted_plan == {"deleted": True, "id": invalid_plan["id"]}
+        _json_response(
+            _request(
+                "GET",
+                f"/api/v1/plans/{invalid_plan['id']}",
+                token=owner_token,
+            ),
+            404,
+        )
 
         browser_state = {
             cookie["name"]: cookie["value"] for cookie in owner.page.context.cookies()
@@ -1183,6 +1224,7 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
 
 def test_page_image_api_and_browser_review_flow(
     get_admin,
+    get_user,
     monkeypatch: pytest.MonkeyPatch,
     setup_test_server,
 ) -> None:
@@ -1191,7 +1233,15 @@ def test_page_image_api_and_browser_review_flow(
     for cookie in setup_test_server.browser_cookies:
         if cookie["name"] == "__Host-lagniappe-e2e":
             monkeypatch.setenv("LAGNIAPPE_HOSTED_E2E_TEST_COOKIE", cookie["value"])
-    owner = get_admin()
+    suffix = uuid4().hex
+    owner = get_user(
+        UserDefinition(
+            name=f"Page Image Reviewer {suffix[:8]}",
+            email=f"page-image-reviewer-{suffix}@example.test",
+            admin=True,
+        ),
+        creator=get_admin(),
+    )
     owner.go(SitePages.HOME)
     target_page = Pages.test_create_page.get(owner)
     page_ref = f"hash:{target_page.entity.hash}"
@@ -1344,6 +1394,7 @@ def test_page_image_api_and_browser_review_flow(
 
 def test_document_image_api_and_browser_review_flow(
     get_admin,
+    get_user,
     monkeypatch: pytest.MonkeyPatch,
     setup_test_server,
 ) -> None:
@@ -1352,7 +1403,15 @@ def test_document_image_api_and_browser_review_flow(
     for cookie in setup_test_server.browser_cookies:
         if cookie["name"] == "__Host-lagniappe-e2e":
             monkeypatch.setenv("LAGNIAPPE_HOSTED_E2E_TEST_COOKIE", cookie["value"])
-    owner = get_admin()
+    suffix = uuid4().hex
+    owner = get_user(
+        UserDefinition(
+            name=f"Doc Image Reviewer {suffix[:8]}",
+            email=f"doc-image-reviewer-{suffix}@example.test",
+            admin=True,
+        ),
+        creator=get_admin(),
+    )
     owner.go(SitePages.HOME)
     target_page = Pages.test_create_page.get(owner)
     page_ref = f"hash:{target_page.entity.hash}"

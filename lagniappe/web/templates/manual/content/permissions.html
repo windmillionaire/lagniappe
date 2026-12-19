@@ -103,8 +103,8 @@
     {{ heading("Permission layers", anchor="permission-layers") }}
     <dl class="space-y-4">
       {{ fact("group", "user", "Combine group grants", "Regular users get permissions from all the groups they belong to (plus edit access on their own My Page). The strongest applicable grant wins: Delete includes Edit, and Edit includes View.") }}
-      {{ fact("category", "category", "Check how far grants reach", "A global permission can cover all Models (categories, projects, pages, and tasks), Forms, or Users, while a specific grant targets one category, project, page, or group. Removing a narrow grant leaves any broader permission in place.") }}
-      {{ fact("form", "form", "Check every restriction", "A form restriction applies to every page or task using that form; a page restriction applies to one page, and tasks and files inherit it. A regular user must belong to at least one group in each applicable restriction. Administrators Only excludes all regular users.") }}
+      {{ fact("category", "category", "Check how far grants reach", "A global permission can cover all Models (categories, projects, pages, and tasks), Forms, or Users, while a specific grant targets one category, project, page, or group — and you can combine broad Models: View (or Edit/Delete) with specific category, project, or page overrides inside one group. Removing a narrow grant leaves any broader permission in place.") }}
+      {{ fact("form", "form", "Check every restriction", "A form restriction applies to every page or task using that form; a page restriction applies to one page, and tasks and files inherit it. A regular user must belong to at least one group in each applicable restriction (Page Info, File Info, and Form Builder each show a privacy-safe access summary). Administrators Only excludes all regular users.") }}
       {{ fact("task", "task", "Check assignments separately", "An eligible assignee can view and edit their task even without view permission on its page, as long as no page or form restriction blocks them. Assignment can never bypass a restriction.") }}
     </dl>
     <p>
@@ -125,7 +125,9 @@
       Anyone with a published document’s link can read it without signing in.
       Removing the listing from the public homepage or turning off search
       discovery leaves that direct link working; switch the item back to private
-      to close the link.
+      (or use <strong>Unpublish</strong> under
+      <strong>Admin → Site Settings → Public Pages → Published Pages &amp; Files</strong>)
+      to close the link immediately.
     </p>
     <p>
       Publishing a document keeps form answers, tasks, notes, and other uploads
@@ -141,9 +143,13 @@
     <p>
       The single <strong>Owner</strong> appoints Administrators and can download
       installation settings that may contain secrets.
-      <strong>Administrators</strong> manage regular users, groups, content,
-      exports, and site settings, but they can’t modify the Owner or other
-      Administrators or retrieve installation secrets.
+      <strong>Administrators</strong> manage regular users, groups (showing
+      member lists and restricted pages/forms directly in each group, failing
+      closed to Administrators Only if a sole restricting group is deleted),
+      content, exports, and site settings, but they can’t modify the Owner or
+      other Administrators or retrieve installation secrets. Every user’s
+      settings page also includes a collapsible <strong>Effective permissions</strong>
+      summary.
     </p>
     <p>
       Access to site-funded built-in AI is granted separately from roles, and

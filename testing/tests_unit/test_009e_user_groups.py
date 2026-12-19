@@ -363,3 +363,65 @@ def test_public_group_get_create_and_enabled_state():
         assert PublicGroup.enabled() is False
     with patch.object(group_module.database_get, "public_group", return_value=None):
         assert PublicGroup.enabled() is False
+
+
+@pytest.mark.unit
+def test_permissions_keep_upgrade_override_and_prune_redundant_general_grant():
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.definitions import Action
+
+    group_row = DatastoreEntity(Key("models", "grp-1", project="test-project"))
+    group_row.update({"type": "group", "name": "Editors", "hash": "grphash1"})
+    group = UserGroup(group_row)
+
+    permissions = {
+        "models": Action.VIEW,
+        "cathash_upgrade": Action.EDIT,
+        "cathash_redundant": Action.VIEW,
+    }
+    required = {
+        "cathash_upgrade": ["models", "cathash_upgrade"],
+        "cathash_redundant": ["models", "cathash_redundant"],
+    }
+
+    group.properties.permissions.add_restricted_permissions(permissions, required)
+
+    assert permissions["models"] is Action.VIEW
+    assert permissions["cathash_upgrade"] is Action.EDIT
+    assert "cathash_redundant" not in permissions
+
+
+@pytest.mark.unit
+def test_permissions_models_create_prunes_all_specific_model_grants():
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.definitions import Action
+
+    group_row = DatastoreEntity(Key("models", "grp-2", project="test-project"))
+    group_row.update({"type": "group", "name": "Full", "hash": "grphash2"})
+    group = UserGroup(group_row)
+
+    permissions = {
+        "models": Action.CREATE,
+        "cathash_edit": Action.EDIT,
+        "pagehash_pub": Action.PUBLISH,
+    }
+    required = {
+        "cathash_edit": ["models", "cathash_edit"],
+        "pagehash_pub": ["models", "cathash_edit", "pagehash_pub"],
+    }
+
+    group.properties.permissions.add_restricted_permissions(permissions, required)
+
+    assert permissions == {"models": Action.CREATE}
+
+
+@pytest.mark.unit
+def test_specific_section_maps_user_personal_page_kind_to_pages():
+    from lagniappe.core.definitions import Specific
+
+    assert Specific.section("user") is Specific.PAGES
+    assert Specific.section("page") is Specific.PAGES
+    with pytest.raises(ValueError, match="Invalid section kind"):
+        Specific.section("unknown")

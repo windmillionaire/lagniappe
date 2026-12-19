@@ -353,6 +353,18 @@
       </div>
     </details>
   {% endif %}
+  {% if report.origin == "automation" and report.automation_manifest and report.automation_manifest.get("automation_key") %}
+    {% set auto_meta = report.automation_manifest %}
+    <div data-role="automation-submission"
+         class="flex flex-wrap items-center justify-between gap-2 rounded-md bg-base-bg px-3 py-2.5 text-sm text-base-dark">
+      <div class="flex min-w-0 items-center gap-2">
+        <span class="rounded-md bg-kind-solid px-2 py-0.5 text-xs font-semibold text-white">Automation run</span>
+        <span class="truncate font-semibold">{{ auto_meta.get("automation_name") or "Personal automation" }}</span>
+      </div>
+      <a href="{{ url_for('automations.view', key=auto_meta.get('automation_key')) }}"
+         class="{{ styles.link.default }} text-xs font-semibold">Open automation</a>
+    </div>
+  {% endif %}
   {% if report.origin == "api" %}
     <details data-role="api-submission"
              class="group rounded-md bg-base-bg">
@@ -476,7 +488,14 @@
   {% set delete_return_url = url_for('automations.view', key=report.automation_manifest.get('automation_key')) if (report.origin == 'automation' and report.automation_manifest and report.automation_manifest.get('automation_key')) else url_for('home.home_page') %}
   {% set can_ask_ai = current_user.access(AI.ASK) %}
   {% set can_create_ai = current_user.access(AI.CREATE) %}
-  {% set can_revise = report.proposal and not report.pending and not report.db.get("superseded_by") and not migration_pending and (can_create_ai if report.result or report.db.get("correction") else can_ask_ai) and ((report.result and report.status in ["complete", "failed"]) or (report.origin != "api" and not report.result and (report.status == "ready" or (is_ask and report.status == "complete")))) %}
+  {% set can_revise = report.proposal and not report.pending and not report.db.get("superseded_by") and not migration_pending and (can_create_ai if report.result or report.db.get("correction") or report.origin == "api" else can_ask_ai) and ((report.result and report.status in ["complete", "failed"]) or (not report.result and (report.status == "ready" or (is_ask and report.status == "complete")))) %}
+  {% set has_instructions = (report.instructions or "")|trim != "" %}
+  {% set can_save_as_automation = CONFIG.AI_ENABLED and can_ask_ai and report.available and not report.pending and report.origin != "automation" and not report.db.get("correction") and has_instructions %}
+  {% set can_rerun = CONFIG.AI_ENABLED and can_ask_ai and report.available and not report.pending and report.origin != "automation" and not report.db.get("correction") and has_instructions and report.status in ["ready", "complete", "failed", "cancelled"] %}
+  {% set raw_report_scope = report.db.get("scope") %}
+  {% set report_scope = raw_report_scope if raw_report_scope is mapping else none %}
+  {% set scope_kind_labels = {"page": "Page", "project": "Project", "category": "Category", "filter": "Saved filter", "file": "File"} %}
+  {% set can_auto_execute_site = can_create_ai and auto_execute_site_enabled() %}
   {% set completed_result_actions = report.result.actions|selectattr("status", "equalto", "complete")|list if report.result and report.result.actions else [] %}
   {% set can_retry = report.allowed(Action.EDIT) and not report.db.get("superseded_by") and report.status == "failed" and report.result and report.result.ledger_version == 1 and report.result.status == "failed" %}
   {% set creates_correction = report.result %}
@@ -498,6 +517,14 @@
         data-status="{{ report.status }}"
         data-can-rename="{{ can_rename|yesno }}"
         data-rename-route="{{ url_for('tools.rename_report', key=report.urlsafe_key) }}"
+        data-rerun-route="{{ url_for('tools.rerun_report', key=report.urlsafe_key) }}"
+        data-create-automation-route="{{ url_for('automations.create') }}"
+        data-can-create-ai="{{ can_create_ai|yesno }}"
+        data-can-auto-execute="{{ can_auto_execute_site|yesno }}"
+        data-email-available="{{ automation_email_available()|yesno }}"
+        data-report-output-kind="{{ report.output_kind or '' }}"
+        data-report-auto-execute="{{ (report.db.get('auto_execute') or False)|yesno }}"
+        {% if report_scope %}data-report-scope='{{ report_scope|tojson }}'{% endif %}
         {% if tab_count > 0 %}data-first-paint="true"{% endif %}
         {% if default_tab %}data-default-tab="{{ default_tab }}"{% endif %}
         {% if operation_key %}
@@ -520,10 +547,18 @@
           {{ render_icon(report_icon, "icon-xl -mt-0.5 shrink-0 text-kind-default") }}
           <span data-menu-anchor class="{{ styles.entity.name.anchor }} flex-1">
             {#- Prevent indentation from becoming leading inline title space. -#}
-            <span data-role="title">{{- report_title -}}</span>{%- if can_rename or report.allowed(Action.DELETE) -%}{%- call menus.title("Plan actions") -%}
+            <span data-role="title">{{- report_title -}}</span>{%- if can_rename or can_rerun or can_save_as_automation or report.allowed(Action.DELETE) -%}{%- call menus.title("Plan actions") -%}
               {% if can_rename %}
                 {{ menus.report_action("Rename", "edit", "rename", "report") }}
               {% endif %}
+              {{ menus.divider() }}
+              {% if can_rerun %}
+                {{ menus.report_action("Re-run fresh", "run.active", "rerun", "report") }}
+              {% endif %}
+              {% if can_save_as_automation %}
+                {{ menus.report_action("Save as Automation", "generate", "save-as-automation", "report") }}
+              {% endif %}
+              {{ menus.divider() }}
               {% if report.allowed(Action.DELETE) %}
                 {{ menus.delete(delete_return_url) }}
               {% endif %}
@@ -534,16 +569,58 @@
           {{ controls.help("ai_tools") }}
         </div>
       </nav>
-      {% if report.origin == "automation" and (report.automation_manifest or {}).get("skipped_empty") %}
-        <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-base-medium">
-          <span data-role="report-stage"
-                class="inline-flex w-fit items-center rounded-md border border-base-light/50 bg-base-bg px-2.5 py-0.5 text-xs font-semibold text-base-medium">Nothing to report · Delivery skipped</span>
+      <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-base-medium">
+        <div class="flex flex-wrap items-center gap-2">
+          {% if report.origin == "automation" and (report.automation_manifest or {}).get("skipped_empty") %}
+            <span data-role="report-stage"
+                  class="inline-flex w-fit items-center rounded-md border border-base-light/50 bg-base-bg px-2.5 py-0.5 text-xs font-semibold text-base-medium">Nothing to report · Delivery skipped</span>
+          {% elif stage_label %}
+            <span data-role="report-stage"
+                  class="inline-flex w-fit items-center rounded-md border px-2.5 py-0.5 text-xs font-semibold {{ report_stage_pill_classes(report)|trim }}">{{ stage_label }}</span>
+          {% endif %}
+          {% if report.origin == "automation" and (report.automation_manifest or {}).get("automation_key") %}
+            <a href="{{ url_for('automations.view', key=report.automation_manifest.get('automation_key')) }}"
+               data-role="report-automation-link"
+               class="inline-flex w-fit items-center rounded-md border border-base-light/60 bg-base-bg px-2.5 py-0.5 text-xs font-semibold text-base-dark hover:underline">
+              Automation: {{ report.automation_manifest.get("automation_name") or report.name }}
+            </a>
+          {% endif %}
+          {% if report_scope %}
+            {% set scope_kind = report_scope.get("kind") or "" %}
+            {% set scope_label = scope_kind_labels.get(scope_kind, scope_kind|capitalize) %}
+            <span data-role="report-scope-badge"
+                  data-kind="{{ scope_kind if scope_kind in ['page', 'project', 'category', 'file'] else 'default' }}"
+                  class="{{ styles.badge.default }} text-xs py-0.5">
+              {{ render_icon(scope_kind if scope_kind in ['page', 'project', 'category', 'file'] else 'bookmark', styles.badge.icon) }}
+              <span>{{ scope_label }}{% if report_scope.get("name") %}: {{ report_scope.get("name") }}{% endif %}</span>
+            </span>
+          {% endif %}
         </div>
-      {% elif stage_label %}
-        <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-base-medium">
-          <span data-role="report-stage"
-                class="inline-flex w-fit items-center rounded-md border px-2.5 py-0.5 text-xs font-semibold {{ report_stage_pill_classes(report)|trim }}">{{ stage_label }}</span>
-        </div>
+        {% if can_rerun or can_save_as_automation %}
+          <div class="flex flex-wrap items-center gap-2" data-role="report-loop-actions">
+            {% if can_rerun %}
+              <button type="button"
+                      data-report-action="rerun"
+                      data-role="report-rerun-button"
+                      class="inline-flex items-center gap-1 rounded-md border border-base-light/70 bg-white px-2.5 py-1 text-xs font-semibold text-base-dark hover:bg-base-bg dark:bg-transparent">
+                {{ render_icon("run.active", "icon-sm shrink-0") }}
+                <span>Re-run</span>
+              </button>
+            {% endif %}
+            {% if can_save_as_automation %}
+              <button type="button"
+                      data-report-action="save-as-automation"
+                      data-role="report-save-automation-button"
+                      class="inline-flex items-center gap-1 rounded-md border border-base-light/70 bg-white px-2.5 py-1 text-xs font-semibold text-base-dark hover:bg-base-bg dark:bg-transparent">
+                {{ render_icon("generate", "icon-sm shrink-0") }}
+                <span>Save as Automation</span>
+              </button>
+            {% endif %}
+          </div>
+        {% endif %}
+      </div>
+      {% if has_instructions %}
+        <script type="application/json" data-role="report-instructions-data">{{ (report.instructions or "")|tojson }}</script>
       {% endif %}
     </div>
 
@@ -837,12 +914,16 @@
                             Updated schema for {{ format_name(action.entity, parent=False) }}
                           {% elif action.status == "complete" and action.entity and action.type in ["append_page_document", "replace_page_document"] %}
                             Page Document Updated: {{ format_name(action.entity, parent=False) }}
+                          {% elif action.status == "complete" and action.entity and action.type in ["append_project_document", "replace_project_document"] %}
+                            Project Document Updated: {{ format_name(action.entity, parent=False) }}
                           {% elif action.status == "complete" and action.entity and action.type == "set_page_image" %}
                             {% if action.replaced %}Updated{% else %}Set{% endif %} Page Image: {{ format_name(action.entity, parent=False) }}
                           {% elif action.status == "complete" and action.entity and action.type == "remove_page_image" %}
                             {% if action.removed is sameas false %}Page Image Already Absent:{% else %}Removed Page Image:{% endif %} {{ format_name(action.entity, parent=False) }}
                           {% elif action.status == "complete" and action.entity and action.type == "complete_task" %}
                             Completed Task: {{ format_name(action.entity, parent=False) }}
+                          {% elif action.status == "complete" and action.entity and action.type == "reopen_task" %}
+                            Reopened Task: {{ format_name(action.entity, parent=False) }}
                           {% elif action.status == "complete" and action.entity and action.type == "update_artifact" %}
                             Artifact Updated: {{ format_name(action.entity, parent=False) }}
                           {% elif action.status == "complete" and action.entity and action.type in ["update_task", "update_page", "update_project", "update_model_task", "update_category", "update_file"] %}
@@ -854,6 +935,20 @@
                               Created Note on {{ format_name(action.target, parent=False) }}
                             {% else %}
                               Created Home Note
+                            {% endif %}
+                            {% if action.body %}: <span class="text-base-medium">{{ action.body }}</span>{% endif %}
+                          {% elif action.status == "complete" and action.type == "update_note" %}
+                            {% if action.target %}
+                              Updated Note on {{ format_name(action.target, parent=False) }}
+                            {% else %}
+                              Updated Home Note
+                            {% endif %}
+                            {% if action.body %}: <span class="text-base-medium">{{ action.body }}</span>{% endif %}
+                          {% elif action.status == "complete" and action.type == "delete_note" %}
+                            {% if action.target %}
+                              Deleted Note on {{ format_name(action.target, parent=False) }}
+                            {% else %}
+                              Deleted Home Note
                             {% endif %}
                             {% if action.body %}: <span class="text-base-medium">{{ action.body }}</span>{% endif %}
                           {% elif action.status == "complete" and action.entity and action.created is sameas false %}

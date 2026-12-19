@@ -11,7 +11,7 @@
     <div>
       <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
         {% set can_star = not current_user.is_demo_guest %}
-        {% set can_download_template = Resource.SITE.allowed(Action.VIEW) %}
+        {% set can_download_template = (Resource.SITE.allowed(Action.VIEW) or category.allowed(Action.CREATE)) and not current_user.is_public %}
         {% set has_category_menu = True %}
         <span data-role="title" class="text-kind-default" data-kind="category">{{ category.name }}</span>{%- if has_category_menu -%}{%- call menus.title("Category actions") -%}
           {% if can_edit %}
@@ -32,17 +32,24 @@
               <span data-role="table-edit-label">Edit table inline</span>
             </button>
           {% endif %}
+          {{ menus.divider() }}
+          {% if can_star %}{{ menus.star(is_starred(category)) }}{% endif %}
+          {{ menus.share_via_message() }}
+          {{ menus.ask_ai(category.urlsafe_key, "category", category.name, "category") }}
           {{ menus.download_link("Export CSV", url_for('categories.export_csv', key=category.urlsafe_key)) }}
           {% if can_download_template %}
             {{ menus.download_link("Download CSV template", url_for('files.ingress_template', category=category.urlsafe_key)) }}
           {% endif %}
-          {% if can_star %}{{ menus.star(is_starred(category)) }}{% endif %}
+          {% if Resource.SITE.allowed(Action.EDIT) %}
+            {{ menus.link("Import CSV", url_for('home.admin', tab='ingress'), kind="file", icon="upload") }}
+          {% endif %}
+          {{ menus.divider() }}
           {% if category.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
         {% endcall %}{%- endif -%}
       </span>
     </div>
     <div data-role="actions">
-      {{ table_controls_buttons() }}
+      {{ table_controls_buttons(aggregatable=True) }}
       {% if can_edit %}
         <button type="button"
                 class="{{ styles.nav.button }}"
@@ -111,7 +118,7 @@
     </div>
     {% if can_edit %}{{ tools_section(category) }}{% endif %}
     {{ filter_bar(category) }}
-    {{ table(pages, index) }}
+    {{ table(pages, index, aggregatable=True) }}
   </div>
 {% endmacro %}
 

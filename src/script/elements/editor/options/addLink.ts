@@ -67,10 +67,30 @@ class LinkSearchBox extends RemoteQueryCombobox {
 
 		this.results.save(option);
 		this.hidePanel();
+		let parsedName = "";
+		if (option.dataset.result) {
+			try {
+				const parsed = JSON.parse(option.dataset.result) as { name?: unknown };
+				if (typeof parsed?.name === "string") parsedName = parsed.name.trim();
+			} catch {
+				// Ignore malformed cached result metadata.
+			}
+		}
+		let fallbackText = "";
+		if (!option.dataset.name?.trim() && !parsedName) {
+			const clone = option.cloneNode(true) as HTMLElement;
+			for (const hidden of clone.querySelectorAll(
+				'[aria-hidden="true"], .icon, .icon-glyph',
+			)) {
+				hidden.remove();
+			}
+			fallbackText = clone.textContent?.trim() || "";
+		}
 		const title =
 			option.dataset.name?.trim() ||
+			parsedName ||
 			option.querySelector("[data-role='name']")?.textContent?.trim() ||
-			option.textContent?.trim() ||
+			fallbackText ||
 			"";
 		this.addLink.applySearchResult(option.dataset.url, title);
 	}

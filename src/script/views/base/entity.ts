@@ -46,6 +46,7 @@ export default class Entity extends Core {
 	declare _mobileNav: NavElement | null;
 	declare _entityDisposables: Disposables;
 	declare _debouncedRenderLayout: ReturnType<typeof debounce> | null;
+	declare _syncingLayout: boolean;
 	declare postRender?: (() => unknown) | null;
 
 	constructor(node: ViewRoot) {
@@ -57,6 +58,7 @@ export default class Entity extends Core {
 		this._mobileNav = null;
 		this._entityDisposables = new Disposables();
 		this._debouncedRenderLayout = null;
+		this._syncingLayout = false;
 	}
 
 	async init() {
@@ -120,6 +122,30 @@ export default class Entity extends Core {
 		if (subcomponent.elt.dataset.tab !== "true") return;
 
 		localStorage.setItem(`${this.hash}-active`, subcomponent.name);
+		if (!this._syncingLayout) {
+			this._syncTabUrl(subcomponent.name);
+		}
+	}
+
+	_syncTabUrl(tabId: string) {
+		if (
+			typeof window === "undefined" ||
+			typeof window.history?.replaceState !== "function"
+		) {
+			return;
+		}
+		try {
+			const url = new URL(window.location.href);
+			if (url.searchParams.get("tab") === tabId) return;
+			url.searchParams.set("tab", tabId);
+			window.history.replaceState(
+				window.history.state,
+				"",
+				`${url.pathname}${url.search}${url.hash}`,
+			);
+		} catch {
+			// Ignore history updates in non-standard environments.
+		}
 	}
 
 	get mobileNav() {
@@ -292,7 +318,12 @@ export default class Entity extends Core {
 		if (typeof secondary?.reconcile === "function") secondary.reconcile();
 		tabs.elt.dataset.visible = "true";
 		mobileNav.element.dataset.visible = this.mobile ? "true" : "false";
-		activeTab.render(true);
+		this._syncingLayout = true;
+		try {
+			activeTab.render(true);
+		} finally {
+			this._syncingLayout = false;
+		}
 		localStorage.setItem(`${this.hash}-active`, activeTabId);
 		return activeTabId;
 	}

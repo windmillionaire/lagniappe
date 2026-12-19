@@ -198,6 +198,8 @@ def render_mcp() -> str:
         "AnswerContext",
         "PlanFile",
         "Plan",
+        "PlanList",
+        "PlanDeleteReceipt",
         "SubmissionReceipt",
         "PlanContract",
         "PlanSchemaContract",

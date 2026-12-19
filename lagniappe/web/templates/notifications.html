@@ -29,7 +29,12 @@
     <div class="whitespace-normal break-words {{ 'pr-8 ' if can_delete_notification }}text-sm leading-snug [overflow-wrap:anywhere]">
       {% if notification.pending %}{{ render_icon("spinner", "mr-1") }}{% endif %}
       {% if target %}
-        <a href="{{ url(target) }}"
+        {% set target_tab = notification.db.get("target_tab") or ("document" if notification.key and notification.key.name and (notification.key.name ~ "").startswith("document-mention-") else none) %}
+        {% set target_href = url(target) %}
+        {% if target_tab and "?" not in target_href %}
+          {% set target_href = target_href ~ "?tab=" ~ target_tab %}
+        {% endif %}
+        <a href="{{ target_href }}"
            data-role="target"
            data-kind="{{ target.kind }}"
            class="{{ styles.link.title }}">
@@ -45,6 +50,12 @@
       {% if report_summary and report_summary != notification.body %}
         <span class="mt-0.5 block line-clamp-2 text-base-medium"
               data-role="report-summary">{{ report_summary }}</span>
+      {% endif %}
+      {% if notification.created %}
+        <time data-role="notification-time"
+              datetime="{{ notification.created.isoformat() }}"
+              title="{{ notification.created|format_datetime }}"
+              class="mt-0.5 block text-xs text-base-medium">{{ notification.created|format_datetime }}</time>
       {% endif %}
     </div>
   </div>
@@ -88,6 +99,18 @@
         {{ render_icon("next", styles.dropdown.icon) }}
         <span>Load older notifications</span>
       </button>
+    </div>
+  {% endif %}
+  {% if current_user.is_authenticated and not current_user.is_public and not current_user.is_demo_guest and current_user.page %}
+    <div role="group"
+         data-key="__notification_settings__"
+         data-action="notification-settings"
+         class="border-t border-base-light/50 mt-1 pt-1">
+      <a href="{{ url_for('pages.view', key=current_user.page.urlsafe_key, tab='user-settings') }}"
+         class="{{ styles.dropdown.option.action }} text-xs text-base-medium">
+        {{ render_icon("settings.page", styles.dropdown.icon) }}
+        <span>Notification email settings</span>
+      </a>
     </div>
   {% endif %}
 {% endmacro %}

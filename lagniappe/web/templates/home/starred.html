@@ -19,10 +19,10 @@
           <button type="button"
                   class="{{ styles.home.pagination.button }}"
                   lp-control="previous"
-                  aria-label="First page of starred items"
-                  title="First page of starred items"
+                  aria-label="Previous page of starred items"
+                  title="Previous page of starred items"
                   data-route='{{ url_for("internal.get", kind="starred", cursor=None) }}'>
-            {{ render_icon("start") }}
+            {{ render_icon("back") }}
           </button>
         {% endif %}
         {% if starred.cursor %}

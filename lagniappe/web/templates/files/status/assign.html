@@ -35,43 +35,33 @@
       <li class="flex flex-row items-start gap-2">
         {{ render_icon("info", "text-kind-default", "form") }}
         <span class="text-sm text-base-dark">
-          If you add two columns to the same field, the values in those columns will be combined and separated by a space.
-        </span>
-      </li>
-      <li class="flex flex-row items-start gap-2">
-        {{ render_icon("info", "text-kind-default", "form") }}
-        <span class="text-sm text-base-dark">
-          If you add columns to table fields, those column values will be added to the table as new rows in the order
-          they appear in the file.
+          <strong class="font-semibold">Multiple columns:</strong> Mapping two columns to the same field joins their values with a space; columns mapped to a table field add rows in file order.
         </span>
       </li>
       {% if file.entity_type == "page" %}
         <li class="flex flex-row items-start gap-2">
           {{ render_icon("document", "text-kind-default", "page") }}
           <span class="text-sm text-base-dark">
-            Columns assigned to the 'Document' field seed each imported page's collaborative document (plain text and Markdown are supported).
+            <strong class="font-semibold">Document:</strong> Columns mapped here seed each imported page's collaborative document (plain text and Markdown supported).
           </span>
         </li>
       {% elif file.entity_type == "task" %}
         <li class="flex flex-row items-start gap-2">
           {{ render_icon("info", "text-kind-default", "task") }}
           <span class="text-sm text-base-dark">
-            Each row creates a new task. Columns assigned to the 'Task Name' field are combined
-            and used as the saved task's name. If a column is assigned to the 'Completed On' field,
-            the task will be marked as completed on that date. If multiple columns are mapped to 'Completed On',
-            those dates will be applied only to that new task to create its completion history; rows are never combined.
-            The other data from that row will be copied into those history records. If a column is assigned to the 'Due Date' field,
-            the task will be set to be due on that date. If multiple columns are assigned to the 'Due Date' field,
-            the latest due date will be used.
+            <strong class="font-semibold">Task rows &amp; name:</strong> Each row creates a new task by default (you can combine matching rows into one task's history in the next step). Columns mapped to <em>Task Name</em> name the task.
+          </span>
+        </li>
+        <li class="flex flex-row items-start gap-2">
+          {{ render_icon("info", "text-kind-default", "task") }}
+          <span class="text-sm text-base-dark">
+            <strong class="font-semibold">Completed On &amp; Due Date:</strong> <em>Completed On</em> marks the task completed on that date (multiple columns on one row add history snapshots sharing that row's data). <em>Due Date</em> sets the due date (multiple columns use the latest date).
           </span>
         </li>
         <li class="flex flex-row items-start gap-2">
           {{ render_icon("info", "text-kind-default", "page") }}
           <span class="text-sm text-base-dark">
-            In the next step, you'll be able to choose which column will be used to match tasks to pages.
-            If that column maps to the page's name, you can set that here, otherwise it can be set to a
-            field in that page's form in the next step. It is fine to ignore that column in this step if it
-            does not map to a task form field or the page's name.
+            <strong class="font-semibold">Page matching:</strong> Map a <em>Page Name</em> column here, or pick any column (even an ignored one) to match against a page form field in the next step.
           </span>
         </li>
       {% endif %}

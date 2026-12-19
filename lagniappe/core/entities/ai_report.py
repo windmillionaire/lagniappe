@@ -105,6 +105,7 @@ class AIReport(Entity):
                 "correction",
                 "auto_execute",
                 "auto_execute_pause_reason",
+                "scope",
             }
         )
 

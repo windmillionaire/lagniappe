@@ -922,7 +922,15 @@ async function loadCollaborativeDocument({ editor } = {}) {
 			"../../src/script/elements/editor/extensions/index.ts": {
 				MentionSuggestions: class {},
 			},
-			"../../src/script/elements/editor/toolbar.ts": { Toolbar: class {} },
+			"../../src/script/elements/editor/toolbar.ts": {
+				Toolbar: class {
+					init() {
+						this.element = document.createElement("div");
+					}
+					setSaveState() {}
+					destroy() {}
+				},
+			},
 			"../../src/script/elements/editor/versions.ts": {
 				DocumentVersions: class {
 					beforeSync() {

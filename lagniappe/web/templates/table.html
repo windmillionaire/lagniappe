@@ -21,7 +21,7 @@
   </tr>
 {% endmacro %}
 
-{% macro table(entities, parent, table_id=None, card=False) %}
+{% macro table(entities, parent, table_id=None, card=False, aggregatable=False) %}
   {% set resolved_id = table_id or ('table' if not parent.table.embedded else 'embedded-table') %}
   {% if not parent.table.embedded and not card %}
     <div class="{{ styles.table.scrollWrapper }}" data-role="table-scroll" data-overflow-x="false">
@@ -33,6 +33,7 @@
            data-card-table="true"
            data-isolated="true"
          {% endif %}
+         {% if aggregatable %}data-aggregatable="true"{% endif %}
          data-kind="{{ parent.table.kind }}"
          data-preload='{{ parent.table.preload|tojson }}'
          data-default="{{ 'IndexTable' if not parent.table.embedded else 'EmbeddedTable' }}"
@@ -173,7 +174,18 @@
   </div>
 {% endmacro %}
 
-{% macro table_controls_buttons() %}
+{% macro table_controls_buttons(aggregatable=False) %}
+  {% if aggregatable %}
+    <button type="button"
+            class="{{ styles.nav.button }} {{ styles.table.aggregation.toggle }}"
+            data-role="table-summary-toggle"
+            data-for="table"
+            data-kind="default"
+            data-active="false"
+            aria-pressed="false"
+            aria-label="Toggle summary row"
+            title="Summary row"><span aria-hidden="true" class="font-semibold text-base leading-none">Σ</span></button>
+  {% endif %}
   <button type="button"
           class="{{ styles.nav.mobileButton }}"
           data-kind="default"

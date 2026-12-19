@@ -298,6 +298,26 @@ export class DocumentOutline {
 		return rect && rect.height > 0 ? Math.max(0, rect.bottom) : 0;
 	}
 
+	_jumpToolbarBottomOffset(scrollParent: HTMLElement | Window) {
+		const toolbarEl = this.toolbar.element;
+		const rect = toolbarEl?.getBoundingClientRect?.();
+		if (!rect || rect.height <= 0) return 0;
+		const style = globalThis.getComputedStyle?.(toolbarEl);
+		if (style?.position === "sticky") {
+			const stickyTop = Number.parseFloat(style.top);
+			if (Number.isFinite(stickyTop)) {
+				if (scrollParent === window) {
+					return Math.max(0, stickyTop + rect.height);
+				}
+				const containerRect = (
+					scrollParent as HTMLElement
+				).getBoundingClientRect();
+				return Math.max(0, containerRect.top + stickyTop + rect.height);
+			}
+		}
+		return Math.max(0, rect.bottom);
+	}
+
 	_lockActive(pos: number) {
 		this._clearActiveLock();
 		this._lockedPos = pos;
@@ -591,7 +611,7 @@ export class DocumentOutline {
 				? "auto"
 				: "smooth";
 			const scrollParent = this._scrollParent();
-			const toolbarBottom = this._toolbarBottomOffset();
+			const toolbarBottom = this._jumpToolbarBottomOffset(scrollParent);
 			const headingRect = headingEl.getBoundingClientRect();
 
 			if (scrollParent === window) {

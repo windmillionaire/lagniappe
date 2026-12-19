@@ -66,11 +66,16 @@ class FormFilters(Filters):
     def fields(self) -> dict[str, FilterMixin]:
         if self.entity.db.get("pending_form_change"):
             return {}
-        return {
+        form = cast("Form", self.entity)
+        result: dict[str, FilterMixin] = {
             k: v
-            for k, v in cast("Form", self.entity).fields.items()
+            for k, v in form.fields.items()
             if isinstance(v, FilterMixin) and not isinstance(v, Table)
         }
+        for k, v in form.table_fields.items():
+            if k not in result and isinstance(v, FilterMixin):
+                result[k] = v
+        return result
 
     def _condition(self, field: FilterMixin) -> dict[str, object]:
         return {

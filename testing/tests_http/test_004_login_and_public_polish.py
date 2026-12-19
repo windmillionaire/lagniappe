@@ -610,7 +610,10 @@ def test_help_index_and_article_navigation(
     assert "<h1" in index_html
     assert "Help Topics" in index_html
     for topic in reference.topics().values():
-        assert f'href="{topic.url}"' in index_html
+        if topic.category == "site_administration" or topic.category == "ai_and_automation" and not CONFIG.AI_ENABLED:
+            assert f'href="{topic.url}"' not in index_html
+        else:
+            assert f'href="{topic.url}"' in index_html
 
     article_response = http_client.get("/help/backups_archives")
     assert article_response.status_code == 200
@@ -1005,3 +1008,171 @@ def test_login_identity_records_analytics_login_event(
     assert recorded_events[0]["path"] == "/users/login-identity"
     assert recorded_events[0]["user_email"] == email
     assert recorded_events[0]["navigation_type"] == "identity-password"
+
+
+@pytest.mark.http
+def test_public_page_preview_route_and_visibility_upload(
+    monkeypatch, authenticated_http_client
+):
+    from datetime import UTC, datetime
+    import io
+    import json
+    from flask import session as flask_session
+    from flask_wtf.csrf import generate_csrf
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from PIL import Image
+    from lagniappe.core.definitions.asset import ImageAsset
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.site import public_documents
+    from lagniappe.web import app as flask_app
+    from lagniappe.web import auth, public_visibility
+    from lagniappe.web.routes.pages import main as pages_main
+
+    def _ds_row(kind: str, entity_id: str, data: dict[str, object]) -> DatastoreEntity:
+        row = DatastoreEntity(key=Key(kind, entity_id, project="test-public-preview"))
+        row.update(data)
+        return row
+
+    admin = Entities.USER(
+        _ds_row(
+            "users",
+            "admin-pub-prev",
+            {
+                "type": "user",
+                "email": "admin-pub-prev@example.invalid",
+                "name": "Admin",
+                "hash": "hash-admin-pub-prev",
+                "admin": True,
+            },
+        )
+    )
+    page = Entities.PAGE(
+        _ds_row(
+            "instances",
+            "pub-preview-pg",
+            {
+                "type": "page",
+                "name": "Showcase",
+                "active": True,
+                "public": True,
+                "public_id": "showcase1",
+                "public_settings": json.dumps({"preview_image_asset": "page:photo"}),
+                "modified": datetime.now(UTC),
+            },
+        )
+    )
+    buf = io.BytesIO()
+    Image.new("RGB", (32, 32), color=(40, 120, 220)).save(buf, format="PNG")
+    png_data = buf.getvalue()
+
+    photo_asset = ImageAsset(
+        {
+            "path": "pages/pub-preview-pg/photo.png",
+            "visibility": "private",
+            "fingerprint": "fp-showcase-1",
+            "size": len(png_data),
+        },
+        name="image",
+        entity=page,
+    )
+    monkeypatch.setattr(photo_asset, "get", lambda: png_data)
+    monkeypatch.setattr(
+        page,
+        "get_asset",
+        lambda name: photo_asset if name == "image" else None,
+    )
+    monkeypatch.setattr(
+        pages_main,
+        "_fetch_public_page",
+        lambda pid: page if pid == "showcase1" else None,
+    )
+
+    client = flask_app.test_client()
+    resp = client.get("/pages/public/showcase1/preview")
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    assert resp.mimetype == "image/png"
+    assert resp.data == png_data
+
+    # Unknown public_id fails closed
+    assert client.get("/pages/public/missing/preview").status_code == 404
+
+    # PUT /pages/<key>/visibility accepts custom preview-image-upload
+    saved_assets = []
+
+    def fake_save_asset(stream, name, asset_type, **_kw):
+        saved_assets.append((name, asset_type, len(stream.read())))
+        asset = ImageAsset(
+            {
+                "path": "pages/pub-preview-pg/public_preview.jpg",
+                "visibility": "private",
+                "fingerprint": "fp-uploaded-1",
+            },
+            name=name,
+            entity=page,
+        )
+        page.assets[name] = {
+            "path": asset.path,
+            "visibility": "private",
+            "type": "image",
+            "fingerprint": "fp-uploaded-1",
+        }
+        return asset
+
+    monkeypatch.setattr(page, "save_asset", fake_save_asset)
+    monkeypatch.setattr(
+        page,
+        "get_asset",
+        lambda name: ImageAsset(page.assets[name], name=name, entity=page)
+        if name in page.assets
+        else (photo_asset if name == "image" else None),
+    )
+    monkeypatch.setattr(ImageAsset, "url", property(lambda self: f"/assets/{self.name}"))
+    monkeypatch.setattr(
+        auth,
+        "_load_request_context",
+        lambda key=None, **_kw: (admin, page if key == page.urlsafe_key else None),
+    )
+    monkeypatch.setattr(
+        public_visibility,
+        "save_visibility_with_slug_retry",
+        lambda current, *, apply_fn, **_kw: (
+            (current, None)
+            if apply_fn(current).error is None
+            else (None, apply_fn(current).error)
+        ),
+    )
+    monkeypatch.setattr(public_documents, "document_images", lambda _p, **_kw: [])
+    monkeypatch.setattr(
+        public_documents, "private_internal_links", lambda _p, _a, **_kw: []
+    )
+    page.properties.files._value = []
+    page.properties.categories._value = []
+
+    with flask_app.test_request_context():
+        csrf_token = generate_csrf()
+        raw_csrf = flask_session["csrf_token"]
+    auth_client = authenticated_http_client(
+        admin, session_values={"csrf_token": raw_csrf}
+    )
+    put_resp = auth_client.put(
+        f"/pages/{page.urlsafe_key}/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "preview-image-upload": (io.BytesIO(png_data), "card.png"),
+        },
+        content_type="multipart/form-data",
+        headers={"X-CSRFToken": csrf_token},
+    )
+    assert put_resp.status_code == 200
+    assert (
+        saved_assets and saved_assets[0][0] == public_documents.PAGE_PREVIEW_ASSET_NAME
+    )
+    assert (
+        page.public_settings["preview_image_asset"]
+        == public_documents.PAGE_PREVIEW_ASSET_REF
+    )
+    body = put_resp.get_data(as_text=True)
+    assert 'data-allow-preview-upload="true"' in body
+    assert 'data-has-uploaded-preview="true"' in body

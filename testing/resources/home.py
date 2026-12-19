@@ -28,7 +28,7 @@ Selector Patterns:
     - *_LIST_TOGGLE: Button to show/hide the list (button[lp-show][data-toggle])
     - CREATE_*_TOGGLE: Button to show/hide creation form
     - CREATE_*_FORM: The creation form (form[data-widget='...'])
-    - *_LIST: The list container (e.g. #tasks ul[data-widget='HomeTaskList'])
+    - *_LIST: The list container (e.g. #tasks [data-widget='HomeTaskList'])
 
 Usage:
     home = user.go(SitePages.HOME)
@@ -104,7 +104,7 @@ class HomePage(SitePage):
     TASK_LIST_TOGGLE = "button[lp-show='tasks:HomeTaskList'][data-toggle]"
     CREATE_TASK_TOGGLE = "button[lp-show='tasks:CreateUserTask'][data-toggle]"
     CREATE_TASK_FORM = "form[data-widget='CreateUserTask']"
-    TASK_LIST = "#tasks ul[data-widget='HomeTaskList']"
+    TASK_LIST = "#tasks [data-widget='HomeTaskList']"
     TASK_COMPLETE_CHECKBOX = "input[data-role='complete']"
     TASK_COUNT = "[data-role='task-count']"
     USER_TASK_COUNT = "[data-role='user-task-count']"

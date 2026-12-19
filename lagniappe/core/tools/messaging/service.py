@@ -117,7 +117,11 @@ def send_message(
             capture(error, context={"operation": "message-email-capture"})
     return {
         "message": views.serialize_message(message, actor),
-        "conversation": views.serialize_conversation(conversation, actor),
+        "conversation": views.serialize_conversation(
+            conversation,
+            actor,
+            peer_page_url=views.peer_page_url(recipient, actor),
+        ),
         "created": created,
     }
 

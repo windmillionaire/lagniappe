@@ -28,7 +28,11 @@ type TaskButtons = Partial<Record<string, TaskControl>> & {
 };
 type TaskSettingsComponent = NonNullable<FormWidget["component"]> & {
 	elt: HTMLElement;
-	widgets: { TaskForm?: LoadedWidget; PageTaskList?: { itemCount: number } };
+	widgets: {
+		TaskForm?: LoadedWidget;
+		PageTaskList?: { itemCount: number };
+		HomeTaskList?: { scope?: string };
+	};
 };
 type TaskSettingsSelection = CustomEvent<{
 	name: string;
@@ -308,6 +312,17 @@ export class CreateUserTask extends BaseTaskSettings {
 			submitting: "Creating",
 			submitted: "Task Created",
 		};
+	}
+
+	override get formData() {
+		const data = super.formData;
+		const scope =
+			this.component?.widgets?.HomeTaskList?.scope ||
+			this.component?.elt?.querySelector<HTMLElement>(
+				"[data-widget='HomeTaskList']",
+			)?.dataset.scope;
+		if (scope) data.set("scope", scope);
+		return data;
 	}
 
 	postreconcile() {

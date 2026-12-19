@@ -483,8 +483,11 @@ def test_collect_entities_deletes_user_and_page_together(monkeypatch):
     assert page.categories == []
 
     monkeypatch.setattr(delete_module.DeleteCollector, "page_tasks", lambda *_: None)
+    monkeypatch.setattr(delete_module.DeleteCollector, "page_task_references", lambda *_: None)
+    monkeypatch.setattr(delete_module.DeleteCollector, "page_page_references", lambda *_: None)
     monkeypatch.setattr(delete_module.DeleteCollector, "page_files", lambda *_: None)
     monkeypatch.setattr(delete_module.DeleteCollector, "page_notes", lambda *_: None)
+    monkeypatch.setattr(delete_module.DeleteCollector, "document_mentions", lambda *_: None)
     monkeypatch.setattr(delete_module.DeleteCollector, "user_notes", lambda *_: None)
     monkeypatch.setattr(delete_module.DeleteCollector, "user_messages", lambda *_: None)
 

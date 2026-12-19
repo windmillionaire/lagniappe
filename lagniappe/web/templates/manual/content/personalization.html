@@ -49,11 +49,12 @@
       exploring the public demo as a guest, you can test the example above
       without signing in or sending mail.
     </p>
-    {% call disclosure("Other account settings", "Sign-in email, AI connections, and who can contact the Owner.", "user", "user") %}
+    {% call disclosure("Other account settings", "Email categories, AI connections, effective permissions, and admin inbound controls.", "user", "user") %}
       <ul class="list-disc space-y-2 ps-5">
-        <li>Your sign-in email is read-only here; an administrator can update it for regular users.</li>
-        <li>When allowed by the site, <strong>Automatic plan execution</strong> sets the default checkbox for Home requests and governs connected assistants. Under <strong>External agent API</strong> you can open <a href="{{ url_for('manual.index', section='mcp', _anchor='disconnect') }}" class="font-semibold text-page-dark underline">Manage AI connections</a> or manage an API key.</li>
-        <li>On the Owner’s account, <strong>Allow managed users to</strong> controls messages and mentions separately from task assignments.</li>
+        <li>Your sign-in email is read-only here; an administrator can update it for regular users. Expand <strong>Effective permissions</strong> to inspect your combined group grants and specific overrides.</li>
+        <li>Under <strong>Include in notification emails</strong>, managed users can individually turn off email delivery for <strong>Messages &amp; @mentions</strong>, <strong>Task assignments &amp; completions</strong>, or <strong>AI &amp; Automations</strong> without turning off all mail.</li>
+        <li>When enabled, <strong>AI Email</strong> shows copyable <code>ai@</code> and plus-addressing shortcuts; <strong>Automatic plan execution</strong> sets the default checkbox for Home requests and governs connected assistants; and <strong>External agent API</strong> lets you open <a href="{{ url_for('manual.index', section='mcp', _anchor='disconnect') }}" class="font-semibold text-page-dark underline">Manage AI connections</a> or manage an API key.</li>
+        <li>On Administrator and Owner accounts, <strong>Allow managed users to</strong> controls messages and mentions separately from task assignments.</li>
       </ul>
     {% endcall %}
   </section>
@@ -62,7 +63,7 @@
     {{ heading("Which image should I change?", anchor="images") }}
     <dl class="space-y-4">
       {{ fact("image", "page", "A photo on one page", "On desktop, open a page’s Info tab and use Page Image → Upload (or Edit to replace, paste, generate, or remove an existing photo). On mobile, use the page’s Image tab. Pepper’s photo stays on her page and won’t change your site icon.") }}
-      {{ fact("public", "user", "A preview for a shared document or file", "Open the page’s Document tab (or a file’s Preview tab) and choose Publishing. Check the public title, description, and sharing preview image before sharing — page documents pick from images already inside the document (falling back to the site icon), while non-image public files and HTML artifacts can also upload a custom preview.") }}
+      {{ fact("public", "user", "A preview for a shared document or file", "Open the page’s Document tab (or a file’s Preview tab) and choose Publishing. Check the public title, description, and sharing preview image before sharing — both Public Pages and non-image Public Files (including HTML artifacts) can pick the site icon, page photo, document images, unrestricted attached images, or upload a custom preview image up to 10 MB.") }}
       {{ fact("personalization", "project", "The site icon", "In Admin → Site Settings → Site Image, upload a square image with a simple central shape. The preview shows browser-tab and home-screen icons; run update and deploy to publish them.") }}
     </dl>
   </section>
@@ -76,14 +77,16 @@
       <strong>Save Public Page Settings</strong>.
     </p>
     <ul class="list-disc space-y-2.5 ps-5">
-      <li><strong>Choose what appears:</strong> In an individual page’s or file’s <strong>Publishing</strong> settings, <strong>Show this page/file on the public homepage</strong> is checked by default for newly published items. Uncheck it to share by direct link only, or pick a public directory category and optional sort order.</li>
+      <li><strong>Choose what appears:</strong> In an individual page’s or file’s <strong>Publishing</strong> settings, <strong>Show this page/file on the public homepage</strong> is checked by default for newly published items. Uncheck it to share by direct link only, or pick a public directory category and optional sort order. Internal links between published items rewrite automatically to their <code>/public/</code> URLs.</li>
+      <li><strong>Audit all live items:</strong> The <strong>Published Pages &amp; Files</strong> inventory right inside <strong>Site Settings → Public Pages</strong> lists every published page and file (including unlisted links and restricted blocks) with one-click <strong>Unpublish</strong>, plus shortcuts to <strong>Public Analytics</strong> and <strong>Public Permissions</strong>.</li>
       <li><strong>Offer a feed:</strong> Turning on the Atom feed lets readers follow homepage updates at <code>/public/feed.xml</code>. Feed readers poll periodically and can wake an idle site.</li>
       <li><strong>Decide about search engines:</strong> Site-wide indexing lets crawlers discover eligible public items via <code>/sitemap.xml</code>, while individual items can opt out independently.</li>
     </ul>
     <p>
       Removing a homepage listing or turning off search indexing leaves the
       direct public link working. To stop sharing completely, switch the item
-      back to private in its publishing settings.
+      back to private in its publishing settings or click
+      <strong>Unpublish</strong> in <strong>Published Pages &amp; Files</strong>.
     </p>
   </section>
 

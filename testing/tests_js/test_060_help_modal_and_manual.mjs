@@ -240,18 +240,35 @@ test("test_help_modal_navigates_topic_links_in_place_and_supports_back", async (
 	assert.equal(document.activeElement, backButton);
 	assert.ok(document.querySelector("[data-topic='external_ai']"));
 
-	// Index and manual links should remain standard navigation links.
-	document
-		.querySelector("[data-help-index]")
-		.dispatchEvent(
-			new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
-		);
-	document
-		.querySelector("a[href='/manual/']")
-		.dispatchEvent(
-			new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
-		);
-	assert.deepEqual(unintercepted, ["/help/external_ai", "/help/", "/manual/"]);
+	// Index and manual links open safely in a new tab instead of navigating away from active edits.
+	const openedTabs = [];
+	const origOpen = window.open;
+	window.open = (url, target, features) => {
+		openedTabs.push({ url, target, features });
+		return null;
+	};
+	try {
+		document
+			.querySelector("[data-help-index]")
+			.dispatchEvent(
+				new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
+			);
+		document
+			.querySelector("a[href='/manual/']")
+			.dispatchEvent(
+				new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
+			);
+	} finally {
+		window.open = origOpen;
+	}
+	assert.deepEqual(unintercepted, ["/help/external_ai"]);
+	assert.deepEqual(
+		openedTabs.map((entry) => [new URL(entry.url).pathname, entry.target]),
+		[
+			["/help/", "_blank"],
+			["/manual/", "_blank"],
+		],
+	);
 	assert.deepEqual(calls, [
 		"/reference/section/analytics",
 		"/reference/section/external_ai",
@@ -814,4 +831,43 @@ test("test_manual_examples_handle_facets_delivery_privacy_and_plan_states", asyn
 	projectBoxRepair.dispatchEvent(new Event("change", { bubbles: true }));
 	assert.equal(pageBoxRepair.checked, false);
 	assert.equal(openCount.textContent, "1 open");
+});
+
+test("test_help_modal_opens_manual_links_in_new_tab", async (t) => {
+	createBrowser(t, {
+		html: `<div id="host"></div>`,
+	});
+	const opened = [];
+	window.open = (url, target, features) => {
+		opened.push({ url, target, features });
+		return null;
+	};
+
+	const { HelpModal } = await import("../../src/script/shared/modal.ts");
+	const modal = new HelpModal({ elt: document.body });
+	const dialog = document.createElement("dialog");
+	dialog.id = "modal";
+	dialog.innerHTML = `<a href="/manual/ai">User manual</a>`;
+	document.body.append(dialog);
+	modal._modal = dialog;
+
+	const link = dialog.querySelector("a");
+	let prevented = false;
+	modal._click({
+		button: 0,
+		metaKey: false,
+		ctrlKey: false,
+		shiftKey: false,
+		altKey: false,
+		target: link,
+		preventDefault: () => {
+			prevented = true;
+		},
+		stopPropagation: () => {},
+	});
+
+	assert.equal(prevented, true);
+	assert.equal(opened.length, 1);
+	assert.match(opened[0].url, /\/manual\/ai$/);
+	assert.equal(opened[0].target, "_blank");
 });

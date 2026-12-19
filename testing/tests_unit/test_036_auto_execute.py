@@ -615,3 +615,21 @@ def test_page_image_confirmation_gate_pauses_remove_and_live_or_stamped_replace(
             remote_mcp=True,
             external_execution=True,
         )
+
+
+@pytest.mark.unit
+def test_reopen_task_is_allowed_for_auto_execute_and_delete_note_is_blocked():
+    from lagniappe.core.tools.ai import auto_execute as ai_auto_execute
+
+    assert "reopen_task" not in ai_auto_execute.DELETE_ACTION_TYPES
+    assert "delete_note" in ai_auto_execute.DELETE_ACTION_TYPES
+
+    reopen_pause = ai_auto_execute.review_required_reason(
+        {"actions": [{"type": "reopen_task", "data": {"task": "t1"}}]}
+    )
+    assert reopen_pause is None
+
+    delete_note_pause = ai_auto_execute.review_required_reason(
+        {"actions": [{"type": "delete_note", "data": {"note": "n1"}}]}
+    )
+    assert delete_note_pause is not None

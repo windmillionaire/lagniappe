@@ -108,6 +108,10 @@ ICONS = {
 		"glyph": "align_horizontal_center",
 		"fill": 1
 	},
+	"chart": {
+		"glyph": "show_chart",
+		"fill": 1
+	},
 	"check": {
 		"glyph": "check",
 		"fill": 1

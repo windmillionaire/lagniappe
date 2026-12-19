@@ -3,7 +3,7 @@
 {% macro filter_condition(field) %}
   <h3 class="text-base font-semibold italic text-kind-default"
       data-field-type="{{ field.field_type.value }}">{{ field.filter_label }}</h3>
-  {% if field.field_type.value == "list" or field.multiple %}
+  {% if field.field_type.value == "list" or field.multiple or field.is_entity_valued %}
     {{ list_condition(field) }}
   {% elif field.field_type.value == "boolean" %}
     {{ boolean_condition(field) }}
@@ -52,8 +52,28 @@
 {% macro list_condition(field) %}
   {% if field.choices %}
     {{ select_condition(field) }}
-  {% else %}
+  {% elif field.index %}
     {{ facets_condition(field) }}
+  {% elif field.schema and field.schema.type == 'checkbox' %}
+    <div class="grid grid-cols-1" data-type="select" lp-select>
+      <select data-kind='{{ field.kind }}'
+              data-multiple='false'
+              data-placeholder='select...'
+              name="{{ field.filter_key }}_value"
+              class="{{ styles.select.default }}">
+        <option value="true">Checked</option>
+        <option value="false">Unchecked</option>
+      </select>
+    </div>
+  {% else %}
+    {% set list_input_type = 'number' if field.schema and field.schema.input == 'number' else 'date' if field.schema and field.schema.input == 'date' else 'time' if field.schema and field.schema.input == 'time' else 'text' %}
+    <div>
+      <input type="{{ list_input_type }}"
+             autocomplete="off"
+             data-1p-ignore
+             name="{{ field.filter_key }}_value"
+             class="{{ styles.input }}">
+    </div>
   {% endif %}
 {% endmacro %}
 
@@ -104,7 +124,7 @@
 {% endmacro %}
 
 {% macro range_condition(field) %}
-  {% set input_type = 'date' if field.field_type.value == 'timestamp' else 'number' %}
+  {% set input_type = 'time' if field.icon == 'time' else ('date' if field.field_type.value == 'timestamp' else 'number') %}
   <fieldset class="{{ styles.filterBar.seg }}">
     {% for option in field.field_options %}
       <label class="{{ styles.filterBar.segOption }}" title="{{ option.value }}">
@@ -156,11 +176,21 @@
          data-kind="{{ card_kind or resolved_kind }}"
        {% endif %}
        class="{{ styles.filterBar.inCard if in_card else styles.filterBar.container }}">
+    {% set can_ask_ai = CONFIG.AI_ENABLED and not current_user.is_public and not current_user.is_demo_guest and current_user.access(AI.ASK) %}
+    {% set can_create_ai = current_user.access(AI.CREATE) %}
+    {% set can_auto_ai = can_create_ai and auto_execute_site_enabled() %}
     <div data-widget="FilterBar"
          data-persistent="true"
          data-visible="true"
          data-key="{{ entity.urlsafe_key }}"
          data-kind="{{ resolved_kind }}"
+         data-entity-kind="{{ entity.entity_kind }}"
+         data-entity-name="{{ entity.name }}"
+         data-can-ask-ai="{{ can_ask_ai|yesno }}"
+         data-ask-ai-route="{{ url_for('tools.create_ai_report') }}"
+         data-ask-ai-can-create="{{ can_create_ai|yesno }}"
+         data-ask-ai-can-auto="{{ can_auto_ai|yesno }}"
+         data-ask-ai-auto-default="{{ current_user.allow_auto_execute|yesno }}"
          {% if table_target %}data-table-target="{{ table_target }}"{% endif %}
          data-can-edit="{{ entity.allowed(Action.EDIT)|yesno }}"
          data-conditions='{{ entity.properties.filters.preload|tojson }}'
@@ -211,11 +241,33 @@
           {{ render_icon("download", "icon-xs") }}
           <span>Export CSV</span>
         </a>
-        {% if entity.allowed(Action.EDIT) %}
+        {% if can_ask_ai %}
           <button type="button"
-                  data-role="save-filter"
-                  data-kind="{{ resolved_kind }}"
-                  class="{{ styles.filterBar.saveButton }}">Save filter</button>
+                  data-role="ask-ai-filter"
+                  data-ask-ai-scope-key="{{ entity.urlsafe_key }}"
+                  data-ask-ai-scope-kind="{{ entity.entity_kind }}"
+                  data-ask-ai-scope-name="{{ entity.name }}"
+                  data-ask-ai-route="{{ url_for('tools.create_ai_report') }}"
+                  data-ask-ai-can-create="{{ can_create_ai|yesno }}"
+                  data-ask-ai-can-auto="{{ can_auto_ai|yesno }}"
+                  data-ask-ai-auto-default="{{ current_user.allow_auto_execute|yesno }}"
+                  class="{{ styles.filterBar.saveButton }}">
+            {{ render_icon("generate", "icon-xs") }}
+            <span>Ask AI</span>
+          </button>
+        {% endif %}
+        {% if entity.allowed(Action.EDIT) %}
+          <div class="relative inline-flex" data-role="save-anchor">
+            <button type="button"
+                    data-role="save-filter"
+                    data-kind="{{ resolved_kind }}"
+                    aria-expanded="false"
+                    class="{{ styles.filterBar.saveButton }}">Save filter</button>
+            <div data-role="save-popover"
+                 popover="auto"
+                 data-visible="false"
+                 class="{{ styles.filterBar.addPopover }}"></div>
+          </div>
         {% endif %}
         <button type="button"
                 data-role="clear-filters"

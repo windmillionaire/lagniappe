@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from lagniappe.core.tools.files.ranges import ByteRange
 
 import hashlib
+import json
 from types import SimpleNamespace
 from typing import cast
 from flask import (
@@ -30,6 +31,7 @@ from flask import (
 )
 from flask_login import current_user
 from lagniappe.web import auth
+from lagniappe.web.start.jinja import _safe_json_default
 from lagniappe.core.definitions.asset import FileAsset
 from lagniappe.core.tools.cache.byte_lru import ByteLRU
 from smartypants import smartypants
@@ -98,13 +100,25 @@ def cell(
     entity: Entity,
     column: Mapping[str, object] | None = None,
     embedded: bool = False,
-) -> tuple[str, int]:
+) -> Response:
     template = get_template_attribute("cell.html", "format_table_cell")
     column_data: dict[str, object] = {"link": True, "parent": True}
     column_data.update(column or {})
     template_column = SimpleNamespace(**column_data)
     parent = SimpleNamespace(table=SimpleNamespace(embedded=embedded))
-    return template(field, entity, template_column, parent), 200
+    body = template(field, entity, template_column, parent)
+    response = make_response(body, 200)
+    sort_value = getattr(field, "sort_value", None)
+    ordering = getattr(field, "ordering", None)
+    if getattr(ordering, "value", ordering) == "exists":
+        sort_value = bool(sort_value)
+    if sort_value is not None:
+        response.headers["X-Lagniappe-Sort-Value"] = json.dumps(
+            sort_value, default=_safe_json_default
+        )
+    else:
+        response.headers["X-Lagniappe-Sort-Value"] = ""
+    return response
 
 
 # @template cell.html::cell
@@ -338,6 +352,15 @@ def public_document(entity: models.Page) -> Response:
             )
         )
 
+    def preview_url(resolved: public_documents.ResolvedPagePreview) -> str:
+        version = (resolved.fingerprint or "")[:12]
+        preview_path = (
+            url_for("pages.public_preview", public_id=entity.public_id, v=version)
+            if version
+            else url_for("pages.public_preview", public_id=entity.public_id)
+        )
+        return absolute_url(preview_path)
+
     indexing, directory_url, feed_url, footer_links = _public_site_chrome()
     metadata = public_documents.metadata(
         entity,
@@ -346,6 +369,7 @@ def public_document(entity: models.Page) -> Response:
             f"/images/logo-512x512.png?v={CONFIG.BUILD_ID}"
         ),
         public_image_url=image_url,
+        public_preview_url=preview_url,
         indexing=indexing,
     )
     response = make_response(
@@ -502,7 +526,18 @@ def expanded_table_cell(field: Table) -> tuple[Response, int]:
 # --- Page Responses ---
 
 
+def _public_analytics_url(actor: models.User | None) -> str:
+    if (
+        CONFIG.ANALYTICS
+        and actor is not None
+        and Resource.SITE.allowed(Action.EDIT, user=actor)
+    ):
+        return url_for("analytics.index", tab="activity")
+    return ""
+
+
 def _public_page_settings_context(page):
+    from lagniappe.core.definitions.asset import ImageAsset
     from lagniappe.core.tools.site import public_documents, public_pages
 
     live = public_pages.normalize_public_page_settings(
@@ -511,12 +546,21 @@ def _public_page_settings_context(page):
             context_keys=g.get("request_context_keys"),
         )
     )
+    actor = auth.authenticated_user() if current_user.is_authenticated else None
     return {
         "settings": page.public_settings,
-        "images": [
-            {"name": image.name, "url": image.url, "alt": image.alt}
-            for image in public_documents.document_images(page)
-        ],
+        "images": public_documents.page_preview_images(page),
+        "allow_preview_upload": True,
+        "has_uploaded_preview": isinstance(
+            page.get_asset(public_documents.PAGE_PREVIEW_ASSET_NAME),
+            ImageAsset,
+        ),
+        "private_links": public_documents.private_internal_links(
+            page,
+            actor,
+            public_origin=request.url_root if request else None,
+        ),
+        "analytics_url": _public_analytics_url(actor),
         "directory_categories": [
             {"id": category.urlsafe_key, "name": category.name}
             for category in sorted(
@@ -528,6 +572,38 @@ def _public_page_settings_context(page):
         "site_directory": bool(live["PUBLIC_DIRECTORY_ENABLED"]),
         "site_image": f"/images/logo-512x512.png?v={CONFIG.BUILD_ID}",
     }
+
+
+def _visible_referencing_pages(page: models.Page) -> list[models.Page]:
+    from lagniappe.core.entities import Entities
+
+    if getattr(page, "key", None) is None:
+        return []
+    actor = auth.authenticated_user() if current_user.is_authenticated else None
+    if actor is None:
+        return []
+    try:
+        rows = database_get.referencing_pages(page, active_only=True)
+    except Exception:
+        return []
+    if not rows:
+        return []
+    loaded = Entities.fetch(
+        *rows,
+        request=Fetch.nested(
+            because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+        ),
+    )
+    visible = [
+        ref
+        for ref in loaded
+        if isinstance(ref, Entities.PAGE)
+        and getattr(ref, "active", True)
+        and ref.key != page.key
+        and ref.allowed(Action.VIEW, user=actor)
+    ]
+    visible.sort(key=lambda ref: (ref.name or "").casefold())
+    return visible
 
 
 def page(page: models.Page, focus_task: models.Task | None = None) -> tuple[str, int]:
@@ -542,6 +618,7 @@ def page(page: models.Page, focus_task: models.Task | None = None) -> tuple[str,
         focus_task=focus_task,
         public_context=None,
         document_ai_operation=document_ai_operation,
+        referenced_by=_visible_referencing_pages(page),
     ), 200
 
 
@@ -549,9 +626,51 @@ def page_tasks(page: models.Page) -> tuple[str, int]:
     return get_template_attribute("pages/tasks.html", "task_list")(page), 200
 
 
+def _page_task_files(page: models.Page) -> list[tuple[models.File, models.Task]]:
+    """Return viewable files attached to tasks owned by this page."""
+    task_rows = [
+        row
+        for row in database_get.page_tasks(page)
+        if getattr(row, "get", None) and row.get("page") == page.key
+    ]
+    if not task_rows:
+        return []
+    loaded_tasks = Entities.fetch(
+        *task_rows,
+        page,
+        request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION),
+    )
+    viewable_tasks = {
+        task.key: task
+        for task in loaded_tasks
+        if isinstance(task, Entities.TASK) and task.allowed(Action.VIEW)
+    }
+    if not viewable_tasks:
+        return []
+    file_rows = database_get.tasks_files(viewable_tasks.keys())
+    if not file_rows:
+        return []
+    loaded_files = Entities.fetch(
+        *file_rows,
+        *viewable_tasks.values(),
+        page,
+        request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION),
+    )
+    pairs: list[tuple[models.File, models.Task]] = []
+    for file_entity in loaded_files:
+        if not isinstance(file_entity, Entities.FILE):
+            continue
+        owner_task = viewable_tasks.get(file_entity.properties.task.key)
+        if owner_task is None or not file_entity.allowed(Action.VIEW):
+            continue
+        pairs.append((file_entity, owner_task))
+    pairs.sort(key=lambda pair: ((pair[1].name or "").casefold(), (pair[0].name or "").casefold()))
+    return pairs
+
+
 def page_files(page: models.Page) -> tuple[str, int]:
     return get_template_attribute("pages/files.html", "file_list")(
-        page, page.files
+        page, page.files, task_files=_page_task_files(page)
     ), 200
 
 
@@ -596,7 +715,10 @@ def page_info(
         (
             jsonify(
                 {
-                    "html": template(page),
+                    "html": template(
+                        page,
+                        referenced_by=_visible_referencing_pages(page),
+                    ),
                     "schema": schema,
                     "submission": submission,
                     "generation": page.generation,
@@ -742,6 +864,7 @@ def _public_file_settings_context(file: models.File) -> dict[str, object]:
     )
     from lagniappe.core.definitions.asset import ImageAsset
 
+    actor = auth.authenticated_user() if current_user.is_authenticated else None
     return {
         "settings": file.public_settings,
         "images": public_files.file_preview_images(file),
@@ -750,6 +873,7 @@ def _public_file_settings_context(file: models.File) -> dict[str, object]:
             file.get_asset(public_files.FILE_PREVIEW_ASSET_NAME),
             ImageAsset,
         ),
+        "analytics_url": _public_analytics_url(actor),
         "directory_categories": [
             {"id": category.urlsafe_key, "name": category.name}
             for category in sorted(
@@ -1101,6 +1225,8 @@ def home_task_removed(task: models.Task | None = None) -> tuple[Response, int]:
     if task is not None:
         payload["name"] = task.name
         payload["scheduled"] = task.properties.due_date.value is not None
+        payload["completed"] = bool(task.completed)
+        payload["recurring"] = bool(task.schedule)
     return jsonify(payload), 200
 
 
@@ -1127,6 +1253,7 @@ def _serialize_bar_filter(filter_entity: models.Filter) -> dict[str, object]:
     conditions = [] if unavailable else _serialize_bar_conditions(filter_entity)
     return {
         "key": filter_entity.urlsafe_key,
+        "name": filter_entity.name or "",
         "fingerprint": filter_entity.fingerprint,
         "url": url_for("filters.run", key=filter_entity.urlsafe_key),
         "export_url": url_for("filters.export_csv", key=filter_entity.urlsafe_key),
@@ -1168,7 +1295,13 @@ def saved_filters_bar(
 
 
 def filter_bar_conditions(filter_entity: models.Filter) -> tuple[Response, int]:
-    return jsonify({"conditions": _serialize_bar_conditions(filter_entity)}), 200
+    payload: dict[str, object] = {
+        "conditions": _serialize_bar_conditions(filter_entity),
+    }
+    if not getattr(filter_entity, "temporary", False) and filter_entity.key is not None:
+        payload["key"] = filter_entity.urlsafe_key
+        payload["name"] = filter_entity.name or ""
+    return jsonify(payload), 200
 
 
 def filter_condition(
@@ -1202,17 +1335,42 @@ def create_group(group: models.UserGroup) -> tuple[str, int]:
     )
 
     sections = group.properties.permissions.permissions_form()["sections"]
-    return form_partial(group, sections) + selector_partial(group), 200
+    return (
+        form_partial(
+            group,
+            sections,
+            member_summary={"members": [], "total_count": 0},
+            restricted_items=[],
+        )
+        + selector_partial(group),
+        200,
+    )
 
 
 def group_permissions(group: models.UserGroup, public: bool = False) -> tuple[str, int]:
     if public:
         template = get_template_attribute("users/tools.html", "public_permissions")
-    else:
-        template = get_template_attribute("users/tools.html", "group_permissions")
+        sections = group.properties.permissions.permissions_form()["sections"]
+        return entity_response((template(group, sections), 200), group)
 
+    from lagniappe.core.tools import groups as group_tools
+
+    template = get_template_attribute("users/tools.html", "group_permissions")
     sections = group.properties.permissions.permissions_form()["sections"]
-    return entity_response((template(group, sections), 200), group)
+    member_summary = group_tools.group_member_summary(group)
+    restricted_items = group_tools.group_restricted_items(group)
+    return entity_response(
+        (
+            template(
+                group,
+                sections,
+                member_summary=member_summary,
+                restricted_items=restricted_items,
+            ),
+            200,
+        ),
+        group,
+    )
 
 
 # --- Search Responses ---

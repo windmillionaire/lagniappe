@@ -46,10 +46,10 @@
           <button type="button"
                   class="{{ styles.home.pagination.button }} bg-page-bg/50"
                   lp-control="previous"
-                  aria-label="First page of pages"
-                  title="First page of pages"
+                  aria-label="Previous page of pages"
+                  title="Previous page of pages"
                   data-route='{{ url_for("internal.get", kind="pages", cursor=None) }}'>
-            {{ render_icon("start") }}
+            {{ render_icon("back") }}
           </button>
         {% endif %}
         {% if pages.cursor %}

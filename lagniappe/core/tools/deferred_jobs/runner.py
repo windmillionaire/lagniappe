@@ -195,13 +195,17 @@ class DeferredJobRunner:
                         "Retry to start a new generation."
                     )
                 from lagniappe.core.tools.ai.observability import ai_execution_context
+                from lagniappe.core.tools.auth.context import acting_as_user
 
-                with ai_execution_context(
-                    job_type=job.job_type,
-                    attempt=job.attempt,
-                    contract_version=job.job_version,
-                    telemetry_id=getattr(job, "telemetry_id", None),
-                    execution_control=control,
+                with (
+                    acting_as_user(context.actor),
+                    ai_execution_context(
+                        job_type=job.job_type,
+                        attempt=job.attempt,
+                        contract_version=job.job_version,
+                        telemetry_id=getattr(job, "telemetry_id", None),
+                        execution_control=control,
+                    ),
                 ):
                     prepared = adapter.prepare(context)
                 checkpoint = _json_copy(prepared or context.checkpoint or {})

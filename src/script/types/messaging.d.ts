@@ -7,6 +7,7 @@ export interface MessageConversation {
 		available: boolean;
 		replyable: boolean;
 		deleted: boolean;
+		page_url?: string | null;
 	};
 	unread: number;
 	revision: number;

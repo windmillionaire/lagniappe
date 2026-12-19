@@ -521,10 +521,23 @@ export class DueDate {
 		const repeatSection = primitives.div({
 			style: "flex flex-col gap-2",
 		});
+		const repeatHeader = primitives.div({
+			style: "flex items-center justify-between gap-2",
+		});
 		const repeatLabel = primitives.span({
 			style: "text-sm font-semibold text-base-dark",
 			text: "Repeat",
 		});
+		const scheduleHelp = document.createElement("button");
+		scheduleHelp.type = "button";
+		scheduleHelp.className =
+			"text-xs font-semibold text-page-default underline hover:text-page-dark";
+		scheduleHelp.setAttribute("lp-control", "help");
+		scheduleHelp.setAttribute("lp-help", "task_scheduling");
+		scheduleHelp.dataset.controls = "help";
+		scheduleHelp.dataset.kind = "help";
+		scheduleHelp.textContent = "Help";
+		repeatHeader.append(repeatLabel, scheduleHelp);
 
 		const segBar = primitives.div({
 			style: "lp-schedule-seg",
@@ -566,7 +579,7 @@ export class DueDate {
 			toggles.scheduled,
 			...(this.aiEnabled ? [toggles.periodic] : []),
 		);
-		repeatSection.append(repeatLabel, segBar);
+		repeatSection.append(repeatHeader, segBar);
 
 		this.container.append(this.dueDate, repeatSection);
 	}

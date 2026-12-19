@@ -319,8 +319,8 @@ def test_shared_actions_respect_permissions_and_allow_personal_page_tasks():
         ),
         (
             {"project-one": "EDIT"},
-            {"can_create_model_tasks"},
-            {"create_model_task"},
+            {"can_create_model_tasks", "can_update_projects"},
+            {"create_model_task", "append_project_document", "replace_project_document"},
         ),
         ({"forms": "EDIT"}, {"can_update_forms"}, {"update_form_schema"}),
         (
@@ -337,18 +337,20 @@ def test_shared_actions_respect_permissions_and_allow_personal_page_tasks():
         ),
         (
             {"models": "EDIT"},
-            {"can_create_pages", "can_create_model_tasks", "can_update_pages", "can_update_tasks"},
-            {"create_page", "create_model_task", "append_page_document", "replace_page_document", "attach_file", "create_artifact", "update_artifact", "move_file", "move_task",
+            {"can_create_pages", "can_create_model_tasks", "can_update_pages", "can_update_projects", "can_update_tasks"},
+            {"create_page", "create_model_task", "append_page_document", "replace_page_document",
+             "append_project_document", "replace_project_document", "attach_file", "create_artifact", "update_artifact", "move_file", "move_task",
              "set_page_image", "remove_page_image"},
         ),
         (
             {"models": "CREATE"},
             {"can_create_categories", "can_create_projects", "can_create_pages",
-             "can_create_model_tasks", "can_update_pages", "can_update_tasks",
+             "can_create_model_tasks", "can_update_pages", "can_update_projects", "can_update_tasks",
              "can_delete_pages", "can_delete_categories", "can_delete_projects",
              "can_delete_tasks", "can_delete_files"},
             {"create_category", "create_project", "create_page", "create_model_task",
-             "append_page_document", "replace_page_document", "attach_file", "create_artifact", "update_artifact", "move_file", "move_task",
+             "append_page_document", "replace_page_document", "append_project_document", "replace_project_document",
+             "attach_file", "create_artifact", "update_artifact", "move_file", "move_task",
              "set_page_image", "remove_page_image",
              "suggest_page_deletion", "delete_page", "delete_category", "delete_project",
              "delete_model_task", "delete_task", "delete_file"},
@@ -374,15 +376,15 @@ def test_action_catalog_uses_create_update_delete_permissions(
     assert set(capabilities) == {
         "can_create_forms", "can_create_categories", "can_create_projects",
         "can_create_pages", "can_create_model_tasks", "can_update_pages",
-        "can_update_tasks", "can_update_forms", "can_delete_pages",
-        "can_delete_categories", "can_delete_projects", "can_delete_tasks",
-        "can_delete_files",
+        "can_update_projects", "can_update_tasks", "can_update_forms",
+        "can_delete_pages", "can_delete_categories", "can_delete_projects",
+        "can_delete_tasks", "can_delete_files",
     }
     assert {key for key, value in capabilities.items() if value} == expected_capabilities
     assert actions == {
-        "create_task", "complete_task", "create_note", "skip", "needs_review", "update_task",
-        "update_page", "update_project", "update_category", "update_model_task",
-        "update_file",
+        "create_task", "complete_task", "reopen_task", "create_note", "update_note", "delete_note",
+        "skip", "needs_review", "update_task", "update_page", "update_project",
+        "update_category", "update_model_task", "update_file",
     } | additional_actions
 
 

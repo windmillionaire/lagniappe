@@ -131,7 +131,7 @@ def test_task_index(get_test_entities):
     table = task_index.table
 
     # 7 columns with required keys
-    assert len(table.columns) == 7
+    assert len(table.columns) == 12
     column_keys = {
         "field",
         "title",
@@ -149,10 +149,15 @@ def test_task_index(get_test_entities):
     expected_fields = [
         "completed",
         "name",
+        "page",
         "status",
         "description",
         "due_date",
         "assigned_to",
+        "assigned_by",
+        "completed_on",
+        "completed_by",
+        "created",
         "modified",
     ]
     assert [c["field"] for c in table.columns] == expected_fields
@@ -280,10 +285,15 @@ def test_task_index_status_column_derives_messages_from_mixed_forms(get_schema):
     assert [column["field"] for column in table.columns] == [
         "completed",
         "name",
+        "page",
         "status",
         "description",
         "due_date",
         "assigned_to",
+        "assigned_by",
+        "completed_on",
+        "completed_by",
+        "created",
         "modified",
     ]
     assert table.fields["status"].label == "Status"

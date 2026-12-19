@@ -1,18 +1,45 @@
+import { Disposables } from "../shared/disposables.ts";
 import { captureError } from "../shared/errors.ts";
 import { request } from "../shared/index.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { LoadedWidget } from "../types/widgets";
 import type { FilterBar, SavedConditionData } from "../widgets/filterBar.ts";
+import {
+	startProjectDescriptionEdit,
+	startProjectRename,
+} from "../widgets/projectHeader.ts";
+import type { TableAggregation } from "../widgets/tables/aggregation.ts";
 import type { IndexTable } from "../widgets/tables/indexTable.ts";
 import type {
 	TableScrollOverflowController,
 	TableVisibilityState,
 } from "../widgets/tables/visibilityState.ts";
+import type ViewComponent from "./base/component.ts";
 import type { SubcomponentEvent } from "./base/component.ts";
 import Entity, { type PreparedEntityLayout } from "./base/entity.ts";
 import type { ViewRoot } from "./base/shell.ts";
 
+function hasSavedTableAggregations(
+	scopeId: string | null | undefined,
+): boolean {
+	if (!scopeId) return false;
+	try {
+		const raw = localStorage.getItem(`aggregations-${scopeId}`);
+		if (!raw) return false;
+		const parsed: unknown = JSON.parse(raw);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+			return false;
+		}
+		return Object.values(parsed as Record<string, unknown>).some(
+			(value) => typeof value === "string" && value !== "none",
+		);
+	} catch {
+		return false;
+	}
+}
+
 interface StatusBarResponse {
+	key?: string;
 	conditions?: SavedConditionData[];
 }
 
@@ -33,6 +60,9 @@ class Project extends Entity {
 	declare _onCompactLayoutChange: (event: MediaQueryListEvent) => void;
 	declare _onProjectClick: (event: MouseEvent) => void;
 	declare _tableScrollOverflow: TableScrollOverflowController | null;
+	declare _tableAggregation: TableAggregation | null;
+	declare _tableAggregationPromise: Promise<TableAggregation | null> | null;
+	declare _aggregationDisposables: Disposables;
 
 	constructor(node: ViewRoot) {
 		super(node);
@@ -42,6 +72,9 @@ class Project extends Entity {
 		this._tasksReadyPromise = null;
 		this.TableVisibilityState = null;
 		this._tableScrollOverflow = null;
+		this._tableAggregation = null;
+		this._tableAggregationPromise = null;
+		this._aggregationDisposables = new Disposables();
 		this._compactLayoutQuery =
 			typeof window.matchMedia === "function"
 				? window.matchMedia(COMPACT_PROJECT_QUERY)
@@ -54,6 +87,7 @@ class Project extends Entity {
 		};
 		this._onProjectClick = (event) => {
 			if (this._handleTasksExpandClick(event)) return;
+			if (this._handleSummaryToggleClick(event)) return;
 			if (this._handleHeaderClick(event)) return;
 			if (this._handleModelTaskFilterClick(event)) return;
 		};
@@ -86,12 +120,18 @@ class Project extends Entity {
 		if (filter) {
 			return `/filters/${encodeURIComponent(filter)}?format=bar`;
 		}
+		const fc = params.get("fc");
+		if (fc && this.key) {
+			return `/filters/${encodeURIComponent(this.key)}/test?mode=bar&contract=${encodeURIComponent(fc)}`;
+		}
 		return null;
 	}
 
 	_initialTabId() {
 		const params = new URLSearchParams(window.location.search);
-		if (params.get("model") || params.get("filter")) return "tasks";
+		if (params.get("model") || params.get("filter") || params.get("fc")) {
+			return "tasks";
+		}
 		const raw = super._initialTabId();
 		if (raw === "filters") return "tasks";
 		if (raw === "info") return this._defaultTabId;
@@ -201,12 +241,9 @@ class Project extends Entity {
 			const action = projectAction.dataset.projectAction;
 			event.preventDefault();
 			event.stopPropagation();
-			void import("../widgets/projectHeader.ts").then((mod) => {
-				if (this._destroyed) return;
-				if (action === "rename") mod.startProjectRename(this);
-				else if (action === "description")
-					mod.startProjectDescriptionEdit(this);
-			});
+			if (this._destroyed) return true;
+			if (action === "rename") startProjectRename(this);
+			else if (action === "description") startProjectDescriptionEdit(this);
 			return true;
 		}
 
@@ -300,6 +337,14 @@ class Project extends Entity {
 				}
 			}
 
+			if (
+				tableComp &&
+				tableComp.elt.dataset.aggregatable === "true" &&
+				hasSavedTableAggregations(this.hash)
+			) {
+				void this._ensureTableAggregation(tableComp, { defaultOpen: true });
+			}
+
 			return { filterBar, indexTable };
 		})();
 		return this._tasksReadyPromise;
@@ -336,13 +381,112 @@ class Project extends Entity {
 		]);
 		if (this._destroyed || !filterBar) return;
 		if (response?.ok && Array.isArray(response.conditions)) {
-			await filterBar.applyConditions(response.conditions);
+			await filterBar.applyConditions(response.conditions, {
+				savedKey: response.key ?? null,
+			});
 		} else {
 			indexTable?.setEmptyRowVisibility();
 		}
 	}
 
+	_handleSummaryToggleClick(event: MouseEvent): boolean {
+		const target = event.target as Element | null;
+		const button = target?.closest<HTMLButtonElement>(
+			"button[data-role='table-summary-toggle']",
+		);
+		if (!button || !this.elt.contains(button)) return false;
+		event.preventDefault();
+		event.stopPropagation();
+		void this._toggleTableSummary().catch(captureError);
+		return true;
+	}
+
+	async _ensureTableAggregation(
+		tableComp: ViewComponent,
+		{ defaultOpen = false } = {},
+	): Promise<TableAggregation | null> {
+		if (this._destroyed) return null;
+		if (this._tableAggregation) return this._tableAggregation;
+		if (this._tableAggregationPromise) return this._tableAggregationPromise;
+		if (
+			tableComp.elt.tagName !== "TABLE" ||
+			tableComp.elt.dataset.aggregatable !== "true"
+		) {
+			return null;
+		}
+
+		this._tableAggregationPromise = import("../widgets/tables/aggregation.ts")
+			.then(({ TableAggregation }) => {
+				if (this._destroyed || tableComp.elt.tagName !== "TABLE") {
+					return null;
+				}
+				const tableElt = tableComp.elt as HTMLTableElement;
+				const aggregation = new TableAggregation({
+					table: tableElt,
+					storageKey: this.hash || null,
+					defaultOpen,
+					hasTrailingActionColumn: true,
+					toggleButtons: () =>
+						Array.from(
+							this.elt.querySelectorAll<HTMLButtonElement>(
+								`button[data-role="table-summary-toggle"][data-for="${tableElt.id}"]`,
+							),
+						),
+					onStateChange: () => {
+						this._tableScrollOverflow?.schedule();
+					},
+				}).init();
+
+				const recalc = () => aggregation.recalculate();
+				this._aggregationDisposables.add(tableComp.onRowsCommitted(recalc));
+				this._aggregationDisposables.add(tableComp.onCellUpdated(recalc));
+				this._aggregationDisposables.add(tableComp.onRowsFiltered(recalc));
+				this._aggregationDisposables.listen(
+					this.elt,
+					"toggle-column-visibility",
+					recalc,
+				);
+				this._aggregationDisposables.listen(
+					this.elt,
+					"table-columns-changed",
+					recalc,
+				);
+
+				this._tableAggregation = aggregation;
+				this._tableScrollOverflow?.schedule();
+				return aggregation;
+			})
+			.catch((error) => {
+				captureError(error, tableComp.elt);
+				return null;
+			})
+			.finally(() => {
+				this._tableAggregationPromise = null;
+			});
+
+		return this._tableAggregationPromise;
+	}
+
+	async _toggleTableSummary() {
+		const tableEl = this.elt.querySelector<HTMLElement>("#project-tasks-table");
+		const tableComp = this.getComponent(tableEl);
+		if (tableComp?.elt.dataset.aggregatable !== "true") return;
+		if (this._tableAggregation) {
+			const opened = this._tableAggregation.toggleOpen();
+			if (opened) this._tableAggregation.revealIfOffscreen();
+			return;
+		}
+		const aggregation = await this._ensureTableAggregation(tableComp, {
+			defaultOpen: true,
+		});
+		if (aggregation?.open) aggregation.revealIfOffscreen();
+	}
+
 	destroy() {
+		this._aggregationDisposables.dispose();
+		this._tableAggregation?.destroy();
+		this._tableAggregation = null;
+		this._tableAggregationPromise = null;
 		this._compactLayoutQuery?.removeEventListener(
 			"change",
 			this._onCompactLayoutChange,

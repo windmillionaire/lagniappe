@@ -1,0 +1,2233 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>__PAGE_TITLE__</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+
+      --bg-light: #f6f7f9;
+      --bg-dark: #111418;
+      --surface-light: #ffffff;
+      --surface-dark: #191e24;
+      --surface-alt-light: #f0f3f7;
+      --surface-alt-dark: #212831;
+      --border-light: #d9e0e8;
+      --border-dark: #2e3744;
+      --text-light: #18202a;
+      --text-dark: #e9eef5;
+      --muted-light: #566374;
+      --muted-dark: #98a6b8;
+
+      --brand-light: #1d5fd1;
+      --brand-dark: #6ba5ff;
+      --brand-soft-light: #eaf2ff;
+      --brand-soft-dark: #1b2d4a;
+      --warn-light: #b45309;
+      --warn-dark: #fbbf24;
+      --warn-soft-light: #fef3c7;
+      --warn-soft-dark: #3a2910;
+      --danger-light: #b91c1c;
+      --danger-dark: #f87171;
+      --danger-soft-light: #fee2e2;
+      --danger-soft-dark: #3b171b;
+      --ok-light: #15803d;
+      --ok-dark: #4ade80;
+      --ok-soft-light: #dcfce7;
+      --ok-soft-dark: #133122;
+
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --surface-alt: var(--surface-alt-light);
+      --border: var(--border-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --brand: var(--brand-light);
+      --brand-soft: var(--brand-soft-light);
+      --warn: var(--warn-light);
+      --warn-soft: var(--warn-soft-light);
+      --danger: var(--danger-light);
+      --danger-soft: var(--danger-soft-light);
+      --ok: var(--ok-light);
+      --ok-soft: var(--ok-soft-light);
+
+      --radius: 12px;
+      --radius-sm: 8px;
+      --shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 14px rgb(0 0 0 / 0.04);
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      accent-color: var(--brand);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --surface-alt: var(--surface-alt-dark);
+        --border: var(--border-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --brand: var(--brand-dark);
+        --brand-soft: var(--brand-soft-dark);
+        --warn: var(--warn-dark);
+        --warn-soft: var(--warn-soft-dark);
+        --danger: var(--danger-dark);
+        --danger-soft: var(--danger-soft-dark);
+        --ok: var(--ok-dark);
+        --ok-soft: var(--ok-soft-dark);
+        --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 18px rgb(0 0 0 / 0.25);
+      }
+    }
+
+    @supports (color: light-dark(white, black)) {
+      :root {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --surface-alt: light-dark(var(--surface-alt-light), var(--surface-alt-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --brand: light-dark(var(--brand-light), var(--brand-dark));
+        --brand-soft: light-dark(var(--brand-soft-light), var(--brand-soft-dark));
+        --warn: light-dark(var(--warn-light), var(--warn-dark));
+        --warn-soft: light-dark(var(--warn-soft-light), var(--warn-soft-dark));
+        --danger: light-dark(var(--danger-light), var(--danger-dark));
+        --danger-soft: light-dark(var(--danger-soft-light), var(--danger-soft-dark));
+        --ok: light-dark(var(--ok-light), var(--ok-dark));
+        --ok-soft: light-dark(var(--ok-soft-light), var(--ok-soft-dark));
+      }
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.55;
+      background: var(--bg);
+      color: var(--text);
+      accent-color: var(--brand);
+    }
+
+    a {
+      color: var(--brand);
+      text-decoration-thickness: 1.5px;
+      text-underline-offset: 2px;
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.87em;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 0.1em 0.38em;
+    }
+
+    kbd {
+      font-family: var(--font-mono);
+      font-size: 0.82em;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-bottom-width: 2px;
+      border-radius: 5px;
+      padding: 0.08em 0.4em;
+      color: var(--text);
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: color-mix(in srgb, var(--surface) 92%, transparent);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 940px;
+      margin: 0 auto;
+      padding: 0.85rem 1.25rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem 1.25rem;
+    }
+
+    .progress-block {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      flex: 1 1 220px;
+      min-width: 0;
+    }
+
+    .progress-label {
+      font-size: 0.85rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    progress {
+      flex: 1;
+      height: 8px;
+      min-width: 80px;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .toolbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .filter-group {
+      display: inline-flex;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .filter-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 0.3rem 0.65rem;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .filter-btn[aria-pressed="true"] {
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 0.38rem 0.72rem;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      transition: background-color 120ms ease, border-color 120ms ease;
+    }
+
+    .btn:hover {
+      background: var(--surface-alt);
+      border-color: var(--brand);
+    }
+
+    .btn-primary {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      filter: brightness(1.06);
+      background: var(--brand);
+    }
+
+    .btn-danger:hover {
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+
+    .btn-danger-solid {
+      background: var(--danger);
+      border-color: var(--danger);
+      color: #ffffff;
+    }
+
+    .btn-danger-solid:hover {
+      filter: brightness(1.06);
+      background: var(--danger);
+      border-color: var(--danger);
+      color: #ffffff;
+    }
+
+    .btn:focus-visible,
+    .filter-btn:focus-visible,
+    .item-action-btn:focus-visible,
+    .shot-thumb-btn:focus-visible,
+    .shot-remove-btn:focus-visible,
+    .inline-link-btn:focus-visible,
+    summary:focus-visible,
+    textarea:focus-visible,
+    input:focus-visible {
+      outline: 2px solid var(--brand);
+      outline-offset: 2px;
+    }
+
+    main {
+      max-width: 940px;
+      margin: 0 auto;
+      padding: 1.5rem 1.25rem 4rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1.15rem;
+    }
+
+    header.hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.4rem 1.5rem;
+      box-shadow: var(--shadow);
+    }
+
+    .hero-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem 1rem;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.5rem;
+      letter-spacing: -0.02em;
+    }
+
+    .version-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.78rem;
+      font-weight: 700;
+      padding: 0.2rem 0.65rem;
+      border-radius: 999px;
+      background: var(--brand-soft);
+      color: var(--brand);
+    }
+
+    .recheck-pill {
+      display: inline-flex;
+      align-items: center;
+      margin-left: 0.45rem;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 0.1rem 0.48rem;
+      border-radius: 999px;
+      background: var(--warn-soft);
+      color: var(--warn);
+      vertical-align: middle;
+    }
+
+    .meta-grid {
+      margin-top: 0.75rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem 1.4rem;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+
+    .callout {
+      margin-top: 1rem;
+      padding: 0.85rem 1rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid color-mix(in srgb, var(--brand) 30%, var(--border));
+      background: var(--brand-soft);
+      color: var(--text);
+      font-size: 0.9rem;
+    }
+
+    .callout strong {
+      color: var(--brand);
+    }
+
+    .tip-strip {
+      margin-top: 0.75rem;
+      font-size: 0.82rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.35rem 0.75rem;
+    }
+
+    details.section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    details.section > summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 1rem 1.25rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      user-select: none;
+      border-bottom: 1px solid transparent;
+    }
+
+    details.section[open] > summary {
+      border-bottom-color: var(--border);
+    }
+
+    details.section > summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .section-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      min-width: 0;
+    }
+
+    .section-num {
+      display: inline-grid;
+      place-items: center;
+      width: 1.7rem;
+      height: 1.7rem;
+      flex-shrink: 0;
+      border-radius: 8px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
+    .section-title {
+      font-size: 1.05rem;
+      font-weight: 700;
+      margin: 0;
+    }
+
+    .section-badges {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex-shrink: 0;
+    }
+
+    .badge {
+      font-size: 0.76rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      padding: 0.18rem 0.55rem;
+      border-radius: 999px;
+      background: var(--surface-alt);
+      color: var(--muted);
+    }
+
+    .badge.complete {
+      background: var(--ok-soft);
+      color: var(--ok);
+    }
+
+    .badge.flagged {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .badge.shots {
+      background: var(--brand-soft);
+      color: var(--brand);
+    }
+
+    .chevron {
+      color: var(--muted);
+      transition: transform 140ms ease;
+      font-size: 0.85rem;
+    }
+
+    details.section[open] .chevron {
+      transform: rotate(90deg);
+    }
+
+    .section-body {
+      padding: 0.85rem 1.25rem 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+
+    .check-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+
+    .check-item {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 0.65rem 0.8rem;
+      background: var(--surface);
+      transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+    }
+
+    .check-item:focus-within {
+      border-color: color-mix(in srgb, var(--brand) 55%, var(--border));
+    }
+
+    .check-item[data-checked="true"] {
+      background: color-mix(in srgb, var(--ok-soft) 35%, var(--surface));
+      border-color: color-mix(in srgb, var(--ok) 28%, var(--border));
+    }
+
+    .check-item[data-flagged="true"] {
+      background: color-mix(in srgb, var(--danger-soft) 45%, var(--surface));
+      border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+    }
+
+    .check-item.drag-over,
+    .drop-surface.drag-over {
+      border-color: var(--brand) !important;
+      border-style: dashed !important;
+      background: color-mix(in srgb, var(--brand-soft) 65%, var(--surface)) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 24%, transparent);
+    }
+
+    .check-item.hidden-by-filter {
+      display: none;
+    }
+
+    .check-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.7rem;
+    }
+
+    .check-row label {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.65rem;
+      flex: 1;
+      cursor: pointer;
+    }
+
+    .check-row input[type="checkbox"] {
+      margin-top: 0.2rem;
+      width: 1.1rem;
+      height: 1.1rem;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+
+    .check-text {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .check-item[data-checked="true"] .check-title {
+      text-decoration: line-through;
+      color: var(--muted);
+    }
+
+    .check-title {
+      font-weight: 600;
+      display: inline;
+    }
+
+    .check-detail {
+      display: block;
+      margin-top: 0.22rem;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+
+    .item-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      flex-shrink: 0;
+    }
+
+    .item-action-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 0.22rem 0.52rem;
+      border-radius: 6px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.28rem;
+      white-space: nowrap;
+      transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+
+    .item-action-btn:hover {
+      border-color: var(--brand);
+      color: var(--text);
+    }
+
+    .item-action-btn.has-shots {
+      background: var(--brand-soft);
+      border-color: color-mix(in srgb, var(--brand) 50%, var(--border));
+      color: var(--brand);
+    }
+
+    .flag-btn[aria-pressed="true"] {
+      background: var(--danger-soft);
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+
+    .item-note-wrap {
+      margin-top: 0.55rem;
+      padding-left: 1.75rem;
+      display: none;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+
+    .check-item[data-flagged="true"] .item-note-wrap,
+    .check-item[data-has-note="true"] .item-note-wrap,
+    .check-item[data-has-shots="true"] .item-note-wrap {
+      display: flex;
+    }
+
+    .shot-area {
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+
+    .shot-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+      gap: 0.55rem;
+    }
+
+    .shot-grid:empty {
+      display: none;
+    }
+
+    .shot-card {
+      margin: 0;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    .shot-thumb-btn {
+      appearance: none;
+      border: none;
+      padding: 0;
+      margin: 0;
+      background: var(--bg);
+      cursor: zoom-in;
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      overflow: hidden;
+    }
+
+    .shot-thumb-btn img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .shot-remove-btn {
+      position: absolute;
+      top: 0.3rem;
+      right: 0.3rem;
+      appearance: none;
+      border: 1px solid rgb(255 255 255 / 0.25);
+      background: rgb(17 20 24 / 0.78);
+      color: #ffffff;
+      width: 1.45rem;
+      height: 1.45rem;
+      border-radius: 999px;
+      font-size: 0.9rem;
+      line-height: 1;
+      display: inline-grid;
+      place-items: center;
+      cursor: pointer;
+    }
+
+    .shot-remove-btn:hover {
+      background: var(--danger);
+      border-color: var(--danger);
+    }
+
+    .shot-caption {
+      width: 100%;
+      border: none;
+      border-top: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+      font: inherit;
+      font-size: 0.76rem;
+      padding: 0.32rem 0.48rem;
+    }
+
+    .shot-caption::placeholder {
+      color: var(--muted);
+    }
+
+    .shot-drop-hint {
+      font-size: 0.78rem;
+      color: var(--muted);
+      background: color-mix(in srgb, var(--surface-alt) 65%, transparent);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius-sm);
+      padding: 0.38rem 0.6rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.25rem;
+    }
+
+    .inline-link-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--brand);
+      font: inherit;
+      font-weight: 600;
+      padding: 0;
+      cursor: pointer;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+
+    .notes-box {
+      margin-top: 0.45rem;
+      padding-top: 0.7rem;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+
+    .notes-box-plain {
+      margin-top: 0;
+      padding-top: 0;
+      border-top: none;
+    }
+
+    .notes-label {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
+    textarea.note-input {
+      width: 100%;
+      height: auto;
+      field-sizing: content;
+      min-block-size: 3lh;
+      max-block-size: 16lh;
+      font-family: var(--font-sans);
+      font-size: 0.9rem;
+      line-height: 1.5;
+      color: var(--text);
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 0.55rem 0.7rem;
+      resize: vertical;
+    }
+
+    textarea.item-note {
+      min-block-size: 2lh;
+      font-size: 0.85rem;
+    }
+
+    .save-status {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-left: auto;
+    }
+
+    .toast {
+      position: fixed;
+      right: 1.25rem;
+      bottom: 1.25rem;
+      z-index: 40;
+      background: var(--text);
+      color: var(--surface);
+      padding: 0.55rem 0.95rem;
+      border-radius: var(--radius-sm);
+      font-size: 0.85rem;
+      font-weight: 600;
+      box-shadow: var(--shadow);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 150ms ease, transform 150ms ease;
+    }
+
+    .toast.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    dialog:modal {
+      overscroll-behavior: contain;
+    }
+
+    dialog::backdrop {
+      background: rgb(10 14 20 / 0.68);
+      backdrop-filter: blur(3px);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+
+    dialog.modal-dialog {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 20px 50px rgb(0 0 0 / 0.35);
+      padding: 0;
+      max-width: min(92vw, 960px);
+      max-height: 90vh;
+    }
+
+    dialog.modal-dialog[open] {
+      display: flex;
+      flex-direction: column;
+    }
+
+    dialog.confirm-dialog {
+      max-width: min(92vw, 440px);
+    }
+
+    .dialog-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0.9rem 1.15rem;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .dialog-title {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 700;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .dialog-body {
+      padding: 1rem 1.15rem;
+      overflow: auto;
+    }
+
+    .lightbox-img {
+      display: block;
+      max-width: 100%;
+      max-height: 68vh;
+      margin: 0 auto;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    .dialog-footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.5rem;
+      padding: 0.85rem 1.15rem;
+      border-top: 1px solid var(--border);
+    }
+
+    .lightbox-meta {
+      margin-right: auto;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    @media print {
+      .topbar, .item-actions, .shot-remove-btn, .shot-drop-hint, .toast {
+        display: none !important;
+      }
+      body {
+        background: #fff;
+        color: #000;
+      }
+      details.section {
+        box-shadow: none;
+        break-inside: avoid;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar" role="region" aria-label="Checklist controls">
+    <div class="topbar-inner">
+      <div class="progress-block">
+        <span class="progress-label" id="progress-label">0 / 0 checked</span>
+        <progress id="progress-bar" max="1" value="0" aria-label="Checklist completion progress"></progress>
+      </div>
+      <div class="toolbar-actions">
+        <div class="filter-group" role="group" aria-label="Filter checklist items">
+          <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="filter-btn" data-filter="remaining" aria-pressed="false">Remaining</button>
+          <button type="button" class="filter-btn" data-filter="flagged" aria-pressed="false">Flagged</button>
+        </div>
+        <button type="button" class="btn" id="copy-report">Copy notes</button>
+        <button type="button" class="btn btn-primary" id="export-report">Export .md</button>
+        <button type="button" class="btn btn-danger" id="reset-all">Reset</button>
+      </div>
+    </div>
+  </div>
+
+  <main id="checklist-root">
+    <header class="hero">
+      <div class="hero-top">
+        <h1 id="hero-title"></h1>
+        <span class="version-pill" id="hero-badge" hidden></span>
+      </div>
+      <div class="meta-grid" id="hero-meta"></div>
+      <div class="callout" id="hero-callout" hidden></div>
+      <div class="tip-strip">
+        <span><strong>Tip:</strong> Click any checklist item (or its notes box) and press <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>V</kbd> or drag &amp; drop to attach screenshots directly to that issue. Export downloads a single <code>.zip</code> bundle whenever screenshots are attached.</span>
+      </div>
+    </header>
+
+    <div id="sections-container"></div>
+
+    <details class="section drop-surface" open id="section-summary" data-drop-target="__overall__" tabindex="-1">
+      <summary>
+        <div class="section-title-wrap">
+          <span class="section-num">★</span>
+          <h2 class="section-title" id="summary-title">Overall Impressions &amp; Follow-ups</h2>
+        </div>
+        <div class="section-badges">
+          <span class="badge shots" id="overall-shots-badge" hidden></span>
+          <span class="chevron" aria-hidden="true">▸</span>
+        </div>
+      </summary>
+      <div class="section-body">
+        <div class="notes-box notes-box-plain">
+          <label class="notes-label" id="summary-prompt" for="note-overall">General impressions, visual nits to fix before committing, or follow-up ideas:</label>
+          <textarea class="note-input" id="note-overall" data-note-key="overall" placeholder="Write overall observations, edge cases, or paste general screenshots here…"></textarea>
+          <div class="shot-area" id="overall-shot-area"></div>
+        </div>
+      </div>
+    </details>
+  </main>
+
+  <dialog id="lightbox-dialog" class="modal-dialog lightbox-dialog" closedby="any" aria-labelledby="lightbox-title">
+    <div class="dialog-header">
+      <h1 class="dialog-title" id="lightbox-title">Screenshot preview</h1>
+      <form method="dialog">
+        <button type="submit" class="btn" value="close" aria-label="Close screenshot preview">Close</button>
+      </form>
+    </div>
+    <div class="dialog-body">
+      <img class="lightbox-img" id="lightbox-img" alt="">
+    </div>
+    <div class="dialog-footer">
+      <span class="lightbox-meta" id="lightbox-meta"></span>
+      <button type="button" class="btn btn-danger" id="lightbox-delete">Remove screenshot</button>
+      <form method="dialog">
+        <button type="submit" class="btn btn-primary" value="close" autofocus>Done</button>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog id="reset-dialog" class="modal-dialog confirm-dialog" closedby="any" aria-labelledby="reset-title">
+    <div class="dialog-header">
+      <h1 class="dialog-title" id="reset-title">Reset this checklist?</h1>
+    </div>
+    <div class="dialog-body">
+      <p style="margin: 0; color: var(--muted);">
+        This resets all checkboxes to their initial baseline and clears your flags, notes, and attached screenshots for this checklist.
+      </p>
+    </div>
+    <div class="dialog-footer">
+      <form method="dialog" style="display: flex; gap: 0.5rem;">
+        <button type="submit" class="btn" value="cancel" autofocus>Cancel</button>
+        <button type="submit" class="btn btn-danger-solid" value="reset">Reset checklist</button>
+      </form>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script id="qa-checklist-config" type="application/json">__CHECKLIST_CONFIG_JSON__</script>
+  <script>
+    (() => {
+      const OVERALL_ITEM_ID = "__overall__";
+      const IDB_NAME = "lagniappe-qa-checklists-v1";
+      const IDB_STORE = "attachments";
+
+      const configEl = document.getElementById("qa-checklist-config");
+      const CONFIG = JSON.parse(configEl.textContent || "{}");
+      const STORAGE_KEY = CONFIG.storageKey || `qa-${CONFIG.slug || "checklist"}`;
+      const EXPORT_PREFIX = CONFIG.exportPrefix || `${CONFIG.slug || "qa"}-qa`;
+      const SECTIONS = Array.isArray(CONFIG.sections) ? CONFIG.sections : [];
+      const DEFAULT_CHECKED = normalizeDefaultChecked(CONFIG.defaultChecked);
+
+      const objectUrls = new Map();
+      const attachmentsByItem = new Map();
+      let dbPromise = null;
+      let idbAvailable = true;
+      let toastTimer = null;
+      let activeLightbox = null;
+
+      function normalizeDefaultChecked(raw) {
+        const result = {};
+        if (Array.isArray(raw)) {
+          for (const id of raw) {
+            if (typeof id === "string" && id) result[id] = true;
+          }
+        } else if (raw && typeof raw === "object") {
+          for (const [id, val] of Object.entries(raw)) {
+            if (val) result[id] = true;
+          }
+        }
+        return result;
+      }
+
+      function escapeHtml(text) {
+        const div = document.createElement("div");
+        div.textContent = String(text ?? "");
+        return div.innerHTML;
+      }
+
+      function sanitizeFilenameSegment(raw) {
+        const cleaned = String(raw || "item")
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]+/g, "-")
+          .replace(/^-+|-+$/g, "");
+        return cleaned || "item";
+      }
+
+      function mimeToExt(mimeType, fallbackName) {
+        const map = {
+          "image/png": "png",
+          "image/jpeg": "jpg",
+          "image/jpg": "jpg",
+          "image/webp": "webp",
+          "image/gif": "gif",
+          "image/avif": "avif",
+          "image/svg+xml": "svg",
+        };
+        if (mimeType && map[mimeType.toLowerCase()]) {
+          return map[mimeType.toLowerCase()];
+        }
+        if (fallbackName && fallbackName.includes(".")) {
+          const ext = fallbackName.split(".").pop().toLowerCase().replace(/[^a-z0-9]/g, "");
+          if (ext) return ext;
+        }
+        return "png";
+      }
+
+      function formatBytes(bytes) {
+        if (!Number.isFinite(bytes) || bytes < 1024) return `${bytes || 0} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+      }
+
+      function makeId() {
+        if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+          return crypto.randomUUID();
+        }
+        return `att-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      }
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) {
+            return {
+              checked: { ...DEFAULT_CHECKED },
+              flagged: {},
+              itemNotes: {},
+              sectionNotes: {},
+              filter: "all",
+            };
+          }
+          const parsed = JSON.parse(raw);
+          return {
+            checked: parsed.checked || { ...DEFAULT_CHECKED },
+            flagged: parsed.flagged || {},
+            itemNotes: parsed.itemNotes || {},
+            sectionNotes: parsed.sectionNotes || {},
+            filter: "all",
+          };
+        } catch {
+          return {
+            checked: { ...DEFAULT_CHECKED },
+            flagged: {},
+            itemNotes: {},
+            sectionNotes: {},
+            filter: "all",
+          };
+        }
+      }
+
+      const state = loadState();
+
+      function showToast(msg) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.add("visible");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove("visible"), 2600);
+      }
+
+      function setSaveStatus(text) {
+        const statusEl = document.getElementById("save-status");
+        if (statusEl) statusEl.textContent = text;
+      }
+
+      function persistState() {
+        try {
+          localStorage.setItem(
+            STORAGE_KEY,
+            JSON.stringify({
+              checked: state.checked,
+              flagged: state.flagged,
+              itemNotes: state.itemNotes,
+              sectionNotes: state.sectionNotes,
+            }),
+          );
+          setSaveStatus(idbAvailable ? "Saved locally" : "Notes saved (images in memory only)");
+        } catch {
+          setSaveStatus("Unable to save locally");
+        }
+      }
+
+      function openDb() {
+        if (dbPromise) return dbPromise;
+        if (typeof indexedDB === "undefined") {
+          idbAvailable = false;
+          return Promise.resolve(null);
+        }
+        dbPromise = new Promise((resolve) => {
+          try {
+            const req = indexedDB.open(IDB_NAME, 1);
+            req.onupgradeneeded = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains(IDB_STORE)) {
+                const store = db.createObjectStore(IDB_STORE, { keyPath: "id" });
+                store.createIndex("byStorageKey", "storageKey", { unique: false });
+              }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => {
+              idbAvailable = false;
+              resolve(null);
+            };
+          } catch {
+            idbAvailable = false;
+            resolve(null);
+          }
+        });
+        return dbPromise;
+      }
+
+      async function loadAllAttachments() {
+        const db = await openDb();
+        if (!db) return;
+        await new Promise((resolve) => {
+          try {
+            const tx = db.transaction(IDB_STORE, "readonly");
+            const index = tx.objectStore(IDB_STORE).index("byStorageKey");
+            const req = index.getAll(STORAGE_KEY);
+            req.onsuccess = () => {
+              const records = Array.isArray(req.result) ? req.result : [];
+              records.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+              for (const rec of records) {
+                const list = attachmentsByItem.get(rec.itemId) || [];
+                list.push(rec);
+                attachmentsByItem.set(rec.itemId, list);
+              }
+              resolve();
+            };
+            req.onerror = () => resolve();
+          } catch {
+            resolve();
+          }
+        });
+      }
+
+      async function saveAttachmentRecord(record) {
+        const db = await openDb();
+        if (!db) {
+          setSaveStatus("Images in memory only — export .zip before closing");
+          return;
+        }
+        await new Promise((resolve) => {
+          try {
+            const tx = db.transaction(IDB_STORE, "readwrite");
+            tx.objectStore(IDB_STORE).put(record);
+            tx.oncomplete = () => {
+              setSaveStatus("Saved locally");
+              resolve();
+            };
+            tx.onerror = () => {
+              setSaveStatus("Could not persist image locally");
+              resolve();
+            };
+          } catch {
+            resolve();
+          }
+        });
+      }
+
+      async function deleteAttachmentRecord(id) {
+        const db = await openDb();
+        if (!db) return;
+        await new Promise((resolve) => {
+          try {
+            const tx = db.transaction(IDB_STORE, "readwrite");
+            tx.objectStore(IDB_STORE).delete(id);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+          } catch {
+            resolve();
+          }
+        });
+      }
+
+      async function clearAllAttachmentRecords() {
+        const db = await openDb();
+        if (!db) return;
+        await new Promise((resolve) => {
+          try {
+            const tx = db.transaction(IDB_STORE, "readwrite");
+            const store = tx.objectStore(IDB_STORE);
+            const index = store.index("byStorageKey");
+            const req = index.getAllKeys(STORAGE_KEY);
+            req.onsuccess = () => {
+              for (const key of req.result || []) {
+                store.delete(key);
+              }
+            };
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+          } catch {
+            resolve();
+          }
+        });
+      }
+
+      function getAttachmentUrl(record) {
+        let url = objectUrls.get(record.id);
+        if (!url) {
+          url = URL.createObjectURL(record.blob);
+          objectUrls.set(record.id, url);
+        }
+        return url;
+      }
+
+      function revokeAttachmentUrl(id) {
+        const url = objectUrls.get(id);
+        if (url) {
+          URL.revokeObjectURL(url);
+          objectUrls.delete(id);
+        }
+      }
+
+      function revokeAllAttachmentUrls() {
+        for (const url of objectUrls.values()) {
+          URL.revokeObjectURL(url);
+        }
+        objectUrls.clear();
+      }
+
+      function getItemAttachments(itemId) {
+        return attachmentsByItem.get(itemId) || [];
+      }
+
+      function totalScreenshotCount() {
+        let count = 0;
+        for (const list of attachmentsByItem.values()) {
+          count += list.length;
+        }
+        return count;
+      }
+
+      async function attachFilesToItem(itemId, fileList) {
+        const images = Array.from(fileList || []).filter(
+          (file) => file && file.type && file.type.startsWith("image/"),
+        );
+        if (images.length === 0) return 0;
+
+        const existing = attachmentsByItem.get(itemId) || [];
+        for (const file of images) {
+          const record = {
+            id: makeId(),
+            storageKey: STORAGE_KEY,
+            itemId,
+            caption: "",
+            mimeType: file.type || "image/png",
+            originalName: file.name || "",
+            size: file.size || 0,
+            createdAt: Date.now() + Math.random(),
+            blob: file,
+          };
+          existing.push(record);
+          await saveAttachmentRecord(record);
+        }
+        attachmentsByItem.set(itemId, existing);
+
+        let autoFlagged = false;
+        if (itemId !== OVERALL_ITEM_ID && !state.checked[itemId] && !state.flagged[itemId]) {
+          state.flagged[itemId] = true;
+          autoFlagged = true;
+          persistState();
+        }
+
+        if (itemId === OVERALL_ITEM_ID) {
+          renderOverallShots();
+        } else {
+          refreshItemDom(itemId);
+        }
+        syncMetrics();
+        applyFilter();
+
+        const plural = images.length === 1 ? "Screenshot" : `${images.length} screenshots`;
+        showToast(autoFlagged ? `${plural} attached & item flagged` : `${plural} attached`);
+        return images.length;
+      }
+
+      async function removeAttachment(itemId, attachmentId) {
+        const existing = attachmentsByItem.get(itemId) || [];
+        const next = existing.filter((rec) => rec.id !== attachmentId);
+        if (next.length > 0) {
+          attachmentsByItem.set(itemId, next);
+        } else {
+          attachmentsByItem.delete(itemId);
+        }
+        revokeAttachmentUrl(attachmentId);
+        await deleteAttachmentRecord(attachmentId);
+
+        if (itemId === OVERALL_ITEM_ID) {
+          renderOverallShots();
+        } else {
+          refreshItemDom(itemId);
+        }
+        syncMetrics();
+        showToast("Screenshot removed");
+      }
+
+      function extractClipboardImages(clipboardData) {
+        if (!clipboardData) return [];
+        const files = [];
+        if (clipboardData.items) {
+          for (const item of clipboardData.items) {
+            if (item.kind === "file" && item.type && item.type.startsWith("image/")) {
+              const file = item.getAsFile();
+              if (file) files.push(file);
+            }
+          }
+        }
+        if (files.length === 0 && clipboardData.files) {
+          for (const file of clipboardData.files) {
+            if (file && file.type && file.type.startsWith("image/")) {
+              files.push(file);
+            }
+          }
+        }
+        return files;
+      }
+
+      function wirePasteAndDrop(element, itemId) {
+        element.addEventListener("paste", (event) => {
+          const images = extractClipboardImages(event.clipboardData);
+          if (images.length === 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          void attachFilesToItem(itemId, images);
+        });
+
+        let dragDepth = 0;
+        element.addEventListener("dragenter", (event) => {
+          if (!event.dataTransfer || !Array.from(event.dataTransfer.types || []).includes("Files")) return;
+          event.preventDefault();
+          dragDepth += 1;
+          element.classList.add("drag-over");
+        });
+
+        element.addEventListener("dragover", (event) => {
+          if (!event.dataTransfer || !Array.from(event.dataTransfer.types || []).includes("Files")) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+        });
+
+        element.addEventListener("dragleave", () => {
+          dragDepth = Math.max(0, dragDepth - 1);
+          if (dragDepth === 0) element.classList.remove("drag-over");
+        });
+
+        element.addEventListener("drop", (event) => {
+          dragDepth = 0;
+          element.classList.remove("drag-over");
+          if (!event.dataTransfer || !event.dataTransfer.files || event.dataTransfer.files.length === 0) return;
+          const images = Array.from(event.dataTransfer.files).filter(
+            (file) => file.type && file.type.startsWith("image/"),
+          );
+          if (images.length === 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          void attachFilesToItem(itemId, images);
+        });
+      }
+
+      function openLightbox(itemId, record, displayLabel) {
+        const dialog = document.getElementById("lightbox-dialog");
+        const titleEl = document.getElementById("lightbox-title");
+        const imgEl = document.getElementById("lightbox-img");
+        const metaEl = document.getElementById("lightbox-meta");
+
+        activeLightbox = { itemId, id: record.id };
+        titleEl.textContent = record.caption.trim() || displayLabel;
+        imgEl.src = getAttachmentUrl(record);
+        imgEl.alt = record.caption.trim() || displayLabel;
+        metaEl.textContent = `${record.mimeType || "image/png"} · ${formatBytes(record.size || record.blob.size)}`;
+        dialog.showModal();
+      }
+
+      function buildShotArea(itemId, fileInput, itemTitle) {
+        const wrap = document.createElement("div");
+        wrap.className = "shot-area";
+
+        const grid = document.createElement("div");
+        grid.className = "shot-grid";
+        const records = getItemAttachments(itemId);
+
+        records.forEach((rec, idx) => {
+          const card = document.createElement("figure");
+          card.className = "shot-card";
+
+          const thumbBtn = document.createElement("button");
+          thumbBtn.type = "button";
+          thumbBtn.className = "shot-thumb-btn";
+          const label = `${itemTitle} — screenshot ${idx + 1}`;
+          thumbBtn.title = "Click to inspect full-size screenshot";
+          thumbBtn.setAttribute("aria-label", `Inspect ${label}`);
+
+          const img = document.createElement("img");
+          img.src = getAttachmentUrl(rec);
+          img.alt = rec.caption.trim() || label;
+          thumbBtn.appendChild(img);
+          thumbBtn.addEventListener("click", () => openLightbox(itemId, rec, label));
+
+          const removeBtn = document.createElement("button");
+          removeBtn.type = "button";
+          removeBtn.className = "shot-remove-btn";
+          removeBtn.textContent = "×";
+          removeBtn.title = "Remove screenshot";
+          removeBtn.setAttribute("aria-label", `Remove ${label}`);
+          removeBtn.addEventListener("click", () => {
+            void removeAttachment(itemId, rec.id);
+          });
+
+          const captionInput = document.createElement("input");
+          captionInput.type = "text";
+          captionInput.className = "shot-caption";
+          captionInput.placeholder = "Optional caption…";
+          captionInput.value = rec.caption || "";
+          captionInput.setAttribute("aria-label", `Caption for ${label}`);
+          captionInput.addEventListener("input", () => {
+            rec.caption = captionInput.value;
+            void saveAttachmentRecord(rec);
+          });
+
+          card.append(thumbBtn, removeBtn, captionInput);
+          grid.appendChild(card);
+        });
+
+        const hint = document.createElement("div");
+        hint.className = "shot-drop-hint";
+        const hintText = document.createElement("span");
+        hintText.innerHTML = "Paste (<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>V</kbd>), drag &amp; drop an image, or ";
+        const pickBtn = document.createElement("button");
+        pickBtn.type = "button";
+        pickBtn.className = "inline-link-btn";
+        pickBtn.textContent = "attach file";
+        pickBtn.addEventListener("click", () => fileInput.click());
+        hint.append(hintText, pickBtn);
+
+        wrap.append(grid, hint);
+        return wrap;
+      }
+
+      function renderHero() {
+        const title = CONFIG.title || "Visual QA Checklist";
+        document.title = title;
+        document.getElementById("hero-title").textContent = title;
+
+        const badgeEl = document.getElementById("hero-badge");
+        if (CONFIG.badge) {
+          badgeEl.textContent = CONFIG.badge;
+          badgeEl.hidden = false;
+        } else {
+          badgeEl.hidden = true;
+        }
+
+        const metaEl = document.getElementById("hero-meta");
+        metaEl.replaceChildren();
+
+        if (CONFIG.targetUrl) {
+          const span = document.createElement("span");
+          const label = CONFIG.targetLabel || CONFIG.targetUrl.replace(/^https?:\/\//, "");
+          span.innerHTML = `<strong>Target:</strong> <a href="${escapeHtml(CONFIG.targetUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`;
+          metaEl.appendChild(span);
+        }
+        if (CONFIG.scope) {
+          const span = document.createElement("span");
+          span.innerHTML = `<strong>Scope:</strong> ${escapeHtml(CONFIG.scope)}`;
+          metaEl.appendChild(span);
+        }
+        if (Array.isArray(CONFIG.meta)) {
+          for (const entry of CONFIG.meta) {
+            if (!entry || !entry.label || !entry.value) continue;
+            const span = document.createElement("span");
+            span.innerHTML = `<strong>${escapeHtml(entry.label)}:</strong> ${escapeHtml(entry.value)}`;
+            metaEl.appendChild(span);
+          }
+        }
+        const statusSpan = document.createElement("span");
+        statusSpan.className = "save-status";
+        statusSpan.id = "save-status";
+        statusSpan.setAttribute("role", "status");
+        statusSpan.setAttribute("aria-live", "polite");
+        statusSpan.textContent = "Saved locally";
+        metaEl.appendChild(statusSpan);
+
+        const calloutEl = document.getElementById("hero-callout");
+        if (CONFIG.calloutHtml) {
+          calloutEl.innerHTML = CONFIG.calloutHtml;
+          calloutEl.hidden = false;
+        } else if (CONFIG.callout) {
+          calloutEl.textContent = CONFIG.callout;
+          calloutEl.hidden = false;
+        } else {
+          calloutEl.hidden = true;
+        }
+
+        if (CONFIG.summaryTitle) {
+          document.getElementById("summary-title").textContent = CONFIG.summaryTitle;
+        }
+        if (CONFIG.summaryPrompt) {
+          document.getElementById("summary-prompt").textContent = CONFIG.summaryPrompt;
+        }
+      }
+
+      const itemRefs = new Map();
+
+      function refreshItemDom(itemId) {
+        const ref = itemRefs.get(itemId);
+        if (!ref) return;
+        const { li, flagBtn, shotBtn, shotHost, fileInput, item } = ref;
+        const isChecked = Boolean(state.checked[itemId]);
+        const isFlagged = Boolean(state.flagged[itemId]);
+        const hasNote = Boolean((state.itemNotes[itemId] || "").trim());
+        const shots = getItemAttachments(itemId);
+
+        li.dataset.checked = String(isChecked);
+        li.dataset.flagged = String(isFlagged);
+        li.dataset.hasNote = String(hasNote);
+        li.dataset.hasShots = String(shots.length > 0);
+
+        flagBtn.setAttribute("aria-pressed", String(isFlagged));
+        flagBtn.textContent = isFlagged ? "Flagged" : "Flag";
+
+        shotBtn.classList.toggle("has-shots", shots.length > 0);
+        shotBtn.textContent = shots.length > 0 ? `+ Image (${shots.length})` : "+ Image";
+
+        shotHost.replaceChildren(buildShotArea(itemId, fileInput, item.title));
+      }
+
+      const overallFileInput = document.createElement("input");
+      overallFileInput.type = "file";
+      overallFileInput.accept = "image/*";
+      overallFileInput.multiple = true;
+      overallFileInput.className = "sr-only";
+      overallFileInput.setAttribute("aria-label", "Attach screenshots to overall impressions");
+      overallFileInput.addEventListener("change", () => {
+        void attachFilesToItem(OVERALL_ITEM_ID, overallFileInput.files);
+        overallFileInput.value = "";
+      });
+      document.body.appendChild(overallFileInput);
+
+      function renderOverallShots() {
+        const host = document.getElementById("overall-shot-area");
+        host.replaceChildren(buildShotArea(OVERALL_ITEM_ID, overallFileInput, "Overall impressions"));
+        const badge = document.getElementById("overall-shots-badge");
+        const count = getItemAttachments(OVERALL_ITEM_ID).length;
+        if (count > 0) {
+          badge.hidden = false;
+          badge.textContent = `${count} ${count === 1 ? "shot" : "shots"}`;
+        } else {
+          badge.hidden = true;
+        }
+      }
+
+      function render() {
+        const container = document.getElementById("sections-container");
+        container.replaceChildren();
+        itemRefs.clear();
+
+        SECTIONS.forEach((section, secIndex) => {
+          const items = Array.isArray(section.items) ? section.items : [];
+          const allDone = items.length > 0 && items.every((item) => Boolean(state.checked[item.id]));
+          const details = document.createElement("details");
+          details.className = "section";
+          details.open = !allDone;
+          details.dataset.sectionId = section.id;
+
+          const secNum = section.num || String(secIndex + 1);
+          const summary = document.createElement("summary");
+          summary.innerHTML = `
+            <div class="section-title-wrap">
+              <span class="section-num">${escapeHtml(secNum)}</span>
+              <h2 class="section-title">${escapeHtml(section.title)}</h2>
+            </div>
+            <div class="section-badges">
+              <span class="badge shots" data-role="section-shots" hidden></span>
+              <span class="badge flagged" data-role="section-flagged" hidden></span>
+              <span class="badge" data-role="section-count"></span>
+              <span class="chevron" aria-hidden="true">▸</span>
+            </div>
+          `;
+          details.appendChild(summary);
+
+          const body = document.createElement("div");
+          body.className = "section-body";
+
+          const ul = document.createElement("ul");
+          ul.className = "check-list";
+
+          for (const item of items) {
+            const isChecked = Boolean(state.checked[item.id]);
+            const isFlagged = Boolean(state.flagged[item.id]);
+            const noteText = state.itemNotes[item.id] || "";
+            const shots = getItemAttachments(item.id);
+
+            const li = document.createElement("li");
+            li.className = "check-item";
+            li.tabIndex = -1;
+            li.dataset.itemId = item.id;
+            li.dataset.checked = String(isChecked);
+            li.dataset.flagged = String(isFlagged);
+            li.dataset.hasNote = String(Boolean(noteText.trim()));
+            li.dataset.hasShots = String(shots.length > 0);
+
+            const row = document.createElement("div");
+            row.className = "check-row";
+
+            const label = document.createElement("label");
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = isChecked;
+            cb.addEventListener("change", () => {
+              state.checked[item.id] = cb.checked;
+              li.dataset.checked = String(cb.checked);
+              persistState();
+              syncMetrics();
+              applyFilter();
+            });
+
+            const textWrap = document.createElement("span");
+            textWrap.className = "check-text";
+            const detailHtml = item.detailHtml || escapeHtml(item.detail || "");
+            const recheckBadge = item.recheck ? `<span class="recheck-pill">Fixed — re-check</span>` : "";
+            textWrap.innerHTML = `
+              <span class="check-title">${escapeHtml(item.title)}</span>${recheckBadge}
+              <span class="check-detail">${detailHtml}</span>
+            `;
+            label.append(cb, textWrap);
+
+            const actions = document.createElement("div");
+            actions.className = "item-actions";
+
+            const fileInput = document.createElement("input");
+            fileInput.type = "file";
+            fileInput.accept = "image/*";
+            fileInput.multiple = true;
+            fileInput.className = "sr-only";
+            fileInput.setAttribute("aria-label", `Attach screenshots for ${item.title}`);
+            fileInput.addEventListener("change", () => {
+              void attachFilesToItem(item.id, fileInput.files);
+              fileInput.value = "";
+            });
+
+            const shotBtn = document.createElement("button");
+            shotBtn.type = "button";
+            shotBtn.className = "item-action-btn";
+            shotBtn.title = "Attach a screenshot (or click this card and press Ctrl/⌘+V)";
+            shotBtn.addEventListener("click", () => fileInput.click());
+
+            const flagBtn = document.createElement("button");
+            flagBtn.type = "button";
+            flagBtn.className = "item-action-btn flag-btn";
+            flagBtn.setAttribute("aria-pressed", String(isFlagged));
+            flagBtn.textContent = isFlagged ? "Flagged" : "Flag";
+            flagBtn.title = "Flag an issue or open notes for this item";
+
+            actions.append(fileInput, shotBtn, flagBtn);
+
+            const itemNoteWrap = document.createElement("div");
+            itemNoteWrap.className = "item-note-wrap";
+
+            const itemNote = document.createElement("textarea");
+            itemNote.className = "note-input item-note";
+            itemNote.placeholder = "Note what looked off, steps to reproduce… (Ctrl/⌘+V or drop screenshots here)";
+            itemNote.value = noteText;
+            itemNote.setAttribute("aria-label", `Notes for ${item.title}`);
+            itemNote.addEventListener("input", () => {
+              state.itemNotes[item.id] = itemNote.value;
+              li.dataset.hasNote = String(Boolean(itemNote.value.trim()));
+              persistState();
+            });
+
+            const shotHost = document.createElement("div");
+
+            flagBtn.addEventListener("click", () => {
+              const next = !state.flagged[item.id];
+              state.flagged[item.id] = next;
+              persistState();
+              refreshItemDom(item.id);
+              syncMetrics();
+              applyFilter();
+              if (next) itemNote.focus();
+            });
+
+            itemNoteWrap.append(itemNote, shotHost);
+            row.append(label, actions);
+            li.append(row, itemNoteWrap);
+
+            wirePasteAndDrop(li, item.id);
+            itemRefs.set(item.id, { li, flagBtn, shotBtn, shotHost, fileInput, item });
+            refreshItemDom(item.id);
+
+            ul.appendChild(li);
+          }
+
+          body.appendChild(ul);
+
+          const notesBox = document.createElement("div");
+          notesBox.className = "notes-box";
+          const noteLabel = document.createElement("label");
+          noteLabel.className = "notes-label";
+          noteLabel.htmlFor = `note-${section.id}`;
+          noteLabel.textContent = "Section notes";
+
+          const noteInput = document.createElement("textarea");
+          noteInput.className = "note-input";
+          noteInput.id = `note-${section.id}`;
+          noteInput.placeholder = "Optional notes for this section…";
+          noteInput.value = state.sectionNotes[section.id] || "";
+          noteInput.addEventListener("input", () => {
+            state.sectionNotes[section.id] = noteInput.value;
+            persistState();
+          });
+
+          notesBox.append(noteLabel, noteInput);
+          body.appendChild(notesBox);
+          details.appendChild(body);
+          container.appendChild(details);
+        });
+
+        const overallNote = document.getElementById("note-overall");
+        overallNote.value = state.sectionNotes.overall || "";
+        overallNote.oninput = () => {
+          state.sectionNotes.overall = overallNote.value;
+          persistState();
+        };
+
+        renderOverallShots();
+        syncMetrics();
+        applyFilter();
+      }
+
+      function syncMetrics() {
+        let total = 0;
+        let done = 0;
+
+        for (const section of SECTIONS) {
+          const items = Array.isArray(section.items) ? section.items : [];
+          let secTotal = items.length;
+          let secDone = 0;
+          let secFlagged = 0;
+          let secShots = 0;
+
+          for (const item of items) {
+            total += 1;
+            if (state.checked[item.id]) {
+              done += 1;
+              secDone += 1;
+            }
+            if (state.flagged[item.id]) secFlagged += 1;
+            secShots += getItemAttachments(item.id).length;
+          }
+
+          const escapedId =
+            typeof CSS !== "undefined" && typeof CSS.escape === "function"
+              ? CSS.escape(section.id)
+              : section.id.replace(/["\\]/g, "\\$&");
+          const secEl = document.querySelector(`details[data-section-id="${escapedId}"]`);
+          if (!secEl) continue;
+          const countEl = secEl.querySelector("[data-role='section-count']");
+          const flagEl = secEl.querySelector("[data-role='section-flagged']");
+          const shotsEl = secEl.querySelector("[data-role='section-shots']");
+
+          countEl.textContent = `${secDone} / ${secTotal}`;
+          countEl.classList.toggle("complete", secTotal > 0 && secDone === secTotal);
+
+          if (secFlagged > 0) {
+            flagEl.hidden = false;
+            flagEl.textContent = `${secFlagged} flagged`;
+          } else {
+            flagEl.hidden = true;
+          }
+
+          if (secShots > 0) {
+            shotsEl.hidden = false;
+            shotsEl.textContent = `${secShots} ${secShots === 1 ? "shot" : "shots"}`;
+          } else {
+            shotsEl.hidden = true;
+          }
+        }
+
+        const bar = document.getElementById("progress-bar");
+        const label = document.getElementById("progress-label");
+        bar.max = Math.max(total, 1);
+        bar.value = done;
+        label.textContent = `${done} / ${total} checked`;
+
+        const exportBtn = document.getElementById("export-report");
+        const shotTotal = totalScreenshotCount();
+        if (shotTotal > 0) {
+          exportBtn.textContent = `Export .zip (${shotTotal} ${shotTotal === 1 ? "shot" : "shots"})`;
+        } else {
+          exportBtn.textContent = "Export .md";
+        }
+      }
+
+      function applyFilter() {
+        for (const li of document.querySelectorAll(".check-item")) {
+          const checked = li.dataset.checked === "true";
+          const flagged = li.dataset.flagged === "true";
+          let hide = false;
+          if (state.filter === "remaining") hide = checked;
+          if (state.filter === "flagged") hide = !flagged;
+          li.classList.toggle("hidden-by-filter", hide);
+        }
+      }
+
+      function buildExportPlan() {
+        const attachmentEntries = [];
+        const filesByItem = new Map();
+
+        const registerItemShots = (itemId, fileSlug) => {
+          const records = getItemAttachments(itemId);
+          if (records.length === 0) return [];
+          const mapped = [];
+          records.forEach((rec, idx) => {
+            const ext = mimeToExt(rec.mimeType, rec.originalName);
+            const filename = `screenshots/${sanitizeFilenameSegment(fileSlug)}-${idx + 1}.${ext}`;
+            const entry = {
+              itemId,
+              filename,
+              caption: (rec.caption || "").trim(),
+              mimeType: rec.mimeType || "image/png",
+              blob: rec.blob,
+            };
+            mapped.push(entry);
+            attachmentEntries.push(entry);
+          });
+          filesByItem.set(itemId, mapped);
+          return mapped;
+        };
+
+        for (const section of SECTIONS) {
+          for (const item of section.items || []) {
+            registerItemShots(item.id, item.id);
+          }
+        }
+        registerItemShots(OVERALL_ITEM_ID, "overall");
+
+        const title = (CONFIG.title || "Visual QA Checklist").replace(/\s*[—–-]\s*Visual QA Checklist$/i, "");
+        const lines = [
+          `# ${title} — QA Notes`,
+          `Date: ${new Date().toLocaleString()}`,
+          "",
+        ];
+
+        const structuredItems = [];
+
+        SECTIONS.forEach((section, secIndex) => {
+          const secNum = section.num || String(secIndex + 1);
+          lines.push(`## ${secNum}. ${section.title}`);
+          for (const item of section.items || []) {
+            const isChecked = Boolean(state.checked[item.id]);
+            const isFlagged = Boolean(state.flagged[item.id]);
+            const mark = isChecked ? "x" : " ";
+            const flag = isFlagged ? " [FLAGGED]" : "";
+            lines.push(`- [${mark}] ${item.title}${flag}`);
+            const itemNote = (state.itemNotes[item.id] || "").trim();
+            if (itemNote) {
+              for (const noteLine of itemNote.split("\n")) {
+                lines.push(`  - Note: ${noteLine}`);
+              }
+            }
+            const shots = filesByItem.get(item.id) || [];
+            for (const shot of shots) {
+              const alt = shot.caption || shot.filename.split("/").pop();
+              lines.push(`  - Screenshot: ![${alt}](${shot.filename})`);
+            }
+            structuredItems.push({
+              id: item.id,
+              sectionId: section.id,
+              title: item.title,
+              checked: isChecked,
+              flagged: isFlagged,
+              note: itemNote,
+              screenshots: shots.map(({ filename, caption, mimeType }) => ({
+                filename,
+                caption,
+                mimeType,
+              })),
+            });
+          }
+          const secNote = (state.sectionNotes[section.id] || "").trim();
+          if (secNote) {
+            lines.push("", `**Section notes:** ${secNote}`);
+          }
+          lines.push("");
+        });
+
+        const overallText = (state.sectionNotes.overall || "").trim();
+        const overallShots = filesByItem.get(OVERALL_ITEM_ID) || [];
+        if (overallText || overallShots.length > 0) {
+          lines.push(`## ${CONFIG.summaryTitle || "Overall Impressions & Follow-ups"}`);
+          if (overallText) lines.push(overallText);
+          for (const shot of overallShots) {
+            const alt = shot.caption || shot.filename.split("/").pop();
+            lines.push(`- Screenshot: ![${alt}](${shot.filename})`);
+          }
+          lines.push("");
+        }
+
+        const feedbackJson = {
+          schemaVersion: 1,
+          slug: CONFIG.slug || "qa",
+          title: CONFIG.title || "Visual QA Checklist",
+          exportedAt: new Date().toISOString(),
+          checkedIds: structuredItems.filter((item) => item.checked).map((item) => item.id),
+          flaggedIds: structuredItems.filter((item) => item.flagged).map((item) => item.id),
+          items: structuredItems,
+          sectionNotes: state.sectionNotes,
+          overallScreenshots: overallShots.map(({ filename, caption, mimeType }) => ({
+            filename,
+            caption,
+            mimeType,
+          })),
+        };
+
+        return {
+          markdown: lines.join("\n"),
+          feedbackJson,
+          attachmentEntries,
+        };
+      }
+
+      const CRC32_TABLE = (() => {
+        const table = new Uint32Array(256);
+        for (let i = 0; i < 256; i += 1) {
+          let c = i;
+          for (let j = 0; j < 8; j += 1) {
+            c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+          }
+          table[i] = c >>> 0;
+        }
+        return table;
+      })();
+
+      function crc32(bytes) {
+        let crc = 0xffffffff;
+        for (let i = 0; i < bytes.length; i += 1) {
+          crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+        }
+        return (crc ^ 0xffffffff) >>> 0;
+      }
+
+      function dosDateTime(date) {
+        const year = Math.max(1980, date.getFullYear());
+        const dosTime =
+          ((date.getHours() & 0x1f) << 11) |
+          ((date.getMinutes() & 0x3f) << 5) |
+          ((date.getSeconds() >> 1) & 0x1f);
+        const dosDate =
+          (((year - 1980) & 0x7f) << 9) |
+          (((date.getMonth() + 1) & 0x0f) << 5) |
+          (date.getDate() & 0x1f);
+        return { dosTime, dosDate };
+      }
+
+      function buildStoreZip(entries) {
+        const encoder = new TextEncoder();
+        const now = dosDateTime(new Date());
+        const localParts = [];
+        const centralParts = [];
+        let offset = 0;
+
+        for (const entry of entries) {
+          const nameBytes = encoder.encode(entry.name);
+          const dataBytes = entry.bytes;
+          const checksum = crc32(dataBytes);
+          const size = dataBytes.length;
+
+          const localHeader = new Uint8Array(30 + nameBytes.length);
+          const lv = new DataView(localHeader.buffer);
+          lv.setUint32(0, 0x04034b50, true);
+          lv.setUint16(4, 20, true);
+          lv.setUint16(6, 0x0800, true);
+          lv.setUint16(8, 0, true);
+          lv.setUint16(10, now.dosTime, true);
+          lv.setUint16(12, now.dosDate, true);
+          lv.setUint32(14, checksum, true);
+          lv.setUint32(18, size, true);
+          lv.setUint32(22, size, true);
+          lv.setUint16(26, nameBytes.length, true);
+          lv.setUint16(28, 0, true);
+          localHeader.set(nameBytes, 30);
+
+          const centralHeader = new Uint8Array(46 + nameBytes.length);
+          const cv = new DataView(centralHeader.buffer);
+          cv.setUint32(0, 0x02014b50, true);
+          cv.setUint16(4, 20, true);
+          cv.setUint16(6, 20, true);
+          cv.setUint16(8, 0x0800, true);
+          cv.setUint16(10, 0, true);
+          cv.setUint16(12, now.dosTime, true);
+          cv.setUint16(14, now.dosDate, true);
+          cv.setUint32(16, checksum, true);
+          cv.setUint32(20, size, true);
+          cv.setUint32(24, size, true);
+          cv.setUint16(28, nameBytes.length, true);
+          cv.setUint16(30, 0, true);
+          cv.setUint16(32, 0, true);
+          cv.setUint16(34, 0, true);
+          cv.setUint16(36, 0, true);
+          cv.setUint32(38, 0, true);
+          cv.setUint32(42, offset, true);
+          centralHeader.set(nameBytes, 46);
+
+          localParts.push(localHeader, dataBytes);
+          centralParts.push(centralHeader);
+          offset += localHeader.length + dataBytes.length;
+        }
+
+        const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+        const eocd = new Uint8Array(22);
+        const ev = new DataView(eocd.buffer);
+        ev.setUint32(0, 0x06054b50, true);
+        ev.setUint16(4, 0, true);
+        ev.setUint16(6, 0, true);
+        ev.setUint16(8, entries.length, true);
+        ev.setUint16(10, entries.length, true);
+        ev.setUint32(12, centralSize, true);
+        ev.setUint32(16, offset, true);
+        ev.setUint16(20, 0, true);
+
+        return new Blob([...localParts, ...centralParts, eocd], { type: "application/zip" });
+      }
+
+      function triggerDownload(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      function installClosedByFallback() {
+        if ("closedBy" in HTMLDialogElement.prototype) return;
+        const outside = (event, dialog) => {
+          const rect = dialog.getBoundingClientRect();
+          return (
+            event.clientX < rect.left ||
+            event.clientX > rect.right ||
+            event.clientY < rect.top ||
+            event.clientY > rect.bottom
+          );
+        };
+        for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+          let pressedOutside = false;
+          dialog.addEventListener("pointerdown", (event) => {
+            pressedOutside = outside(event, dialog);
+          });
+          dialog.addEventListener("pointerup", (event) => {
+            if (pressedOutside && outside(event, dialog)) dialog.close();
+          });
+        }
+      }
+
+      document.querySelectorAll(".filter-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.filter = btn.dataset.filter;
+          document.querySelectorAll(".filter-btn").forEach((other) => {
+            other.setAttribute("aria-pressed", String(other === btn));
+          });
+          applyFilter();
+        });
+      });
+
+      document.getElementById("copy-report").addEventListener("click", async () => {
+        const plan = buildExportPlan();
+        try {
+          await navigator.clipboard.writeText(plan.markdown);
+          const count = plan.attachmentEntries.length;
+          if (count > 0) {
+            showToast(`Copied notes — use Export .zip to include ${count} ${count === 1 ? "screenshot" : "screenshots"}`);
+          } else {
+            showToast("Copied QA notes to clipboard");
+          }
+        } catch {
+          showToast("Clipboard blocked — use Export instead");
+        }
+      });
+
+      document.getElementById("export-report").addEventListener("click", async () => {
+        const plan = buildExportPlan();
+        if (plan.attachmentEntries.length === 0) {
+          const blob = new Blob([plan.markdown], { type: "text/markdown;charset=utf-8" });
+          triggerDownload(blob, `${EXPORT_PREFIX}-notes.md`);
+          showToast(`Exported ${EXPORT_PREFIX}-notes.md`);
+          return;
+        }
+
+        const encoder = new TextEncoder();
+        const zipEntries = [
+          { name: "qa-notes.md", bytes: encoder.encode(plan.markdown) },
+          {
+            name: "qa-feedback.json",
+            bytes: encoder.encode(`${JSON.stringify(plan.feedbackJson, null, 2)}\n`),
+          },
+        ];
+
+        for (const entry of plan.attachmentEntries) {
+          const buf = await entry.blob.arrayBuffer();
+          zipEntries.push({ name: entry.filename, bytes: new Uint8Array(buf) });
+        }
+
+        const zipBlob = buildStoreZip(zipEntries);
+        const filename = `${EXPORT_PREFIX}-bundle.zip`;
+        triggerDownload(zipBlob, filename);
+        showToast(`Exported ${filename} (${plan.attachmentEntries.length} screenshots)`);
+      });
+
+      const lightboxDialog = document.getElementById("lightbox-dialog");
+      lightboxDialog.addEventListener("close", () => {
+        lightboxDialog.returnValue = "";
+        activeLightbox = null;
+      });
+
+      document.getElementById("lightbox-delete").addEventListener("click", async () => {
+        if (!activeLightbox) return;
+        const { itemId, id } = activeLightbox;
+        lightboxDialog.close();
+        await removeAttachment(itemId, id);
+      });
+
+      const resetDialog = document.getElementById("reset-dialog");
+      document.getElementById("reset-all").addEventListener("click", () => {
+        resetDialog.showModal();
+      });
+      resetDialog.addEventListener("close", async () => {
+        const choice = resetDialog.returnValue;
+        resetDialog.returnValue = "";
+        if (choice !== "reset") return;
+        state.checked = { ...DEFAULT_CHECKED };
+        state.flagged = {};
+        state.itemNotes = {};
+        state.sectionNotes = {};
+        localStorage.removeItem(STORAGE_KEY);
+        attachmentsByItem.clear();
+        revokeAllAttachmentUrls();
+        await clearAllAttachmentRecords();
+        render();
+        showToast("Checklist reset");
+      });
+
+      wirePasteAndDrop(document.getElementById("section-summary"), OVERALL_ITEM_ID);
+      installClosedByFallback();
+
+      async function boot() {
+        renderHero();
+        await loadAllAttachments();
+        render();
+      }
+
+      window.__qaChecklistTestApi = {
+        buildStoreZip,
+        buildExportPlan,
+        crc32,
+        attachFilesToItem,
+        removeAttachment,
+        state,
+      };
+
+      void boot();
+    })();
+  </script>
+</body>
+</html>

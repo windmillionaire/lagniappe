@@ -176,12 +176,17 @@ never inside prompts or skill files.
   deleted, and `Uncategorized Pages` cannot be renamed.
 - **Form creation:** `submit_plan` validates every `create_form` schema before
   saving. Static HTML, status, signature, and todo fields are Task-form only.
-- **Revisions & corrections:** Submitting the same normalized proposal is
-  idempotent. Until execution begins, repeated submissions atomically replace
-  the proposal (including changing answer ↔ proposal and updating current
-  `name`/`instructions` while preserving `original_brief`). Once execution
-  starts, the plan locks; use `start_plan(revises_plan_id=...)` to create a
-  linked corrective Plan that proposes only additional work.
+- **Revisions, listing, deletion, and corrections:** Submitting the same
+  normalized proposal is idempotent. Until execution begins, repeated
+  submissions atomically replace the proposal (including changing answer ↔
+  proposal and updating current `name`/`instructions` while preserving
+  `original_brief`), and ready API-origin plans can also be revised in-browser
+  via **Revise Plan** (`status="revising"`, fenced via `save_plan_if_idle`,
+  requiring `AI.CREATE`). `GET /api/v1/plans` (`list_plans`) lists the caller's
+  recent plans and `DELETE /api/v1/plans/{id}` (`delete_plan`) deletes idle
+  plans. Once execution starts, the plan locks; use
+  `start_plan(revises_plan_id=...)` to create a linked corrective Plan that
+  proposes only additional work.
 - **Compact status & receipts:** `GET /api/v1/plans/{id}` accepts
   `?include_proposal=false` (the default for MCP `get_plan`) for compact
   polling, and returns a permission-checked `execution` receipt with action

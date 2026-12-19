@@ -53,14 +53,37 @@ def document_source_quote(report: models.AIReport, timestamp: str) -> str:
         "web": "Application",
         "email": "Email",
         "api": "External API / skill",
+        "automation": "Automation",
     }.get(origin, "Application")
-    if (
+    if origin == "automation":
+        automation_name = str(
+            (getattr(report, "automation_manifest", None) or {}).get("automation_name")
+            or ""
+        ).strip()
+        if automation_name:
+            source = f"Automation: {automation_name}"
+    elif (
         origin == "api"
         and (getattr(report, "agent_manifest", None) or {}).get("source")
         == "remote_mcp"
     ):
         source = "Remote MCP"
-    return f"<blockquote><p>{escape(timestamp)} · {source}</p></blockquote>"
+    return f"<blockquote><p>{escape(timestamp)} · {escape(source)}</p></blockquote>"
+
+
+def _document_target(action: ReportAction, created: WorkingEntities):
+    action_type = action.get("type")
+    if action_type in {"append_project_document", "replace_project_document"}:
+        return _resolve_entity(
+            _first_data_reference(_data(action), "project"),
+            created,
+            expected=Entities.PROJECT,
+        )
+    return _resolve_entity(
+        _first_data_reference(_data(action), "page"),
+        created,
+        expected=Entities.PAGE,
+    )
 
 
 def prepare_document_append(
@@ -70,15 +93,13 @@ def prepare_document_append(
     created: WorkingEntities,
     record: ActionRecord,
 ) -> None:
-    page = _resolve_entity(
-        _first_data_reference(_data(action), "page"), created, expected=Entities.PAGE
-    )
-    record["before"] = {"entity": _entity_result(page)}
+    owner = _document_target(action, created)
+    record["before"] = {"entity": _entity_result(owner)}
     record["document_at"] = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
 def render_action_document_html(
-    page: models.Page,
+    page: models.Page | models.Project,
     action_data: Mapping[str, object],
     *,
     report: models.AIReport,
@@ -152,14 +173,12 @@ def render_action_document_html(
 
 def _append_page_document(action, report, user, created, context):
     record = context["action_record"]
-    page = _resolve_entity(
-        _first_data_reference(_data(action), "page"), created, expected=Entities.PAGE
-    )
+    owner = _document_target(action, created)
     from lagniappe.core.definitions import Action
-    if not page.allowed(Action.EDIT, user=user):
+    if not owner.allowed(Action.EDIT, user=user):
         raise exceptions.ValidationError("Document is unavailable or no longer editable.")
-    with document_write_lock(page.properties.document.sync_id):
-        document = page.properties.document
+    with document_write_lock(owner.properties.document.sync_id):
+        document = owner.properties.document
         receipt = report_receipts(load_document(document.ydoc)).get(
             record["idempotency_key"]
         )
@@ -167,16 +186,16 @@ def _append_page_document(action, report, user, created, context):
             # This operation already committed. Later user edits are authoritative;
             # retry must not restore or duplicate the originally appended content.
             assert "signature" in receipt
-            return page, [], {"document_after": receipt["signature"]}
+            return owner, [], {"document_after": receipt["signature"]}
         batch = context["batch"]
-        first_append = page.key not in batch.documents
+        first_append = owner.key not in batch.documents
         if first_append:
-            checkpointed_document(page)
-            batch.add_document(page)
-        replacing = action["type"] == "replace_page_document"
+            checkpointed_document(owner)
+            batch.add_document(owner)
+        replacing = action["type"] in {"replace_page_document", "replace_project_document"}
         action_data = _data(action)
         body_html = render_action_document_html(
-            page,
+            owner,
             action_data,
             report=report,
             user=user,
@@ -186,16 +205,16 @@ def _append_page_document(action, report, user, created, context):
         )
         addition = document_source_quote(report, record["document_at"]) + body_html
         history = None
-        if replacing or (first_append and page.get_asset("document")):
+        if replacing or (first_append and owner.get_asset("document")):
             history = (
-                Entities.DOCUMENT_HISTORY.create(page)
-                if page.get_asset("document") else
-                Entities.DOCUMENT_HISTORY.create(page, name="Before document replacement", html="", allow_empty=True)
+                Entities.DOCUMENT_HISTORY.create(owner)
+                if owner.get_asset("document") else
+                Entities.DOCUMENT_HISTORY.create(owner, name="Before document replacement", html="", allow_empty=True)
             )
             if history is None or history.get_asset("document") is None:
                 raise exceptions.ValidationError("Could not preserve the document version; edit stopped.")
             history.name = "Before document replacement" if replacing else "Before report append"
-            page.add_mutation_intents(
+            owner.add_mutation_intents(
                 MutationIntent.standard(history, reason="report-document-version")
             )
         html = addition if replacing else (document.html or "") + addition
@@ -211,29 +230,29 @@ def _append_page_document(action, report, user, created, context):
             )
         document.save(html=html, ydoc=snapshot)
         assert "signature" in receipt
-        return page, [], {"document_after": receipt["signature"]}
+        return owner, [], {"document_after": receipt["signature"]}
 
 
 def inspect_document_append(
     record: ActionRecord, user: models.User
 ) -> Literal["applied", "drifted", "not-applied"]:
-    page = _load_result_entity((record.get("before") or {}).get("entity"))
-    if page is None:
+    owner = _load_result_entity((record.get("before") or {}).get("entity"))
+    if owner is None:
         return "not-applied" if not record.get("prepared") else "drifted"
     try:
-        page = fresh_document(page, user)
-        if not isinstance(page, Entities.PAGE):
+        owner = fresh_document(owner, user)
+        if not isinstance(owner, (Entities.PAGE, Entities.PROJECT)):
             return "drifted"
     except exceptions.ValidationError:
         return "drifted"
-    receipt = report_receipts(load_document(page.properties.document.ydoc)).get(
+    receipt = report_receipts(load_document(owner.properties.document.ydoc)).get(
         record["idempotency_key"]
     )
     if not receipt:
         return "not-applied"
     if receipt["state"] != "applied":
         return "drifted"
-    record["entity"] = _entity_result(page)
+    record["entity"] = _entity_result(owner)
     # The applied receipt is historical proof, not a guard on current content.
     # Reconcile a lost Report checkpoint without treating later user edits as drift.
     assert "signature" in receipt

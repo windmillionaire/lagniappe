@@ -226,8 +226,41 @@ test("test_offline_account_switch_isolates_mutations_and_documents", async (t) =
 
 test("test_offline_replay_blocks_later_records_after_the_oldest_record_fails", async (t) => {
 	const env = await setup(t);
+	// Same-entity conflict blocks later records for the same target entity.
+	env.respond(() => ({ ok: true, conflict: true }));
+	const sameEntityQueue = await env.seed([
+		record("first", 1, { target_key: "shared-target" }),
+		record("second", 2, { target_key: "shared-target" }),
+	]);
+	assert.equal(await sameEntityQueue.replay(), 0);
+	assert.deepEqual(
+		env.sent.map(({ id }) => id),
+		["first"],
+	);
+	assert.deepEqual(env.phases, ["conflict:first"]);
+	await remaining(env, sameEntityQueue, ["first", "second"]);
+
+	// Different-entity conflict isolates the conflicted entity while unrelated mutations keep replaying.
+	env.sent.length = 0;
+	env.phases.length = 0;
+	env.respond((route) =>
+		route === "/first" ? { ok: true, conflict: true } : { ok: true },
+	);
+	const isolatedQueue = await env.seed([
+		record("first", 1, { target_key: "entity-a" }),
+		record("second", 2, { target_key: "entity-b" }),
+	]);
+	assert.equal(await isolatedQueue.replay(), 1);
+	assert.deepEqual(
+		env.sent.map(({ id }) => id),
+		["first", "second"],
+	);
+	assert.deepEqual(env.phases, ["conflict:first", "replayed:second"]);
+	assert.equal(isolatedQueue.records[0].conflict_state, "conflict");
+	await remaining(env, isolatedQueue, ["first"]);
+
+	// Transient transport / server errors still halt the entire replay pass.
 	for (const [response, expectedPhases] of [
-		[{ ok: true, conflict: true }, ["conflict:first"]],
 		[{ ok: false }, []],
 		[{ ok: true, error: "Replay failed" }, []],
 	]) {
@@ -537,25 +570,27 @@ test("test_offline_replay_shares_single_flight_promise_across_concurrent_callers
 test("test_offline_replay_routes_409_conflict_and_lock_conflict_distinctly", async (t) => {
 	const env = await setup(t);
 
-	// HTTP 409 offline_fingerprint conflict dispatches "conflict" and stays queued.
+	// HTTP 409 offline_fingerprint conflict dispatches "conflict" and blocks subsequent
+	// mutations on the SAME entity while staying queued.
 	const conflictEnvelope = {
 		ok: false,
 		status: 409,
 		conflict: true,
 		conflict_kind: "offline_fingerprint",
-		entities: [{ key: "first", fingerprint: "server-fp" }],
+		entities: [{ key: "shared", fingerprint: "server-fp" }],
 	};
 	env.respond(() => conflictEnvelope);
 	const conflictQueue = await env.seed([
-		record("first", 1),
-		record("second", 2),
+		record("first", 1, { target_key: "shared" }),
+		record("second", 2, { target_key: "shared" }),
 	]);
 	assert.equal(await conflictQueue.replay(), 0);
 	assert.deepEqual(env.phases, ["conflict:first"]);
 	assert.deepEqual(conflictQueue.records[0].conflictResponse, conflictEnvelope);
+	assert.equal(conflictQueue.records[0].conflict_state, "conflict");
 	await remaining(env, conflictQueue, ["first", "second"]);
 
-	// HTTP 409 lock conflict blocks replay WITHOUT dispatching "conflict".
+	// HTTP 409 lock conflict blocks replay for the same entity WITHOUT dispatching "conflict".
 	for (const lockEnvelope of [
 		{ ok: false, status: 409, already_running: true, conflict_kind: "lock" },
 		{
@@ -569,7 +604,10 @@ test("test_offline_replay_routes_409_conflict_and_lock_conflict_distinctly", asy
 		env.sent.length = 0;
 		env.phases.length = 0;
 		env.respond(() => lockEnvelope);
-		const lockQueue = await env.seed([record("first", 1), record("second", 2)]);
+		const lockQueue = await env.seed([
+			record("first", 1, { target_key: "shared" }),
+			record("second", 2, { target_key: "shared" }),
+		]);
 		assert.equal(await lockQueue.replay(), 0);
 		assert.deepEqual(
 			env.sent.map(({ id }) => id),
@@ -577,6 +615,125 @@ test("test_offline_replay_routes_409_conflict_and_lock_conflict_distinctly", asy
 		);
 		assert.deepEqual(env.phases, []);
 		assert.equal(lockQueue.records[0].conflictResponse, undefined);
+		assert.equal(lockQueue.records[0].conflict_state, "locked");
 		await remaining(env, lockQueue, ["first", "second"]);
 	}
+});
+
+test("test_offline_queue_isolates_conflicts_and_permanent_4xx_while_preserving_retry_and_metadata", async (t) => {
+	const dom = createBrowser(t, {
+		formData: "native",
+		url: "https://lagniappe.test/pages/page-a",
+		html: `<nav data-nav="view"><span data-role="title">Pump Station A</span></nav>`,
+	});
+	installIndexedDB(t, dom.window);
+	const owner = document.createElement("meta");
+	owner.name = "offline-owner";
+	owner.content = "b2-owner";
+	document.head.append(owner);
+
+	const storage = await import("../../src/script/shared/offline.ts");
+	const sent = [];
+	let mode = "initial";
+	const send = async (route) => {
+		sent.push(route);
+		if (route === "/pages/page-a/form" && mode === "initial") {
+			return { ok: true, conflict: true, message: "Edited by another user." };
+		}
+		if (route === "/pages/page-gone/form") {
+			return { ok: false, status: 404, error: "Page was deleted." };
+		}
+		return { ok: true };
+	};
+
+	const { OfflineQueue } = await esmock.strict(
+		"../../src/script/shared/offlineQueue.ts",
+		{
+			"../../src/script/shared/request.ts": {
+				request: { post: send, put: send, delete: send },
+			},
+		},
+	);
+
+	const workEvents = [];
+	window.addEventListener("offline-work-changed", () => {
+		workEvents.push("changed");
+	});
+
+	const queue = new OfflineQueue({ online: true, components: {} });
+	await queue.init();
+
+	const formData = new FormData();
+	formData.set("body", "Check pressure gauge");
+	await queue.queue({
+		id: "mut-conflict",
+		kind: "page",
+		action: "update",
+		method: "PUT",
+		route: "/pages/page-a/form",
+		target_key: "page-a",
+		created_at: 1,
+		data: formData,
+	});
+	await queue.queue({
+		id: "mut-same-entity-blocked",
+		kind: "page",
+		action: "update",
+		method: "PUT",
+		route: "/pages/page-a/form-2",
+		target_key: "page-a",
+		created_at: 2,
+		fields: [],
+	});
+	await queue.queue({
+		id: "mut-404",
+		kind: "page",
+		action: "update",
+		method: "PUT",
+		route: "/pages/page-gone/form",
+		target_key: "page-gone",
+		created_at: 3,
+		fields: [],
+	});
+	await queue.queue({
+		id: "mut-note",
+		kind: "note",
+		action: "create",
+		method: "POST",
+		route: "/l/notes",
+		client_key: "offline:mut-note",
+		created_at: 4,
+		fields: [["body", "Independent Home note"]],
+	});
+
+	assert.equal(queue.records[0].source_url, "/pages/page-a");
+	assert.equal(queue.records[0].label, "Pump Station A (update)");
+	assert.equal(queue.records[3].label, "Note: Independent Home note");
+
+	// Conflict on page-a blocks page-a's 2nd edit, flags 404 on page-gone,
+	// and STILL replays the independent Home note cleanly.
+	assert.equal(await queue.replay(), 1);
+	assert.deepEqual(sent, [
+		"/pages/page-a/form",
+		"/pages/page-gone/form",
+		"/l/notes",
+	]);
+	assert.equal(queue.conflicts.length, 2);
+
+	const persisted = await storage.getOfflineMutations();
+	const persistedConflict = persisted.find((r) => r.id === "mut-conflict");
+	assert.equal(persistedConflict.conflict_state, "conflict");
+	assert.equal(persistedConflict.conflict_message, "Edited by another user.");
+	assert.equal(persistedConflict.conflictResponse, undefined);
+	assert.ok(workEvents.length > 0);
+
+	// retryOne clears conflict_state and replays page-a + its queued follow-up.
+	mode = "resolved";
+	const retried = await queue.retryOne("mut-conflict");
+	assert.equal(retried, 2);
+	assert.deepEqual(
+		queue.records.map((r) => r.id),
+		["mut-404"],
+	);
+	queue.destroy();
 });

@@ -8,17 +8,33 @@ if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
 
 from flask import Blueprint, abort, render_template
+from flask_login import current_user
 
+from lagniappe import CONFIG
 from lagniappe.reference import get_topic, grouped_topics
 from lagniappe.web.auth import logged_in
 
 help_pages = Blueprint("help", __name__)
 
 
+def _visible_help_groups():
+    groups = grouped_topics()
+    visible = []
+    is_admin = bool(getattr(current_user, "is_admin", False))
+    ai_enabled = bool(getattr(CONFIG, "AI_ENABLED", False))
+    for category_id, title, description, items in groups:
+        if category_id == "site_administration" and not is_admin:
+            continue
+        if category_id == "ai_and_automation" and not ai_enabled:
+            continue
+        visible.append((category_id, title, description, items))
+    return visible
+
+
 @help_pages.route("/")
 @logged_in
 def index() -> ResponseReturnValue:
-    return render_template("help/index.html", groups=grouped_topics())
+    return render_template("help/index.html", groups=_visible_help_groups())
 
 
 @help_pages.route("/<topic_id>")

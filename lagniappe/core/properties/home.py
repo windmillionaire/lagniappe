@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Self
 
 if TYPE_CHECKING:
@@ -6,7 +7,7 @@ if TYPE_CHECKING:
     from ..entities.entity import Entity
     from ..entities.user import User
 
-from ..definitions import Action, Fetch
+from ..definitions import Action, Fetch, FetchReason
 from ..entities import Entities
 from lagniappe.core.tools.database import get as database_get
 from .base_property import UNSET
@@ -127,9 +128,36 @@ class PageList(HomeProperty):
         return self._list
 
 
+TASK_SCOPES = frozenset({"due", "all", "unscheduled"})
+
+
+def normalize_task_scope(value: str | None) -> str:
+    normalized = (value or "").strip().casefold()
+    return normalized if normalized in TASK_SCOPES else "due"
+
+
+def _datetime_timestamp(value: object) -> float:
+    return value.timestamp() if isinstance(value, datetime) else 0.0
+
+
 class TaskList(HomeProperty):
     _id = "tasks"
     _label = "Tasks"
+
+    def __init__(
+        self,
+        *args: object,
+        user: User,
+        cursor: str | None = None,
+        scope: str | None = None,
+        **kwargs: object,
+    ) -> None:
+        super().__init__(*args, user=user, cursor=cursor, **kwargs)
+        self._scope = normalize_task_scope(scope)
+
+    @property
+    def scope(self) -> str:
+        return self._scope
 
     @property
     def list(self) -> _List[Entity]:
@@ -138,16 +166,29 @@ class TaskList(HomeProperty):
 
         hashes = self._user.properties.restrictions.task
         viewer_page = self._user.page
-        tasks = database_get.due_tasks(
-            hashes=hashes,
-            assigned_to=viewer_page,
-        )
+        if self._scope == "due":
+            tasks = database_get.due_tasks(
+                hashes=hashes,
+                assigned_to=viewer_page,
+            )
+        else:
+            tasks = database_get.open_assigned_tasks(
+                hashes=hashes,
+                assigned_to=viewer_page,
+            )
+            if self._scope == "unscheduled":
+                tasks = [
+                    task
+                    for task in tasks
+                    if getattr(task, "db", task).get("due_date") is None
+                ]
+
         task_pages = [
             viewer_page if viewer_page and page_key == viewer_page.key else page_key
             for task in tasks
             if (page_key := getattr(task, "db", task).get("page"))
         ]
-        self._list = [
+        loaded = [
             t
             # Task permission checks inherit restrictions from both the Task's
             # Form and its parent Page's Form. Treat the Pages as direct roots
@@ -157,6 +198,27 @@ class TaskList(HomeProperty):
             if t.allowed(Action.VIEW, user=self._user)
         ]
 
+        if self._scope == "all":
+            loaded.sort(
+                key=lambda t: (
+                    0 if t.db.get("due_date") is not None else 1,
+                    (
+                        _datetime_timestamp(t.db.get("due_date"))
+                        if t.db.get("due_date") is not None
+                        else -_datetime_timestamp(t.db.get("created"))
+                    ),
+                    (t.name or "").casefold(),
+                )
+            )
+        elif self._scope == "unscheduled":
+            loaded.sort(
+                key=lambda t: (
+                    -_datetime_timestamp(t.db.get("created")),
+                    (t.name or "").casefold(),
+                )
+            )
+
+        self._list = loaded
         return self._list
 
     @property
@@ -186,7 +248,19 @@ class StarredList(HomeProperty[str | int]):
             starred = []
             next_cursor = None
 
-        loaded = Entities.fetch(*starred, request=Fetch.direct())
+        loaded = list(Entities.fetch(*starred, request=Fetch.direct()))
+        needs_nested = [
+            entity
+            for entity in loaded
+            if isinstance(entity, (Entities.TASK, Entities.FILE))
+        ]
+        if needs_nested:
+            Entities.fetch(
+                *needs_nested,
+                request=Fetch.nested(
+                    because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION,
+                ),
+            )
 
         loaded_by_key = {entity.key: entity for entity in loaded}
         self._list = []
@@ -272,6 +346,67 @@ def _report_category(report: Entity) -> str:
     return "active"
 
 
+def _report_created_sort_key(report: Entity) -> float:
+    created = getattr(report, "created", None)
+    if created is not None and hasattr(created, "timestamp"):
+        try:
+            return float(created.timestamp())
+        except (TypeError, ValueError, OSError):
+            return 0.0
+    return 0.0
+
+
+def _needs_review_automation_reports(user: User) -> list[Entity]:
+    """Fetch user's Automation runs currently awaiting browser review (zero new indexes)."""
+    if getattr(user, "is_public", False) or getattr(user, "key", None) is None:
+        return []
+    from ..tools.database import automations as database_automations
+
+    try:
+        rows = database_automations.user_automations(user.key)
+    except Exception:
+        return []
+    candidate_keys = list(
+        dict.fromkeys(
+            str(row.get("last_report_key") or "").strip()
+            for row in rows
+            if row.get("last_status") == "needs_review"
+            and isinstance(row.get("last_report_key"), str)
+            and str(row.get("last_report_key")).strip()
+        )
+    )
+    if not candidate_keys:
+        return []
+    loaded = Entities.fetch(*candidate_keys, request=Fetch.direct())
+    ready: list[Entity] = []
+    for entity in loaded:
+        if not isinstance(entity, Entities.REPORT):
+            continue
+        if (
+            entity.origin == "automation"
+            and entity.available
+            and entity.status == "ready"
+            and bool((entity.proposal or {}).get("actions"))
+            and entity.properties.user.key == user.key
+        ):
+            ready.append(entity)
+    return ready
+
+
+def _merge_reports_by_created(primary: list[Entity], extra: list[Entity]) -> list[Entity]:
+    if not extra:
+        return primary
+    seen = {entity.urlsafe_key for entity in primary if getattr(entity, "urlsafe_key", None)}
+    merged = list(primary)
+    for item in extra:
+        key = getattr(item, "urlsafe_key", None)
+        if key and key not in seen:
+            seen.add(key)
+            merged.append(item)
+    merged.sort(key=_report_created_sort_key, reverse=True)
+    return merged
+
+
 class ToolsList(HomeProperty):
     _id = "tools"
     _label = "Plans & Reports"
@@ -296,7 +431,10 @@ class ToolsList(HomeProperty):
         )
         self._server_filtered = False
         self._counts: dict[str, int] | None = None
+        self._deletable_counts: dict[str, int] | None = None
         self._total_count: int | None = None
+        self._has_more_reports = False
+        self._snapshot_at: str | None = None
 
     @property
     def server_filtered(self) -> bool:
@@ -309,6 +447,24 @@ class ToolsList(HomeProperty):
         if super().list is UNSET:
             _ = self.list
         return self._counts
+
+    @property
+    def deletable_counts(self) -> dict[str, int] | None:
+        if super().list is UNSET:
+            _ = self.list
+        return self._deletable_counts
+
+    @property
+    def has_more_reports(self) -> bool:
+        if super().list is UNSET:
+            _ = self.list
+        return self._has_more_reports
+
+    @property
+    def snapshot_at(self) -> str | None:
+        if super().list is UNSET:
+            _ = self.list
+        return self._snapshot_at
 
     @property
     def total_count(self) -> int | None:
@@ -329,7 +485,7 @@ class ToolsList(HomeProperty):
 
         if self._filters is None:
             db = database_get.ai_reports(self._user, start_cursor=self.cursor)
-            self._list = (
+            loaded = (
                 [
                     entity
                     for entity in Entities.fetch(
@@ -340,6 +496,12 @@ class ToolsList(HomeProperty):
                 if db.results
                 else []
             )
+            if not self.cursor:
+                loaded = _merge_reports_by_created(
+                    loaded, _needs_review_automation_reports(self._user)
+                )
+            self._list = loaded
+            self._snapshot_at = datetime.now(UTC).isoformat()
             self.cursor = db.next_cursor
             return self._list
 
@@ -374,11 +536,25 @@ class ToolsList(HomeProperty):
             if raw_rows
             else []
         )
+        loaded = _merge_reports_by_created(
+            loaded, _needs_review_automation_reports(self._user)
+        )
+        from ..tools.ai.report_history import is_report_deletable_in_tab
+
         counts = {"active": 0, "executed": 0, "answers": 0}
+        deletable_counts = {"active": 0, "executed": 0, "answers": 0}
         for report in loaded:
-            counts[_report_category(report)] += 1
+            category = _report_category(report)
+            counts[category] += 1
+            if isinstance(report, Entities.REPORT) and is_report_deletable_in_tab(
+                report, category, check_migration=False
+            ):
+                deletable_counts[category] += 1
         self._counts = counts
+        self._deletable_counts = deletable_counts
         self._total_count = len(loaded)
+        self._has_more_reports = has_more_scan
+        self._snapshot_at = datetime.now(UTC).isoformat()
 
         if len(loaded) <= REPORT_PAGE_SIZE and not has_more_scan:
             self._server_filtered = False

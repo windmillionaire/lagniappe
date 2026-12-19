@@ -23,8 +23,19 @@
         </a>
       </nav>
     </div>
-    <div class="sm:mt-4">
-      <article class="{{ styles.card.primary }} p-4 sm:p-5">
+    <div class="mt-3 sm:mt-4">
+      <article class="px-4 sm:px-0">
+        {% set jump_sections = help_section_blocks(topic.id) | selectattr("anchor") | list %}
+        {% if jump_sections | length >= 3 %}
+          <nav aria-label="On this page"
+               data-role="help-toc"
+               class="mb-4 flex flex-wrap items-center gap-2">
+            <span class="text-xs font-medium uppercase tracking-wide text-base-medium">Sections</span>
+            {% for item in jump_sections %}
+              <a href="#{{ item.anchor }}" class="{{ styles.help.pill }}">{{ item.title }}</a>
+            {% endfor %}
+          </nav>
+        {% endif %}
         {{ body(topic) }}
       </article>
     </div>

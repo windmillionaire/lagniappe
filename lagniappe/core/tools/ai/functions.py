@@ -41,6 +41,7 @@ from .function_definitions import (
     get_entity,
     get_file,
     get_forms,
+    get_notes,
     get_pages,
     get_page_details,
     get_page_file_list,
@@ -117,8 +118,11 @@ DECLARATIONS = {
     "preview_form_schema_update": preview_form_schema_update.PREVIEW_FORM_SCHEMA_UPDATE,
     "list_workspace_resources": list_resources.LIST_WORKSPACE_RESOURCES,
     "get_my_tasks": my_tasks.GET_MY_TASKS,
+    "get_notes": get_notes.GET_NOTES,
     "get_filter_schema": workspace_filter.GET_FILTER_SCHEMA,
     "query_workspace_filter": workspace_filter.QUERY_WORKSPACE_FILTER,
+    "list_saved_filters": workspace_filter.LIST_SAVED_FILTERS,
+    "run_saved_filter": workspace_filter.RUN_SAVED_FILTER,
 }
 
 # On-site planner tools that require an active report session and are not part of
@@ -165,8 +169,11 @@ HANDLERS: dict[str, Callable[[Mapping[str, object], User], ToolResult | ToolResp
     "preview_form_schema_update": preview_form_schema_update.execute_preview_form_schema_update,
     "list_workspace_resources": list_resources.execute_list_workspace_resources,
     "get_my_tasks": my_tasks.execute_get_my_tasks,
+    "get_notes": get_notes.execute_get_notes,
     "get_filter_schema": workspace_filter.execute_get_filter_schema,
     "query_workspace_filter": workspace_filter.execute_query_workspace_filter,
+    "list_saved_filters": workspace_filter.execute_list_saved_filters,
+    "run_saved_filter": workspace_filter.execute_run_saved_filter,
 }
 
 
@@ -461,7 +468,10 @@ def execute_function_calls(
                     )
                 else:
                     debug_log(f"[ai:tool] {fc.name}({args})")
-            result, uri_parts = execute_registered_tool(fc.name, args, user)
+            from lagniappe.core.tools.auth.context import acting_as_user
+
+            with acting_as_user(user):
+                result, uri_parts = execute_registered_tool(fc.name, args, user)
             parts = list(uri_parts)
             cache[cache_key] = (result, uri_parts)
 

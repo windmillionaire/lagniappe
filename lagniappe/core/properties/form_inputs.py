@@ -141,6 +141,7 @@ class TimeInput(AIMixin, FilterMixin, ColumnMixin, SchemaProperty[datetime]):
 
     # Property Attributes
     _icon = "time"
+    input_type = "time"
 
     # Column Attributes
     _ordering = Ordering.TIME
@@ -290,14 +291,14 @@ class EmailInput(AIMixin, FilterMixin, ColumnMixin, SchemaProperty[str]):
 
     Get:
         value (str): Email address.
-        sort_value (bool): Whether an email exists (EXISTS ordering).
+        sort_value (str): Email address (LEXICAL ordering).
     """
 
     # Property Attributes
     _icon = "email"
 
     # Column Attributes
-    _ordering = Ordering.EXISTS
+    _ordering = Ordering.LEXICAL
     _editable = True
 
     def validate_submission(self, value: object) -> None:
@@ -340,14 +341,14 @@ class TelInput(AIMixin, FilterMixin, ColumnMixin, SchemaProperty[str]):
     Get:
         value (str): E.164 formatted phone number.
         form_value (str): US-formatted display string: "+1 (XXX) XXX-XXXX".
-        sort_value (bool): Whether a phone number exists (EXISTS ordering).
+        sort_value (str): Formatted phone string (LEXICAL ordering).
     """
 
     # Property Attributes
     _icon = "tel"
 
     # Column Attributes
-    _ordering = Ordering.EXISTS
+    _ordering = Ordering.LEXICAL
     _editable = True
 
     # Filter Attributes

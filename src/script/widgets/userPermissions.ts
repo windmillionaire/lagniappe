@@ -11,6 +11,28 @@ export class PublicPermissions extends FormWidget {
 			submitted: "Public Permissions Updated",
 		};
 	}
+
+	_syncPublicBadge() {
+		const badge = this.component?.elt?.querySelector<HTMLElement>(
+			"[data-role='public-status-badge']",
+		);
+		if (!badge) return;
+		const active = this.target.dataset.active === "true";
+		badge.dataset.active = String(active);
+		badge.textContent = active ? "Enabled" : "Off";
+		badge.className = active
+			? "inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold leading-4 border-project-light bg-project-bg text-project-dark"
+			: "inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold leading-4 border-base-light/70 bg-base-bg text-base-medium";
+	}
+
+	onAfterMountCommit() {
+		this._syncPublicBadge();
+	}
+
+	postreconcile() {
+		super.postreconcile();
+		this._syncPublicBadge();
+	}
 }
 
 export class GroupPermissions extends FormWidget {

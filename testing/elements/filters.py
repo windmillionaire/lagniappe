@@ -54,6 +54,7 @@ class Filters:
     SAVED_POPOVER = "[data-role='saved-popover']"
 
     SAVE_BUTTON = "button[data-role='save-filter']"
+    SAVE_POPOVER = "[data-role='save-popover']"
     RESET_BUTTON = "button[data-role='clear-filters']"
     BAR_ACTIONS = "[data-role='bar-actions']"
     MATCH_STATUS = "[data-role='match-status']"
@@ -174,6 +175,10 @@ class Filters:
         return self.form.locator(self.SAVE_BUTTON)
 
     @property
+    def save_popover(self):
+        return self.form.locator(self.SAVE_POPOVER)
+
+    @property
     def reset_button(self):
         return self.form.locator(self.RESET_BUTTON)
 
@@ -199,10 +204,16 @@ class Filters:
         expect(self.match_status).not_to_have_text("Filtering…")
         return self.badges
 
-    def save_filter(self):
+    def save_filter(self, name=None):
         expect(self.save_button).to_be_visible()
+        self.save_button.click()
+        expect(self.save_popover).to_be_visible()
+        if name is not None:
+            name_input = self.save_popover.locator("input[name='name']")
+            expect(name_input).to_be_visible()
+            name_input.fill(name)
         with self.user.page.expect_response("**/filters/*/save") as response_info:
-            self.save_button.click()
+            self.save_popover.locator("button[type='submit']").click()
         response = response_info.value
         assert response.ok, f"Saving filter failed with HTTP {response.status}"
 

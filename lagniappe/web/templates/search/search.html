@@ -1,6 +1,7 @@
 {% extends "layouts/base.html" %}
 {% set view_entry = "results" %}
 {% from 'search/results.html' import search_results %}
+{% import 'controls.html' as controls %}
 
 {% macro facet_button(facet, count=0) %}
   <button type="button"
@@ -31,10 +32,13 @@
   <div lp-view data-kind="results" class="{{ styles.layout.contentView }}">
     <div class="flex flex-col gap-4 py-4 sm:py-6 lg:py-8">
       <div data-role="search-summary"
-           class="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-base">
-        <span class="font-semibold tabular-nums text-base-dark">{{ pagination.total }} {{ 'result' if pagination.total == 1 else 'results' }}</span>
-        <span class="text-base-medium">for</span>
-        <span class="font-semibold text-base-dark">“{{ query }}”</span>
+           class="flex flex-wrap items-center justify-between gap-2 text-base">
+        <div class="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
+          <span class="font-semibold tabular-nums text-base-dark">{{ pagination.total }} {{ 'result' if pagination.total == 1 else 'results' }}</span>
+          <span class="text-base-medium">for</span>
+          <span class="font-semibold text-base-dark">“{{ query }}”</span>
+        </div>
+        {{ controls.help("search") }}
       </div>
       <div class="flex flex-row flex-nowrap items-center gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0 group/facets cursor-default"
            data-role="facets"

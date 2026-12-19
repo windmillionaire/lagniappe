@@ -61,9 +61,13 @@
       or picking a title. On <strong>Home</strong>, choose <strong>+</strong>
       next to <strong>Notes</strong>; on a page, open
       <strong>Page actions → Add note</strong> so it stays pinned right beneath
-      the page title. You can include text, a photo, or both — and on
-      <strong>Home</strong>, notes even queue while offline (waiting as
-      <strong>Pending sync</strong> until you reconnect).
+      the page title (press <strong>Ctrl/⌘+Enter</strong> to submit). You can
+      include text, a photo, or both — and both <strong>Home</strong> and
+      <strong>Page</strong> notes queue while offline (waiting as
+      <strong>Pending sync</strong> until you reconnect). Synced notes can be
+      edited inline, and Home text notes include one-click chips to promote the
+      note into a new <strong>Task</strong>, <strong>Page</strong>, or
+      <strong>AI Plan</strong> without removing the note.
     </p>
     <p>
       Every note asks <strong>Who can see this?</strong>:
@@ -83,16 +87,18 @@
     {{ heading("Collaborative documents and named versions", anchor="documents") }}
     <p>
       Every page and project has a <strong>Document</strong> tab with a
-      rich-text editor that saves continuously in the background. Multiple
-      people can edit at the same time — teammate changes appear with a brief
-      color highlight and their name, and typing <code>@</code> lets you
-      mention someone who already has access. Use the toolbar’s
-      <strong>Toggle Focus</strong> button whenever you want a full-screen
-      writing view.
+      rich-text editor that saves continuously in the background (and flushes
+      immediately when you switch tabs). Multiple people can edit at the same
+      time — teammate changes appear with a brief color highlight and their
+      name, and typing <code>@</code> lets you mention someone who already has
+      access. Even view-only readers get a reading toolbar with
+      <strong>Document Outline</strong>, <strong>Find in document</strong>
+      (<code>Ctrl/⌘+F</code>), <strong>Toggle Focus</strong> for a full-screen
+      view, and word count with reading time.
     </p>
     <dl class="grid gap-5 lg:grid-cols-2">
       {{ fact("history", "page", "Save named versions", "Open History → Pin Version whenever you reach a milestone, such as a finalized lease or seasonal checklist. You can preview or restore a pinned snapshot later.") }}
-      {{ fact("download", "file", "Download as Markdown or HTML", "From Page actions or Project actions, download the document as Markdown (.md) or HTML (.html) whenever you want an offline copy.") }}
+      {{ fact("download", "file", "Download as Markdown or HTML", "From Page actions or Project actions, download the document as Markdown (.md) or standalone HTML (.html) — preserving captions, callouts, and inline images while sanitizing @ mentions.") }}
     </dl>
     <p>
       For more on how live document merging compares to explicit form saving and
@@ -106,9 +112,11 @@
     <p>
       Attach long-term records like signed leases or warranties to a
       <strong>page</strong>, and attach job-specific receipts or photos directly
-      to a <strong>task</strong>. Lagniappe previews PDFs, images, audio, video,
-      and interactive HTML artifacts right in the browser, and you can move a
-      file to a different page or task anytime by changing its
+      to a <strong>task</strong> (a page’s <strong>Files</strong> tab also lists
+      viewable task attachments under a collapsible <strong>From tasks</strong>
+      section linking back to each task). Lagniappe previews PDFs, images,
+      audio, video, and interactive HTML artifacts right in the browser, and you
+      can move a file to a different page or task anytime by changing its
       <strong>Owner</strong> in <strong>File Info</strong>.
     </p>
     <p>
@@ -151,11 +159,15 @@
     {% endcall %}
     <p>
       On a real upload, open <strong>Further Processing</strong> to pick the
-      options supported for that file type. Check progress under
-      <strong>File Info → Text Extraction</strong>; when
-      <strong>Reload to view text</strong> appears, select it and open
-      <strong>Text Content</strong> to compare extracted words against the
-      original scan.
+      options supported for that file type — PDFs and images use OCR, Office
+      <code>.docx</code> and <code>.xlsx</code> files extract text directly, and
+      enabling <strong>Extract text</strong> turns search indexing on by default
+      (AI summaries also add retrieval terms to Search). Check progress under
+      <strong>File Info → Text Extraction</strong> — if extraction or
+      summarization fails, editors get an inline <strong>Retry</strong> checkbox
+      right beneath the error, and when extraction finishes, select
+      <strong>Reload to view text</strong> and open <strong>Text Content</strong>
+      to compare extracted words against the original file.
     </p>
   </section>
 
@@ -168,9 +180,9 @@
       <strong>Preview</strong> tab) and choose <strong>Publishing</strong>.
     </p>
     <dl class="space-y-4">
-      {{ fact("public", "page", "What visitors see", "Public pages show the document, its embedded images, and your public title and description. Documents with three or more top-level headings (H1–H3) automatically get a Table of Contents.") }}
+      {{ fact("public", "page", "What visitors see", "Public pages show the document, its embedded images, your public title and description, and your chosen sharing preview image (page photo, document image, attached image, or custom upload). Internal links to other published pages or files rewrite automatically to their /public/ URLs, while links to private items unwrap to plain text with a non-blocking warning in Publishing settings. Documents with three or more top-level headings (H1–H3) automatically get a Table of Contents.") }}
       {{ fact("private", "user", "What stays private", "Form answers, tasks, notes, and other attachments on the page stay private automatically. Project documents are always private.") }}
-      {{ fact("link", "project", "Custom links and discovery", "Set an optional readable URL under /public/your-slug (it stays reserved if you switch back to private until you clear it or delete the item). Homepage listing and search-engine indexing are controlled separately.") }}
+      {{ fact("link", "project", "Custom links and discovery", "Set an optional readable URL under /public/your-slug (it stays reserved if you switch back to private until you clear it or delete the item). Homepage listing and search-engine indexing are controlled separately, and Administrators can audit or unpublish every live public item from Admin → Site Settings → Public Pages → Published Pages & Files.") }}
     </dl>
     {% call callout("warning") %}
       <strong>Restricted records can’t be published.</strong> Pages or files

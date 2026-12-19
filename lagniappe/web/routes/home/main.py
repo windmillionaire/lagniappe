@@ -11,6 +11,7 @@ from flask import abort, request, g, make_response
 
 from flask_login import current_user
 from lagniappe.core.definitions import Action, Fetch, FetchReason, Resource
+from lagniappe.core.properties.activity import NOTE_VISIBILITIES
 from lagniappe.core.properties.home import ToolsList
 from lagniappe.core.entities import Entities
 from lagniappe.core import exceptions
@@ -108,8 +109,9 @@ def get(kind: str, *, poll_revisions: dict[str, str]) -> ResponseReturnValue:
         if raw_filters is not None
         else None
     )
+    scope = request.args.get("scope") if kind == "tasks" else None
     section = home.section(
-        kind, cursor=request.args.get("cursor"), filters=filters
+        kind, cursor=request.args.get("cursor"), filters=filters, scope=scope
     )
     if isinstance(section, ToolsList):
         render_operation_statuses(section.list, authenticated_user())
@@ -190,6 +192,60 @@ def create_note() -> ResponseReturnValue:
         authenticated_user(),
         scope="home",
         require_site_edit_for_everyone=True,
+    )
+
+
+@internal.route("/notes/<key>", methods=["PATCH"])
+@logged_in
+def update_note(key: str) -> ResponseReturnValue:
+    actor = authenticated_user()
+    note = Entities.fetch_one(key, request=Fetch.direct())
+    if not isinstance(note, Entities.NOTE):
+        return responses.not_found("Note not found")
+
+    if not note.allowed(Action.EDIT, user=actor):
+        abort(403)
+    if (
+        note.scope == "page"
+        and not (getattr(actor, "is_admin", False) or getattr(actor, "is_owner", False))
+        and note.parent is not None
+        and not note.parent.allowed(Action.VIEW, user=actor)
+    ):
+        abort(403)
+
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    if not isinstance(payload, dict) and not hasattr(payload, "get"):
+        payload = {}
+
+    raw_body = payload.get("body")
+    body = raw_body.strip() if isinstance(raw_body, str) else ""
+    has_photo = bool(note.properties.photo.value)
+    if not body and not has_photo:
+        return responses.error("Add a note before saving.")
+
+    raw_visibility = payload.get("visibility")
+    visibility = (
+        raw_visibility.strip()
+        if isinstance(raw_visibility, str) and raw_visibility.strip()
+        else (note.visibility or "private")
+    )
+    if visibility not in NOTE_VISIBILITIES:
+        return responses.error("Choose who can see this note.")
+    if (
+        note.scope == "home"
+        and visibility == "everyone"
+        and not Resource.SITE.allowed(Action.EDIT, user=actor)
+    ):
+        abort(403)
+
+    note.body = body
+    note.visibility = visibility
+    Entities.save(note)
+
+    surface = "page" if note.scope == "page" else "home"
+    return responses.entity_response(
+        responses.new_note(note, surface=surface),
+        note,
     )
 
 

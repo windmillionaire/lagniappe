@@ -263,6 +263,18 @@ class File(AssetMixin, Entity):
     def url(self) -> str:
         return url_for("files.view", key=self.urlsafe_key)
 
+    def to_ai(self, user: FieldUser = None) -> dict[str, object]:
+        values = super().to_ai(user)
+        values["is_public"] = bool(self.is_public)
+        if self.is_public:
+            from ..tools.site.public_documents import _canonical_public_target_url
+
+            if public_url := _canonical_public_target_url(self):
+                values["public_url"] = public_url
+        if self.is_artifact:
+            values["is_artifact"] = True
+        return values
+
     def _get_properties(self) -> EntityProperties:
         properties = super()._get_properties()
         properties.update(

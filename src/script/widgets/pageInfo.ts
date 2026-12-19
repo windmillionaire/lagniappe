@@ -169,6 +169,18 @@ export class PageForm extends FormWidget {
 		return this._facetElement(mount, '[data-role="categories"]');
 	}
 
+	_buildAccessSummaryElement(mount: MountedFormState) {
+		return mount.target.querySelector<HTMLElement>(
+			'[data-role="access-summary"]',
+		);
+	}
+
+	_buildReferencedByElement(mount: MountedFormState) {
+		return mount.target.querySelector<HTMLElement>(
+			'[data-role="referenced-by"]',
+		);
+	}
+
 	_buildAutofillElement(mount: MountedFormState) {
 		return sections.autofill(this, mount);
 	}
@@ -200,6 +212,8 @@ export class PageForm extends FormWidget {
 		return [
 			this._buildFormSelectElement(mount),
 			this._buildCategoriesElement(mount),
+			this._buildAccessSummaryElement(mount),
+			this._buildReferencedByElement(mount),
 			this._buildAutofillElement(mount),
 		];
 	}
@@ -375,6 +389,8 @@ export class PageInfo extends PageForm {
 		} else if (phase === "replayed") {
 			this.form?.success();
 			this.setEntityMetadata();
+		} else if (phase === "cancelled") {
+			this.form?.clearQueued();
 		}
 	}
 

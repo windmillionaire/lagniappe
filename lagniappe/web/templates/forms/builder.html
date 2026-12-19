@@ -8,12 +8,13 @@
 {% import 'controls.html' as controls %}
 {% import 'menus.html' as menus %}
 {% from 'forms/restrictions.html' import restrict_access %}
+{% import 'pages/restrictions.html' as restrictions %}
 {% set can_copy_form = Resource.FORMS.allowed(Action.CREATE) %}
 {% set can_delete_form = form.allowed(Action.DELETE) %}
 {% set can_edit_form = Resource.FORMS.allowed(Action.EDIT) %}
 {% set can_generate_form = can_edit_form and current_user.access(AI.CREATE) %}
 {% set can_restrict_form = Resource.SITE.allowed(Action.PERMISSIONS) %}
-{% set can_download_template = Resource.SITE.allowed(Action.VIEW) %}
+{% set can_download_template = (Resource.SITE.allowed(Action.VIEW) or Resource.MODELS.allowed(Action.CREATE)) and not current_user.is_public %}
 
 {% macro save() %}
   <button class="{{ styles.builder.save }}"
@@ -110,6 +111,7 @@
                 <span>Download CSV template</span>
               </a>
             {% endif %}
+            {{ menus.divider() }}
             {% if can_delete_form %}
               {{ menus.delete(url_for('forms.form_index'), "Delete Form") }}
             {% endif %}
@@ -321,8 +323,12 @@
         </div>
         <div id="form-settings-panel" data-visible="true" class="flex flex-col">
           {% if can_generate_form %}{{ generate() }}{% endif %}
-          {% if can_restrict_form %}{{ restrict_access(form) }}{% endif %}
-          {% if not can_generate_form and not can_restrict_form %}
+          {% if can_restrict_form %}
+            {{ restrict_access(form) }}
+          {% else %}
+            {{ restrictions.access_summary_card(form, "Access restrictions") }}
+          {% endif %}
+          {% if not can_generate_form and not can_restrict_form and not entity_access_summary(form).show %}
             <p data-role="empty-settings-prompt"
                class="rounded-md border border-dashed border-base-light/60 bg-base-bg/40 px-4 py-6 text-center text-sm italic text-base-medium">
               Select a field to inspect its settings.

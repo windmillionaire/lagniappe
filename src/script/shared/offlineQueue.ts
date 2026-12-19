@@ -24,6 +24,8 @@ type MutationFile = Omit<CapturedFormState["files"][number], "type"> & {
 	type?: string;
 };
 
+export type OfflineConflictState = "conflict" | "locked" | "error";
+
 interface MutationState {
 	kind?: string | null;
 	client_key?: string | null;
@@ -32,6 +34,10 @@ interface MutationState {
 	modified?: string | null;
 	fields?: MutationFields | null;
 	files?: MutationFile[] | null;
+	source_url?: string | null;
+	label?: string | null;
+	conflict_state?: OfflineConflictState | null;
+	conflict_message?: string | null;
 }
 
 export interface OfflineMutationRecord
@@ -84,7 +90,10 @@ interface QueueWidget {
 	target?: HTMLElement | null;
 	component?: Pick<QueueComponent, "formData"> | null;
 	formData?: FormData | null;
-	form?: { renderer?: { _packageSubmission?(): FormSubmission } | null } | null;
+	form?: {
+		_queued?: boolean;
+		renderer?: { _packageSubmission?(): FormSubmission } | null;
+	} | null;
 	schema?: FormSchema | null;
 	handleOfflineQueue?: Handler;
 	offline?(
@@ -130,6 +139,7 @@ interface QueuedResponse {
 
 interface ReplayResponseFields {
 	already_running?: boolean;
+	message?: string;
 }
 
 type QueueMatch =
@@ -140,13 +150,90 @@ type QueueMatch =
 
 const REPLAY_RESULT = Object.freeze({
 	BLOCKED: "blocked",
+	SKIPPED: "skipped",
 	COMPLETED: "completed",
 	REBASED: "rebased",
 });
 
 type ReplayResult =
-	| { state: typeof REPLAY_RESULT.BLOCKED | typeof REPLAY_RESULT.COMPLETED }
+	| {
+			state:
+				| typeof REPLAY_RESULT.BLOCKED
+				| typeof REPLAY_RESULT.SKIPPED
+				| typeof REPLAY_RESULT.COMPLETED;
+	  }
 	| { state: typeof REPLAY_RESULT.REBASED; record: OfflineMutationRecord };
+
+function isPermanentClientError(response: RequestResult | null | undefined) {
+	if (!response || response.ok) return false;
+	const status = response.status;
+	if (typeof status !== "number") return false;
+	return (
+		status >= 400 &&
+		status < 500 &&
+		status !== 401 &&
+		status !== 408 &&
+		status !== 429
+	);
+}
+
+function entityScopeKey(record: OfflineMutationRecord) {
+	if (record.target_key) return `target:${record.target_key}`;
+	if (record.client_key) return `client:${record.client_key}`;
+	return `id:${record.id}`;
+}
+
+function defaultSourceUrl() {
+	if (typeof window === "undefined" || !window.location) return null;
+	const pathname = window.location.pathname || "";
+	const search = window.location.search || "";
+	return pathname ? `${pathname}${search}` : null;
+}
+
+function deriveRecordLabel(
+	record: Pick<QueueInput, "kind" | "action" | "label">,
+	fields: MutationFields,
+) {
+	const explicit = record.label?.trim();
+	if (explicit) return explicit;
+	const name = fields.find(([k]) => k === "name")?.[1]?.trim();
+	const body = fields
+		.find(([k]) => k === "body")?.[1]
+		?.trim()
+		?.split(/\r?\n/)[0]
+		?.slice(0, 80);
+	const pageTitle =
+		typeof document !== "undefined"
+			? document
+					.querySelector<HTMLElement>(
+						"nav[data-nav='view'] [data-role='title'], [data-role='page-header'] [data-role='title']",
+					)
+					?.textContent?.trim() || ""
+			: "";
+	if (record.kind === "note") {
+		return body ? `Note: ${body}` : pageTitle ? `Note on ${pageTitle}` : "Note";
+	}
+	if (record.kind === "task") {
+		if (record.action === "complete") {
+			return name ? `Complete task: ${name}` : "Task completion";
+		}
+		return name ? `Task: ${name}` : "Task";
+	}
+	if (name) return name;
+	if (pageTitle) return `${pageTitle} (${record.action || "update"})`;
+	if (record.kind) return `${record.kind} ${record.action || "change"}`;
+	return "Saved offline change";
+}
+
+function notifyOfflineWorkChanged() {
+	if (
+		typeof window !== "undefined" &&
+		typeof window.dispatchEvent === "function" &&
+		typeof CustomEvent === "function"
+	) {
+		window.dispatchEvent(new CustomEvent("offline-work-changed"));
+	}
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -179,6 +266,10 @@ function isOfflineMutation(
 		isOptionalText(record.target_key) &&
 		isOptionalText(record.fingerprint) &&
 		isOptionalText(record.modified) &&
+		isOptionalText(record.source_url) &&
+		isOptionalText(record.label) &&
+		isOptionalText(record.conflict_state) &&
+		isOptionalText(record.conflict_message) &&
 		(record.fields == null ||
 			(Array.isArray(record.fields) &&
 				record.fields.every(
@@ -475,10 +566,37 @@ export class OfflineQueue {
 		return pending;
 	}
 
+	get conflicts() {
+		return this._sortedRecords().filter((record) =>
+			Boolean(record.conflict_state || record.conflictResponse),
+		);
+	}
+
+	get pendingCount() {
+		return this.records.length;
+	}
+
+	async retryOne(id: string) {
+		if (this._destroyed || !this.view.online) return 0;
+		const existing = this.records.find((record) => record.id === id);
+		if (!existing) return 0;
+		const cleared: OfflineMutationRecord = {
+			...existing,
+			conflict_state: null,
+			conflict_message: null,
+		};
+		delete cleared.conflictResponse;
+		await this._store(cleared);
+		return this.replay();
+	}
+
 	async _runReplay(): Promise<number> {
 		let completed = 0;
+		const blockedEntities = new Set<string>();
 		for (const record of this._sortedRecords()) {
 			if (this._destroyed) return completed;
+			const scopeKey = entityScopeKey(record);
+			if (blockedEntities.has(scopeKey)) continue;
 			let current = record;
 			while (current) {
 				if (this._destroyed) return completed;
@@ -489,6 +607,10 @@ export class OfflineQueue {
 					continue;
 				}
 				if (result.state === REPLAY_RESULT.BLOCKED) return completed;
+				if (result.state === REPLAY_RESULT.SKIPPED) {
+					blockedEntities.add(scopeKey);
+					break;
+				}
 				if (result.state === REPLAY_RESULT.COMPLETED) {
 					completed += 1;
 					break;
@@ -497,6 +619,20 @@ export class OfflineQueue {
 			}
 		}
 		return completed;
+	}
+
+	async _flagConflict(
+		record: OfflineMutationRecord,
+		state: OfflineConflictState,
+		message: string,
+		conflictResponse?: RequestResult,
+	) {
+		record.conflict_state = state;
+		record.conflict_message = message;
+		if (conflictResponse) {
+			record.conflictResponse = conflictResponse;
+		}
+		await this._store(record);
 	}
 
 	async _replayRecord(record: OfflineMutationRecord): Promise<ReplayResult> {
@@ -512,7 +648,14 @@ export class OfflineQueue {
 			return { state: REPLAY_RESULT.COMPLETED };
 		}
 		if (response?.conflict_kind === "lock" || response?.already_running) {
-			return { state: REPLAY_RESULT.BLOCKED };
+			await this._flagConflict(
+				record,
+				"locked",
+				response.message ||
+					response.error ||
+					"Another background update is currently running on this item.",
+			);
+			return { state: REPLAY_RESULT.SKIPPED };
 		}
 		if (response?.conflict) {
 			if (this._destroyed) return { state: REPLAY_RESULT.BLOCKED };
@@ -527,9 +670,29 @@ export class OfflineQueue {
 			if (this._destroyed) return { state: REPLAY_RESULT.BLOCKED };
 			const rebased = this.records.find((queued) => queued.id === record.id);
 			if (!rebased || rebased.fingerprint === attemptedFingerprint) {
-				return { state: REPLAY_RESULT.BLOCKED };
+				if (rebased) {
+					await this._flagConflict(
+						rebased,
+						"conflict",
+						response.message ||
+							response.error ||
+							"Changed on the server while you were offline.",
+						response,
+					);
+				}
+				return { state: REPLAY_RESULT.SKIPPED };
 			}
 			return { state: REPLAY_RESULT.REBASED, record: rebased };
+		}
+		if (isPermanentClientError(response)) {
+			await this._flagConflict(
+				record,
+				"error",
+				response?.error ||
+					response?.message ||
+					`Could not sync this change (HTTP ${response?.status}).`,
+			);
+			return { state: REPLAY_RESULT.SKIPPED };
 		}
 		if (!response?.ok || response.error) {
 			return { state: REPLAY_RESULT.BLOCKED };
@@ -537,6 +700,7 @@ export class OfflineQueue {
 
 		await deleteOfflineMutations([record.id]);
 		this.records = this.records.filter((queued) => queued.id !== record.id);
+		notifyOfflineWorkChanged();
 		if (this._destroyed) return { state: REPLAY_RESULT.COMPLETED };
 		const targets = this.targets;
 		const mountedUpdateTargets =
@@ -555,7 +719,7 @@ export class OfflineQueue {
 			targets.filter((target) => !mountedUpdateTargets.includes(target)),
 		);
 		if (record.method === "PUT") {
-			await this._pollMountedUpdate(record, mountedUpdateTargets);
+			await this._pollMountedUpdate(record, mountedUpdateTargets, response);
 		}
 		return { state: REPLAY_RESULT.COMPLETED };
 	}
@@ -571,11 +735,32 @@ export class OfflineQueue {
 	async _pollMountedUpdate(
 		record: OfflineMutationRecord,
 		targets = this._mountedUpdateTargets(record),
+		response?: RequestResult,
 	) {
 		if (!targets.length) return;
 		const watcher =
 			this.view.EditWatcher || (await this.view.ensureEditWatcher?.());
 		await watcher?.invalidate?.(record.target_key);
+		if (this._destroyed) return;
+		if (
+			this.records.some((pending) => pending.target_key === record.target_key)
+		) {
+			return;
+		}
+		const stillQueued = targets.filter(
+			(target) => target.form?._queued === true,
+		);
+		if (stillQueued.length) {
+			await this._dispatch(
+				{
+					phase: "replayed",
+					queue: this,
+					record,
+					response,
+				},
+				stillQueued,
+			);
+		}
 	}
 
 	async rebaseSubmit(
@@ -597,7 +782,12 @@ export class OfflineQueue {
 				(file) => !currentFileNames.has(file.name),
 			),
 		);
-		const rebased = {
+		const formControls = Array.from(
+			widget.target?.querySelectorAll?.("[data-combobox-id]") || [],
+		)
+			.map(selectedFormControl)
+			.filter((control) => control !== null);
+		const rebased: OfflineMutationRecord = {
 			...record,
 			fingerprint: fingerprint || record.fingerprint || null,
 			modified: modified || record.modified || null,
@@ -606,8 +796,11 @@ export class OfflineQueue {
 				record.renderer_submission ??
 				null,
 			renderer_schema: widget.schema ?? record.renderer_schema ?? null,
+			form_controls: formControls.length ? formControls : record.form_controls,
 			fields: serialized.fields,
 			files: serialized.files,
+			conflict_state: null,
+			conflict_message: null,
 		};
 		delete rebased.conflictResponse;
 
@@ -660,6 +853,10 @@ export class OfflineQueue {
 			form_controls: record.form_controls || [],
 			fields: serialized.fields,
 			files: serialized.files,
+			source_url: record.source_url ?? defaultSourceUrl(),
+			label: deriveRecordLabel(record, serialized.fields),
+			conflict_state: record.conflict_state ?? null,
+			conflict_message: record.conflict_message ?? null,
 			created_at: record.created_at || Date.now(),
 		};
 	}
@@ -695,6 +892,7 @@ export class OfflineQueue {
 		await deleteOfflineMutations(records.map((record) => record.id));
 		const ids = new Set(records.map((record) => record.id));
 		this.records = this.records.filter((record) => !ids.has(record.id));
+		notifyOfflineWorkChanged();
 		await Promise.all(
 			records.map((record) => {
 				return this._dispatch({
@@ -718,11 +916,19 @@ export class OfflineQueue {
 	}
 
 	async _store(record: OfflineMutationRecord) {
-		await setOfflineMutation(record);
-		this.records = [
-			...this.records.filter((existing) => existing.id !== record.id),
-			record,
-		];
+		const { conflictResponse: _ephemeral, ...persistable } = record;
+		await setOfflineMutation(persistable);
+		const existingIndex = this.records.findIndex(
+			(existing) => existing.id === record.id,
+		);
+		if (existingIndex >= 0) {
+			this.records = this.records.map((existing, index) =>
+				index === existingIndex ? record : existing,
+			);
+		} else {
+			this.records = [...this.records, record];
+		}
+		notifyOfflineWorkChanged();
 	}
 
 	_sortedRecords() {

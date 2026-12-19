@@ -19,14 +19,14 @@
     </div>
     <div id="layout" class="{{ styles.entity.cards }} sm:mt-4">
       <aside data-kind="user"
-             class="{{ styles.card.secondary }} overflow-hidden md:min-h-[32rem] group-data-[empty=true]/view:hidden sm:group-data-[empty=true]/view:hidden">
-        <div class="{{ styles.layout.nav.mobile }} mt-4 h-16 py-3 font-semibold md:mt-0 md:h-auto md:border-0 md:bg-surface md:px-6 md:py-5">
-          <span data-role="title" class="hidden md:inline">Conversations</span>
+             class="{{ styles.card.secondary }} overflow-hidden sm:min-h-[32rem] group-data-[empty=true]/view:hidden sm:group-data-[empty=true]/view:hidden">
+        <div class="{{ styles.layout.nav.mobile }} mt-4 h-16 py-3 font-semibold sm:mt-0 sm:h-auto sm:border-0 sm:bg-surface sm:px-6 sm:py-5">
+          <span data-role="title" class="hidden sm:inline">Conversations</span>
           <button type="button"
                   data-role="conversation-selector"
                   data-kind="user"
                   aria-label="Conversation"
-                  class="{{ styles.select.button }} form-input ml-4 hidden min-w-0 flex-1 justify-between md:hidden">
+                  class="{{ styles.select.button }} form-input ml-4 hidden min-w-0 flex-1 justify-between sm:hidden">
             <span data-role="conversation-selector-label" class="truncate"></span>
             {{ render_icon("menu", "shrink-0") }}
           </button>
@@ -58,7 +58,7 @@
           </span>
         </div>
         <div data-role="conversation-list"
-             class="{{ styles.list.container }} hidden md:block"></div>
+             class="{{ styles.list.container }} hidden sm:block"></div>
         <button type="button"
                 data-action="load-conversations"
                 class="hidden w-full p-3 text-sm font-medium text-user-default">
@@ -66,8 +66,8 @@
         </button>
       </aside>
       <section data-kind="user"
-               class="{{ styles.card.primary }} -mt-px flex min-h-[32rem] flex-col overflow-hidden md:mt-0 group-data-[empty=true]/view:min-h-[18rem]">
-        <div class="hidden md:group-data-[empty=false]/view:block">
+               class="{{ styles.card.primary }} -mt-px flex min-h-[32rem] flex-col overflow-hidden sm:mt-0 group-data-[empty=true]/view:min-h-[18rem]">
+        <div class="hidden sm:group-data-[empty=false]/view:block">
           <div data-role="message-header" class="{{ styles.layout.nav.title }}">
             <span class="font-medium">Choose a conversation</span>
           </div>

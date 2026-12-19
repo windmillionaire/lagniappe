@@ -17,6 +17,7 @@ export interface ElementSchema extends Omit<FormFieldSchema, "type" | "input"> {
 
 interface ConditionSource {
 	schema: ElementSchema;
+	elt?: HTMLElement | null;
 	active?(value: unknown): boolean;
 }
 

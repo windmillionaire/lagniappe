@@ -2,6 +2,7 @@ from typing import TypedDict
 
 
 import json
+import re
 from copy import deepcopy
 
 from ..definitions import Ordering
@@ -60,6 +61,29 @@ def _todo_items(value: object, *, allow_scalar: bool = False) -> list[TodoItem]:
     return items
 
 
+_CHECKLIST_PREFIX_RE = re.compile(r"^(?:[-*]\s*)?\[([ xX])\]\s*(.*)$")
+
+
+def _parse_checklist_text(value: str) -> list[TodoItem]:
+    """Parse newline- or semicolon-delimited checklist text with optional [x]/[ ] markers."""
+    raw = value.strip()
+    if not raw:
+        return []
+    parts = [part.strip() for part in re.split(r"[\r\n]+|;\s*", raw) if part.strip()]
+    items: list[TodoItem] = []
+    for part in parts:
+        match = _CHECKLIST_PREFIX_RE.match(part)
+        if match:
+            checked = match.group(1).lower() == "x"
+            text = match.group(2).strip()
+        else:
+            checked = False
+            text = part
+        if text:
+            items.append({"text": text, "checked": checked})
+    return items
+
+
 class TodoList(SearchMixin, AIMixin, ColumnMixin, SchemaProperty[TodoValue]):
     """Ordered single-line checklist stored as text/checked item objects."""
 
@@ -93,7 +117,17 @@ class TodoList(SearchMixin, AIMixin, ColumnMixin, SchemaProperty[TodoValue]):
 
     def validate_import(self, value: object) -> None:
         """Raise on malformed input so the importer rejects the whole row."""
-        items = _todo_items(value, allow_scalar=True)
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped.startswith(("{", "[")):
+                try:
+                    items = _todo_items(json.loads(stripped), allow_scalar=True)
+                except (TypeError, json.JSONDecodeError, ValidationError):
+                    items = _parse_checklist_text(stripped)
+            else:
+                items = _parse_checklist_text(stripped)
+        else:
+            items = _todo_items(value, allow_scalar=True)
         if items:
             self._value = {"items": items}
         else:

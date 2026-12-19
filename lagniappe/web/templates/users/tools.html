@@ -19,14 +19,19 @@
 {% endmacro %}
 
 {% macro public_permissions(group, sections=None) %}
+  {% set public_enabled = (group.properties.permissions.enabled if group and group.properties is defined else (group.active if group and group.active is defined else false)) %}
+  {% set is_saved = (group.modified is not none) if (group and group.modified is defined) else true %}
   <form data-widget="PublicPermissions"
-        lp-entity
+        {% if is_saved %}
+          lp-entity
+          data-key="{{ group.urlsafe_key }}"
+          data-fingerprint="{{ group.fingerprint }}"
+        {% endif %}
         lp-update
         lp-load
         {% if sections is not none %}loaded{% endif %}
-        data-key="{{ group.urlsafe_key }}"
+        data-active="{{ public_enabled|yesno }}"
         data-delete="false"
-        data-fingerprint="{{ group.fingerprint }}"
         data-route="{{ url_for('users.public_permissions') }}"
         data-help="public_permissions"
         data-title="Public Permissions"
@@ -39,7 +44,9 @@
     {% if sections is not none %}
       {{ permissions.sections(sections) }}
     {% endif %}
-    {{ controls.edited_marker(url_for('users.public_permissions')) }}
+    {% if is_saved %}
+      {{ controls.edited_marker(url_for('users.public_permissions')) }}
+    {% endif %}
     {% if sections is not none %}
       <button type="submit" class="{{ styles.button.submit }}"></button>
     {% endif %}
@@ -63,7 +70,7 @@
   </form>
 {% endmacro %}
 
-{% macro group_permissions(group, sections=None) %}
+{% macro group_permissions(group, sections=None, member_summary=None, restricted_items=None) %}
   <form data-widget="GroupPermissions/{{ group.hash }}"
         lp-entity
         lp-update
@@ -87,6 +94,63 @@
         <input type="text" name="name" value="{{ group.name }}" autocomplete="off" data-1p-ignore class="{{ styles.input }}">
       </label>
       {{ permissions.sections(sections) }}
+      {% if member_summary is not none or restricted_items is not none %}
+        <div data-role="group-impact" class="grid grid-cols-1 gap-3 border-t border-base-light/50 pt-4 sm:grid-cols-2">
+          {% if member_summary is not none %}
+            <section data-role="group-members" class="flex flex-col gap-2 rounded-md border border-base-light/60 bg-base-bg/40 p-3 text-sm">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-xs font-semibold uppercase tracking-wide text-base-medium">Members</h3>
+                <span class="inline-flex items-center justify-center rounded-md border border-base-light/60 bg-surface px-2 py-0.5 text-xs font-semibold leading-4 text-base-dark">{{ member_summary.total_count }}</span>
+              </div>
+              {% if member_summary.members %}
+                <div class="flex flex-wrap gap-1.5">
+                  {% for member in member_summary.members %}
+                    {% if member.url %}
+                      <a href="{{ member.url }}"
+                         class="inline-flex items-center gap-1 rounded border border-base-light/60 bg-surface px-2 py-0.5 text-xs font-medium text-user-default hover:underline">
+                        {{ render_icon("user", "icon-xs") }}
+                        <span>{{ member.name }}</span>
+                      </a>
+                    {% else %}
+                      <span class="inline-flex items-center gap-1 rounded border border-base-light/60 bg-surface px-2 py-0.5 text-xs font-medium text-base-dark">
+                        {{ render_icon("user", "icon-xs") }}
+                        <span>{{ member.name }}</span>
+                      </span>
+                    {% endif %}
+                  {% endfor %}
+                  {% if member_summary.total_count > member_summary.members|length %}
+                    <span class="self-center text-xs text-base-medium">+{{ member_summary.total_count - member_summary.members|length }} more</span>
+                  {% endif %}
+                </div>
+              {% else %}
+                <p class="text-xs text-base-medium">No members assigned yet.</p>
+              {% endif %}
+            </section>
+          {% endif %}
+          {% if restricted_items is not none %}
+            <section data-role="group-restricted-items" class="flex flex-col gap-2 rounded-md border border-base-light/60 bg-base-bg/40 p-3 text-sm">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-xs font-semibold uppercase tracking-wide text-base-medium">Pages &amp; Forms restricted to this group</h3>
+                <span class="inline-flex items-center justify-center rounded-md border border-base-light/60 bg-surface px-2 py-0.5 text-xs font-semibold leading-4 text-base-dark">{{ restricted_items|length }}</span>
+              </div>
+              {% if restricted_items %}
+                <div class="flex flex-wrap gap-1.5">
+                  {% for item in restricted_items %}
+                    <a href="{{ item.url }}"
+                       data-kind="{{ item.kind }}"
+                       class="inline-flex items-center gap-1 rounded border border-base-light/60 bg-surface px-2 py-0.5 text-xs font-medium text-kind-default hover:underline">
+                      {{ render_icon(item.kind, "icon-xs") }}
+                      <span>{{ item.name }}</span>
+                    </a>
+                  {% endfor %}
+                </div>
+              {% else %}
+                <p class="text-xs text-base-medium">No pages or forms are restricted to this group.</p>
+              {% endif %}
+            </section>
+          {% endif %}
+        </div>
+      {% endif %}
     {% endif %}
     {{ controls.edited_marker(url_for('users.group_permissions', key=group.urlsafe_key)) }}
     {% if sections is not none %}
@@ -95,28 +159,58 @@
   </form>
 {% endmacro %}
 
-{% macro group_nav(groups) %}
-  <div class="{{ styles.index.tools.selector.container }}"
-       data-role="group-selectors">
-    {% if Resource.USER_GROUPS.allowed(Action.CREATE) %}
-      <button type="button"
-              class="flex flex-row items-center gap-1 rounded-md bg-user-solid px-3 py-2 font-semibold text-white shadow-xs hover:bg-user-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-user-dark loader"
-              lp-show="user-groups:CreateUserGroup">
-        {{ render_icon("add") }}
-        <span>New Group</span>
-      </button>
-    {% endif %}
+{% macro group_nav(groups, public_group=None) %}
+  <div class="flex flex-col gap-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <p class="text-sm text-base-medium">Manage workspace access groups and public visitor permissions.</p>
+      {% if Resource.USER_GROUPS.allowed(Action.CREATE) %}
+        <button type="button"
+                data-role="new-group-button"
+                data-kind="user"
+                class="inline-flex flex-row items-center gap-1.5 rounded-md border border-base-light/70 bg-surface px-3 py-1.5 text-sm font-semibold text-user-default shadow-2xs transition-colors hover:border-user-default/60 hover:bg-user-bg/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-user-default loader"
+                lp-show="user-groups:CreateUserGroup">
+          {{ render_icon("add", "icon-sm") }}
+          <span>New Group</span>
+        </button>
+      {% endif %}
+    </div>
     {% if Resource.SITE.allowed(Action.PERMISSIONS) %}
+      {% set public_enabled = (public_group.properties.permissions.enabled if public_group and public_group.properties is defined else (public_group.active if public_group and public_group.active is defined else false)) %}
       <button type="button"
-              class="{{ styles.index.tools.selector.show }}"
+              data-role="public-group-selector"
+              data-kind="user"
+              class="flex w-full items-center justify-between gap-3 rounded-lg border border-base-light/70 bg-surface px-3.5 py-2.5 text-left transition-colors hover:border-user-default/60 hover:bg-user-bg/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-user-default loader"
               lp-show="user-groups:PublicPermissions">
-        {{ render_icon("public") }}
-        <span>Public</span>
+        <span class="flex min-w-0 items-center gap-3">
+          {{ render_icon("public", "shrink-0 text-user-default") }}
+          <span class="flex min-w-0 flex-col">
+            <span class="text-sm font-semibold text-base-dark">Public</span>
+            <span class="text-xs text-base-medium">Unauthenticated visitors and public sign-in access</span>
+          </span>
+        </span>
+        <span class="flex shrink-0 items-center gap-2">
+          <span data-role="public-status-badge"
+                data-active="{{ public_enabled|yesno }}"
+                class="inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold leading-4 {{ 'border-project-light bg-project-bg text-project-dark' if public_enabled else 'border-base-light/70 bg-base-bg text-base-medium' }}">
+            {{ 'Enabled' if public_enabled else 'Off' }}
+          </span>
+          {{ render_icon("next", "icon-sm text-base-medium") }}
+        </span>
       </button>
     {% endif %}
-    {%- for g in groups %}
-      {{ group_selector(g) }}
-    {% endfor -%}
+    <div class="flex flex-col gap-2">
+      <h3 class="text-xs font-semibold uppercase tracking-wide text-base-medium">Custom Groups</h3>
+      <div class="{{ styles.index.tools.selector.container }}" data-role="group-selectors">
+        {%- for g in groups %}
+          {{ group_selector(g) }}
+        {% endfor -%}
+      </div>
+      <p data-role="groups-empty"
+         {% if groups %}hidden{% endif %}
+         class="rounded-lg border border-dashed border-base-light/70 bg-base-bg/40 px-4 py-4 text-center text-sm text-base-medium">
+        No custom groups yet. Create one to grant scoped workspace permissions or restrict pages and forms.
+      </p>
+    </div>
   </div>
 {% endmacro %}
 
@@ -125,8 +219,11 @@
           class="{{ styles.index.tools.selector.show }}"
           data-key="{{ group.urlsafe_key }}"
           lp-show="user-groups:GroupPermissions/{{ group.hash }}">
-    {{ render_icon("group") }}
-    <span data-role="group-name">{{ group.name }}</span>
+    <span class="flex min-w-0 items-center gap-2.5">
+      {{ render_icon("group", "shrink-0 text-user-default") }}
+      <span data-role="group-name" class="truncate text-sm">{{ group.name }}</span>
+    </span>
+    {{ render_icon("next", "icon-sm shrink-0 text-base-medium") }}
   </button>
 {% endmacro %}
 
@@ -155,7 +252,7 @@
          data-close="tools"
          data-help="user_groups"
          data-controls="true">
-      <div class="flex flex-col gap-6 group/form">{{ group_nav(groups) }}</div>
+      <div class="flex flex-col gap-6 group/form">{{ group_nav(groups, public_group) }}</div>
     </nav>
     {{ public_permissions(public_group) }}
     {{ create_user_group() }}

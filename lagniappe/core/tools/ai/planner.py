@@ -73,7 +73,15 @@ REPORT_READ_TOOLS = (
     "query_workspace_filter",
 )
 _URL_IMAGE_ELIGIBLE_ACTIONS = frozenset(
-    {"set_page_image", "create_page", "append_page_document", "replace_page_document"}
+    {
+        "set_page_image",
+        "create_page",
+        "append_page_document",
+        "replace_page_document",
+        "create_project",
+        "append_project_document",
+        "replace_project_document",
+    }
 )
 
 
@@ -100,6 +108,7 @@ def report_response_schema() -> ReportResponseSchema:
             "issues": {"type": "array", "items": {"type": "string"}},
             "actions": {"type": "array", "items": {"type": "object"}},
             "file_usage": file_usage_schema(),
+            "nothing_to_report": {"type": "boolean"},
         },
         "required": ["summary", "confidence", "issues", "actions", "file_usage"],
         "additionalProperties": False,
@@ -314,6 +323,49 @@ def report_prompt(
     prompt.add_workspace_concepts(LAGNIAPPE_WORKSPACE_CONCEPTS)
     prompt.add_context("current_date", dates.user_today(user).date().isoformat())
     prompt.add_context("user_instructions", report.instructions)
+    scope = report.db.get("scope")
+    if isinstance(scope, Mapping) and scope.get("kind") and scope.get("hash"):
+        scope_kind = str(scope.get("kind"))
+        scope_hash = str(scope.get("hash"))
+        scope_name = str(scope.get("name") or "")
+        prompt.add_context(
+            "focused_scope",
+            {
+                "kind": scope_kind,
+                "hash": scope_hash,
+                "name": scope_name,
+            },
+        )
+        if scope_kind == "filter":
+            scope_hint = (
+                f"The user launched this request from Saved Filter '{scope_name}' ({scope_hash}). "
+                f"Start by inspecting it with run_saved_filter(id='{scope_hash}') unless the instructions clearly ask about something else."
+            )
+        elif scope_kind == "page":
+            scope_hint = (
+                f"The user launched this request from Page '{scope_name}' ({scope_hash}). "
+                f"Start by inspecting this page with get_page_details(id='{scope_hash}') unless the instructions clearly ask about something else."
+            )
+        elif scope_kind == "category":
+            scope_hint = (
+                f"The user launched this request from Category '{scope_name}' ({scope_hash}). "
+                f"Start by inspecting this category with get_category_details(id='{scope_hash}') or get_category_pages(id='{scope_hash}') unless the instructions clearly ask about something else."
+            )
+        elif scope_kind == "project":
+            scope_hint = (
+                f"The user launched this request from Project '{scope_name}' ({scope_hash}). "
+                f"Start by inspecting this project with get_entities(ids=['{scope_hash}']) or query_workspace_filter unless the instructions clearly ask about something else."
+            )
+        elif scope_kind == "file":
+            scope_hint = (
+                f"The user launched this request from File '{scope_name}' ({scope_hash}). "
+                f"Start by inspecting this file with get_file(id='{scope_hash}') unless the instructions clearly ask about something else."
+            )
+        else:
+            scope_hint = (
+                f"The user launched this request from {scope_kind} '{scope_name}' ({scope_hash})."
+            )
+        prompt.add_instructions(scope_hint)
     if report.db.get("correction"):
         prompt.add_context("corrected_execution", report.db["correction"])
         prompt.add_instructions("This is a corrective plan. Read current workspace state. Propose only additional changes needed; do not replay successful creations. Automatic deletion is unsupported; identify manual cleanup. Append document additions; replace a whole document only when explicitly requested, preserving its previous version. Selective inline edits remain manual.")

@@ -253,3 +253,131 @@ def test_clear_and_delete_with_state_return_published_notification_state(monkeyp
     deleted, state2 = notification_service.delete_ordinary_notification_with_state(user, "k1")
     assert deleted is True
     assert state2 == published_state
+
+
+@pytest.mark.unit
+def test_task_completion_notifies_assigner_and_skips_self_completion(monkeypatch):
+    from datetime import UTC, datetime
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities.page import Page
+    from lagniappe.core.entities.task import Task
+    from lagniappe.core.entities.user import User
+    from lagniappe.core.tools.database import get as database_get
+    from lagniappe.core.tools.database import utility as database_utility
+
+    def _make_key(kind: str, ident: int | str) -> Key:
+        return Key(kind, ident, project="test-project")
+
+    def _make_user(ident: int, *, name: str, email: str) -> tuple[User, Page]:
+        page_row = DatastoreEntity(_make_key("instances", f"user-page-{ident}"))
+        page_row.update(
+            {"type": "page", "name": name, "hash": f"upage{ident:04d}", "active": True}
+        )
+        user_row = DatastoreEntity(_make_key("users", f"user-{ident}"))
+        user_row.update(
+            {
+                "name": name,
+                "email": email,
+                "hash": f"uhash{ident:04d}",
+                "active": True,
+                "owner": False,
+                "admin": True,
+                "public": False,
+                "page": page_row.key,
+                "groups": [],
+                "last_login": datetime(2026, 12, 18, 8, 0, tzinfo=UTC),
+            }
+        )
+        user = User(user_row)
+        user._testing = True
+        user.properties.groups._value = []
+        user.properties.permissions._value = {}
+        page_row["user"] = user.key
+        page = Page(page_row)
+        page.properties.user._value = user
+        user.properties.page._value = page
+        return user, page
+
+    monkeypatch.setattr(database_get, "entities", lambda *_keys: [])
+    monkeypatch.setattr(database_get, "entity", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        database_utility,
+        "create_named_key",
+        lambda kind, ident, parent=None: Key(
+            *(
+                (parent.key if hasattr(parent, "key") else parent).flat_path
+                if parent is not None
+                else ()
+            ),
+            kind,
+            ident,
+            project="test-project",
+        ),
+    )
+    assigner, assigner_page = _make_user(10, name="Morgan", email="morgan@example.com")
+    completer, completer_page = _make_user(11, name="Casey", email="casey@example.com")
+    task_row = DatastoreEntity(_make_key("instances", "task-1"))
+    task_row.update(
+        {
+            "type": "task",
+            "name": "Inspect pump",
+            "hash": "taskhash001",
+            "active": True,
+            "completed": False,
+            "page": completer_page.key,
+            "assigned_by": assigner_page.key,
+        }
+    )
+    task = Task(task_row)
+    task.properties.page._value = completer_page
+    task.properties.assigned_by._value = assigner_page
+    task.properties.form._value = None
+    task.properties.project._value = None
+    task.properties.model._value = None
+    task.properties.groups._value = []
+    task.properties.linked_pages._value = []
+    task.properties.files._value = []
+
+    task.complete(user=completer)
+
+    intents = [
+        intent
+        for intent in task.mutation_intents
+        if intent.reason == "task-completion-notice"
+    ]
+    assert len(intents) == 1
+    notice = intents[0].entity
+    assert notice.parent.key == assigner.key
+    assert notice.db["event_type"] == "task_completion"
+    assert "Casey completed" in notice.body
+
+    # Self-completion must not create a completion notice.
+    task2_row = DatastoreEntity(_make_key("instances", "task-2"))
+    task2_row.update(
+        {
+            "type": "task",
+            "name": "Self task",
+            "hash": "taskhash002",
+            "active": True,
+            "completed": False,
+            "page": assigner_page.key,
+            "assigned_by": assigner_page.key,
+        }
+    )
+    task2 = Task(task2_row)
+    task2.properties.page._value = assigner_page
+    task2.properties.assigned_by._value = assigner_page
+    task2.properties.form._value = None
+    task2.properties.project._value = None
+    task2.properties.model._value = None
+    task2.properties.groups._value = []
+    task2.properties.linked_pages._value = []
+    task2.properties.files._value = []
+
+    task2.complete(user=assigner)
+    assert not [
+        intent
+        for intent in task2.mutation_intents
+        if intent.reason == "task-completion-notice"
+    ]

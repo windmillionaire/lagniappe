@@ -243,6 +243,7 @@ class _DocumentMarkdownConverter(MarkdownConverter):
         self,
         *,
         owned_images: Mapping[str, str] | None = None,
+        use_asset_urls: bool = False,
         heading_style: str = "ATX",
         bullets: str = "-",
         code_language_callback=None,
@@ -253,13 +254,14 @@ class _DocumentMarkdownConverter(MarkdownConverter):
             code_language_callback=code_language_callback,
         )
         self._owned_images = dict(owned_images or {})
+        self._use_asset_urls = use_asset_urls
 
     def _doc_image_token(self, src: object) -> str | None:
         if not src or not self._owned_images:
             return None
         for name, url in self._owned_images.items():
             if _same_resource_url(src, url):
-                return f"{DOC_IMAGE_PREFIX}{name}"
+                return url if self._use_asset_urls else f"{DOC_IMAGE_PREFIX}{name}"
         return None
 
     def convert_img(self, el, text, parent_tags):
@@ -719,22 +721,25 @@ def document_edit_projection(
     *,
     has_snapshot: bool,
     owned_images: Mapping[str, str] | None = None,
+    key_prefix: str = "page_document_markdown",
 ) -> dict[str, object]:
     """Return Markdown and indicate whether replacing the document would preserve its structure."""
+    complete_key = f"{key_prefix}_complete"
+    truncated_key = f"{key_prefix}_truncated"
     if not source:
         return {
-            "page_document_markdown": "",
-            "page_document_markdown_complete": not has_snapshot,
-            "page_document_markdown_truncated": False,
+            key_prefix: "",
+            complete_key: not has_snapshot,
+            truncated_key: False,
         }
 
     # Bound the input as well as the projection. Never parse a fragment cut
     # through a tag or present a partial document as a replacement.
     if len(source.encode()) > 4 * MAX_EDIT_MARKDOWN_BYTES:
         return {
-            "page_document_markdown": "",
-            "page_document_markdown_complete": False,
-            "page_document_markdown_truncated": True,
+            key_prefix: "",
+            complete_key: False,
+            truncated_key: True,
         }
 
     try:
@@ -742,16 +747,16 @@ def document_edit_projection(
     except RecursionError:
         # Deeply nested rich documents can exceed the Markdown parser's stack.
         return {
-            "page_document_markdown": "",
-            "page_document_markdown_complete": False,
-            "page_document_markdown_truncated": True,
+            key_prefix: "",
+            complete_key: False,
+            truncated_key: True,
         }
     encoded = text.encode()
     truncated = len(encoded) > MAX_EDIT_MARKDOWN_BYTES
     return {
-        "page_document_markdown": encoded[:MAX_EDIT_MARKDOWN_BYTES].decode(
+        key_prefix: encoded[:MAX_EDIT_MARKDOWN_BYTES].decode(
             errors="ignore"
         ),
-        "page_document_markdown_complete": complete and not truncated,
-        "page_document_markdown_truncated": truncated,
+        complete_key: complete and not truncated,
+        truncated_key: truncated,
     }

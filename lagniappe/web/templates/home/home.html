@@ -273,6 +273,7 @@
     <div id="tasks"
          lp-component
          lp-prefetch
+         data-task-user="{{ current_user.hash }}"
          data-open="false"
          data-persistent="true"
          data-kind="task"
@@ -321,14 +322,13 @@
                 title="Dismiss"
                 class="{{ styles.home.taskFeedbackDismiss }}">{{ render_icon("close") }}</button>
       </div>
-      <ul lp-prefetch
-          data-widget="HomeTaskList"
-          data-route='{{ url_for("internal.get", kind="tasks") }}'
-          data-if-empty="{{ '' if current_user.is_demo_guest else 'CreateUserTask' }}"
-          data-poll-channel="tasks"
-          data-poll-revision="{{ poll_revisions['tasks'] }}"
-          data-visible="false">
-      </ul>
+      <div lp-prefetch
+           data-widget="HomeTaskList"
+           data-route='{{ url_for("internal.get", kind="tasks") }}'
+           data-poll-channel="tasks"
+           data-poll-revision="{{ poll_revisions['tasks'] }}"
+           data-visible="false">
+      </div>
     </div>
     <div id="projects"
          lp-component

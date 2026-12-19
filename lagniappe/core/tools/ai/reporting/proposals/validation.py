@@ -123,6 +123,10 @@ def validate_proposal(
             raise exceptions.AIException("Report summary must be a non-empty string.")
         if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
             raise exceptions.AIException("Report confidence must be a number from 0 to 1.")
+    if "nothing_to_report" in proposal and not isinstance(
+        proposal["nothing_to_report"], bool
+    ):
+        raise exceptions.AIException("nothing_to_report must be a boolean.")
     if "answer_markdown" in proposal:
         if not isinstance(proposal["answer_markdown"], str):
             raise exceptions.AIException("answer_markdown must be a string.")
@@ -133,6 +137,29 @@ def validate_proposal(
         proposal,
         preserve_markdown=preserve_document_markdown,
     )
+    if isinstance(proposal.get("actions"), list):
+        from lagniappe.core.tools.database import get as database_get
+
+        for action in proposal["actions"]:
+            if (
+                not isinstance(action, dict)
+                or action.get("type") not in {"update_note", "delete_note"}
+                or not isinstance(action.get("data"), dict)
+            ):
+                continue
+            raw_ref = action["data"].get("note")
+            if isinstance(raw_ref, str) and (
+                match := re.fullmatch(r"hash:([0-9a-z]{12})", raw_ref.strip())
+            ):
+                found = database_get.note_by_hash(match.group(1))
+                if found is not None and getattr(found, "key", None) is not None:
+                    encoded = database_get.urlsafe_key(found.key)
+                    if encoded:
+                        action["data"]["note"] = encoded
+                        resolved_reference_details.setdefault(
+                            match.group(1),
+                            {"id": encoded, "kind": "note"},
+                        )
 
     issues = proposal.get("issues")
     if issues is None:
@@ -437,12 +464,14 @@ def _validate_existing_reference_kinds(action, action_label, resolved_details):
     rules = {
         "create_page": (("category", {"category"}),),
         "complete_task": (("task", {"task"}),),
+        "reopen_task": (("task", {"task"}),),
         "create_task": (
             ("page", {"page"}),
             ("task", {"task"}),
             ("project", {"project"}),
             ("model", {"model"}),
             ("form", {"form"}),
+            ("assigned_to", {"page"}),
         ),
         "move_task": (
             ("task", {"task", "task_history"}),
@@ -461,8 +490,12 @@ def _validate_existing_reference_kinds(action, action_label, resolved_details):
         "set_page_image": (("page", {"page"}), ("file", {"file"})),
         "remove_page_image": (("page", {"page"}),),
         "create_note": (("page", {"page"}),),
+        "update_note": (("note", {"note"}),),
+        "delete_note": (("note", {"note"}),),
         "append_page_document": (("page", {"page"}),),
         "replace_page_document": (("page", {"page"}),),
+        "append_project_document": (("project", {"project"}),),
+        "replace_project_document": (("project", {"project"}),),
         "summarize_file": (("file", {"file"}),),
         "suggest_page_deletion": (("page", {"page"}),),
         **{
@@ -594,6 +627,17 @@ def _validate_action_data_shape(
         )
     ):
         raise exceptions.AIException(f"Action {action_label} requires a Page reference and non-empty document_markdown.")
+    if action_type in {"append_project_document", "replace_project_document"} and (
+        not _first_data_reference(data, "project")
+        or (
+            not _proposal_string(data.get("document"))
+            and not (
+                isinstance(data.get("document_markdown"), str)
+                and DOC_IMAGE_PREFIX in data["document_markdown"]
+            )
+        )
+    ):
+        raise exceptions.AIException(f"Action {action_label} requires a Project reference and non-empty document_markdown.")
     if action_type == "attach_file" and set(data) - {
         "entity",
         "entity_action",
@@ -688,6 +732,36 @@ def _validate_action_data_shape(
                 raise exceptions.AIException(
                     f"Action {action_label}: only site editors can create Home notes visible to everyone."
                 )
+    if action_type == "update_note":
+        if not _proposal_string(data.get("note")) or _data_action_reference(data, "note"):
+            raise exceptions.AIException(
+                f"Action {action_label} requires an exact existing data.note reference."
+            )
+        has_body = "body" in data and data.get("body") is not None
+        has_visibility = "visibility" in data and data.get("visibility") is not None
+        if not has_body and not has_visibility:
+            raise exceptions.AIException(
+                f"Action {action_label} requires at least one of data.body or data.visibility."
+            )
+        if has_body and not isinstance(data.get("body"), str):
+            raise exceptions.AIException(
+                f"Action {action_label} data.body must be a string."
+            )
+        if has_visibility:
+            vis = str(data.get("visibility") or "").strip()
+            if vis not in {"private", "everyone"}:
+                raise exceptions.AIException(
+                    f"Action {action_label} visibility must be 'private' or 'everyone'."
+                )
+    if action_type == "delete_note":
+        if not _proposal_string(data.get("note")) or _data_action_reference(data, "note"):
+            raise exceptions.AIException(
+                f"Action {action_label} requires an exact existing data.note reference."
+            )
+        if set(data) - {"note"}:
+            raise exceptions.AIException(
+                f"Action {action_label} only accepts data.note."
+            )
     if action_type == "update_form_schema":
         _validate_update_form_schema_action_data(data, action_label)
     if action_type == "create_page" and not _proposal_string(data.get("name")):
@@ -708,6 +782,15 @@ def _validate_action_data_shape(
         if set(data) - {"task", "task_name"}:
             raise exceptions.AIException(
                 f"Action {action_label} only accepts task and task_name; use separate submission patches before completion."
+            )
+    if action_type == "reopen_task":
+        if not _proposal_string(data.get("task")):
+            raise exceptions.AIException(
+                f"Action {action_label} requires an exact data.task reference."
+            )
+        if set(data) - {"task", "task_name"}:
+            raise exceptions.AIException(
+                f"Action {action_label} only accepts task and task_name; pair with a subsequent update_task for edits."
             )
     if action_type == "move_task":
         if not _first_data_reference(data, "task"):
@@ -918,6 +1001,15 @@ def _validate_create_task_action_data(data, action_label, user=None):
                 f"Action {action_label} cannot schedule a completed occurrence."
             )
         data["schedule"] = validate_task_schedule(data["schedule"])
+    if data.get("assigned_to") is not None and data.get("assigned_to") != "":
+        if _is_completed_task_action_data(data):
+            raise exceptions.AIException(
+                f"Action {action_label} cannot assign a completed occurrence."
+            )
+        if not isinstance(data.get("assigned_to"), str):
+            raise exceptions.AIException(
+                f"Action {action_label} assigned_to must be a user Page hash reference."
+            )
 
 
 def _validate_completed_task_target_action(action, action_label, seen_actions):

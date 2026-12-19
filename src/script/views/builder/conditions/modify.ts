@@ -13,6 +13,8 @@ const MESSAGES: Partial<Record<FieldKind, Partial<Record<string, string>>>> = {
 		text: "Values will be converted to 'True' or 'False'.",
 		radio:
 			"Component will be converted to a Radio with 'True' and 'False' values.",
+		select:
+			"Component will be converted to a Select with 'True' and 'False' values.",
 	},
 	out: {
 		text: "Values will be converted to a plain-text url",

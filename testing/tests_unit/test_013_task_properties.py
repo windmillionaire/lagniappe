@@ -1182,3 +1182,34 @@ def test_completed_on_column_value_uses_explicit_property_user_timezone():
     la_dt = prop.column_value
     assert la_dt is not None
     assert (la_dt.day, la_dt.hour, la_dt.minute) == (14, 19, 30)
+
+
+@pytest.mark.unit
+def test_combine_tasks_rejects_cross_page_assigned_or_linked_tasks():
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.tasks import combine as combine_tools
+
+    def _make_key(kind: str, entity_id: str) -> Key:
+        return Key(kind, entity_id, project="test-project")
+
+    page_a_row = DatastoreEntity(key=_make_key("instances", "page-a"))
+    page_a_row.update(type="page", name="Page A")
+    page_a = Entities.PAGE(page_a_row)
+
+    page_b_key = _make_key("instances", "page-b")
+    model_key = _make_key("models", "model-1")
+
+    def _task(key_id: str, owner_key: Key):
+        row = DatastoreEntity(key=_make_key("instances", key_id))
+        row.update(type="task", name=key_id, page=owner_key, model=model_key)
+        return Entities.TASK(row)
+
+    primary = _task("t1", page_a.key)
+    foreign = _task("t2", page_b_key)
+    sibling = _task("t3", page_a.key)
+
+    assert combine_tools._compatible(foreign, primary, page_a) is False
+    assert combine_tools._compatible(primary, foreign, page_a) is False
+    assert combine_tools._compatible(primary, sibling, page_a) is True

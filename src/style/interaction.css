@@ -43,21 +43,17 @@ button,
 /* @style index.tools.selector.show */
 .loader {
 	position: relative;
-	&::before {
-		content: "";
-		position: absolute;
-		inset: 0;
-		border: 2px solid currentColor;
-		border-radius: inherit;
-		pointer-events: none;
-	}
 	&:disabled {
 		pointer-events: none;
 		animation: loader-pulse 1.5s ease-in-out infinite;
-	}
-	&:focus-visible:not(:disabled),
-	&:hover:not(:disabled) {
-		color: var(--kind-dark);
+		&::before {
+			content: "";
+			position: absolute;
+			inset: 0;
+			border: 2px solid var(--kind-default, currentColor);
+			border-radius: inherit;
+			pointer-events: none;
+		}
 	}
 }
 

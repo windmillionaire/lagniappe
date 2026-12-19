@@ -16,32 +16,45 @@ export class EntityMenu {
 
 	_items(container: HTMLElement) {
 		const entityKey = container.closest<HTMLElement>("[data-key]")?.dataset.key;
-		return Array.from(
+		const nodes = Array.from(
 			container.querySelectorAll<HTMLElement & { disabled?: boolean }>(
-				":scope > [data-role='menu-items'] > [data-menu-item]",
+				":scope > [data-role='menu-items'] > [data-menu-item], :scope > [data-role='menu-items'] > [data-menu-divider]",
 			),
-		)
-			.filter((item) => !item.disabled && item.dataset.visible !== "false")
-			.map((source) => {
-				const option = source.cloneNode(true) as HTMLElement;
-				option.hidden = false;
-				option.removeAttribute("id");
-				option.setAttribute("role", "menuitem");
-				option.querySelectorAll("[id]").forEach((element) => {
-					element.removeAttribute("id");
-				});
-				if (entityKey) option.dataset.entityKey = entityKey;
-
-				return {
-					html: option.outerHTML,
-					onClick: (_option: unknown, event: MouseEvent | null) => {
-						if (source.tagName === "A") {
-							event?.preventDefault();
-						}
-						if (source.isConnected) source.click();
-					},
-				};
+		);
+		const items: Array<{
+			html: string;
+			dividerBefore?: boolean;
+			onClick: (_option: unknown, event: MouseEvent | null) => void;
+		}> = [];
+		let pendingDivider = false;
+		for (const source of nodes) {
+			if (source.hasAttribute("data-menu-divider")) {
+				if (items.length > 0) pendingDivider = true;
+				continue;
+			}
+			if (source.disabled || source.dataset.visible === "false") continue;
+			const option = source.cloneNode(true) as HTMLElement;
+			option.hidden = false;
+			option.removeAttribute("id");
+			option.setAttribute("role", "menuitem");
+			option.querySelectorAll("[id]").forEach((element) => {
+				element.removeAttribute("id");
 			});
+			if (entityKey) option.dataset.entityKey = entityKey;
+
+			items.push({
+				html: option.outerHTML,
+				dividerBefore: pendingDivider,
+				onClick: (_option: unknown, event: MouseEvent | null) => {
+					if (source.tagName === "A") {
+						event?.preventDefault();
+					}
+					if (source.isConnected) source.click();
+				},
+			});
+			pendingDivider = false;
+		}
+		return items;
 	}
 
 	toggle(container: HTMLElement | null) {

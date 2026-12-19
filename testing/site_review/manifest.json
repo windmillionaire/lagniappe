@@ -94,6 +94,8 @@
       "src/script/widgets/inlineRename.ts",
       "src/script/widgets/loader.ts",
       "src/script/widgets/tools.ts",
+      "src/script/widgets/tables/aggregation.ts",
+      "src/script/widgets/tables/aggregationMath.ts",
       "src/script/widgets/tables/columnPopover.ts",
       "src/script/widgets/tables/editor.ts",
       "src/script/widgets/tables/indexTable.ts",
@@ -445,9 +447,13 @@
       "templates": [
         "tasks/index.html",
         "tasks/history.html",
+        "tasks/history_view.html",
         "delete/task.html"
       ],
       "scripts": [
+        "src/script/views/taskHistory.ts",
+        "src/script/widgets/charts/chartMath.ts",
+        "src/script/widgets/charts/historyCharts.ts",
         "src/script/widgets/taskHistory.ts",
         "src/script/widgets/taskForm.ts",
         "src/script/widgets/taskSettings.ts",

@@ -616,3 +616,175 @@ def test_tools_list_filter_aware_pagination_omits_pagination_when_matching_fits_
     assert small_list.server_filtered is False
     assert small_list.cursor is None
     assert small_list.back is False
+
+
+@pytest.mark.unit
+def test_starred_list_upgrades_file_and_task_with_nested_permission_fetch(monkeypatch):
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.definitions import FetchReason
+    from lagniappe.core.entities import Entities
+
+    def _make_key(kind: str, entity_id: str) -> Key:
+        return Key(kind, entity_id, project="offline-home-test")
+
+    file_key = _make_key("instances", "file-1")
+    file_row = DatastoreEntity(key=file_key)
+    file_row.update(type="file", name="Spec.pdf", active=True)
+    file_entity = Entities.FILE(file_row)
+
+    page_key = _make_key("instances", "page-1")
+    page_row = DatastoreEntity(key=page_key)
+    page_row.update(type="page", name="Overview", active=True)
+    page_entity = Entities.PAGE(page_row)
+
+    key_map = {page_key: page_entity, file_key: file_entity}
+    fetch_requests = []
+
+    def fake_fetch(*items, request=None, **kwargs):
+        fetch_requests.append((list(items), request))
+        return [key_map.get(item, item) for item in items]
+
+    monkeypatch.setattr(Entities, "fetch", fake_fetch)
+
+    user_row = DatastoreEntity(key=_make_key("users", "u1"))
+    user_row.update(type="user", name="Ada", admin=True, starred=[page_key, file_key])
+    user = Entities.USER(user_row)
+    starred = home_properties.StarredList(entity=user, user=user)
+
+    items = starred.list
+    assert len(items) == 2
+    assert len(fetch_requests) == 2
+    assert fetch_requests[1][0] == [file_entity]
+    assert fetch_requests[1][1].reason == FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+
+
+@pytest.mark.unit
+def test_normalize_task_scope_accepts_known_values_and_defaults_to_due():
+    assert home_properties.normalize_task_scope(None) == "due"
+    assert home_properties.normalize_task_scope("") == "due"
+    assert home_properties.normalize_task_scope(" DUE ") == "due"
+    assert home_properties.normalize_task_scope("All") == "all"
+    assert home_properties.normalize_task_scope("unscheduled") == "unscheduled"
+    assert home_properties.normalize_task_scope("bogus") == "due"
+
+
+@pytest.mark.unit
+def test_home_task_list_scopes_sort_and_enforce_permissions(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from google.cloud.datastore import Key
+    from lagniappe.core.definitions import Action, Restriction
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.database import get as database_get
+
+    def _make_key(kind: str, entity_id: str) -> Key:
+        return Key(kind, entity_id, project="offline-home-test")
+
+    page = SimpleNamespace(key=_make_key("instances", "user-page-u-1"))
+    user = SimpleNamespace(
+        key=_make_key("users", "u-1"),
+        page=page,
+        properties=SimpleNamespace(
+            restrictions=SimpleNamespace(task=Restriction.UNRESTRICTED)
+        ),
+    )
+
+    def _fake_task(
+        task_id: str,
+        name: str,
+        *,
+        due_date: datetime | None,
+        created: datetime,
+        viewable: bool = True,
+    ):
+        return SimpleNamespace(
+            key=_make_key("instances", task_id),
+            kind="task",
+            name=name,
+            db={
+                "type": "task",
+                "name": name,
+                "due_date": due_date,
+                "created": created,
+                "page": None,
+            },
+            allowed=lambda action, user=None: viewable and action is Action.VIEW,
+        )
+
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    due_soon = _fake_task(
+        "t-soon",
+        "Inspect pump",
+        due_date=now + timedelta(days=1),
+        created=now - timedelta(days=2),
+    )
+    due_later = _fake_task(
+        "t-later",
+        "Annual audit",
+        due_date=now + timedelta(days=20),
+        created=now - timedelta(days=3),
+    )
+    undated_old = _fake_task(
+        "t-undated-old",
+        "Archive manuals",
+        due_date=None,
+        created=now - timedelta(days=5),
+    )
+    undated_new = _fake_task(
+        "t-undated-new",
+        "Call electrician",
+        due_date=None,
+        created=now - timedelta(hours=1),
+    )
+    hidden = _fake_task(
+        "t-hidden",
+        "Secret task",
+        due_date=None,
+        created=now,
+        viewable=False,
+    )
+
+    due_calls = []
+    open_calls = []
+
+    monkeypatch.setattr(
+        database_get,
+        "due_tasks",
+        lambda **kwargs: (due_calls.append(kwargs), [due_soon])[1],
+    )
+    monkeypatch.setattr(
+        database_get,
+        "open_assigned_tasks",
+        lambda **kwargs: (
+            open_calls.append(kwargs),
+            [undated_old, due_later, hidden, due_soon, undated_new],
+        )[1],
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        staticmethod(lambda *items, **_kwargs: list(items)),
+    )
+
+    due_list = home_properties.TaskList(user=user, scope="due")
+    assert due_list.scope == "due"
+    assert [t.name for t in due_list.list] == ["Inspect pump"]
+    assert len(due_calls) == 1
+    assert len(open_calls) == 0
+
+    all_list = home_properties.TaskList(user=user, scope="all")
+    assert all_list.scope == "all"
+    assert [t.name for t in all_list.list] == [
+        "Inspect pump",
+        "Annual audit",
+        "Call electrician",
+        "Archive manuals",
+    ]
+    assert len(open_calls) == 1
+
+    unscheduled_list = home_properties.TaskList(user=user, scope="unscheduled")
+    assert unscheduled_list.scope == "unscheduled"
+    assert [t.name for t in unscheduled_list.list] == [
+        "Call electrician",
+        "Archive manuals",
+    ]

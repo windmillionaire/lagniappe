@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+from itertools import zip_longest
 import json
 from typing import TYPE_CHECKING, Any, cast
 
-from lagniappe.core.definitions import IngressMutationPlan
+from lagniappe.core.definitions import Fetch, FetchReason, IngressMutationPlan
 from lagniappe.core.entities import Entities
 from lagniappe.core.exceptions import ValidationError
 from lagniappe.core.properties.form_inputs import TextInput
@@ -14,6 +16,8 @@ from lagniappe.core.properties.form_table import Table
 from lagniappe.core.tools import dates
 from lagniappe.core.tools.files import find_page as files
 from lagniappe.core.tools.files.html import render_markdown
+from lagniappe.core.tools.forms.definitions import capture_completed_submission
+from lagniappe.core.tools.tasks.ordering import page_task_roots
 
 from .mapping import IngressMapping, _form_fields
 from .parser import CsvColumns, CsvRow
@@ -73,6 +77,10 @@ class IngressMutationPlanner:
     def fuzzy_page_match(self) -> bool | None:
         return self.entity.properties.verify_import.fuzzy_page
 
+    @property
+    def combine_history(self) -> bool:
+        return bool(getattr(self.entity.properties.verify_import, "combine_history", False))
+
     def fuzzy_match(self, field_id: str) -> bool:
         verify = self.entity.properties.verify_import
         method = getattr(verify, "fuzzy_match", None)
@@ -126,6 +134,14 @@ class IngressMutationPlanner:
                             f"Completed on {history.completed_on.strftime('%d %b %Y')}"
                         )
                         result.setdefault("history", []).append(text)
+                    if result.get("appended"):
+                        history_keys = [
+                            history.urlsafe_key
+                            for history in created.new_history_created
+                            if getattr(history, "urlsafe_key", None)
+                        ]
+                        if history_keys:
+                            result["history_keys"] = history_keys
                 if created:
                     result["entity"] = created.details
                     self._collect_submission_messages(result, created)
@@ -197,6 +213,8 @@ class IngressMutationPlanner:
                 return None
             if isinstance(field, (CategoricalElement, TextInput)):
                 return values if isinstance(values, list) else [values]
+            if getattr(field, "icon", None) == "textarea":
+                return join_values(values)
             if len(values) > 1:
                 result.setdefault("warnings", []).append(
                     f"Field '{field.label}': Cannot have multiple values"
@@ -214,7 +232,11 @@ class IngressMutationPlanner:
                     ]
                     for sub_field_id in field.fields
                 ]
-                table_rows = [list(value) for value in zip(*values, strict=False)] if values else []
+                table_rows = (
+                    [list(value) for value in zip_longest(*values, fillvalue=None)]
+                    if any(values)
+                    else []
+                )
                 to_validate[field_id] = [value for value in table_rows if any(value)]
             elif column_ids:
                 to_validate[field_id] = import_value(
@@ -306,24 +328,37 @@ class IngressMutationPlanner:
             if value
         )
 
-    def _history_key(self, role):
-        key = self._deterministic_key(
-            "task_history", f"history:{self._history_index}:{role}"
+    def _history_key(self, role, *, parent=None):
+        if not self.service:
+            return None
+        role_id = f"row:{self.row_index}:history:{self._history_index}:{role}"
+        key = (
+            self.service.entity_key("task_history", role_id, parent=parent)
+            if parent is not None
+            else self.service.entity_key("task_history", role_id)
         )
         self._history_index += 1
         return key
 
-    def _set_history(self, task, row, to_validate):
+    def _set_history(self, task, row, to_validate, *, reused_external=False):
         due_date = self._get_due_date(row, task)
         completed_on = self._get_completed_on(row)
         if due_date and any(value > due_date for value in completed_on):
             due_date = None
+        record_history_only = bool(
+            completed_on
+            and not task.completed
+            and (reused_external or (self.combine_history and due_date))
+        )
         for date_completed in completed_on:
-            self._apply_completed_import(task, date_completed, to_validate)
+            if record_history_only:
+                self._record_completed_history(task, date_completed, to_validate)
+            else:
+                self._apply_completed_import(task, date_completed, to_validate)
         if due_date and task.completed:
-            key = self._history_key("due-uncomplete")
+            key = self._history_key("due-uncomplete", parent=task)
             task.uncomplete(history_key=key) if key else task.uncomplete()
-        if not completed_on:
+        if not completed_on and not task.completed and not reused_external:
             task.import_submission(to_validate, self)
         if due_date and task.due_date != due_date:
             task.due_date = due_date
@@ -335,33 +370,35 @@ class IngressMutationPlanner:
             self._record_completed_history(task, completed_on, to_validate)
             return
         if task.completed:
-            key = self._history_key("advance-completion")
+            key = self._history_key("advance-completion", parent=task)
             task.uncomplete(history_key=key) if key else task.uncomplete()
+        task.import_submission(to_validate, self)
         task.completed = True
         task.completed_on = completed_on
         task.completed_by = None
         task.assigned_to = None
         task.due_date = None
-        task.import_submission(to_validate, self)
+        if isinstance(self.Entities.TASK, type) and isinstance(task, self.Entities.TASK):
+            capture_completed_submission(task)
 
     def _record_completed_history(self, task, completed_on, to_validate):
         values = {
             "completed_on": completed_on,
             "files": [],
             "submission": None,
-            "name": to_validate.get("name"),
+            "name": getattr(task, "name", None) or to_validate.get("name"),
             "description": to_validate.get("description"),
             "form": self.form or getattr(task, "form", None),
         }
-        key = self._history_key("older-completion")
+        key = self._history_key("older-completion", parent=task)
         if key:
             values["history_key"] = key
         history = task.create_history_entry(**values)
         history.import_submission(to_validate, self)
         return history
 
-    def _new_task(self, data):
-        key = self._deterministic_key("task", "entity")
+    def _new_task(self, data, *, key=None):
+        key = key if key is not None else self._deterministic_key("task", "entity")
         if key is None:
             return self.Entities.TASK.create(data)
         task = self.Entities.TASK(key)
@@ -369,6 +406,105 @@ class IngressMutationPlanner:
         task.completed = False
         task.update(data)
         return task
+
+    @staticmethod
+    def _normalize_task_name(name: object) -> str:
+        if not isinstance(name, str):
+            return ""
+        return " ".join(name.split()).casefold()
+
+    def _group_task_key(self, page_id: object, effective_task_name: object):
+        if not self.service:
+            return None
+        normalized = self._normalize_task_name(effective_task_name)
+        token = hashlib.sha256(f"{page_id}\0{normalized}".encode()).hexdigest()
+        return self.service.entity_key("task", f"group:{token}")
+
+    def _task_is_compatible(self, candidate, page, normalized_name: str) -> bool:
+        if not (isinstance(self.Entities.TASK, type) and isinstance(candidate, self.Entities.TASK)):
+            return False
+        if candidate.properties.page.key != getattr(page, "key", None):
+            return False
+        if self._normalize_task_name(candidate.name) != normalized_name:
+            return False
+        expected_form_key = self.form.key if self.form is not None else None
+        if candidate.properties.form.key != expected_form_key:
+            return False
+        expected_model_key = self.entity.model.key if self.entity.model is not None else None
+        return candidate.properties.model.key == expected_model_key
+
+    def _resolve_grouped_task(self, page, page_id, effective_task_name, data):
+        """Return (task, reused_external) for combine-into-history task imports."""
+        normalized_name = self._normalize_task_name(effective_task_name)
+        cache_key = (str(page_id), normalized_name)
+        is_testing = getattr(self.entity, "_testing", False)
+        if is_testing and self.service is not None:
+            in_memory = getattr(self.service, "_grouped_testing_tasks", None)
+            if in_memory is None:
+                in_memory = {}
+                self.service._grouped_testing_tasks = in_memory
+            existing = in_memory.get(cache_key)
+            if existing is not None:
+                return existing, False
+
+        group_key = self._group_task_key(page_id, effective_task_name)
+        fetch_one = getattr(self.Entities, "fetch_one", None)
+        can_fetch = callable(fetch_one) and isinstance(self.Entities.TASK, type) and not is_testing
+        if group_key is not None and can_fetch:
+            existing_import_task = fetch_one(
+                group_key,
+                request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+            )
+            if isinstance(existing_import_task, self.Entities.TASK):
+                return existing_import_task, False
+
+        if can_fetch:
+            cached_external_keys = (
+                getattr(self.service, "_grouped_external_keys", None)
+                if self.service is not None
+                else None
+            )
+            if cached_external_keys is not None and cache_key in cached_external_keys:
+                external_key = cached_external_keys[cache_key]
+                if external_key is not None:
+                    external = fetch_one(
+                        external_key,
+                        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+                    )
+                    if isinstance(external, self.Entities.TASK):
+                        return external, True
+            else:
+                matched_key = None
+                for candidate in page_task_roots(page):
+                    if self._task_is_compatible(candidate, page, normalized_name):
+                        matched_key = candidate.key
+                        break
+                if self.service is not None:
+                    if cached_external_keys is None:
+                        cached_external_keys = {}
+                        self.service._grouped_external_keys = cached_external_keys
+                    cached_external_keys[cache_key] = matched_key
+                if matched_key is not None:
+                    external = fetch_one(
+                        matched_key,
+                        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+                    )
+                    if isinstance(external, self.Entities.TASK):
+                        return external, True
+
+        created = self._new_task(data, key=group_key)
+        if is_testing and self.service is not None:
+            self.service._grouped_testing_tasks[cache_key] = created
+        return created, False
+
+    def _load_task_page(self, page_id):
+        fetch_one = getattr(self.Entities, "fetch_one", None)
+        if callable(fetch_one) and isinstance(self.Entities.PAGE, type):
+            return fetch_one(
+                page_id,
+                request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+            )
+        return self.Entities.PAGE(page_id)
 
     def _create_task(self, row, to_validate, result):
         task_name = " ".join(
@@ -399,21 +535,38 @@ class IngressMutationPlanner:
         page_id = self._get_task_page(map_to_value, field_label, result)
         if not page_id:
             return None
-        page = self.Entities.PAGE(page_id)
-        task = self._new_task(
-            {
-                "page": page,
-                "form": self.entity.form,
-                "name": task_name or self.entity.properties.choose_parent.task_name,
-                "description": to_validate.get("description"),
-                "model": self.entity.model,
-                "project": self.entity.project,
-            }
+        page = self._load_task_page(page_id)
+        if page is None:
+            result.setdefault("errors", []).append(
+                f"No page found for {field_label}: '{map_to_value}'"
+            )
+            return None
+        effective_task_name = (
+            task_name or self.entity.properties.choose_parent.task_name
         )
+        task_data = {
+            "page": page,
+            "form": self.entity.form,
+            "name": effective_task_name,
+            "description": to_validate.get("description"),
+            "model": self.entity.model,
+            "project": self.entity.project,
+        }
+        reused_external = False
+        if self.combine_history:
+            task, reused_external = self._resolve_grouped_task(
+                page, page_id, effective_task_name, task_data
+            )
+            if reused_external:
+                result["appended"] = True
+        else:
+            task = self._new_task(task_data)
         if task not in self.created_entities:
             self.created_entities.append(task)
-        task = self._set_history(task, row, to_validate)
-        if task_name:
+        task = self._set_history(
+            task, row, to_validate, reused_external=reused_external
+        )
+        if task_name and not reused_external:
             task.name = task_name
         return task
 

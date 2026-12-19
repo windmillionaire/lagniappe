@@ -564,6 +564,9 @@ def home_permission(
                     )
                     user_fingerprint = user.modified.timestamp()
                     base_fingerprint = f"{site_fingerprint}:{user_fingerprint}"
+                if request.query_string:
+                    query = request.query_string.decode("utf-8", "ignore")
+                    base_fingerprint = f"{base_fingerprint}:{query}"
 
                 g.fingerprint = _etag_fingerprint(base_fingerprint, user)
 

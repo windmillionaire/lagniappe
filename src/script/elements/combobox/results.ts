@@ -1,6 +1,11 @@
 import { STYLES } from "../../generated/styles.mjs";
 import { setIcon } from "../../shared/icons.ts";
-import { localStore } from "../../shared/storage.ts";
+import {
+	localStore,
+	type RecentVisitRecord,
+	recordRecentVisit,
+	sanitizeRecentSearchEntries,
+} from "../../shared/storage.ts";
 import { formatting } from "../formatting.ts";
 import type { ComboboxOption } from "./combobox.ts";
 
@@ -126,6 +131,9 @@ const search = (result: SearchResult) => {
 	option.setAttribute("role", "option");
 	option.dataset.result = JSON.stringify(result);
 	option.dataset.url = String(result.url);
+	if (result.details?.name) {
+		option.dataset.name = String(result.details.name);
+	}
 
 	option.appendChild(name(result.details));
 
@@ -171,6 +179,10 @@ const facet = (details: ResultDetails) => {
 };
 
 export class Results {
+	static recordVisit(visit: RecentVisitRecord) {
+		recordRecentVisit(visit);
+	}
+
 	declare index: string | undefined;
 	declare added: ResultEntry[];
 
@@ -182,7 +194,16 @@ export class Results {
 	get options() {
 		const key = `recent-${this.index}`;
 		const recent = localStore.getJSON(key, []);
-		if (Array.isArray(recent)) return recent as ResultEntry[];
+		if (Array.isArray(recent)) {
+			if (this.index === "search") {
+				const { entries, changed } = sanitizeRecentSearchEntries(
+					recent as ResultEntry[],
+				);
+				if (changed) localStore.setJSON(key, entries);
+				return entries;
+			}
+			return recent as ResultEntry[];
+		}
 		localStore.remove(key);
 		return [];
 	}

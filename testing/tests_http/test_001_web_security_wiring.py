@@ -1688,6 +1688,7 @@ def test_form_restrictions_route_requires_admin_permissions(
         lambda key=None, **_kw: (active_user["current"], form if key == form.urlsafe_key else None),
     )
     monkeypatch.setattr(forms_main, "authenticated_user", lambda: active_user["current"])
+    monkeypatch.setattr(forms_main, "_form_has_public_exposure", lambda _form: False)
 
     with app.test_request_context():
         csrf_token = generate_csrf()

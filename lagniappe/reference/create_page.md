@@ -24,14 +24,17 @@ You can create pages in any category where you hold **Edit** permission. Page cr
 
 ## Creating from Home vs. from a Category
 
-- **From Home → Pages (+) (`New Page`)**:
-  - Visible whenever you have **Edit** permission on at least one category.
-  - Provides **Name** (required), **Description** (optional), and **Category** (optional; users with **Models: Create** can also type a new category name and pick **Add New Category** inline).
-  - Leaving **Category** blank places the new page in **Uncategorized Pages** (auto-created if needed), provided you have **Edit** permission on Uncategorized Pages; otherwise you must pick a category.
-  - There is no form selector on Home's **New Page** form — if you choose a category with a default Page Form (and have Forms **View**), that default form is attached automatically. After creating, a confirmation banner displays an **Open page** link.
-- **From a Category header → `+` (`Create a Page`)**:
-  - Provides **Name** (required), **Description** (optional), **Using Form** (preloaded with the category's default form if set; supports typing a new form name to quick-create a Page Form inline when you have Forms **View** and **Create**), and **Forms In This Category** quick-select chips for Page Forms already used in that category.
-  - Selecting a form attaches it to the new page and inserts the new row directly into the category table; structured form fields are filled in on the page's **Info** tab after creation.
+### From Home → Pages (`+`) (`New Page`)
+
+- Visible whenever you have **Edit** permission on at least one category (you can also prefill this composer by clicking the **Page** promote chip on any Home text note).
+- Provides **Name** (required), **Description** (optional), and **Category** (optional; users with **Models: Create** can also type a new category name and pick **Add New Category** inline).
+- Leaving **Category** blank places the new page in **Uncategorized Pages** (auto-created if needed), provided you have **Edit** permission on Uncategorized Pages; otherwise you must pick a category.
+- There is no form selector on Home's **New Page** form — if you choose a category with a default Page Form (and have Forms **View**), that default form is attached automatically. After creating, a confirmation banner displays an **Open page** link.
+
+### From a Category header → `+` (`Create a Page`)
+
+- Provides **Name** (required), **Description** (optional), **Using Form** (preloaded with the category's default form if set; supports typing a new form name to quick-create a Page Form inline when you have Forms **View** and **Create**), and **Forms In This Category** quick-select chips for Page Forms already used in that category.
+- Selecting a form attaches it to the new page and inserts the new row directly into the category table; structured form fields are filled in on the page's **Info** tab after creation.
 
 ## Next steps on the new page
 

@@ -15,8 +15,12 @@ from urllib.parse import parse_qs, urljoin, urlparse, urlunparse
 from lagniappe import CONFIG
 from lagniappe.core.definitions import Action, Fetch, FetchReason
 from lagniappe.core.entities import Entities
-from lagniappe.core.properties.page_public import normalize_public_settings
-from lagniappe.core.tools.database import get as database_get
+from lagniappe.core.exceptions import ValidationError
+from lagniappe.core.properties.page_public import (
+    normalize_public_settings,
+    normalize_public_slug,
+)
+from lagniappe.core.tools.database import get as database_get, public_slugs
 from ..http import HTML_METADATA_POLICY, OutboundStatus, fetch_user_content
 from . import metadata as link_metadata
 
@@ -254,10 +258,86 @@ def _public_page_route_preview(parts: list[str]) -> RoutePreview:
     }
 
 
+def _public_slug_route_preview(slug: str) -> RoutePreview:
+    try:
+        normalized = normalize_public_slug(slug)
+    except ValidationError:
+        return {"recognized": True, "entity": None, "kind": "page"}
+    if not normalized or normalized != slug:
+        return {"recognized": True, "entity": None, "kind": "page"}
+
+    claim = public_slugs.get_claim(normalized)
+    if not claim:
+        return {"recognized": True, "entity": None, "kind": "page"}
+
+    entity_kind = claim.get("entity_kind")
+    entity_key = claim.get("entity_key")
+    if entity_key is None:
+        return {"recognized": True, "entity": None, "kind": "page"}
+
+    if entity_kind == "page":
+        page = Entities.fetch_one(entity_key, request=Fetch.direct())
+        if (
+            not isinstance(page, Entities.PAGE)
+            or not page.active
+            or not page.is_public
+            or bool(page.restricted_to)
+            or page.public_settings.get("slug") != normalized
+        ):
+            return {"recognized": True, "entity": None, "kind": "page"}
+        settings = normalize_public_settings(getattr(page, "public_settings", None))
+        return {
+            "recognized": True,
+            "entity": page,
+            "kind": "page",
+            "title": settings["title"] or page.name,
+            "description": settings["description"] or None,
+            "public": True,
+        }
+
+    if entity_kind == "file":
+        file = Entities.fetch_one(
+            entity_key,
+            request=Fetch.nested(
+                because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+            ),
+        )
+        if (
+            not isinstance(file, Entities.FILE)
+            or not file.active
+            or not file.is_public
+            or not file.is_publishable
+            or bool(file.restricted_to)
+            or file.public_settings.get("slug") != normalized
+        ):
+            return {"recognized": True, "entity": None, "kind": "file"}
+        settings = normalize_public_settings(getattr(file, "public_settings", None))
+        title = (
+            settings["title"]
+            or file.name
+            or getattr(file, "filename", None)
+            or "Public File"
+        )
+        summary = (getattr(file, "summary", None) or "").strip()[:300].strip()
+        return {
+            "recognized": True,
+            "entity": file,
+            "kind": "file",
+            "title": title,
+            "description": settings["description"] or summary or None,
+            "public": True,
+        }
+
+    return {"recognized": True, "entity": None, "kind": "page"}
+
+
 def _route_preview(parsed: ParseResult) -> RoutePreview:
     parts = _route_parts(parsed.path or "")
     if len(parts) < 2:
         return {"recognized": False}
+
+    if parts[0] == "public" and len(parts) == 2:
+        return _public_slug_route_preview(parts[1])
 
     if (
         parts[0] == "projects"
@@ -300,7 +380,7 @@ def _route_preview(parsed: ParseResult) -> RoutePreview:
         "entity": entity,
         "kind": entity.kind,
         "title": entity.name,
-        "description": getattr(entity, "description", None),
+        "description": getattr(entity, "description", None) or getattr(entity, "summary", None),
     }
 
 

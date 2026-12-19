@@ -311,19 +311,61 @@ def finalize_report_upload_manifest(
     return finalized
 
 
+def extract_manifest_blob_deletes(
+    manifest: object,
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """Split a report upload manifest into generation-qualified blob deletes and inline fallbacks."""
+    if not isinstance(manifest, list):
+        return [], []
+    generation_deletes: list[dict[str, object]] = []
+    inline_records: list[dict[str, object]] = []
+    for record in manifest:
+        if not isinstance(record, dict):
+            continue
+        resolved = storage_assets.resolve_direct_upload_delete(record)
+        if resolved is None:
+            continue
+        if resolved.get("generation") is not None:
+            generation_deletes.append(resolved)
+        else:
+            inline_records.append(record)
+    return generation_deletes, inline_records
+
+
 def cleanup_report_upload_manifest(
     report: models.AIReport,
     delete_upload: Callable[[dict[str, object]], bool] | None = None,
 ) -> int:
     """Delete every temporary source still represented by an upload manifest."""
-    delete_upload = delete_upload or storage_assets.delete_direct_upload
-    deleted = 0
     manifest = report.upload_manifest
     if not isinstance(manifest, list):
         return 0
-    for record in manifest:
-        if not isinstance(record, dict):
-            continue
-        if delete_upload(record):
+    records = [record for record in manifest if isinstance(record, dict)]
+    if not records:
+        return 0
+    if delete_upload is not None:
+        deleted = 0
+        for record in records:
+            if delete_upload(record):
+                deleted += 1
+        return deleted
+
+    generation_deletes, inline_records = extract_manifest_blob_deletes(records)
+    deleted = 0
+    if generation_deletes:
+        from lagniappe.core.tools.database import utility as database_utility
+
+        errors = database_utility.delete_blobs(
+            (), (), generation_deletes=generation_deletes
+        )
+        deleted += max(0, len(generation_deletes) - len(errors))
+    if len(inline_records) == 1:
+        if storage_assets.delete_direct_upload(inline_records[0]):
             deleted += 1
+    elif len(inline_records) > 1:
+        workers = min(_UPLOAD_IO_WORKERS, len(inline_records))
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            for ok in executor.map(storage_assets.delete_direct_upload, inline_records):
+                if ok:
+                    deleted += 1
     return deleted

@@ -69,6 +69,13 @@
          loading="lazy"
          decoding="async"
          class="object-cover">
+  {%- elif field.icon == 'signature' and value is string -%}
+    {%- set thumb_src = value ~ '?thumb=signature' if value.startswith('/assets/') else value -%}
+    <img src="{{ thumb_src }}"
+         alt="{{ entity.name }} signature"
+         loading="lazy"
+         decoding="async"
+         class="h-8 w-auto max-w-36 object-contain dark:invert">
   {%- elif field.icon == 'table' and value -%}
     {{- table_cell(value) -}}
   {%- elif field.id == 'name' and value is mapping -%}

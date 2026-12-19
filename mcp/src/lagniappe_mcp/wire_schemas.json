@@ -232,6 +232,7 @@
         "enum": [
           "draft",
           "ready",
+          "revising",
           "running",
           "complete",
           "failed",
@@ -410,6 +411,261 @@
           "object",
           "null"
         ]
+      }
+    }
+  },
+  "PlanList": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "plans",
+      "returned_count",
+      "has_more",
+      "next_cursor"
+    ],
+    "properties": {
+      "plans": {
+        "type": "array",
+        "maxItems": 50,
+        "items": {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "id",
+            "status",
+            "name",
+            "instructions",
+            "files",
+            "uploads_pending",
+            "upload_batch_id",
+            "contract_version",
+            "contract_url",
+            "submit_url",
+            "status_url",
+            "preview_url",
+            "review_url"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "ready",
+                "revising",
+                "running",
+                "complete",
+                "failed",
+                "undoing",
+                "undo_failed"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "instructions": {
+              "type": "string"
+            },
+            "output_kind": {
+              "enum": [
+                "answer",
+                "proposal",
+                null
+              ]
+            },
+            "file_usage": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "usage": {
+                    "type": "string",
+                    "enum": [
+                      "evidence",
+                      "organize",
+                      "page_image",
+                      "document_image"
+                    ]
+                  }
+                },
+                "required": [
+                  "file",
+                  "usage"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "files": {
+              "type": "array",
+              "maxItems": 10,
+              "items": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "ref",
+                  "name",
+                  "filename",
+                  "mimetype",
+                  "size"
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^hash:[A-Za-z0-9_-]{12}$"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "filename": {
+                    "type": "string"
+                  },
+                  "mimetype": {
+                    "type": "string"
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "uploads_pending": {
+              "type": "boolean"
+            },
+            "correction": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "superseded_by": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "require_review": {
+              "type": "boolean"
+            },
+            "upload_batch_id": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{16,128}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "contract_version": {
+              "type": "integer",
+              "const": 12
+            },
+            "contract_url": {
+              "type": "string",
+              "format": "uri"
+            },
+            "submit_url": {
+              "type": "string",
+              "format": "uri"
+            },
+            "status_url": {
+              "type": "string",
+              "format": "uri"
+            },
+            "preview_url": {
+              "type": "string",
+              "format": "uri"
+            },
+            "review_url": {
+              "type": "string",
+              "format": "uri"
+            },
+            "proposal": {
+              "oneOf": [
+                {
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "execution": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "action_summary": {
+              "type": "object",
+              "required": [
+                "total",
+                "by_type"
+              ],
+              "properties": {
+                "total": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "by_type": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "maximum": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "additionalProperties": false
+            },
+            "original_brief": {
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          }
+        }
+      },
+      "returned_count": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 50
+      },
+      "has_more": {
+        "type": "boolean"
+      },
+      "next_cursor": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    }
+  },
+  "PlanDeleteReceipt": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "deleted",
+      "id"
+    ],
+    "properties": {
+      "deleted": {
+        "const": true
+      },
+      "id": {
+        "type": "string"
       }
     }
   },
@@ -906,6 +1162,16 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 524288
+      },
+      "require_review": {
+        "type": "boolean"
+      },
+      "execute": {
+        "type": "boolean"
+      },
+      "operation_id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._-]{1,128}$"
       }
     }
   },

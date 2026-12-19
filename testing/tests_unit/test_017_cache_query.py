@@ -280,9 +280,9 @@ def test_search_term_list_normalizes_stopwords_and_special_characters():
         "(@name:2024*)",
     ]
     assert query._build_term_list("alpha/beta and this gamma", expanded=True) == [
-        "((@name:alpha*) | (@desc:alpha*) | (@doc:alpha*) | (@values:alpha*))",
-        "((@name:beta*) | (@desc:beta*) | (@doc:beta*) | (@values:beta*))",
-        "((@name:gamma*) | (@desc:gamma*) | (@doc:gamma*) | (@values:gamma*))",
+        "((@name:alpha*) | (@keywords:alpha*) | (@desc:alpha*) | (@doc:alpha*) | (@values:alpha*))",
+        "((@name:beta*) | (@keywords:beta*) | (@desc:beta*) | (@doc:beta*) | (@values:beta*))",
+        "((@name:gamma*) | (@keywords:gamma*) | (@desc:gamma*) | (@doc:gamma*) | (@values:gamma*))",
         "~((@kind:{ category | project | page }) "
         "(@name:alpha*) (@name:beta*) (@name:gamma*)) "
         "=> { $weight: 4.0; }",
@@ -1731,3 +1731,66 @@ def test_parse_aggregate_result_handles_resp3_bytes_keys():
         "category": 2,
         "task": 3,
     }
+
+
+@pytest.mark.unit
+def test_page_field_search_queries_values_and_extracts_exact_unescaped_field_value(
+    monkeypatch,
+):
+    recorded_queries = []
+
+    def fake_search(redis_query):
+        recorded_queries.append(redis_query._query_string)
+        return SimpleNamespace(
+            docs=[
+                SimpleNamespace(
+                    id=f"{query.CONFIG.PREFIX}page:page-1",
+                    kind="page",
+                    name="Generator Unit",
+                    details_key="hash-page-1",
+                    keys="Notes|Pseudonym|Escaped\\|Label",
+                    values="Mentions Delta-One|Delta-One|A\\|B",
+                ),
+                SimpleNamespace(
+                    id=f"{query.CONFIG.PREFIX}page:page-2",
+                    kind="page",
+                    name="Other Unit",
+                    details_key="hash-page-2",
+                    keys="Notes",
+                    values="Mentions Delta-One in notes only",
+                ),
+            ]
+        )
+
+    monkeypatch.setattr(query.cache, "search", fake_search)
+    monkeypatch.setattr(
+        query,
+        "hydrate_search_results",
+        lambda rows: [
+            {**row, "details": {"id": row["id"], "kind": "page", "name": row["name"]}}
+            for row in rows
+        ],
+    )
+
+    hits = query.page_field_search(
+        "Delta-One",
+        "Pseudonym",
+        Restriction.UNRESTRICTED,
+        Restriction.BELONGS_TO_ALL,
+    )
+    assert recorded_queries[-1] == (
+        "(@values:Delta*) (@values:One*) (@kind:{ page })"
+    )
+    assert len(hits) == 1
+    assert hits[0]["id"] == "page-1"
+    assert hits[0]["form_field"] == "Pseudonym"
+    assert hits[0]["form_value"] == "Delta-One"
+
+    escaped_hits = query.page_field_search(
+        "A|B",
+        "Escaped|Label",
+        Restriction.UNRESTRICTED,
+        Restriction.BELONGS_TO_ALL,
+    )
+    assert escaped_hits[0]["form_field"] == "Escaped|Label"
+    assert escaped_hits[0]["form_value"] == "A|B"

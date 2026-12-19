@@ -633,6 +633,17 @@ class _TableRenderContext:
             )
 
         field_icon = getattr(field_obj, "icon", "")
+        if field_icon == "signature" and isinstance(value, str) and value:
+            thumb_src = (
+                f"{value}?thumb=signature" if value.startswith("/assets/") else value
+            )
+            return (
+                f'<img src="{escape(thumb_src)}"'
+                f' alt="{escape(str(entity.name or ""))} signature"'
+                ' loading="lazy" decoding="async"'
+                ' class="h-8 w-auto max-w-36 object-contain dark:invert">'
+            )
+
         if field_icon == "table" and value:
             row_count = value.get("num_rows") if isinstance(value, Mapping) else None
             noun = "row" if row_count == 1 else "rows"
@@ -883,13 +894,14 @@ class _TableRenderContext:
 
         if cf.kind == "link_out":
             is_map = isinstance(raw_val, Mapping)
-            has_label = bool(
-                is_map and (raw_val.get("title") or raw_val.get("name"))
-            )
+            label = (raw_val.get("title") or raw_val.get("name")) if is_map else None
+            sort_val: object = label.lower() if isinstance(label, str) and label else None
+            if col.is_exists_ordering:
+                sort_val = bool(sort_val)
             td_open = self._render_td_open(
                 is_compact=col.is_compact,
                 is_textarea=col.is_textarea,
-                sort_value=has_label,
+                sort_value=sort_val,
                 editable=False,
                 form_value=None,
                 form_generation=None,
@@ -908,13 +920,14 @@ class _TableRenderContext:
 
         if cf.kind == "link_in":
             is_map = isinstance(raw_val, Mapping)
-            has_label = bool(
-                is_map and (raw_val.get("title") or raw_val.get("name"))
-            )
+            label = (raw_val.get("title") or raw_val.get("name")) if is_map else None
+            sort_val = label.lower() if isinstance(label, str) and label else None
+            if col.is_exists_ordering:
+                sort_val = bool(sort_val)
             td_open = self._render_td_open(
                 is_compact=col.is_compact,
                 is_textarea=col.is_textarea,
-                sort_value=has_label,
+                sort_value=sort_val,
                 editable=False,
                 form_value=None,
                 form_generation=None,
@@ -926,7 +939,9 @@ class _TableRenderContext:
             return f"{td_open}{self.format_name(raw_val)}</td>"
 
         if cf.kind == "email":
-            sort_val = bool(raw_val)
+            sort_val = raw_val if raw_val is not None else None
+            if col.is_exists_ordering:
+                sort_val = bool(sort_val)
             td_open = self._render_td_open(
                 is_compact=col.is_compact,
                 is_textarea=col.is_textarea,
@@ -947,7 +962,9 @@ class _TableRenderContext:
             )
 
         if cf.kind == "tel":
-            sort_val = bool(raw_val)
+            sort_val = raw_val if raw_val is not None else None
+            if col.is_exists_ordering:
+                sort_val = bool(sort_val)
             form_val = (
                 _format_us_tel_form_value(str(raw_val))
                 if editable and raw_val

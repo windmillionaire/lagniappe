@@ -22,7 +22,7 @@ export function startProjectRename(view: ProjectHeaderView) {
 			"[data-nav='view'] [data-menu-anchor]",
 		),
 		ariaLabel: "Project name",
-		onSave: async (nextName) => {
+		onSave: async (nextName, { showError }) => {
 			const response = await request.patch<ProjectPatchResponse>(
 				`/projects/${key}/patch`,
 				{
@@ -30,12 +30,17 @@ export function startProjectRename(view: ProjectHeaderView) {
 					value: nextName,
 				},
 			);
-			if (view.successfulResponse(response)) {
+			if (response?.ok && view.successfulResponse(response)) {
 				syncEntityHeaderMetadata(view, {
 					name: response?.name || nextName,
 					fingerprint: response?.fingerprint,
 				});
+				return "restore";
 			}
+			showError(
+				response?.error || "Could not rename project. Please try again.",
+			);
+			return "keep-open";
 		},
 	});
 }

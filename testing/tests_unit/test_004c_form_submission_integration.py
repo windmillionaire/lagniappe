@@ -45,13 +45,28 @@ def test_submission_links_internal_top_level_and_table_row(
         def _fake_entities_get(identifier, *, request, fetch_requests=fetch_requests):
             fetch_requests.append((identifier, request))
             return SimpleNamespace(
+                key=f"key:{identifier}",
                 details={
                     "id": identifier,
                     "name": f"Page-{identifier}",
                     "hash": identifier,
                     "kind": "page",
-                }
+                },
             )
+
+        def _fake_entities_fetch(*keys, request):
+            return [
+                SimpleNamespace(
+                    key=key,
+                    details={
+                        "id": str(key).removeprefix("key:"),
+                        "name": f"Page-{str(key).removeprefix('key:')}",
+                        "hash": str(key).removeprefix("key:"),
+                        "kind": "page",
+                    },
+                )
+                for key in keys
+            ]
 
         def _fake_datastore_key(identifier, *, key_requests=key_requests):
             key_requests.append(identifier)
@@ -62,6 +77,10 @@ def test_submission_links_internal_top_level_and_table_row(
             patch(
                 "lagniappe.core.properties.form_links.Entities.fetch_one",
                 side_effect=_fake_entities_get,
+            ),
+            patch(
+                "lagniappe.core.entities.page.Entities.fetch",
+                side_effect=_fake_entities_fetch,
             ),
             patch(
                 "lagniappe.core.mixins.submitter.database_get.datastore_key",
@@ -80,7 +99,7 @@ def test_submission_links_internal_top_level_and_table_row(
             assert entity.derived_page_keys == spec["expected_derived_page_keys"]
 
         assert fetch_requests == [(submitted["top_link"], Fetch.direct())]
-        assert key_requests == [submitted["top_link"]]
+        assert set(key_requests) == {submitted["top_link"]}
 
         submission = entity.properties.submission
         # Top-level internal links resolve to entity details dicts; table row

@@ -66,6 +66,15 @@ def test_help_requires_login_but_general_admin_guidance_is_readable(get_user, br
     anonymous.navigate(base + '/help/site_configuration')
     expect(anonymous.page).to_have_url(re.compile(r'/users/login\?next=.*help'))
     user = get_user(Users.user_no_access)
+    user.go(SitePages.HOME)
+    user.locate("button[data-role='nav-menu-trigger']").click()
+    help_nav_item = user.page.get_by_role("menuitem", name="Help", exact=True)
+    expect(help_nav_item).to_be_visible()
+    with user.page.expect_navigation():
+        help_nav_item.click()
+    expect(user.page).to_have_url(re.compile(r"/help/$"))
+    expect(user.locate("#help-site_administration")).to_have_count(0)
+
     user.go(SitePage(url='/help/site_configuration'))
     expect(user.page.get_by_role('heading', name='Configuration and Recovery Settings')).to_be_visible()
     expect(user.locate('[data-role="environment-variables"]')).to_have_count(0)
@@ -181,6 +190,14 @@ def test_help_modal_navigation_back_cache_and_dismissal(get_admin):
     ).to_be_visible()
     assert modal.element.evaluate("el => el.matches('dialog:modal')") is True
     expect(modal.element.locator("#modal-title")).to_have_text("Create a Plan")
+    manual_link = modal.element.get_by_role("link", name="User manual", exact=True)
+    expect(manual_link).to_be_visible()
+    expect(manual_link).to_have_attribute("target", "_blank")
+    all_topics_link = modal.element.get_by_role(
+        "link", name="All help topics", exact=True
+    )
+    expect(all_topics_link).to_be_visible()
+    expect(all_topics_link).to_have_attribute("target", "_blank")
 
     back_button = modal.element.locator("[data-role='help-modal-back']")
     expect(back_button).to_be_hidden()

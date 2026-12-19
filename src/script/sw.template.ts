@@ -610,12 +610,58 @@ function discardPreloadResponse(event: FetchEvent) {
 		Promise.resolve(event.preloadResponse).then(
 			(response) => {
 				if (response instanceof Response) {
-					void response.body?.cancel?.();
+					return response.body?.cancel?.().catch(() => {});
 				}
 			},
 			() => {},
 		),
 	);
+}
+
+/**
+ * Register a synchronous `waitUntil` guard for Chromium Navigation Preload
+ * before any async cache lookup runs, so serving a cached response (e.g.
+ * offline) never cancels the preload request before `preloadResponse` settles.
+ */
+function respondWithPreloadGuard(
+	event: FetchEvent,
+	handler: (decidePreload: (used: boolean) => void) => Promise<Response>,
+) {
+	let settled = false;
+	let resolveUsage: ((used: boolean) => void) | null = null;
+	const decidePreload = (used: boolean) => {
+		if (settled) return;
+		settled = true;
+		resolveUsage?.(used);
+	};
+
+	if (event.preloadResponse) {
+		const preloadUsage = new Promise<boolean>((resolve) => {
+			resolveUsage = resolve;
+		});
+		event.waitUntil(
+			Promise.allSettled([
+				Promise.resolve(event.preloadResponse),
+				preloadUsage,
+			]).then(([preloadResult, usageResult]) => {
+				const used = usageResult.status === "fulfilled" && usageResult.value;
+				if (
+					!used &&
+					preloadResult.status === "fulfilled" &&
+					preloadResult.value instanceof Response
+				) {
+					return preloadResult.value.body?.cancel?.().catch(() => {});
+				}
+			}),
+		);
+	}
+
+	const responsePromise = Promise.resolve()
+		.then(() => handler(decidePreload))
+		.finally(() => {
+			decidePreload(false);
+		});
+	event.respondWith(responsePromise);
 }
 
 function isAssetMedia(pathname: string) {
@@ -653,23 +699,25 @@ self.addEventListener("fetch", (event) => {
 		return;
 	}
 	if (pathname === "/l/token" && event.request.method === "GET") {
-		event.respondWith(handleNetworkOnlyGet(event));
+		respondWithPreloadGuard(event, () => handleNetworkOnlyGet(event, true));
 		return;
 	}
 
 	if (isStatic(pathname)) {
-		event.respondWith(handleStatic(event));
+		respondWithPreloadGuard(event, () => handleStatic(event, true));
 		return;
 	} else if (event.request.method === "GET") {
-		event.respondWith(handleCacheable(event, pathname));
+		respondWithPreloadGuard(event, (decidePreload) =>
+			handleCacheable(event, pathname, decidePreload),
+		);
 		return;
 	}
 
-	event.respondWith(handleRequest(event, pathname));
+	respondWithPreloadGuard(event, () => handleRequest(event, pathname, true));
 });
 
-async function handleStatic(event: FetchEvent) {
-	discardPreloadResponse(event);
+async function handleStatic(event: FetchEvent, preloadGuarded = false) {
+	if (!preloadGuarded) discardPreloadResponse(event);
 	const cache = await caches.open(CACHE);
 	const cached = await cache.match(event.request, { ignoreVary: true });
 
@@ -700,7 +748,7 @@ async function handleStatic(event: FetchEvent) {
 
 async function offlineFallback() {
 	const cache = await caches.open(CACHE);
-	const fallback = await cache.match("/offline");
+	const fallback = await cache.match("/offline", { ignoreVary: true });
 	if (fallback) return fallback;
 	return new Response("Offline", { status: 503, statusText: "Offline" });
 }
@@ -759,8 +807,8 @@ function markResponseNotUpdated(response: Response) {
 	});
 }
 
-async function handleNetworkOnlyGet(event: FetchEvent) {
-	discardPreloadResponse(event);
+async function handleNetworkOnlyGet(event: FetchEvent, preloadGuarded = false) {
+	if (!preloadGuarded) discardPreloadResponse(event);
 	const { request } = event;
 	const cache = await caches.open(RESPONSE_CACHE);
 	try {
@@ -780,16 +828,41 @@ async function handleNetworkOnlyGet(event: FetchEvent) {
 	}
 }
 
-async function handleCacheable(event: FetchEvent, pathname: string) {
+async function matchCachedNavigation(
+	cache: Cache,
+	request: Request,
+	pathname: string,
+): Promise<Response | null | undefined> {
+	const direct = await cache.match(request, { ignoreVary: true });
+	if (direct) return direct;
+	if (
+		request.mode !== "navigate" ||
+		!(pathname.startsWith("/pages/") || pathname.startsWith("/projects/"))
+	) {
+		return direct;
+	}
+	const parsed = new URL(request.url);
+	if (!parsed.searchParams.has("tab")) return direct;
+	parsed.searchParams.delete("tab");
+	return cache.match(new Request(parsed.href), { ignoreVary: true });
+}
+
+async function handleCacheable(
+	event: FetchEvent,
+	pathname: string,
+	decidePreload?: (used: boolean) => void,
+) {
 	const { request } = event;
 	const url = request.url;
 	const requestCacheGeneration = _cacheGeneration;
 	const cacheName = isAssetMedia(pathname) ? ASSET_CACHE : RESPONSE_CACHE;
 	const cache = await caches.open(cacheName);
 
-	let cachedResponse: Response | null | undefined = await cache.match(request, {
-		ignoreVary: true,
-	});
+	let cachedResponse: Response | null | undefined = await matchCachedNavigation(
+		cache,
+		request,
+		pathname,
+	);
 	const storedInvalidation =
 		cachedResponse && responseInvalidatesCache(cachedResponse);
 	if (cachedResponse && responsePreventsStorage(cachedResponse)) {
@@ -804,7 +877,9 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 		!storedInvalidation &&
 		request.mode === "navigate" &&
 		Boolean(event.preloadResponse);
-	if (!canUsePreload) {
+	if (decidePreload) {
+		decidePreload(canUsePreload);
+	} else if (!canUsePreload) {
 		discardPreloadResponse(event);
 	}
 
@@ -922,8 +997,12 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 	return unavailableResponse(request);
 }
 
-async function handleRequest(event: FetchEvent, pathname: string) {
-	discardPreloadResponse(event);
+async function handleRequest(
+	event: FetchEvent,
+	pathname: string,
+	preloadGuarded = false,
+) {
+	if (!preloadGuarded) discardPreloadResponse(event);
 	const request = event.request;
 	try {
 		const response = await fetch(request);

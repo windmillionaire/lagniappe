@@ -126,7 +126,10 @@
 					["link-internalkl", "Related Page", "form", "in"],
 					["location-addrmn", "Address", "form", "location"],
 					["signature-signop", "Signature", "form", "signature"],
-					["bookmark-refst12", "Reference", "form", "bookmark"]
+					["bookmark-refst12", "Reference", "form", "bookmark"],
+					["row-namecd12", "[Contacts] Name", "form", "column"],
+					["row-emailef34", "[Contacts] Email", "form", "column"],
+					["row-primarygh", "[Contacts] Primary", "form", "column"]
 				]
 			}]
 		]

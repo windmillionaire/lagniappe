@@ -84,7 +84,7 @@ class Completed(ColumnMixin, DetailsMixin, FilterMixin, AIMixin, DBProperty[bool
         return self.filter_value
 
 
-class CompletedOn(DateMixin, AIMixin, ColumnMixin, DBProperty[datetime, TaskRecord]):
+class CompletedOn(DateMixin, FilterMixin, AIMixin, ColumnMixin, DBProperty[datetime, TaskRecord]):
     """Task completion date. Stored as a UTC datetime, exposed as date.
 
     Set:

@@ -610,6 +610,7 @@ export class EditReconciler {
 			!explicitReview &&
 			!ownedDeferredCompletion &&
 			!schemaChanged &&
+			!widget.hasRemoteMetadataChange?.(response) &&
 			remoteSnapshot === widget.revisionBaseline
 		) {
 			this._hide(marker, widget);
@@ -719,6 +720,7 @@ export class EditReconciler {
 				response,
 				{
 					remoteSnapshot,
+					...(record ? { draft: record } : {}),
 				},
 			);
 			if (!slot.lifecycle.isCurrent(activeToken)) return;
@@ -1033,12 +1035,17 @@ export class EditReconciler {
 					remoteSnapshot: conflict.remoteSnapshot,
 					markUnsaved: !record,
 					selectedSubmission,
+					...(record ? { draft: record } : {}),
 				},
 			);
 			await withTransition(() => commitRevision(), {
 				label: "edit-reconcile:resolve-local",
 			});
 			if (record) {
+				const resolvedMarker =
+					widget.target?.querySelector<RevisionMarker>("[lp-edited-marker]") ??
+					marker;
+				this._hide(resolvedMarker, widget);
 				const rebased = await this.view.offlineQueue?.rebaseSubmit(
 					record,
 					widget,
@@ -1071,7 +1078,9 @@ export class EditReconciler {
 			}
 			widget.markUnsavedState?.();
 		}
-		this._hide(currentMarker, widget);
+		if (!localSelected || !record) {
+			this._hide(currentMarker, widget);
+		}
 		return true;
 	}
 

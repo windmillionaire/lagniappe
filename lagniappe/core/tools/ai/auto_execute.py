@@ -11,7 +11,7 @@ from .settings import runtime_ai_settings
 
 
 OPERATION_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
-DELETE_ACTION_TYPES = frozenset(DELETE_TARGETS)
+DELETE_ACTION_TYPES = frozenset({*DELETE_TARGETS, "delete_note"})
 
 
 def _has_flagged_meta(

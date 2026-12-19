@@ -40,6 +40,7 @@ SCHEMA_CONTRACT_FIELDS = (
 UPLOAD_INPUT_NAME = "agent-api-files"
 REFERENCE_FIELDS = frozenset(
     {
+        "assigned_to",
         "category",
         "entity",
         "file",
@@ -97,6 +98,7 @@ def artifact_request_schema() -> ObjectSchema:
             "page": _hash_ref_schema(),
             "name": {"type": "string", "minLength": 1, "maxLength": MAX_ARTIFACT_NAME_LENGTH},
             "html": {"type": "string", "minLength": 1, "maxLength": MAX_ARTIFACT_BYTES},
+            **_plan_execution_properties(),
         },
     }
 

@@ -501,7 +501,7 @@ class TaskModel(RelatedEntityMixin[_Model], FilterMixin, AIMixin, DBProperty[_Mo
         return "model"
 
 
-class TaskPage(RelatedEntityMixin[_Page], DetailsMixin, FilterMixin, AIMixin, DBProperty[_Page, _Task]):
+class TaskPage(RelatedEntityMixin[_Page], ColumnMixin, DetailsMixin, FilterMixin, AIMixin, DBProperty[_Page, _Task]):
     """Page for a task. Tasks inherit permissions from their page.
 
     Set:
@@ -516,7 +516,16 @@ class TaskPage(RelatedEntityMixin[_Page], DetailsMixin, FilterMixin, AIMixin, DB
 
     # Property Attributes
     _id = "page"
+    _kind: str | None = "page"
     _label = "Page"
+    _icon = "page"
+
+    # Filter Attributes
+    _field_options = FilterOptions.LIST.value
+    _field_type = FieldType.STRING
+    _index = "page"
+    _placeholder = "select pages..."
+    multiple = True
 
     @property
     def value(self) -> models.Page | None:

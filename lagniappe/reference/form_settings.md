@@ -44,13 +44,13 @@ Controls shown depend on the component type selected. When no component is selec
 ## Conditional Visibility rules and runtime behavior
 
 - **Eligible controlling fields**: Any **Checkbox**, **Radio Group** (with ≥ 1 option), or **Select** (with ≥ 1 option) anywhere on the form — **regardless of field order** (a field below can control a field above), except the selected element itself.
-- **Exact operators**: **Checkbox** supports **`is checked`** only; **Radio Group** and **Select** support **`has the value`** (matching a chosen option — for multi-select, matches when that option is included). There are no `not equal`, numeric comparison, `contains`, or `is empty` operators.
-- **AND / OR logic**: Multiple conditions referencing the **same** controlling field combine with **`OR`** (any match); conditions referencing **different** controlling fields combine with **`AND`** (all must match).
+- **Exact operators**: **Checkbox** supports **`is checked`** and **`is unchecked`**; **Radio Group** and **Select** support **`has the value`** (matching a chosen option — for multi-select, matches when that option is included). There are no `not equal`, numeric comparison, `contains`, or `is empty` operators.
+- **AND / OR logic and transitive visibility**: Multiple conditions referencing the **same** controlling field combine with **`OR`** (any match); conditions referencing **different** controlling fields combine with **`AND`** (all must match). A controlling field must itself be **visible** to activate downstream Visibility or Status rules — if an upstream condition hides the controlling field, dependent fields hide automatically and any Status messages driven by it clear immediately.
 - **Hidden field values**: Hiding a field hides it visually and exempts it from Required completion checks, but **does not automatically clear** a value already typed into it during that session. Deleting or converting a controlling field or option automatically cleans up broken conditions in your draft.
 
 ## What locks after a field is saved
 
 - **Input Type**: Cannot be changed via the radio list once saved — use **Replace or Delete** instead (reserved Page `name`/`description` types cannot be changed).
 - **Multiple** (Select) and **Link Type** (Link): Permanently **disabled** once saved.
-- **Removing saved options or columns**: Displays a warning and triggers a background migration on **Save** that clears values for the removed choice or column.
+- **Removing saved options or columns**: Displays a warning, previews any **Affected Saved Filters** on **Save**, and triggers a background migration that clears values for the removed choice or column and automatically cleans up broken saved filter conditions.
 - **Changing a saved Table column type**: Restricted to deterministic (non-AI) conversions; unconvertible cell values are cleared on Save.

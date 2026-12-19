@@ -2,6 +2,7 @@ import { SelectBox } from "../elements/combobox/index.ts";
 import { primitives } from "../elements/primitives.ts";
 import { STYLES } from "../generated/styles.mjs";
 import { setIcon } from "../shared/icons.ts";
+import { request } from "../shared/index.ts";
 import { copyPublicUrl } from "../shared/publicShare.ts";
 import type { FormRevisionResponse } from "../types/forms";
 import {
@@ -43,15 +44,36 @@ interface DirectoryCategory {
 	name: string;
 }
 
+interface PrivateInternalLink {
+	label: string;
+	kind: string;
+	url?: string;
+}
+
 export class DocumentSettings extends FormWidget {
+	declare _freshFromLoad: boolean;
+	declare _openRefreshSeq: number;
+
 	constructor(attributes: FormWidgetSettings) {
 		super(attributes);
+		this._freshFromLoad = false;
+		this._openRefreshSeq = 0;
 		const labelTitle = this.entityLabel === "file" ? "File" : "Page";
 		this.messages = {
 			submit: `Update Public ${labelTitle}`,
 			submitting: "Updating",
 			submitted: "Updated",
 		};
+		if (this.entityLabel === "page" && this.component?.elt) {
+			this.disposables.listen(this.component.elt, "document-saved", () => {
+				if (this._destroyed) return;
+				if (this.visible && this.initialized) {
+					void this._refreshOnActivate();
+				} else {
+					this._freshFromLoad = false;
+				}
+			});
+		}
 	}
 
 	_entityLabel(target: HTMLElement | undefined = this.target): "page" | "file" {
@@ -108,6 +130,21 @@ export class DocumentSettings extends FormWidget {
 
 	_hasUploadedPreview(target: HTMLElement | undefined = this.target): boolean {
 		return target?.dataset.hasUploadedPreview === "true";
+	}
+
+	_privateLinks(
+		target: HTMLElement | undefined = this.target,
+	): PrivateInternalLink[] {
+		try {
+			const parsed = JSON.parse(target?.dataset.privateLinks || "[]");
+			return Array.isArray(parsed) ? (parsed as PrivateInternalLink[]) : [];
+		} catch {
+			return [];
+		}
+	}
+
+	_analyticsUrl(target: HTMLElement | undefined = this.target): string {
+		return target?.dataset.analyticsUrl || "";
 	}
 
 	_url(target: HTMLElement | undefined = this.target) {
@@ -203,22 +240,52 @@ export class DocumentSettings extends FormWidget {
 		card.className =
 			"flex flex-col gap-3 rounded-md border border-base-light/60 bg-base-bg/60 p-3.5 sm:flex-row sm:items-center sm:justify-between";
 
-		const summary = document.createElement("p");
+		const summary = document.createElement("div");
 		summary.className = "min-w-0 text-sm text-base-dark";
+		const headingRow = document.createElement("div");
+		headingRow.className = "flex flex-wrap items-center gap-2";
+		const statusBadge = document.createElement("span");
+		statusBadge.dataset.role = "public-status-badge";
+		statusBadge.dataset.kind = this.kind;
+		statusBadge.className =
+			"inline-flex items-center gap-1 rounded-full border border-kind-light bg-kind-bg px-2 py-0.5 text-xs font-semibold text-kind-default";
+		const badgeIcon = document.createElement("span");
+		setIcon(badgeIcon, "public", "icon-sm");
+		const badgeText = document.createElement("span");
+		badgeText.textContent = "Public";
+		statusBadge.append(badgeIcon, badgeText);
 		const lead = document.createElement("span");
 		lead.className = "font-semibold";
 		lead.textContent = `This ${label} is public.`;
+		headingRow.append(statusBadge, lead);
 		const a = document.createElement("a");
 		a.dataset.kind = this.kind;
-		a.className = `${STYLES.link.default} mt-0.5 block break-all font-normal`;
+		a.className = `${STYLES.link.default} mt-1 block break-all font-normal`;
 		a.href = publicUrl;
 		a.target = "_blank";
 		a.rel = "noopener noreferrer";
 		a.textContent = publicUrl;
-		summary.append(lead, " ", a);
+		summary.append(headingRow, a);
 
 		const actions = document.createElement("div");
-		actions.className = "flex shrink-0 items-center gap-2";
+		actions.className = "flex shrink-0 flex-wrap items-center gap-2";
+
+		const analyticsUrl = this._analyticsUrl(target);
+		if (analyticsUrl) {
+			const analyticsLink = document.createElement("a");
+			analyticsLink.dataset.role = "view-in-analytics";
+			analyticsLink.dataset.kind = this.kind;
+			analyticsLink.href = analyticsUrl;
+			analyticsLink.title = "View in Analytics";
+			analyticsLink.className =
+				"action-button inline-flex min-h-9 items-center gap-1.5 rounded-md border border-base-light/70 bg-surface px-3 py-1.5 text-sm font-semibold text-base-dark hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default";
+			const analyticsIcon = document.createElement("span");
+			setIcon(analyticsIcon, "analytics", "icon-sm");
+			const analyticsLabel = document.createElement("span");
+			analyticsLabel.textContent = "Analytics";
+			analyticsLink.append(analyticsIcon, analyticsLabel);
+			actions.append(analyticsLink);
+		}
 
 		const copyButton = document.createElement("button");
 		copyButton.type = "button";
@@ -552,8 +619,69 @@ export class DocumentSettings extends FormWidget {
 		if (previews) previewBody.append(previews);
 		previewCard.append(previewFieldset);
 
-		wrapper.append(marker, discoveryCard, previewCard);
+		const privateLinksWarning = this._buildPrivateLinksWarning(target);
+		if (privateLinksWarning) {
+			wrapper.append(marker, privateLinksWarning, discoveryCard, previewCard);
+		} else {
+			wrapper.append(marker, discoveryCard, previewCard);
+		}
 		return wrapper;
+	}
+
+	_buildPrivateLinksWarning(target: HTMLElement): HTMLElement | null {
+		const links = this._privateLinks(target);
+		if (!links.length) return null;
+
+		const box = document.createElement("div");
+		box.dataset.role = "private-links-warning";
+		box.className =
+			"flex flex-col gap-2 rounded-md border border-task-light bg-task-bg p-3.5 text-sm text-base-dark";
+
+		const header = document.createElement("div");
+		header.className = "flex items-center gap-1.5 font-semibold text-task-dark";
+		const icon = document.createElement("span");
+		setIcon(icon, "calloutWarning", "icon-sm text-task-default");
+		const heading = document.createElement("span");
+		heading.textContent =
+			links.length === 1
+				? "1 link in this document points to a private item"
+				: `${links.length} links in this document point to private items`;
+		header.append(icon, heading);
+
+		const body = document.createElement("p");
+		body.className = "text-xs leading-5 text-base-medium";
+		body.textContent =
+			"Public visitors will see these links as plain text until the linked pages or files are published.";
+
+		const list = document.createElement("ul");
+		list.className = "flex flex-col gap-1 pl-4 text-xs list-disc";
+		for (const item of links) {
+			const li = document.createElement("li");
+			li.className = "text-base-dark";
+			if (item.url) {
+				const link = document.createElement("a");
+				link.href = item.url;
+				link.target = "_blank";
+				link.rel = "noopener noreferrer";
+				link.dataset.kind = item.kind === "file" ? "file" : "page";
+				link.className = `${STYLES.link.default} font-medium`;
+				link.textContent = item.label || "Private link";
+				li.append(link);
+			} else {
+				const text = document.createElement("span");
+				text.className = "font-medium";
+				text.textContent = item.label || "Private link";
+				li.append(text);
+			}
+			const kindTag = document.createElement("span");
+			kindTag.className = "ml-1.5 text-base-medium";
+			kindTag.textContent = `(${item.kind === "file" ? "file" : "page"})`;
+			li.append(kindTag);
+			list.append(li);
+		}
+
+		box.append(header, body, list);
+		return box;
 	}
 
 	_buildPreviewPickerElement(mount: MountedFormState) {
@@ -725,27 +853,125 @@ export class DocumentSettings extends FormWidget {
 		return [status, visibility, discovery];
 	}
 
+	_syncDatasetFrom(updatedTarget: HTMLElement) {
+		this.url = updatedTarget.dataset.url || null;
+		for (const name of [
+			"publicSettings",
+			"previewImages",
+			"allowPreviewUpload",
+			"hasUploadedPreview",
+			"privateLinks",
+			"analyticsUrl",
+			"directoryCategories",
+			"siteIndexing",
+			"siteDirectory",
+			"siteImage",
+		]) {
+			if (updatedTarget.dataset[name] !== undefined) {
+				this.target.dataset[name] = updatedTarget.dataset[name];
+			} else if (name === "analyticsUrl" || name === "privateLinks") {
+				delete this.target.dataset[name];
+			}
+		}
+	}
+
+	_syncPrivateLinksWarningDom() {
+		const wrapper = this.target.querySelector<HTMLElement>(
+			"[data-role='public-options']",
+		);
+		if (!wrapper) return;
+		const existing = wrapper.querySelector<HTMLElement>(
+			"[data-role='private-links-warning']",
+		);
+		const nextWarning = this._buildPrivateLinksWarning(this.target);
+		if (existing && nextWarning) {
+			existing.replaceWith(nextWarning);
+		} else if (existing) {
+			existing.remove();
+		} else if (nextWarning) {
+			const discovery = wrapper.querySelector<HTMLElement>(
+				"[data-role='discovery-section']",
+			);
+			if (discovery) {
+				wrapper.insertBefore(nextWarning, discovery);
+			} else {
+				wrapper.prepend(nextWarning);
+			}
+		}
+	}
+
+	onActivated() {
+		if (
+			!this.initialized ||
+			this.entityLabel !== "page" ||
+			!this.target?.dataset.route
+		) {
+			return;
+		}
+		if (this._freshFromLoad) {
+			this._freshFromLoad = false;
+			return;
+		}
+		void this._refreshOnActivate();
+	}
+
+	onDeactivated() {
+		this._freshFromLoad = false;
+		this._openRefreshSeq += 1;
+	}
+
+	async _refreshOnActivate() {
+		const route = this.target?.dataset.route;
+		if (!route) return;
+		const seq = ++this._openRefreshSeq;
+		const response = await request.get(route, null, {
+			replaceErrorPage: false,
+		});
+		if (this._destroyed || seq !== this._openRefreshSeq || !response?.ok) {
+			return;
+		}
+		const htmlDoc =
+			response.html && typeof response.html !== "string" ? response.html : null;
+		const updatedTarget = htmlDoc?.querySelector<HTMLElement>(
+			`[data-widget='${this.name}']`,
+		);
+		if (!updatedTarget) return;
+
+		const prevPrivateLinks = this.target.dataset.privateLinks || "";
+		const nextPrivateLinks = updatedTarget.dataset.privateLinks || "";
+		const structuralChanged =
+			(updatedTarget.dataset.url || "") !== (this.target.dataset.url || "") ||
+			(updatedTarget.dataset.previewImages || "") !==
+				(this.target.dataset.previewImages || "") ||
+			(updatedTarget.dataset.hasUploadedPreview || "") !==
+				(this.target.dataset.hasUploadedPreview || "") ||
+			(updatedTarget.dataset.publicSettings || "") !==
+				(this.target.dataset.publicSettings || "");
+
+		if (structuralChanged && !this.unsavedState) {
+			this._syncDatasetFrom(updatedTarget);
+			await this.applyLocalRevision(response as FormRevisionResponse);
+			return;
+		}
+
+		if (prevPrivateLinks !== nextPrivateLinks) {
+			if (updatedTarget.dataset.privateLinks !== undefined) {
+				this.target.dataset.privateLinks = updatedTarget.dataset.privateLinks;
+			} else {
+				delete this.target.dataset.privateLinks;
+			}
+			this._syncPrivateLinksWarningDom();
+		}
+	}
+
 	updated(response: FormRevisionResponse) {
 		super.updated(response);
 		const updatedTarget = (response.html || null)?.querySelector<HTMLElement>(
 			`[data-widget='${this.name}']`,
 		);
 		if (updatedTarget) {
-			this.url = updatedTarget.dataset.url || null;
-			for (const name of [
-				"publicSettings",
-				"previewImages",
-				"allowPreviewUpload",
-				"hasUploadedPreview",
-				"directoryCategories",
-				"siteIndexing",
-				"siteDirectory",
-				"siteImage",
-			]) {
-				if (updatedTarget.dataset[name] !== undefined) {
-					this.target.dataset[name] = updatedTarget.dataset[name];
-				}
-			}
+			this._syncDatasetFrom(updatedTarget);
+			this._freshFromLoad = true;
 		}
 	}
 }

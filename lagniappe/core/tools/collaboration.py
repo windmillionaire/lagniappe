@@ -78,6 +78,8 @@ def recipient_allowed(
         # Mutation boundaries already hold the canonical recipient. The Redis
         # projection may shape suggestions, but it must never grant access.
         return bool(getattr(recipient, owner_toggle, False))
+    if getattr(recipient, "is_admin", False) and getattr(recipient, owner_toggle, False):
+        return True
     return _ordinary_restriction_allows(recipient, restrictions)
 
 
@@ -134,15 +136,29 @@ def collaboration_user_results(
         else "allow_messages_and_mentions"
     )
     normalized_query = cache.normalize_owner_name(query)
-    if (
-        owner
-        and owner.get(toggle)
-        and (
-            owner.get("hash") in selected_hashes
-            or (normalized_query and normalized_query in owner.get("normalized_name", ""))
-        )
-        and owner.get("key") != actor.urlsafe_key
-        and (owner_result := cache.owner_search_result(owner))
-    ):
-        filtered.append(owner_result)
+    seen_page_keys = {
+        str(result.get("id") or "")
+        for result in filtered
+        if result.get("id")
+    }
+    privileged_projections = [
+        *([owner] if owner else []),
+        *cache.get_admin_projections(),
+    ]
+    for projection in privileged_projections:
+        if (
+            projection.get(toggle)
+            and (
+                projection.get("hash") in selected_hashes
+                or (
+                    normalized_query
+                    and normalized_query in projection.get("normalized_name", "")
+                )
+            )
+            and projection.get("key") != actor.urlsafe_key
+            and projection.get("page_key") not in seen_page_keys
+            and (admin_result := cache.owner_search_result(projection))
+        ):
+            filtered.append(admin_result)
+            seen_page_keys.add(projection["page_key"])
     return filtered

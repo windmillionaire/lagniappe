@@ -56,7 +56,12 @@ def _inspect_action_applied(action, report, user, record):
     }:
         return ACTION_APPLIED
 
-    if action_type in {"append_page_document", "replace_page_document"}:
+    if action_type in {
+        "append_page_document",
+        "replace_page_document",
+        "append_project_document",
+        "replace_project_document",
+    }:
         from .documents import inspect_document_append
 
         return inspect_document_append(record, user)
@@ -91,7 +96,7 @@ def _inspect_action_applied(action, report, user, record):
         return ACTION_NOT_APPLIED
     if not expected:
         return ACTION_NOT_APPLIED
-    if action_type in DELETE_TARGETS:
+    if action_type in DELETE_TARGETS or action_type == "delete_note":
         return ACTION_APPLIED if entity is None else ACTION_NOT_APPLIED
     if entity is None and entity_id:
         return ACTION_DRIFTED
@@ -129,7 +134,7 @@ def _inspect_action_applied(action, report, user, record):
         ):
             return ACTION_APPLIED
         return ACTION_DRIFTED
-    if action_type == "complete_task":
+    if action_type in {"complete_task", "reopen_task"}:
         if expected.get("task_state_fingerprint") and _task_state_fingerprint(entity) != expected["task_state_fingerprint"]:
             return ACTION_DRIFTED
         return ACTION_APPLIED if _completion_state(entity) == expected.get("completion_state") else ACTION_DRIFTED
@@ -169,7 +174,12 @@ def _is_recoverable_action_error(_action, error):
         return False  # A rejected atomic write must remain retryable.
     if _action.get("type") in {"update_form_schema"}:
         return False
-    if _action.get("type") in {"append_page_document", "replace_page_document"}:
+    if _action.get("type") in {
+        "append_page_document",
+        "replace_page_document",
+        "append_project_document",
+        "replace_project_document",
+    }:
         return False  # A document conflict must remain retryable, not be skipped.
     return isinstance(error, exceptions.ValidationError) and not str(error).startswith(
         "You do not have permission"

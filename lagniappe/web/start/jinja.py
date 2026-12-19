@@ -18,7 +18,14 @@ from lagniappe import CONFIG
 from lagniappe.core.definitions import AI, Action, Resource
 from lagniappe.core.tools import cache, dates
 from lagniappe.core.tools.files.html import SafeHTML
-from lagniappe.reference import get_topic, topics, topic_html, topic_sections, topic_context
+from lagniappe.reference import (
+    get_topic,
+    topic_context,
+    topic_html,
+    topic_section_blocks,
+    topic_sections,
+    topics,
+)
 
 from . import formatters, styles
 
@@ -45,7 +52,12 @@ def starred(entity: Entity) -> bool:
 
 def owner_allows_assignments() -> bool:
     owner = cache.get_owner_projection()
-    return bool(owner and owner.get("allow_task_assignments"))
+    if owner and owner.get("allow_task_assignments"):
+        return True
+    return any(
+        admin.get("allow_task_assignments")
+        for admin in cache.get_admin_projections()
+    )
 
 
 def is_datetime(value: object) -> bool:
@@ -159,6 +171,12 @@ def initialize(app: Flask) -> None:
         }
     )
     app.jinja_env.filters.pop("safe", None)
+    from lagniappe.web.access_display import (
+        can_message_user,
+        entity_access_summary,
+        user_effective_permissions,
+        user_role_label,
+    )
     from lagniappe.web.ai_display import (
         auto_execute_site_enabled,
         oauth_connection_available,
@@ -174,6 +192,7 @@ def initialize(app: Flask) -> None:
             "help_topics": topics,
             "help_html": topic_html,
             "help_sections": topic_sections,
+            "help_section_blocks": topic_section_blocks,
             "help_context": topic_context,
             "render_icon": render_icon,
             "render_table_rows": render_table_rows,
@@ -187,6 +206,10 @@ def initialize(app: Flask) -> None:
             "AI": AI,
             "Resource": Resource,
             "owner_allows_assignments": owner_allows_assignments,
+            "entity_access_summary": entity_access_summary,
+            "user_role_label": user_role_label,
+            "user_effective_permissions": user_effective_permissions,
+            "can_message_user": can_message_user,
             "auto_execute_site_enabled": auto_execute_site_enabled,
             "oauth_connection_available": oauth_connection_available,
             "automation_email_available": automation_email_available,

@@ -39,6 +39,9 @@ class AutomationCreation(TypedDict, total=False):
     schedule_generation: int
     next_run_at: datetime | None
     scheduled_task_name: str | None
+    target_key: str | None
+    target_kind: str | None
+    slug: str | None
 
 
 class Automation(Entity):
@@ -59,10 +62,15 @@ class Automation(Entity):
         active_report_key: str | None
         last_run_at: datetime | None
         last_scheduled_run_at: datetime | None
+        last_completed_run_at: datetime | None
+        last_completed_summary: str | None
         last_status: str
         last_report_key: str | None
         last_summary: str | None
         consecutive_failures: int
+        target_key: str | None
+        target_kind: str | None
+        slug: str | None
 
         @property
         def properties(self) -> property_types.AutomationProperties: ...
@@ -80,8 +88,13 @@ class Automation(Entity):
                 "scheduled_task_name",
                 "active_report_key",
                 "last_scheduled_run_at",
+                "last_completed_run_at",
+                "last_completed_summary",
                 "last_report_key",
                 "last_summary",
+                "target_key",
+                "target_kind",
+                "slug",
             }
         )
 
@@ -103,10 +116,15 @@ class Automation(Entity):
                 "active_report_key": automation_properties.ActiveReportKey,
                 "last_run_at": automation_properties.LastRunAt,
                 "last_scheduled_run_at": automation_properties.LastScheduledRunAt,
+                "last_completed_run_at": automation_properties.LastCompletedRunAt,
+                "last_completed_summary": automation_properties.LastCompletedSummary,
                 "last_status": automation_properties.LastStatus,
                 "last_report_key": automation_properties.LastReportKey,
                 "last_summary": automation_properties.LastSummary,
                 "consecutive_failures": automation_properties.ConsecutiveFailures,
+                "target_key": automation_properties.TargetKey,
+                "target_kind": automation_properties.TargetKind,
+                "slug": automation_properties.Slug,
             }
         )
         return properties
@@ -205,9 +223,18 @@ class Automation(Entity):
             "delivery": self.delivery,
             "last_status": self.last_status,
             "last_summary": self.last_summary,
+            "last_completed_run_at": (
+                self.last_completed_run_at.isoformat()
+                if self.last_completed_run_at
+                else None
+            ),
+            "last_completed_summary": self.last_completed_summary,
             "last_report_key": self.last_report_key,
             "active_report_key": self.active_report_key,
             "consecutive_failures": self.consecutive_failures,
+            "target_key": self.target_key,
+            "target_kind": self.target_kind,
+            "slug": self.slug,
             "url": self.url,
         }
 
@@ -237,6 +264,10 @@ class Automation(Entity):
         item.schedule_generation = int(data.get("schedule_generation", 1))
         item.next_run_at = data.get("next_run_at")
         item.scheduled_task_name = data.get("scheduled_task_name")
+        item.target_key = data.get("target_key")
+        item.target_kind = data.get("target_kind")
+        if data.get("slug") is not None:
+            item.slug = data.get("slug")
         item.last_status = "idle"
         item.consecutive_failures = 0
         return item

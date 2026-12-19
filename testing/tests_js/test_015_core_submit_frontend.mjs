@@ -941,3 +941,41 @@ test("test_lock_conflict_kind_routes_to_lock_handler_never_conflict_review", asy
 	assert.deepEqual(tracked, ["schema-migration-1"]);
 	assert.deepEqual(messages, ["This Form is being updated."]);
 });
+
+test("test_submission_manager_offline_unqueueable_update_reenables_and_reports_error", async (t) => {
+	createBrowser(t, { html: "<div></div>" });
+	const { SubmissionManager } = await esmock.strict(
+		"../../src/script/views/base/submission.ts",
+		{
+			"../../src/script/shared/connectivity.ts": {
+				connectivity: { online: false },
+			},
+		},
+	);
+
+	const calls = [];
+	const view = {
+		online: false,
+		components: {},
+		offlineQueue: {
+			async queueSubmit() {
+				return null;
+			},
+		},
+	};
+	const component = {
+		active: null,
+		route: "/tasks/t1",
+		enable() {
+			calls.push("enable");
+		},
+		showError(message) {
+			calls.push(`error:${message}`);
+		},
+	};
+	const manager = new SubmissionManager(view);
+	await manager.update(component, new FormData(), "/tasks/t1");
+
+	assert.ok(calls.includes("enable"));
+	assert.ok(calls.some((entry) => entry.startsWith("error:")));
+});

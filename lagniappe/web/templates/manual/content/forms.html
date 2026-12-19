@@ -86,10 +86,10 @@
   <section class="space-y-4">
     {{ heading("Choose a field", anchor="fields") }}
     <dl class="grid gap-5 lg:grid-cols-2">
-      {{ fact("form", "form", "Compare answers", "Use Input (number, date, time, text, phone, or email) for counts and dates you want to sort or filter in a table.") }}
+      {{ fact("form", "form", "Compare answers", "Use Input (number, date, time, text, phone, or email) for values you want to sort (including lexical A–Z sorting for phone and email), filter, aggregate, or chart.") }}
       {{ fact("checkbox", "task", "Keep choices consistent", "Use Checkbox for yes/no values, Radio Group for one choice, or Select for a dropdown list (single or multiple answers).") }}
       {{ fact("document", "page", "Write notes or instructions", "Use Text for freeform observations. On task forms, use Document for read-only instructions shown while filling out the form, or Todo List for checklist items.") }}
-      {{ fact("table", "category", "Record lists, links, and more", "Use Table for repeatable rows (such as several crops in one visit), Link to point to other records or URLs, Location for Google Places addresses, or Signature, Status, and Bookmark where needed.") }}
+      {{ fact("table", "category", "Record lists, links, and more", "Use Table for repeatable rows (with filterable sub-columns), Link to point to other records (populating Referenced by backlinks on linked pages) or URLs, Location for Google Places addresses, or Signature (shown as table thumbnails), Status, and Bookmark where needed.") }}
     </dl>
   </section>
 
@@ -103,8 +103,11 @@
       checked, and test both states in <strong>Preview</strong>.
     </p>
     <p>
-      Allowing several answers on one question acts as alternatives (any one
-      matches); conditions on different questions must all match. Mark a field
+      Checkbox rules support both <strong>is checked</strong> and
+      <strong>is unchecked</strong>. Allowing several answers on one question
+      acts as alternatives (any one matches); conditions on different questions
+      must all match, and hiding an upstream controlling field automatically
+      hides dependent fields and clears their Status alerts. Mark a field
       <strong>Required</strong> when a missing answer should prevent task
       completion.
     </p>
@@ -125,9 +128,12 @@
     {% call callout("warning") %}
       <strong>Review changes before saving.</strong> Replacing or deleting a
       field — or removing a saved choice or table column — can convert or clear
-      answers across every attached page or task. Editing pauses briefly while
-      the update runs, while original completed submissions and task history
-      keep their recorded values.
+      answers across every attached page or task. If any saved filters reference
+      removed or incompatibly converted fields or options, an
+      <strong>Affected Saved Filters</strong> confirmation dialog previews what
+      will be updated or removed automatically once the update finishes. Editing
+      pauses briefly while the update runs, while original completed submissions
+      and task history keep their recorded values.
     {% endcall %}
   </section>
 

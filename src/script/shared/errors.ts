@@ -145,6 +145,26 @@ const SENTRY_NOTIFICATION_TRANSACTION_PATTERNS = [
 	/^internal\.notifications$/,
 	/(^|\s|\/)notifications(\?|$|\s)/,
 ];
+const SENTRY_NOTIFICATION_SPAN_PATTERN =
+	/(?:^internal\.notifications$|(^|\s|\/)notifications(\?|$|\s))/;
+const SENTRY_IGNORED_SPANS: NonNullable<BrowserOptions["ignoreSpans"]> = [
+	{
+		op: "ui.long-task",
+		attributes: { "sentry.segment.name": SENTRY_NOTIFICATION_SPAN_PATTERN },
+	},
+	{
+		op: "ui.long-animation-frame",
+		attributes: { "sentry.segment.name": SENTRY_NOTIFICATION_SPAN_PATTERN },
+	},
+	{
+		op: "ui.long-task",
+		attributes: { "url.path": SENTRY_NOTIFICATION_SPAN_PATTERN },
+	},
+	{
+		op: "ui.long-animation-frame",
+		attributes: { "url.path": SENTRY_NOTIFICATION_SPAN_PATTERN },
+	},
+];
 const SENTRY_REDACTED = "[REDACTED]";
 const SENTRY_MAX_CONTEXT_DEPTH = 8;
 const SENTRY_MAX_CONTEXT_ITEMS = 25;
@@ -421,7 +441,7 @@ const _sanitizeSentryEvent = <T extends MonitoredEvent>(event: T): T | null => {
 	}
 	// The SDK callback receives the original event type with its reportable
 	// values redacted, bounded, or removed.
-	return sanitized as T;
+	return _filterNotificationBlockingSpans(sanitized as T);
 };
 
 const _filterNotificationBlockingSpans = <T extends MonitoredEvent>(
@@ -435,6 +455,52 @@ const _filterNotificationBlockingSpans = <T extends MonitoredEvent>(
 		(span) => !SENTRY_BLOCKING_SPAN_OPS.has(span?.op ?? ""),
 	);
 	return spans.length === event.spans.length ? event : { ...event, spans };
+};
+
+type BeforeSendSpan = NonNullable<BrowserOptions["beforeSendSpan"]>;
+type StreamedSpan = Parameters<BeforeSendSpan>[0];
+
+const _sanitizeSpanAttributes = (
+	attributes: Record<string, unknown> | undefined,
+): Record<string, unknown> => {
+	if (!attributes || typeof attributes !== "object") return {};
+	const sanitized: Record<string, unknown> = {};
+	let count = 0;
+	for (const [key, value] of Object.entries(attributes)) {
+		if (value === undefined) continue;
+		if (count >= SENTRY_MAX_CONTEXT_ITEMS) break;
+		sanitized[_sanitizeSentryText(key)] = _sanitizeSentryValue(value, key, 1);
+		count += 1;
+	}
+	return sanitized;
+};
+
+const _sanitizeSentrySpan = (span: StreamedSpan): StreamedSpan => {
+	if (!span || typeof span !== "object") return span;
+	const sanitized: StreamedSpan = {
+		...span,
+		...(typeof span.name === "string"
+			? { name: _sanitizeSentryText(span.name) }
+			: {}),
+		attributes: _sanitizeSpanAttributes(
+			span.attributes as Record<string, unknown> | undefined,
+		),
+	};
+	if (Array.isArray(span.links)) {
+		sanitized.links = span.links
+			.slice(0, SENTRY_MAX_CONTEXT_ITEMS)
+			.map((link) =>
+				link && typeof link === "object" && link.attributes
+					? {
+							...link,
+							attributes: _sanitizeSpanAttributes(
+								link.attributes as Record<string, unknown>,
+							),
+						}
+					: link,
+			);
+	}
+	return sanitized;
 };
 
 /**
@@ -462,9 +528,6 @@ export const configureSentry = () => {
 	};
 
 	type BeforeSend = NonNullable<BrowserOptions["beforeSend"]>;
-	type BeforeSendTransaction = NonNullable<
-		BrowserOptions["beforeSendTransaction"]
-	>;
 	const beforeSend =
 		(prior?: BeforeSend): BeforeSend =>
 		(event, hint) => {
@@ -477,26 +540,25 @@ export const configureSentry = () => {
 			return prior ? prior(sanitized, hint) : sanitized;
 		};
 
-	const beforeSendTransaction =
-		(prior?: BeforeSendTransaction): BeforeSendTransaction =>
-		(event, hint) => {
-			const sanitized = _sanitizeSentryEvent(event);
-			if (sanitized === null) return null;
-
-			const filtered = _filterNotificationBlockingSpans(sanitized);
-			return prior ? prior(filtered, hint) : filtered;
+	const beforeSendSpan =
+		(prior?: BeforeSendSpan): BeforeSendSpan =>
+		(span) => {
+			const sanitized = _sanitizeSentrySpan(span);
+			return prior ? prior(sanitized) : sanitized;
 		};
 
 	const client = Sentry.getClient?.();
 	if (client) {
 		const options = client.getOptions();
 		options.beforeSend = beforeSend(options.beforeSend);
-		options.beforeSendTransaction = beforeSendTransaction(
-			options.beforeSendTransaction,
-		);
+		options.beforeSendSpan = beforeSendSpan(options.beforeSendSpan);
 		options.ignoreErrors = [
 			...(options.ignoreErrors || []),
 			...SENTRY_IGNORED_TRANSITION_ERRORS,
+		];
+		options.ignoreSpans = [
+			...(options.ignoreSpans || []),
+			...SENTRY_IGNORED_SPANS,
 		];
 		return;
 	}
@@ -506,8 +568,9 @@ export const configureSentry = () => {
 		dsn,
 		sendDefaultPii: false,
 		ignoreErrors: SENTRY_IGNORED_TRANSITION_ERRORS,
+		ignoreSpans: SENTRY_IGNORED_SPANS,
 		beforeSend: beforeSend(),
-		beforeSendTransaction: beforeSendTransaction(),
+		beforeSendSpan: beforeSendSpan(),
 	};
 	Sentry.init?.(options);
 };

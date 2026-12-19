@@ -191,3 +191,251 @@ def test_filter_conditions_render_segmented_pills_and_compact_range_symbols():
     assert ">≥<" in range_html
     assert ">Between<" in range_html
     assert 'title="is between"' in range_html
+
+
+def _perm_http_key(kind: str, ident: int | str):
+    from google.cloud.datastore import Key
+
+    return Key(kind, ident, project="test-permissions-http")
+
+
+def _perm_http_group(ident: int, name: str, group_hash: str):
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from lagniappe.core.entities.group import UserGroup
+
+    row = DatastoreEntity(_perm_http_key("models", f"grp-{ident}"))
+    row.update({"type": "group", "name": name, "hash": group_hash})
+    return UserGroup(row)
+
+
+def _perm_http_user(
+    ident: int,
+    *,
+    name: str = "Casey",
+    email: str = "casey@example.com",
+    is_owner: bool = False,
+    is_admin: bool = False,
+    groups=None,
+):
+    from datetime import UTC, datetime
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from lagniappe.core.definitions import AI
+    from lagniappe.core.entities.page import Page
+    from lagniappe.core.entities.user import User
+
+    page_row = DatastoreEntity(_perm_http_key("instances", f"up-{ident}"))
+    page_row.update(
+        {"type": "page", "name": name, "hash": f"uphash{ident:04d}", "active": True}
+    )
+    user_row = DatastoreEntity(_perm_http_key("users", f"u-{ident}"))
+    user_row.update(
+        {
+            "name": name,
+            "email": email,
+            "hash": f"uhash{ident:04d}",
+            "active": True,
+            "owner": is_owner,
+            "admin": is_admin or is_owner,
+            "public": False,
+            "page": page_row.key,
+            "ai_access": AI.CREATE.name,
+            "last_login": datetime(2026, 12, 18, 8, 0, tzinfo=UTC),
+        }
+    )
+    user = User(user_row)
+    user._testing = True
+    user.properties.groups._value = list(groups or [])
+    user.properties.permissions._value = {}
+    belongs = [g.hash for g in (groups or []) if g.hash]
+    user.properties.restrictions._state = {
+        "version": user.properties.restrictions._session_version,
+        "fingerprint": "fp",
+        "value": [],
+        "belongs_to": belongs,
+        "pages_by_category": {},
+        "can_initiate_messages": True,
+        "search": [],
+        "task": [],
+        "form": [],
+        "project": [],
+        "models": [],
+        "page": [],
+        "users": [],
+        "category": [],
+        "user_assign": [],
+        "category_edit": [],
+        "user_message": [],
+    }
+    user.properties.restrictions._value = []
+    page_row["user"] = user.key
+    page = Page(page_row)
+    page.properties.user._value = user
+    user.properties.page._value = page
+    return user, page
+
+
+@pytest.mark.http
+def test_entity_access_summary_hides_unrelated_groups_from_non_admins():
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from lagniappe.core.entities.file import File
+    from lagniappe.core.entities.page import Page
+    from lagniappe.web import access_display
+
+    g_ops = _perm_http_group(1, "Operations", "hash_ops")
+    g_exec = _perm_http_group(2, "Executive Secret", "hash_exec")
+
+    admin, _ = _perm_http_user(1, name="Admin", email="admin@example.com", is_admin=True)
+    member, _ = _perm_http_user(
+        2, name="Ops Member", email="ops@example.com", groups=[g_ops]
+    )
+    outsider, _ = _perm_http_user(3, name="Other", email="other@example.com", groups=[])
+
+    page_row = DatastoreEntity(_perm_http_key("instances", "p-secret"))
+    page_row.update(
+        {
+            "type": "page",
+            "name": "Quarterly Plan",
+            "hash": "pagehash9",
+            "active": True,
+            "restricted_to": ["hash_ops", "hash_exec"],
+            "groups": [g_ops.key, g_exec.key],
+        }
+    )
+    page = Page(page_row)
+    page.properties.groups._value = [g_ops, g_exec]
+    page.properties.form._value = None
+
+    admin_summary = access_display.entity_access_summary(page, viewer=admin)
+    assert admin_summary["restricted"] is True
+    assert {g["name"] for g in admin_summary["sources"][0]["groups"]} == {
+        "Operations",
+        "Executive Secret",
+    }
+
+    member_summary = access_display.entity_access_summary(page, viewer=member)
+    assert member_summary["restricted"] is True
+    assert [g["name"] for g in member_summary["sources"][0]["groups"]] == ["Operations"]
+    assert member_summary["sources"][0]["hidden_restriction"] is False
+
+    outsider_summary = access_display.entity_access_summary(page, viewer=outsider)
+    assert outsider_summary["restricted"] is True
+    assert outsider_summary["sources"][0]["groups"] == []
+    assert outsider_summary["sources"][0]["hidden_restriction"] is True
+
+    # Inherited File summary reflects owner Page restrictions.
+    file_row = DatastoreEntity(_perm_http_key("files", "f-secret"))
+    file_row.update(
+        {
+            "type": "file",
+            "name": "Budget.pdf",
+            "hash": "filehash9",
+            "active": True,
+            "page": page.key,
+        }
+    )
+    file_entity = File(file_row)
+    file_entity.properties.page._value = page
+    file_entity.properties.task._value = None
+    file_summary = access_display.entity_access_summary(file_entity, viewer=member)
+    assert file_summary["is_inherited"] is True
+    assert file_summary["restricted"] is True
+    assert [g["name"] for g in file_summary["sources"][0]["groups"]] == ["Operations"]
+
+
+@pytest.mark.http
+def test_group_permissions_partial_renders_lazy_members_and_restricted_items(
+    monkeypatch, authenticated_http_client
+):
+    from bs4 import BeautifulSoup
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools import groups as group_tools
+    from lagniappe.web import auth as web_auth
+
+    admin, _ = _perm_http_user(
+        30, name="Owner", email="owner@example.com", is_owner=True
+    )
+    group = _perm_http_group(30, "Field Team", "hash_field")
+    monkeypatch.setattr(
+        web_auth, "_load_request_context", lambda *_a, **_kw: (admin, group)
+    )
+    client = authenticated_http_client(admin)
+
+    monkeypatch.setattr(Entities, "fetch_one", lambda *_a, **_k: group)
+    monkeypatch.setattr(
+        group_tools,
+        "group_member_summary",
+        lambda _g: {
+            "total_count": 1,
+            "members": [
+                {
+                    "name": "Sam",
+                    "email": "sam@example.com",
+                    "url": "/pages/sam",
+                    "is_admin": False,
+                }
+            ],
+        },
+    )
+    monkeypatch.setattr(
+        group_tools,
+        "group_restricted_items",
+        lambda _g: [{"kind": "page", "name": "Pump Room", "url": "/pages/pump"}],
+    )
+
+    resp = client.get(f"/users/group-permissions/{group.urlsafe_key}")
+    assert resp.status_code == 200
+    soup = BeautifulSoup(resp.get_data(as_text=True), "html.parser")
+    assert soup.select_one("[data-role='group-members']") is not None
+    assert "Sam" in soup.select_one("[data-role='group-members']").get_text()
+    assert soup.select_one("[data-role='group-restricted-items']") is not None
+    assert (
+        "Pump Room"
+        in soup.select_one("[data-role='group-restricted-items']").get_text()
+    )
+
+
+@pytest.mark.http
+def test_public_permissions_omits_entity_polling_when_unsaved_and_disables_hidden_sections(
+    monkeypatch, authenticated_http_client
+):
+    from bs4 import BeautifulSoup
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.database import utility as database_utility
+    from lagniappe.web import auth as web_auth
+
+    admin, _ = _perm_http_user(
+        41, name="Owner", email="owner@example.com", is_owner=True
+    )
+    monkeypatch.setattr(
+        web_auth, "_load_request_context", lambda *_a, **_kw: (admin, None)
+    )
+    client = authenticated_http_client(admin)
+
+    monkeypatch.setattr(database_utility, "site_fingerprint", lambda *_a, **_k: None)
+    raw_public = DatastoreEntity(_perm_http_key("public_group", 41))
+    raw_public.update(
+        {
+            "name": "public",
+            "kind": "public_group",
+            "hash": "pubhash",
+            "active": False,
+            "permissions": {"public": "FALSE"},
+        }
+    )
+    unsaved_public = Entities.PUBLIC_GROUP(raw_public)
+    monkeypatch.setattr(
+        Entities.PUBLIC_GROUP, "get", classmethod(lambda cls: unsaved_public)
+    )
+
+    resp = client.get("/users/public-permissions")
+    assert resp.status_code == 200
+    soup = BeautifulSoup(resp.get_data(as_text=True), "html.parser")
+    form = soup.select_one("form[data-widget='PublicPermissions']")
+    assert form is not None
+    assert form.get("lp-entity") is None
+    assert form.get("data-active") == "false"
+    models_section = form.select_one("[data-section='models']")
+    assert models_section is not None
+    assert models_section.get("data-visible") == "false"
+    assert all(inp.has_attr("disabled") for inp in models_section.select("input"))

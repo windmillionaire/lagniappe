@@ -563,3 +563,103 @@ def test_export_actions_render_in_menus_and_saved_filter_payload(
         assert serialized["export_url"] == url_for(
             "filters.export_csv", key=saved_filter.urlsafe_key
         )
+
+
+@pytest.mark.http
+def test_ingress_template_supports_projects_models_and_create_editors(
+    monkeypatch, authenticated_http_client
+):
+    from datetime import UTC, datetime
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities.form import Form
+    from lagniappe.core.entities.model_task import ModelTask
+    from lagniappe.core.entities.page import Page
+    from lagniappe.core.entities.project import Project
+    from lagniappe.core.entities.user import User
+
+    def _make_key(kind: str, ident: str) -> Key:
+        return Key(kind, ident, project="test-exports-http")
+
+    page_row = DatastoreEntity(_make_key("instances", "up-60"))
+    page_row.update(
+        {"type": "page", "name": "Editor", "hash": "uphash0060", "active": True}
+    )
+    editor_row = DatastoreEntity(_make_key("users", "u-60"))
+    editor_row.update(
+        {
+            "name": "Editor",
+            "email": "editor@example.com",
+            "hash": "uhash0060",
+            "active": True,
+            "owner": False,
+            "admin": False,
+            "public": False,
+            "page": page_row.key,
+            "last_login": datetime(2026, 12, 18, 8, 0, tzinfo=UTC),
+        }
+    )
+    editor = User(editor_row)
+    editor._testing = True
+    editor.properties.groups._value = []
+    editor.properties.permissions._value = {}
+    editor.properties.page._value = Page(page_row)
+    editor.permissions = {"models": "CREATE", "forms": "VIEW"}
+
+    project_row = DatastoreEntity(_make_key("models", "proj-60"))
+    project_row.update({"type": "project", "name": "Pump Overhaul", "hash": "proj60"})
+    project = Project(project_row)
+    project.allowed = lambda *_a, **_k: True  # type: ignore[method-assign]
+
+    form_row = DatastoreEntity(_make_key("forms", "form-60"))
+    form_row.update(
+        {
+            "type": "form",
+            "name": "Checklist",
+            "form_type": "task",
+            "schema": [
+                {"id": "input-1", "type": "input", "input": "text", "title": "Meter ID"}
+            ],
+        }
+    )
+    task_form = Form(form_row)
+    task_form.allowed = lambda *_a, **_k: True  # type: ignore[method-assign]
+
+    model_row = DatastoreEntity(_make_key("models", "mt-60"))
+    model_row.update({"type": "model", "name": "Monthly Inspection", "hash": "mt60"})
+    model_task = ModelTask(model_row)
+    model_task.properties.project._value = project
+    model_task.properties.form._value = task_form
+    model_task.allowed = lambda *_a, **_k: True  # type: ignore[method-assign]
+    project.properties.model_tasks._value = [model_task]
+
+    def _fetch_one(key, **_k):
+        if key == project.urlsafe_key:
+            return project
+        if key == model_task.urlsafe_key:
+            return model_task
+        return None
+
+    monkeypatch.setattr(Entities, "fetch_one", staticmethod(_fetch_one))
+    monkeypatch.setattr(
+        web_auth, "_load_request_context", lambda *_a, **_kw: (editor, None)
+    )
+    client = authenticated_http_client(editor)
+
+    proj_resp = client.get(f"/files/ingress/template?project={project.urlsafe_key}")
+    assert proj_resp.status_code == 200
+    assert (
+        proj_resp.get_data(as_text=True)
+        == "Name,Task Name,Due Date,Completed On,Meter ID\r\n"
+    )
+
+    model_resp = client.get(f"/files/ingress/template?model={model_task.urlsafe_key}")
+    assert model_resp.status_code == 200
+    assert (
+        'filename="monthly-inspection-import-template.csv"'
+        in model_resp.headers["Content-Disposition"]
+    )
+    assert (
+        model_resp.get_data(as_text=True)
+        == "Name,Task Name,Due Date,Completed On,Meter ID\r\n"
+    )

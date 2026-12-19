@@ -34,7 +34,7 @@ When `ANALYTICS` is enabled (queries sample the latest **1,000** events; **Admin
 
 - **Summary metrics (6 cards)**: **Total Events**, **Page Views**, **Public Views**, **Average Daily Unique Visitors** (cookie-free daily-rotating hash; unavailable when the period exceeds the 1,000-event sample), **Logins**, and **Known Users**.
 - **Views Over Time**: Timeline bar chart with peak count across the selected timeframe.
-- **Top Pages**: Top 8 most-visited pages with view counts, average daily unique visitors, median read time, and average scroll depth.
+- **Top Pages**: Top 8 most-visited pages (grouping published pages by stable `public_id` across slug or title changes and displaying the latest custom Public Title) with clickable rows, view counts, average daily unique visitors, median read time, and average scroll depth. The `/public/` directory hub also reports public views when Analytics is enabled, and published Page/File cards plus **Site Settings → Public Pages** include direct **Analytics** shortcuts.
 - **Reading Engagement & Real-User Speed**: **Median Read**, **Avg Scroll**, **75%+ Read**, **Scroll Depth Funnel** (`25%` / `50%` / `75%` / `90%+`), Table of Contents and outbound link clicks, plus **TTFB (`p50` / `p95`)** and **LCP (`p50` / `p95`)**.
 - **Top Referrers & Audience**: Top 8 referrers (`Direct`, `Internal`, domain, `utm_source`, `ref`), plus breakdowns by **Countries**, **Devices**, **Browsers**, and **Theme**.
 - **Activity**: Expandable route-prefix groups showing **aggregated action/path counts** (top 50 per prefix with action label — `View`, `Public View`, `Login`, `Create`, `Update`, `Delete` — count, and top 4 visitors).

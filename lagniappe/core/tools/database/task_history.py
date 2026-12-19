@@ -9,6 +9,7 @@ from .core import DATA, KINDS
 
 
 _LOCAL_LIMIT = 100
+SERIES_MAX_LIMIT = 2000
 _NEWEST = ("-completed_on", "-created", "__key__")
 _OLDEST = ("completed_on", "created", "-__key__")
 
@@ -113,3 +114,44 @@ def fetch_page(
         previous=HistoryCursor(at, total, True, before) if before and page > 1 else None,
         following=HistoryCursor(at, total, False, after) if after and page < pages else None,
     )
+
+
+def fetch_series_rows(
+    key: Key, *, limit: int = SERIES_MAX_LIMIT,
+) -> tuple[list[Entity], int, bool]:
+    """Fetch up to `limit` newest raw TaskHistory rows without hydrating relations.
+
+    Returns ``(rows, total_count, truncated)`` ordered newest-first. When
+    legacy rows lack indexed ``completed_on``/``created`` fields (pre-THS-001),
+    falls back cleanly to an unordered bounded scan sorted locally.
+    """
+    bounded_limit = max(1, min(int(limit), SERIES_MAX_LIMIT))
+    at = datetime.now(UTC)
+
+    ordered_query = DATA.datastore.query(
+        kind=KINDS.history.value,
+        ancestor=key,
+        order=list(_NEWEST),
+    )
+    rows = list(ordered_query.fetch(limit=bounded_limit + 1, read_time=at))
+    if len(rows) > bounded_limit:
+        total = _count(key, at)
+        return rows[:bounded_limit], max(total, bounded_limit + 1), True
+
+    # Verify whether any legacy unindexed history rows were skipped by the
+    # composite timestamp index (e.g., before THS-001 migration ran).
+    total = _count(key, at)
+    if total <= len(rows):
+        return rows, len(rows), False
+
+    unordered_query = DATA.datastore.query(
+        kind=KINDS.history.value,
+        ancestor=key,
+    )
+    fallback_rows = list(unordered_query.fetch(limit=bounded_limit + 1, read_time=at))
+    truncated = len(fallback_rows) > bounded_limit or total > bounded_limit
+    fallback_rows.sort(
+        key=lambda row: sort_key(row.get("completed_on"), row.get("created")),
+        reverse=True,
+    )
+    return fallback_rows[:bounded_limit], max(total, len(fallback_rows)), truncated

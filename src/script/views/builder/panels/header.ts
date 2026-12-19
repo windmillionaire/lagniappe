@@ -10,6 +10,22 @@ import type {
 	DraftPublication,
 } from "../types.ts";
 
+interface SavedFilterImpactItem {
+	key: string;
+	name: string;
+	parent_name: string;
+	parent_kind: string;
+	action: "update" | "delete";
+	dropped_fields?: string[];
+	pruned_options?: string[];
+}
+
+interface SavedFilterImpactResponse {
+	affected_total?: number;
+	visible?: SavedFilterImpactItem[];
+	restricted_count?: number;
+}
+
 export class Header {
 	declare builder: FormBuilder;
 	declare _destroyed: boolean;
@@ -300,6 +316,22 @@ export class Header {
 					attempt.id,
 				);
 				if (this._destroyed) return false;
+				if (
+					payload instanceof FormData &&
+					payload.has("migration") &&
+					typeof request.post === "function" &&
+					route.endsWith("/update")
+				) {
+					const confirmed = await this._checkSavedFilterImpact(
+						route.replace(/\/update$/, "/filter-impact"),
+						state.schema,
+					);
+					if (this._destroyed) return false;
+					if (!confirmed) {
+						this._saveAttempt = null;
+						return false;
+					}
+				}
 				const response = await request.put<DraftChangeResponse>(
 					route,
 					payload,
@@ -365,6 +397,134 @@ export class Header {
 		};
 		pending.then(clearPending, clearPending);
 		return pending;
+	}
+
+	async _checkSavedFilterImpact(
+		impactRoute: string,
+		schema: unknown,
+	): Promise<boolean> {
+		let response: RequestResult<SavedFilterImpactResponse> | undefined;
+		try {
+			response = await request.post<SavedFilterImpactResponse>(
+				impactRoute,
+				{ schema },
+				{ replaceErrorPage: false },
+			);
+		} catch {
+			return true;
+		}
+		if (
+			this._destroyed ||
+			!response?.ok ||
+			!response.affected_total ||
+			response.affected_total <= 0
+		) {
+			return true;
+		}
+		return this._confirmFilterImpact(response);
+	}
+
+	async _confirmFilterImpact(
+		impact: SavedFilterImpactResponse,
+	): Promise<boolean> {
+		const [{ createModalDialog }, { createIcon }, { STYLES }] =
+			await Promise.all([
+				import("../../../shared/modalShell.ts"),
+				import("../../../shared/icons.ts"),
+				import("../../../generated/styles.mjs"),
+			]);
+		if (this._destroyed) return false;
+		return new Promise<boolean>((resolve) => {
+			const { modal, titleEl, closeButton, body } = createModalDialog({
+				title: "Affected Saved Filters",
+				role: "confirm-filter-impact",
+				widthClass: "w-[min(28rem,calc(100vw-2rem))]",
+				titleClass: "text-xl font-bold text-base-dark",
+				bodyClass: "p-6",
+			});
+			titleEl.prepend(createIcon("error", "text-delete-default mr-2"));
+			closeButton.textContent = "Cancel";
+
+			const stack = body.appendChild(document.createElement("div"));
+			stack.className = "space-y-4";
+
+			const intro = stack.appendChild(document.createElement("div"));
+			intro.className =
+				"rounded-lg border border-delete-light bg-delete-bg p-3.5 text-sm text-delete-dark";
+			intro.textContent =
+				"Saving this form change will automatically remove broken filter conditions or options from the saved filters below. Filters with no remaining conditions will be deleted.";
+
+			const visible = impact.visible || [];
+			if (visible.length) {
+				const list = stack.appendChild(document.createElement("ul"));
+				list.className =
+					"max-h-52 divide-y divide-base-light/50 overflow-y-auto rounded-md border border-base-light/60";
+				for (const item of visible) {
+					const li = list.appendChild(document.createElement("li"));
+					li.className = "flex flex-col gap-0.5 px-3 py-2 text-sm";
+
+					const top = li.appendChild(document.createElement("div"));
+					top.className = "flex items-center justify-between gap-2";
+					const label = top.appendChild(document.createElement("span"));
+					label.className = "truncate font-semibold text-base-dark";
+					label.textContent = item.name || "Unnamed saved filter";
+
+					const badge = top.appendChild(document.createElement("span"));
+					badge.className =
+						item.action === "delete"
+							? "shrink-0 rounded-sm bg-delete-bg px-1.5 py-0.5 text-xs font-semibold text-delete-default"
+							: "shrink-0 rounded-sm bg-base-bg px-1.5 py-0.5 text-xs font-semibold text-base-dark";
+					badge.textContent =
+						item.action === "delete" ? "Will be deleted" : "Will be updated";
+
+					const meta = li.appendChild(document.createElement("div"));
+					meta.className = "text-xs text-base-medium";
+					const parts: string[] = [];
+					if (item.parent_name) parts.push(item.parent_name);
+					const details = [
+						...(item.dropped_fields || []).map((f) => `drops ${f}`),
+						...(item.pruned_options || []).map((o) => `removes ${o}`),
+					];
+					if (details.length) parts.push(details.join("; "));
+					meta.textContent = parts.join(" · ");
+				}
+			}
+
+			const restricted = impact.restricted_count || 0;
+			if (restricted > 0) {
+				const note = stack.appendChild(document.createElement("p"));
+				note.className = "text-xs text-base-medium";
+				note.textContent =
+					restricted === 1
+						? "+ 1 saved filter in a restricted category or project will also be updated."
+						: `+ ${restricted} saved filters in restricted categories or projects will also be updated.`;
+			}
+
+			const actions = stack.appendChild(document.createElement("div"));
+			actions.className = STYLES.modal.actions;
+			const confirmBtn = actions.appendChild(document.createElement("button"));
+			confirmBtn.type = "button";
+			confirmBtn.dataset.kind = "form";
+			confirmBtn.dataset.role = "confirm-filter-impact-submit";
+			confirmBtn.className = STYLES.button.submit;
+			confirmBtn.textContent = "Continue & Save";
+
+			let settled = false;
+			const finish = (confirmed: boolean) => {
+				if (settled) return;
+				settled = true;
+				modal.close();
+				modal.remove();
+				resolve(confirmed);
+			};
+			closeButton.addEventListener("click", () => finish(false));
+			confirmBtn.addEventListener("click", () => finish(true));
+			modal.addEventListener("cancel", () => finish(false));
+			modal.addEventListener("close", () => finish(false));
+			document.body.appendChild(modal);
+			modal.showModal();
+			confirmBtn.focus();
+		});
 	}
 
 	editFormName() {

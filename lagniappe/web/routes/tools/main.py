@@ -29,7 +29,9 @@ from lagniappe.core import exceptions
 from lagniappe.core.tools.ai.reporting.proposals import selection as report_selection
 from lagniappe.core.tools.ai.reporting import uploads as report_uploads
 from lagniappe.core.tools.ai import external_operations, report_history
+from lagniappe.core.tools.ai.references import hash_reference
 from lagniappe.core.tools.database import agent_api as agent_api_store
+from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
 from lagniappe.core.tools.forms import review as form_review
 from lagniappe.web import responses
@@ -230,6 +232,45 @@ def _report_name(instructions):
     return f"{text[:80]}{suffix}"
 
 
+def _resolve_report_scope(scope_key: str | None, user) -> dict[str, str] | None:
+    cleaned = str(scope_key or "").strip()
+    if not cleaned:
+        return None
+    entity = Entities.fetch_one(cleaned, request=Fetch.direct())
+    if entity is None or getattr(entity, "active", True) is False:
+        raise exceptions.ValidationError("The selected context item could not be found.")
+    kind_map = (
+        (Entities.PAGE, "page"),
+        (Entities.PROJECT, "project"),
+        (Entities.CATEGORY, "category"),
+        (Entities.FILTER, "filter"),
+        (Entities.FILE, "file"),
+    )
+    scope_kind = next(
+        (label for cls, label in kind_map if isinstance(entity, cls)),
+        None,
+    )
+    if scope_kind is None:
+        raise exceptions.ValidationError("This item cannot be used as AI scope context.")
+    if not entity.allowed(Action.VIEW, user=user):
+        raise exceptions.ValidationError("You do not have access to the selected context item.")
+    if isinstance(entity, Entities.FILTER):
+        parent = getattr(entity, "parent", None)
+        if parent is None or getattr(parent, "active", True) is False or not entity.related_entities_allowed(user=user):
+            raise exceptions.ValidationError("You do not have access to this saved filter.")
+    name = str(getattr(entity, "name", "") or "").strip()
+    if not name and isinstance(entity, Entities.FILTER):
+        parent = getattr(entity, "parent", None)
+        parent_name = str(getattr(parent, "name", "") or "").strip()
+        name = f"Saved filter ({parent_name})" if parent_name else "Saved filter"
+    return {
+        "kind": scope_kind,
+        "key": entity.urlsafe_key,
+        "hash": hash_reference(entity) or "",
+        "name": name or scope_kind.capitalize(),
+    }
+
+
 def _start_tool_report(
     instructions,
     *,
@@ -237,6 +278,8 @@ def _start_tool_report(
     input_files=None,
     upload_manifest=None,
     auto_execute=False,
+    scope=None,
+    return_json=False,
 ):
     input_files = list(input_files or [])
     report = Entities.REPORT.create(
@@ -253,6 +296,8 @@ def _start_tool_report(
     )
     if auto_execute:
         report.db["auto_execute"] = True
+    if scope:
+        report.db["scope"] = dict(scope)
     if CONFIG.EXPERIMENTS_ENABLED and (input_files or upload_manifest):
         report_files_mode = request.headers.get("X-Lagniappe-Experiments-Report-Files")
         if report_files_mode == "summaries":
@@ -290,6 +335,14 @@ def _start_tool_report(
                 "report": report.db,
             },
         )
+        if return_json:
+            return responses.json_response(
+                {
+                    "ok": True,
+                    "key": report.urlsafe_key,
+                    "report_url": url_for("tools.report", key=report.urlsafe_key),
+                }
+            )
         return responses.new_tool_report(report)
 
     # Starting the adapter may replace its report instance while recording the
@@ -297,6 +350,14 @@ def _start_tool_report(
     current = Entities.fetch_one(report.key, request=Fetch.direct())
     if isinstance(current, Entities.REPORT):
         report = current
+    if return_json:
+        return responses.json_response(
+            {
+                "ok": True,
+                "key": report.urlsafe_key,
+                "report_url": url_for("tools.report", key=report.urlsafe_key),
+            }
+        )
     return responses.deferred_tool_report(report, notification, job=job)
 
 
@@ -321,6 +382,9 @@ def create_ai_report() -> ResponseReturnValue:
     try:
         input_files = _uploaded_report_files()
         upload_manifest = _report_upload_manifest()
+        scope = _resolve_report_scope(
+            request.form.get("scope_key"), authenticated_user()
+        )
     except (exceptions.ValidationError, FileConsumerLimitError) as error:
         return responses.error(str(error))
     instructions = (request.form.get("instructions") or "").strip()
@@ -342,6 +406,8 @@ def create_ai_report() -> ResponseReturnValue:
         input_files=input_files,
         upload_manifest=upload_manifest,
         auto_execute=auto_execute,
+        scope=scope,
+        return_json=request.form.get("response_mode") == "json",
     )
 
 
@@ -440,10 +506,10 @@ def revise_report(key: str) -> ResponseReturnValue:
     if not report:
         return responses.not_found("Report not found")
     correcting = bool(report.result)
-    if correcting or report.db.get("correction"):
+    if correcting or report.db.get("correction") or report.origin == "api":
         require_ai_access(AI.CREATE)
-    if report.origin == "api" and not correcting:
-        return responses.error("Revise an unexecuted external plan through its originating assistant.")
+    if not correcting and report.origin == "api" and report.deferred_job:
+        return _external_plan_mutation_error(agent_api_store.PLAN_OPERATION_BUSY)
     can_revise = bool(report.proposal) and not report.pending and (report.status in {"complete", "failed"} if correcting else report.status == "ready" or (report.output_kind == "answer" and report.status == "complete"))
     if not can_revise:
         return responses.error("Only reports with saved responses can be revised.")
@@ -452,6 +518,7 @@ def revise_report(key: str) -> ResponseReturnValue:
     if not feedback:
         return responses.error("Add feedback before revising the report.")
 
+    post_revise_snapshot = None
     if correcting:
         from lagniappe.core.tools.ai.reporting.corrections import link_correction, save_correction
         source = report
@@ -462,8 +529,19 @@ def revise_report(key: str) -> ResponseReturnValue:
         except exceptions.ValidationError as error:
             return responses.error(str(error))
     else:
+        external_snapshot = (
+            external_operations.report_snapshot(report)
+            if report.origin == "api"
+            else None
+        )
         report.properties.process.revise()
-        Entities.save(report, authenticated_user())
+        if external_snapshot is not None:
+            outcome = external_operations.save_plan_if_idle(report, external_snapshot)
+            if outcome != agent_api_store.PLAN_OPERATION_COMMITTED:
+                return _external_plan_mutation_error(outcome)
+            post_revise_snapshot = external_operations.report_snapshot(report)
+        else:
+            Entities.save(report, authenticated_user())
 
     try:
         job, notification = DeferredJobs.start(
@@ -484,11 +562,15 @@ def revise_report(key: str) -> ResponseReturnValue:
     except Exception as e:
         if correcting:
             report.properties.process.fail("AI report correction could not be started. Please try again.")
+            Entities.save(report, authenticated_user())
         else:
             report.properties.process.revision_failed(
                 "AI report revision could not be started. Please try again."
             )
-        Entities.save(report, authenticated_user())
+            if post_revise_snapshot is not None:
+                external_operations.save_plan_if_idle(report, post_revise_snapshot)
+            else:
+                Entities.save(report, authenticated_user())
         exceptions.capture(
             e,
             context={
@@ -590,12 +672,87 @@ def rename_report(key: str) -> ResponseReturnValue:
     )
 
 
+@tools.route("/reports/<key>/rerun", methods=["POST"])
+@ai_access(AI.ASK)
+def rerun_report(key: str) -> ResponseReturnValue:
+    report = _get_report(key)
+    if not report:
+        return responses.not_found("Report not found")
+    if report.origin == "automation":
+        return responses.error("Run automation reports from their Automation page.")
+    if report.db.get("correction"):
+        return responses.error("Corrective plans cannot be re-run directly.")
+    if report.pending or report.status in {"pending", "running", "revising"}:
+        return responses.error("Wait for this report to finish before re-running it.")
+    instructions = str(report.instructions or "").strip()
+    if not instructions:
+        return responses.error("Only reports with saved instructions can be re-run.")
+
+    user = authenticated_user()
+    scope = None
+    existing_scope = report.db.get("scope")
+    if isinstance(existing_scope, dict) and existing_scope.get("key"):
+        try:
+            scope = _resolve_report_scope(str(existing_scope.get("key")), user)
+        except exceptions.ValidationError:
+            scope = None
+
+    from lagniappe.core.tools.ai.auto_execute import can_auto_execute_onsite_plan
+
+    auto_execute = bool(report.db.get("auto_execute")) and can_auto_execute_onsite_plan(
+        user
+    )
+    want_json = bool(
+        request.headers.get("X-Lagniappe-Request")
+        or request.form.get("response_mode") == "json"
+    )
+    response = _start_tool_report(
+        instructions,
+        default_name=report.name or _report_name(instructions),
+        input_files=None,
+        upload_manifest=None,
+        auto_execute=auto_execute,
+        scope=scope,
+        return_json=True,
+    )
+    if want_json:
+        return response
+    payload = response.get_json(silent=True) if hasattr(response, "get_json") else None
+    if isinstance(payload, dict) and isinstance(payload.get("report_url"), str):
+        return redirect(payload["report_url"])
+    return redirect(url_for("home.home_page"))
+
+
 @tools.route("/reports/<key>", methods=["DELETE"])
 @logged_in
 def delete_report(key: str) -> ResponseReturnValue:
     report = _get_report(key, require_available=False)
     if not report:
         return responses.not_found("Report not found")
+    if report.origin == "automation":
+        from lagniappe.core.tools.automations import runner as automation_runner
+
+        parent_key = (report.automation_manifest or {}).get(
+            "automation_key"
+        ) or database_get.urlsafe_key(report.properties.parent.key)
+        automation = (
+            Entities.fetch_one(parent_key, request=Fetch.direct())
+            if parent_key
+            else None
+        )
+        if isinstance(automation, Entities.AUTOMATION) and automation.allowed(
+            Action.EDIT, user=authenticated_user()
+        ):
+            try:
+                deleted = automation_runner.delete_automation_run(
+                    automation, report.urlsafe_key
+                )
+            except exceptions.ValidationError as error:
+                return responses.error(str(error))
+            if not deleted:
+                return _external_plan_mutation_error(agent_api_store.PLAN_OPERATION_BUSY)
+            Entities.touch(authenticated_user())
+            return responses.ok()
     outcome = report_history.delete_report_record(report)
     if outcome != agent_api_store.PLAN_OPERATION_COMMITTED:
         return _external_plan_mutation_error(outcome)
@@ -606,7 +763,9 @@ def delete_report(key: str) -> ResponseReturnValue:
 @tools.route("/reports/executed", methods=["DELETE"])
 @logged_in
 def delete_executed_reports() -> ResponseReturnValue:
-    if getattr(current_user, "is_public", False):
+    if getattr(current_user, "is_public", False) or getattr(
+        current_user, "is_demo_guest", False
+    ):
         abort(403)
     data = request.get_json(silent=True)
     keys = data.get("keys") if isinstance(data, dict) else None
@@ -616,4 +775,49 @@ def delete_executed_reports() -> ResponseReturnValue:
         return responses.error("Provide the report keys to delete.")
     return responses.json_response(
         report_history.delete_executed_reports(authenticated_user(), keys)
+    )
+
+
+@tools.route("/reports/bulk", methods=["DELETE"])
+@logged_in
+def delete_reports_bulk() -> ResponseReturnValue:
+    if getattr(current_user, "is_public", False) or getattr(
+        current_user, "is_demo_guest", False
+    ):
+        abort(403)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return responses.error("Provide the report category to delete.")
+
+    category = data.get("category")
+    if not isinstance(category, str) or category not in report_history.REPORT_TABS:
+        return responses.error("Provide a valid report category to delete.")
+
+    raw_before = data.get("before")
+    before = None
+    if raw_before is not None:
+        if not isinstance(raw_before, str) or not raw_before.strip():
+            return responses.error("Invalid snapshot timestamp.")
+        try:
+            from datetime import datetime
+
+            before = datetime.fromisoformat(raw_before.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return responses.error("Invalid snapshot timestamp.")
+
+    raw_visible = data.get("visible_keys", [])
+    if raw_visible is None:
+        raw_visible = []
+    if not isinstance(raw_visible, list) or any(
+        not isinstance(key, str) or not key.strip() for key in raw_visible
+    ):
+        return responses.error("Invalid visible report keys.")
+
+    return responses.json_response(
+        report_history.delete_reports_for_tab(
+            authenticated_user(),
+            category,
+            before=before,
+            visible_keys=raw_visible,
+        )
     )

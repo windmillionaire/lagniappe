@@ -134,16 +134,19 @@
     </p>
     {% call disclosure("What gets saved in Lagniappe?", "Lookups, saved answers, and proposed changes work differently.", "notes", "page") %}
       <dl class="space-y-4">
-        {{ fact("search", "page", "Look something up", "A read-only lookup answers right in chat without creating any report in Lagniappe.") }}
-        {{ fact("document", "project", "Save an answer", "Ask for a saved report when you want to keep the write-up inside Lagniappe’s Plans & Reports.") }}
-        {{ fact("task", "task", "Prepare a change", "Ask the assistant to check existing pages first and then prepare a plan — for example, attaching a clinic PDF to Pepper’s checkup — and verify destinations before running.") }}
+        {{ fact("search", "page", "Look something up", "Read-only tools — including search, saved filters, notes, files, and task history — answer right in chat without creating any report in Lagniappe.") }}
+        {{ fact("document", "project", "Save an answer", "Ask for a saved report when you want to keep the write-up inside Lagniappe’s Plans & Reports (your assistant can also list and delete saved plans).") }}
+        {{ fact("task", "task", "Prepare a change", "Ask the assistant to check existing pages first and then prepare a plan — including page and project documents, notes, reopening tasks, or attaching a clinic PDF to Pepper’s checkup — and verify destinations before running.") }}
       </dl>
       <p>For bulk migrations from another app, administrators can copy a ready-made migration prompt from <strong>Admin → Import Data</strong> (give the assistant access only to the folder you intend to import).</p>
     {% endcall %}
     <p>
       By default, proposed changes wait in Lagniappe for you to review and
-      execute. When both your site and your account allow automatic execution,
-      the assistant can execute eligible plans directly — see
+      execute — and ready plans can be revised either through your assistant or
+      directly in the browser via <strong>Revise Plan</strong> (with
+      <strong>Create</strong> AI access). When both your site and your account
+      allow automatic execution, the assistant can execute eligible plans
+      directly — see
       <a href="{{ url_for('manual.index', section='ai', _anchor='execution') }}" class="font-semibold text-page-dark underline">When will changes run?</a>
       for the safety exceptions that always pause for review.
     </p>

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from datetime import date, datetime, time
+    from datetime import date, time
 
 from lagniappe.core.tools.dates import user_timezone, user_today
 from lagniappe.core.tools.files.html import render_markdown, strip_tags
@@ -41,11 +42,13 @@ def format_date(value: date | str | None, *, today: date | None = None) -> str:
     return f"{month} {value.day}, {value.year}"
 
 
-def format_time(value: datetime | time | str | None) -> str:
-    if not value:
+def format_time(value: datetime | time | float | int | str | None) -> str:
+    if value is None or value == "" or isinstance(value, bool):
         return ""
     elif isinstance(value, str):
         return value
+    elif isinstance(value, (int, float)):
+        value = datetime.fromtimestamp(value)
 
     return value.strftime("%I:%M %p")
 

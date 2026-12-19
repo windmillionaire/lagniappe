@@ -2042,11 +2042,13 @@ def test_user_can_rotate_and_revoke_external_agent_api_key(monkeypatch):
     assert removed.json == {"credential": revoked}
 
 
-def test_api_report_revision_is_provider_blocked(monkeypatch):
+def test_api_report_revision_requires_create_access_and_fences_idle_save(monkeypatch):
     actor = Actor()
+    actor.access = AI.ASK.implies
     report = _report(actor)
     report.origin = "api"
     report.status = "ready"
+    report.pending = False
     report.proposal = {"summary": "Ready", "actions": []}
     monkeypatch.setitem(app.config, "WTF_CSRF_ENABLED", False)
     monkeypatch.setattr(Entities, "REPORT", SimpleNamespace)
@@ -2058,16 +2060,28 @@ def test_api_report_revision_is_provider_blocked(monkeypatch):
     monkeypatch.setattr(
         DeferredJobs,
         "start",
-        lambda *args, **kwargs: pytest.fail("API report revision called the provider"),
+        lambda *args, **kwargs: pytest.fail("Unauthorized or draft API revision called the provider"),
     )
 
     response = _authenticated_client(monkeypatch, actor).post(
         "/tools/reports/report-key/revise",
         data={"feedback": "Change it"},
     )
+    assert response.status_code == 403
 
-    assert response.status_code == 422, response.get_data(as_text=True)
-    assert "Revise an unexecuted external plan through its originating assistant." in response.get_data(as_text=True)
+    actor.access = AI.CREATE.implies
+    draft = _report(actor)
+    draft.origin = "api"
+    draft.status = "draft"
+    draft.pending = False
+    draft.proposal = None
+    monkeypatch.setattr(Entities, "fetch_one", lambda identifier, request: draft)
+    draft_response = _authenticated_client(monkeypatch, actor).post(
+        "/tools/reports/report-key/revise",
+        data={"feedback": "Change it"},
+    )
+    assert draft_response.status_code == 422
+    assert "Only reports with saved responses can be revised." in draft_response.get_data(as_text=True)
 
 
 @pytest.mark.parametrize("tier", [AI.NONE, AI.ASK, AI.CREATE])
@@ -3142,3 +3156,189 @@ def test_document_images_tool_and_preview_route_enforce_auth_and_origin(monkeypa
         ).status_code
         == 404
     )
+
+
+@pytest.mark.http
+def test_rest_api_list_plans_and_delete_plan(monkeypatch):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe import CONFIG
+    from lagniappe.core.definitions import AI
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.entities.ai_report import REPORT_FORMAT_VERSION
+    from lagniappe.core.tools.ai import external_api, external_operations
+    from lagniappe.core.tools.auth import agent_api as agent_auth
+    from lagniappe.core.tools.database import agent_api as agent_api_store
+    from lagniappe.core.tools.database import get as database_get
+    from lagniappe.web import app as flask_app
+    from lagniappe.web.routes.api import http as api_http
+    from lagniappe.web.routes.api import main as api_main
+
+    def _make_key(kind: str, ident: int | str, parent: Key | None = None) -> Key:
+        if parent is not None:
+            return Key(*parent.flat_path, kind, ident, project="test-agent-api-http")
+        return Key(kind, ident, project="test-agent-api-http")
+
+    def _ds_row(
+        kind: str,
+        entity_id: str | int,
+        data: dict[str, object],
+        *,
+        parent: Key | None = None,
+    ) -> DatastoreEntity:
+        row = DatastoreEntity(key=_make_key(kind, entity_id, parent=parent))
+        row.update(data)
+        return row
+
+    now = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
+    page_row = _ds_row(
+        "instances",
+        "page-9001",
+        {
+            "type": "page",
+            "name": "Agent",
+            "hash": "pagehash9001",
+            "active": True,
+            "created": now,
+            "modified": now,
+        },
+    )
+    actor = Entities.USER(
+        _ds_row(
+            "users",
+            9001,
+            {
+                "type": "user",
+                "name": "Agent",
+                "email": "agent@example.test",
+                "hash": "userhash9001",
+                "admin": True,
+                "owner": True,
+                "public": False,
+                "demo_guest": False,
+                "active": True,
+                "ai_access": AI.CREATE.value,
+                "page": page_row.key,
+                "created": now,
+                "modified": now,
+            },
+        )
+    )
+    actor_page = Entities.PAGE(page_row)
+    actor.attach({actor_page.key: actor_page}, resolved_keys={actor_page.key})
+    actor.access = AI.CREATE.implies  # type: ignore[method-assign]
+
+    def _make_report(ident: int, *, name: str, status: str, origin: str):
+        row = _ds_row(
+            "activity",
+            ident,
+            {
+                "type": "report",
+                "name": name,
+                "hash": f"rep{ident:09d}",
+                "format_version": REPORT_FORMAT_VERSION,
+                "user": actor.key,
+                "parent": actor.key,
+                "origin": origin,
+                "instructions": "",
+                "status": status,
+                "pending": False,
+                "created": now,
+                "modified": now,
+            },
+            parent=actor.key,
+        )
+        rep = Entities.REPORT(row)
+        rep.status = status
+        rep.pending = False
+        rep.properties.parent._key = actor.key
+        rep.properties.user._key = actor.key
+        return rep
+
+    api_plan_1 = _make_report(9101, name="Draft 1", status="draft", origin="api")
+    web_report = _make_report(9102, name="Web Only", status="ready", origin="web")
+    api_plan_2 = _make_report(9103, name="Ready 2", status="ready", origin="api")
+
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    monkeypatch.setattr(
+        api_http,
+        "check_limit",
+        lambda *_a, **_kw: {"allowed": True, "retry_after": 0},
+    )
+    monkeypatch.setattr(
+        agent_auth,
+        "authenticate_credential",
+        lambda _token: (
+            actor,
+            {
+                "active": True,
+                "display_prefix": "lgn_test",
+                "issued_at": None,
+                "expires_at": None,
+                "generation": 1,
+            },
+        ),
+    )
+    monkeypatch.setattr(
+        database_get,
+        "ai_reports",
+        lambda _u, start_cursor=None, limit=50: SimpleNamespace(
+            results=[api_plan_1.db, web_report.db, api_plan_2.db],
+            next_cursor=None,
+        ),
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        staticmethod(lambda *items, **_kw: [api_plan_1, web_report, api_plan_2]),
+    )
+
+    client = flask_app.test_client()
+    headers = {"Authorization": "Bearer lgn_test_secret"}
+
+    res1 = client.get("/api/v1/plans?limit=1", headers=headers)
+    assert res1.status_code == 200
+    body1 = res1.get_json()
+    assert body1["returned_count"] == 1
+    assert body1["has_more"] is True
+    assert body1["next_cursor"]
+    assert body1["plans"][0]["id"] == api_plan_1.urlsafe_key
+    assert "proposal" not in body1["plans"][0]
+
+    res2 = client.get(
+        f"/api/v1/plans?limit=1&cursor={body1['next_cursor']}", headers=headers
+    )
+    assert res2.status_code == 200
+    body2 = res2.get_json()
+    assert body2["returned_count"] == 1
+    assert body2["has_more"] is False
+    assert body2["plans"][0]["id"] == api_plan_2.urlsafe_key
+
+    res_ready = client.get("/api/v1/plans?status=ready", headers=headers)
+    assert res_ready.status_code == 200
+    assert [p["id"] for p in res_ready.get_json()["plans"]] == [api_plan_2.urlsafe_key]
+
+    monkeypatch.setattr(external_api, "load_plan", lambda _id, _u: api_plan_1)
+    monkeypatch.setattr(
+        api_main,
+        "delete_report_record",
+        lambda _r: agent_api_store.PLAN_OPERATION_COMMITTED,
+    )
+    monkeypatch.setattr(Entities, "touch", staticmethod(Mock()))
+    del_ok = client.delete(f"/api/v1/plans/{api_plan_1.urlsafe_key}", headers=headers)
+    assert del_ok.status_code == 200
+    assert del_ok.get_json() == {"deleted": True, "id": api_plan_1.urlsafe_key}
+
+    monkeypatch.setattr(
+        api_main,
+        "delete_report_record",
+        lambda _r: agent_api_store.PLAN_OPERATION_BUSY,
+    )
+    del_busy = client.delete(f"/api/v1/plans/{api_plan_1.urlsafe_key}", headers=headers)
+    assert del_busy.status_code == 409
+
+    assert callable(external_operations.save_plan_if_idle)

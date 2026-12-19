@@ -425,6 +425,9 @@ def test_note_delete_repairs_owners_and_parent_cascades(monkeypatch):
     monkeypatch.setattr(database_get, "page_notes", lambda _page: [note])
     monkeypatch.setattr(database_get, "page_files", lambda _page: [])
     monkeypatch.setattr(database_get, "page_tasks_with_history", lambda _page: [])
+    monkeypatch.setattr(database_get, "mention_markers", lambda _doc: [])
+    monkeypatch.setattr(database_get, "tasks_referencing_page", lambda _page: [])
+    monkeypatch.setattr(database_get, "referencing_pages", lambda _page, **_kw: [])
     fetch_requests = []
 
     def fetch_entities(*entities, request):
@@ -652,3 +655,43 @@ def test_note_delete_completes_with_root_only_owners(monkeypatch):
     cache_add.update(page)
     refreshed = json.loads(entity_hashes[page.hash])
     assert "revision_stale" not in refreshed
+
+
+@pytest.mark.unit
+def test_note_ai_readable_by_hides_other_users_private_notes_even_for_admins():
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities.note import Note
+
+    alice = SimpleNamespace(
+        key="alice-key",
+        is_authenticated=True,
+        is_admin=False,
+        is_owner=False,
+        is_demo_guest=False,
+    )
+    admin = SimpleNamespace(
+        key="admin-key",
+        is_authenticated=True,
+        is_admin=True,
+        is_owner=True,
+        is_demo_guest=False,
+    )
+
+    private_row = DatastoreEntity(Key("activity", 71, project="test-project"))
+    private_row.update(
+        {"type": "note", "user": "alice-key", "visibility": "private", "scope": "home"}
+    )
+    private_note = Note(private_row)
+    private_note.properties.user._key = "alice-key"
+
+    assert private_note.ai_readable_by(alice) is True
+    assert private_note.ai_readable_by(admin) is False
+
+    shared_row = DatastoreEntity(Key("activity", 72, project="test-project"))
+    shared_row.update(
+        {"type": "note", "user": "alice-key", "visibility": "everyone", "scope": "home"}
+    )
+    shared_note = Note(shared_row)
+    shared_note.properties.user._key = "alice-key"
+    assert shared_note.ai_readable_by(admin) is True

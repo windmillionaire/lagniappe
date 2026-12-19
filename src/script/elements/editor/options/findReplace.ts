@@ -189,6 +189,10 @@ class FindReplace {
 		this._onDocumentKeydown = this._handleDocumentKeydown.bind(this);
 	}
 
+	get readonly() {
+		return Boolean(this.toolbar.document?.readonly || !this.editor.isEditable);
+	}
+
 	get active() {
 		return this._active;
 	}
@@ -223,7 +227,10 @@ class FindReplace {
 		container.dataset.option = this.name;
 		container.dataset.role = "editor-find-replace";
 		container.setAttribute("role", "search");
-		container.setAttribute("aria-label", "Find and replace");
+		container.setAttribute(
+			"aria-label",
+			this.readonly ? "Find in document" : "Find and replace",
+		);
 		container.className = `mt-3 hidden flex-col gap-2 rounded-md border border-base-light/60 bg-surface p-2.5 shadow-sm group-data-[open-form="findReplace"]/toolbar:flex`;
 		this.target = container;
 
@@ -373,6 +380,11 @@ class FindReplace {
 		this.replaceAllButton = replaceAllButton;
 
 		replaceRow.append(spacer, replaceInput, replaceButton, replaceAllButton);
+		if (this.readonly) {
+			replaceToggle.hidden = true;
+			replaceToggle.classList.add("hidden");
+			replaceRow.hidden = true;
+		}
 		container.append(findRow, replaceRow);
 
 		container.addEventListener("keydown", (event) => {
@@ -459,21 +471,26 @@ class FindReplace {
 	}
 
 	setReplaceOpen(open: boolean) {
-		this._replaceOpen = open;
+		const nextOpen = this.readonly ? false : open;
+		this._replaceOpen = nextOpen;
 		if (this.replaceRow) {
-			this.replaceRow.classList.toggle("hidden", !open);
-			this.replaceRow.classList.toggle("flex", open);
+			this.replaceRow.classList.toggle("hidden", !nextOpen);
+			this.replaceRow.classList.toggle("flex", nextOpen);
 		}
-		this.replaceToggle?.setAttribute("aria-expanded", open ? "true" : "false");
-		this.replaceChevron?.classList.toggle("-rotate-90", !open);
+		this.replaceToggle?.setAttribute(
+			"aria-expanded",
+			nextOpen ? "true" : "false",
+		);
+		this.replaceChevron?.classList.toggle("-rotate-90", !nextOpen);
 	}
 
 	openWithMode(showReplace: boolean) {
 		this._prefillFromSelection();
-		if (showReplace) this.setReplaceOpen(true);
+		const openReplace = showReplace && !this.readonly;
+		if (openReplace) this.setReplaceOpen(true);
 		this._statusNotice = null;
 		this._refreshMatches({ scroll: true, preserveNearSelection: true });
-		if (showReplace && this.findInput.value) {
+		if (openReplace && this.findInput.value) {
 			this.replaceInput?.focus();
 			this.replaceInput?.select();
 		} else {
@@ -502,7 +519,11 @@ class FindReplace {
 			this.focus();
 			return;
 		}
-		if (mod && (key === "h" || (event.altKey && key === "f"))) {
+		if (
+			!this.readonly &&
+			mod &&
+			(key === "h" || (event.altKey && key === "f"))
+		) {
 			event.preventDefault();
 			event.stopPropagation();
 			this.setReplaceOpen(true);
@@ -730,6 +751,10 @@ class FindReplace {
 		const activeMatch =
 			this._activeIndex >= 0 ? this._matches[this._activeIndex] : null;
 		void this.toolbar.closeForm(this.name);
+		if (this.readonly) {
+			this.toolbar._findButton?.focus?.();
+			return;
+		}
 		if (!this.editor.isDestroyed) {
 			if (
 				activeMatch &&

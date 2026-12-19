@@ -4,17 +4,19 @@ lazy from google.cloud import documentai
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
+    from lagniappe.core.definitions.asset import FileAsset
     from lagniappe.core.entities.deferred_job import DeferredJob
     from lagniappe.core.entities.notification import Notification
     from lagniappe.core.entities.file import File
     from lagniappe.core.entities.user import User
     from lagniappe.core.properties.file_options import Extract
-    from lagniappe.core.properties.file_assets import FileAsset
 
 from lagniappe import CONFIG
 
 from ... import exceptions
+from ...definitions import FileConsumer, FileConsumerLimitError, enforce_file_consumer
 from .constants import DOCUMENT_AI_MIMETYPES
+from .ooxml import OOXMLExtractionError, extract_ooxml, is_supported_ooxml
 
 
 def get_file_text(file: File, *, actor: User | None = None, dispatch: bool = True) -> Extract:
@@ -73,7 +75,7 @@ def start_file_extraction(
 
 # Document AI docs: https://cloud.google.com/document-ai/docs/ocr
 def ocr_file(file: File, raise_errors: bool = False) -> Extract:
-    """Run Document AI OCR on a GCS file and return the extracted text.
+    """Run Document AI OCR or bounded OOXML extraction and store extracted text.
 
     Args:
         file: File entity with mimetype and URI accessors.
@@ -81,10 +83,41 @@ def ocr_file(file: File, raise_errors: bool = False) -> Extract:
     Returns:
         Extract process property.
     """
-    file_uri = cast("FileAsset", file.get_asset("file")).uri
+    file_asset = cast("FileAsset", file.get_asset("file"))
     mime_type = file.mimetype
+    filename = getattr(file, "filename", None)
     extract = file.properties.extract
 
+    if is_supported_ooxml(filename=filename, mimetype=mime_type):
+        try:
+            enforce_file_consumer(
+                getattr(file_asset, "size", None),
+                FileConsumer.OOXML_EXTRACTION,
+                filename=filename,
+            )
+            result = extract_ooxml(
+                file_asset.get(),
+                filename=filename,
+                mimetype=mime_type,
+            )
+            if result and str(result.text or "").strip():
+                extract.status = "Text extracted successfully."
+                extract.complete = True
+                file.text = result.text
+            else:
+                extract.error = "No text found in document."
+        except (OOXMLExtractionError, ValueError, FileConsumerLimitError) as e:
+            extract.error = str(e)
+            if raise_errors:
+                raise
+        except Exception as e:
+            exceptions.capture(e)
+            extract.error = str(e)
+            if raise_errors:
+                raise
+        return extract
+
+    file_uri = file_asset.uri
     if file.mimetype not in DOCUMENT_AI_MIMETYPES:
         extract.error = "Unsupported file type."
         return extract

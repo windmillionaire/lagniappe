@@ -20,7 +20,7 @@ related:
 ---
 Choose which models handle primary reasoning, lightweight utility jobs, and image generation — and control whether users can opt into automatic plan execution — from **Admin → Site Settings → AI Models**.
 
-This section appears only when `AI_ENABLED` is turned on for the installation. Authorized Administrators and the Owner can save changes (**Save AI Model Settings**) anytime without redeploying. See [AI Integration](/manual/ai#execution).
+This section appears only when `AI_ENABLED` is turned on for the installation. It also displays read-only **External AI** and **AI Email** status badges plus quick links to **AI Usage Analytics** (when AI Observability is enabled), **Automations**, and **Manage User AI Access**. Authorized Administrators and the Owner can save changes (**Save AI Model Settings**) anytime without redeploying. See [AI Integration](/manual/ai#execution).
 
 ## Model roles, defaults, and endpoint
 

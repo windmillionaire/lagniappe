@@ -26,6 +26,8 @@ from lagniappe.core.definitions import (
     FilterDefinition,
 )
 from lagniappe.core.entities import Entities
+from lagniappe.core.properties.form_checkbox import Checkbox
+from lagniappe.core.properties.form_inputs import DateInput, NumberInput, TimeInput
 from lagniappe.core.tools import cache, dates
 from lagniappe.core.tools.database import get as database_get
 
@@ -484,6 +486,30 @@ def _scalar_filter_value(field, value, user, index):
         )
 
     field_type = _effective_field_type(field)
+    if field_type == FieldType.LIST:
+        if isinstance(field, Checkbox):
+            if isinstance(value, bool):
+                return value
+            lowered = str(value).strip().lower()
+            if lowered in {"true", "1", "yes"}:
+                return True
+            if lowered in {"false", "0", "no"}:
+                return False
+            _error(f"{path} requires true or false.", path=path, code="value")
+        if isinstance(field, NumberInput):
+            if isinstance(value, bool):
+                _error(f"{path} requires a number.", path=path, code="value")
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                _error(f"{path} requires a number.", path=path, code="value")
+            if not isfinite(number):
+                _error(f"{path} requires a finite number.", path=path, code="value")
+            return number
+        if isinstance(field, (DateInput, TimeInput)):
+            ts = _timestamp_value(value, user, index, field=field)
+            return ts.get("instant", ts.get("start"))
+        return _bounded_text(str(value), path)
     if field_type == FieldType.NUMBER:
         if isinstance(value, bool):
             _error(f"{path} requires a number.", path=path, code="value")
@@ -495,11 +521,11 @@ def _scalar_filter_value(field, value, user, index):
             _error(f"{path} requires a finite number.", path=path, code="value")
         return number
     if field_type == FieldType.TIMESTAMP:
-        return _timestamp_value(value, user, index)
+        return _timestamp_value(value, user, index, field=field)
     return _bounded_text(str(value), path)
 
 
-def _timestamp_value(value, user, index):
+def _timestamp_value(value, user, index, *, field=None):
     path = f"conditions[{index}].values"
     if isinstance(value, bool):
         _error(f"{path} requires an ISO date or timestamp.", path=path, code="value")
@@ -509,6 +535,14 @@ def _timestamp_value(value, user, index):
             _error(f"{path} requires a finite timestamp.", path=path, code="value")
         return {"instant": instant, "date_only": False}
     text = _bounded_text(value, path)
+    if isinstance(field, TimeInput):
+        for fmt in ("%H:%M", "%H:%M:%S"):
+            try:
+                parsed_time = datetime.strptime(text, fmt)
+                return {"instant": parsed_time.timestamp(), "date_only": False}
+            except ValueError:
+                continue
+        _error(f"{path} requires a 24-hour time (HH:MM).", path=path, code="value")
     try:
         parsed = datetime.fromisoformat(text)
     except ValueError:

@@ -53,6 +53,8 @@ class ProcessProperty[Owner: Entity = "Entity"]:
         self._value.clear()
         if isinstance(value, dict):
             self._value.update({k.replace("_", "-"): v for k, v in value.items()})
+        if hasattr(self.entity, "invalidate_projections"):
+            self.entity.invalidate_projections()
 
     def update(self, form_data: Mapping[str, object]) -> dict[str, object] | bool | None:
         """Apply stage inputs. Subclasses can report the saved section or a change flag."""
@@ -79,12 +81,12 @@ class ProcessProperty[Owner: Entity = "Entity"]:
         self.section["complete"] = value
         self.section.pop("error", None)
 
-    def __getattr__(self, attr: str) -> object:
-        if attr.replace("-", "_") in self.attributes:
-            return self._value.get(attr.replace("_", "-"))
+    def __getattr__(self, name: str) -> object:
+        if name.replace("-", "_") in self.attributes:
+            return self._value.get(name.replace("_", "-"))
 
         raise PropertyError(
-            f"'{type(self).__name__}' has no attribute '{attr}'",
+            f"'{type(self).__name__}' has no attribute '{name}'",
             entity=self.entity,
         )
 
@@ -97,3 +99,5 @@ class ProcessProperty[Owner: Entity = "Entity"]:
                 self._value[section_name] = value
             elif section_name in self._value:
                 self._value.pop(section_name)
+            if hasattr(self.entity, "invalidate_projections"):
+                self.entity.invalidate_projections()

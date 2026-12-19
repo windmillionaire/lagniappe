@@ -87,6 +87,40 @@ export class UserSettings extends FormWidget {
 		this._initPageSelect(mount);
 		this._initRemovePage(mount);
 		this._initApiKey(mount);
+		this._initNotificationEmailCategories(mount);
+	}
+
+	_initNotificationEmailCategories(
+		mount: MountedFormState | undefined = this._mount,
+	) {
+		const target = mount?.target ?? this.target;
+		if (!target || typeof target.querySelector !== "function") return;
+		const section = target.querySelector<HTMLElement>(
+			"[data-role='notification-email']",
+		);
+		const categories = section?.querySelector<HTMLElement>(
+			"[data-role='notification-email-categories']",
+		);
+		if (!section || !categories) return;
+		const syncDisabled = () => {
+			const checked = section.querySelector<HTMLInputElement>(
+				"[name='notification_email_mode']:checked",
+			);
+			const isNone = checked?.value === "NONE";
+			categories.classList.toggle("opacity-50", isNone);
+			for (const input of categories.querySelectorAll<HTMLInputElement>(
+				"input[type='checkbox']",
+			)) {
+				input.disabled = isNone;
+			}
+		};
+		syncDisabled();
+		const controller = new AbortController();
+		section.addEventListener("change", syncDisabled, {
+			signal: controller.signal,
+		});
+		const destroyables = mount?.destroyables ?? this.destroyables;
+		destroyables.push({ destroy: () => controller.abort() });
 	}
 
 	_initApiKey(mount: MountedFormState | undefined = this._mount) {
@@ -413,8 +447,12 @@ export class UserSettings extends FormWidget {
 			target.dataset.notificationEmailMode || "DAILY",
 		).edit;
 		field.dataset.role = "notification-email";
-		field.className = "space-y-0 rounded-md border border-user-default p-3";
+		field.className = "space-y-0 rounded-md border border-base-light/60 p-3";
 		field.querySelector("legend")?.classList.add("px-1");
+		const categories = target.querySelector<HTMLElement>(
+			"[data-role='notification-email-categories']",
+		);
+		if (categories) field.append(categories);
 		return field;
 	}
 
@@ -439,10 +477,13 @@ export class UserSettings extends FormWidget {
 				this._buildNameElement(mount),
 				target.querySelector("[data-role='user-email']"),
 				target.querySelector("[data-role='user-groups']"),
+				target.querySelector("[data-role='user-groups-readonly']"),
+				target.querySelector("[data-role='effective-permissions']"),
 				this._buildUserAiAccessElement(mount),
 				this._buildNotificationEmailElement(mount),
 				target.querySelector("[data-role='auto-execute-settings']"),
 				target.querySelector("[data-role='api-key-settings']"),
+				target.querySelector("[data-role='ai-email-settings']"),
 				publicEmailConsent,
 				target.querySelector("[data-role='owner-inbound']"),
 				userPage,
@@ -485,6 +526,17 @@ export class UserSettings extends FormWidget {
 			notificationEmail
 		) {
 			data.set("notification_email_mode", notificationEmail.value);
+			for (const cat of ["collaboration", "tasks", "ai"]) {
+				const checkbox = card?.querySelector<HTMLInputElement>(
+					`[name='notification_email_cat_${cat}']`,
+				);
+				if (checkbox) {
+					data.set(
+						`notification_email_cat_${cat}`,
+						checkbox.checked ? "true" : "false",
+					);
+				}
+			}
 		}
 		if (this.target.dataset.canEditAutoExecute === "true") {
 			const allowAutoExecute = card?.querySelector<HTMLInputElement>(
@@ -550,6 +602,16 @@ export class UserSettings extends FormWidget {
 			fields.notification_email_mode = [
 				target.dataset.notificationEmailMode || "DAILY",
 			];
+			for (const cat of ["collaboration", "tasks", "ai"]) {
+				const checkbox = card?.querySelector<HTMLInputElement>(
+					`[name='notification_email_cat_${cat}']`,
+				);
+				if (checkbox) {
+					fields[`notification_email_cat_${cat}`] = [
+						checkbox.checked ? "true" : "false",
+					];
+				}
+			}
 		}
 		if (target.dataset.canEditAutoExecute === "true") {
 			const toggle = card?.querySelector<HTMLInputElement>(

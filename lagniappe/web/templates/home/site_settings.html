@@ -87,6 +87,48 @@
               class="mt-2 space-y-1 text-delete-dark empty:hidden">
           </ul>
         </div>
+        <div data-role="workspace-health-panel"
+             class="flex flex-col gap-3 rounded-md border border-base-light/70 bg-surface/90 p-3.5 text-sm text-base-dark">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <strong class="block">Workspace Health</strong>
+              <p class="text-xs text-base-medium">On-demand check for dead group references, invited users who have never signed in, unused forms, and auto-paused automations.</p>
+            </div>
+            <button type="button"
+                    data-role="run-health-check"
+                    class="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md border border-base-light/70 bg-surface px-3 py-1.5 text-xs font-semibold text-base-dark hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default">
+              Run health check
+            </button>
+          </div>
+          <p data-role="health-check-error"
+             data-visible="false"
+             class="text-xs font-semibold text-delete-default"></p>
+          <div data-role="health-check-results"
+               data-visible="false"
+               class="flex flex-col gap-3 border-t border-base-light/50 pt-3 text-xs"></div>
+        </div>
+        <div data-role="email-status-panel"
+             class="flex flex-col gap-2.5 rounded-md border border-base-light/70 bg-surface/90 p-3.5 text-sm text-base-dark">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <strong class="block">Email &amp; SMTP</strong>
+              <p data-role="email-status-summary" class="text-xs text-base-medium">Loading email status…</p>
+            </div>
+            <button type="button"
+                    data-role="send-test-email"
+                    class="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md border border-base-light/70 bg-surface px-3 py-1.5 text-xs font-semibold text-base-dark hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default">
+              Send test email to me
+            </button>
+          </div>
+          <p data-role="email-test-feedback"
+             data-visible="false"
+             class="text-xs"></p>
+        </div>
+        <div class="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-base-light/50 pt-2 text-sm">
+          <a href="{{ url_for('home.admin') }}?tab=backups"
+             data-kind="page"
+             class="{{ styles.link.default }} underline underline-offset-2">Open Backups &amp; Archives</a>
+        </div>
       {% endcall %}
       {% call site_settings_section('administrators', 'SiteAdministrators', 'Administrators', 'site_administrators', 'Primary Owner and additional Administrators') %}
         <div class="flex flex-col gap-4">
@@ -116,7 +158,7 @@
              class="text-sm font-semibold text-delete-default"></p>
           <a href="{{ url_for('users.user_index') }}"
              data-kind="user"
-             class="{{ styles.link.default }} w-fit">Open Users to create or permanently delete an account</a>
+             class="{{ styles.link.default }} w-fit underline underline-offset-2">Open Users to create or permanently delete an account</a>
         </div>
       {% endcall %}
       {% call site_settings_section('public-pages', 'SitePublicPages', 'Public Pages', 'site_public_pages', 'Public homepage off · Search indexing off') %}
@@ -184,16 +226,36 @@
             </span>
           </label>
           <div class="flex flex-wrap gap-x-4 gap-y-2 text-sm">
-            <a class="{{ styles.link.default }}" href="{{ url_for('home.public_directory') }}" target="_blank" rel="noopener noreferrer">Open /public/</a>
-            <a class="{{ styles.link.default }}" href="{{ url_for('home.robots') }}" target="_blank" rel="noopener noreferrer">Open robots.txt</a>
-            <a class="{{ styles.link.default }}" href="{{ url_for('home.sitemap') }}" target="_blank" rel="noopener noreferrer">Open sitemap.xml</a>
-            <a data-role="public-feed-link" hidden class="{{ styles.link.default }}" href="{{ url_for('home.public_feed') }}" target="_blank" rel="noopener noreferrer">Open feed.xml</a>
+            <a class="{{ styles.link.default }} underline underline-offset-2" data-kind="page" href="{{ url_for('home.public_directory') }}" target="_blank" rel="noopener noreferrer">Open /public/</a>
+            <a class="{{ styles.link.default }} underline underline-offset-2" data-kind="page" href="{{ url_for('home.robots') }}" target="_blank" rel="noopener noreferrer">Open robots.txt</a>
+            <a class="{{ styles.link.default }} underline underline-offset-2" data-kind="page" href="{{ url_for('home.sitemap') }}" target="_blank" rel="noopener noreferrer">Open sitemap.xml</a>
+            <a data-role="public-feed-link" hidden class="{{ styles.link.default }} underline underline-offset-2" data-kind="page" href="{{ url_for('home.public_feed') }}" target="_blank" rel="noopener noreferrer">Open feed.xml</a>
+            {% if CONFIG.ANALYTICS %}
+              <a class="{{ styles.link.default }} underline underline-offset-2" data-kind="page" href="{{ url_for('analytics.index') }}?tab=activity">Public Analytics</a>
+            {% endif %}
+            <a class="{{ styles.link.default }} underline underline-offset-2" data-kind="user" href="{{ url_for('users.user_index', group='public') }}">Public Permissions</a>
           </div>
           <p data-role="public-pages-error"
              data-visible="false"
              class="text-sm font-semibold text-delete-default"></p>
           <button type="submit" data-kind="page" class="{{ styles.button.submit }}">Save Public Page Settings</button>
         </form>
+        <section data-role="public-inventory"
+                 class="flex flex-col gap-3 border-t border-base-light/50 pt-4 text-sm text-base-dark">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <strong class="block">Published Pages &amp; Files</strong>
+              <p class="text-xs text-base-medium">All live public items, including unlisted direct-link pages and files.</p>
+            </div>
+            <button type="button"
+                    data-role="refresh-public-inventory"
+                    class="inline-flex min-h-8 shrink-0 items-center rounded-md border border-base-light/70 bg-surface px-2.5 py-1 text-xs font-semibold text-base-dark hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default">
+              Refresh
+            </button>
+          </div>
+          <p data-role="public-inventory-status" class="text-xs text-base-medium">Open this section to load published items.</p>
+          <ul data-role="public-inventory-list" class="flex flex-col gap-2 empty:hidden"></ul>
+        </section>
       {% endcall %}
       {% set saved_installer = CONFIG.INSTALLER_EMAIL|default('', true)|trim|lower %}
       {% set permanent_owner = CONFIG.ADMIN_EMAIL|default('', true)|trim|lower %}
@@ -426,14 +488,31 @@
               <span class="text-base-medium">Lets users opt in to automatically running safe on-site, API, and MCP plans without manual approval. Plans with form schema changes, review items, or flagged issues still pause for review. Inbound email always requires review.</span>
             </span>
           </label>
-          <a data-role="ai-pricing-link"
-             href="https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing"
-             target="_blank"
-             rel="noopener noreferrer"
-             class="inline-flex w-fit grow-0 flex-row items-center justify-center gap-2 rounded-md border border-base-light/50 bg-surface px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm hover:bg-kind-bg hover:text-kind-default">
-            {{ render_icon("link") }}
-            <span>Pricing</span>
-          </a>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            {% set ext_ai_on = CONFIG.EXTERNAL_AI_ENABLED %}
+            {% set ai_email_on = CONFIG.AI_EMAIL_PUBLIC is defined and CONFIG.AI_EMAIL_PUBLIC and CONFIG.AI_EMAIL_PUBLIC.get('enabled') %}
+            <span class="inline-flex items-center rounded-md border px-2.5 py-1 font-semibold leading-4 {{ 'border-project-light bg-project-bg text-project-dark' if ext_ai_on else 'border-base-light/70 bg-base-bg text-base-medium' }}">
+              External AI: {{ 'Enabled' if ext_ai_on else 'Off' }}
+            </span>
+            <span class="inline-flex items-center rounded-md border px-2.5 py-1 font-semibold leading-4 {{ 'border-project-light bg-project-bg text-project-dark' if ai_email_on else 'border-base-light/70 bg-base-bg text-base-medium' }}">
+              AI Email: {{ 'Enabled' if ai_email_on else 'Off' }}
+            </span>
+          </div>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            <a data-role="ai-pricing-link"
+               href="https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing"
+               target="_blank"
+               rel="noopener noreferrer"
+               class="inline-flex w-fit grow-0 flex-row items-center justify-center gap-2 rounded-md border border-base-light/50 bg-surface px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm hover:bg-kind-bg hover:text-kind-default">
+              {{ render_icon("link") }}
+              <span>Pricing</span>
+            </a>
+            {% if CONFIG.AI_OBSERVABILITY %}
+              <a class="{{ styles.link.default }} underline underline-offset-2" data-kind="page" href="{{ url_for('analytics.index') }}?tab=ai">AI Usage Analytics</a>
+            {% endif %}
+            <a class="{{ styles.link.default }} underline underline-offset-2" data-kind="page" href="{{ url_for('home.home_page') }}#automations">Automations</a>
+            <a class="{{ styles.link.default }} underline underline-offset-2" data-kind="user" href="{{ url_for('users.user_index') }}">Manage User AI Access</a>
+          </div>
           <p data-role="ai-error"
              data-visible="false"
              class="text-sm font-semibold text-delete-default"></p>

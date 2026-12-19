@@ -14,10 +14,21 @@ const ENTITY_REVISIONS_HEADER = "X-Lagniappe-Entity-Revisions";
 const CSRF_FAILURE_HEADER = "X-Lagniappe-CSRF";
 const POLL_CHANNEL_HEADER = "X-Lagniappe-Poll-Channel";
 const POLL_REVISION_HEADER = "X-Lagniappe-Poll-Revision";
+const SORT_VALUE_HEADER = "X-Lagniappe-Sort-Value";
 const CSRF_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const UPSTREAM_UPLOAD_OVERLOAD_ERROR = "Upload fewer files?";
 const UPSTREAM_RESET_PATTERN =
 	/upstream connect error|disconnect\/reset before headers|connection termination/i;
+const TRANSIENT_FETCH_ERROR_PATTERNS = [
+	/^(?:Failed to fetch|Load failed)(?:\s*\([^)]+\))?$/,
+	/NetworkError when attempting to fetch resource/i,
+	/An unknown error occurred when fetching the script/i,
+];
+const _isTransientFetchError = (error: unknown) =>
+	error instanceof TypeError &&
+	TRANSIENT_FETCH_ERROR_PATTERNS.some((pattern) =>
+		pattern.test(error.message || ""),
+	);
 type ResponseJson = Omit<Partial<RequestResult>, "html" | "modal"> & {
 	html?: string | null;
 	modal?: string;
@@ -127,6 +138,7 @@ const _formatResponse = async (
 		etag: response.headers.get("ETag"),
 		pollChannel: response.headers.get(POLL_CHANNEL_HEADER),
 		pollRevision: response.headers.get(POLL_REVISION_HEADER),
+		sortValue: response.headers.get(SORT_VALUE_HEADER),
 		reload:
 			Boolean(data.reload) || response.headers.has(INVALIDATE_CACHE_HEADER),
 		entities,
@@ -302,7 +314,8 @@ const postRequest = async <T extends object = Record<never, never>>(
 const patchRequest = async <T extends object = Record<never, never>>(
 	url: RequestUrl,
 	body?: RequestBody,
-) => _request<T>(url, { method: "PATCH", body });
+	options: RequestOptions = {},
+) => _request<T>(url, { method: "PATCH", body, ...options });
 
 const deleteRequest = async <T extends object = Record<never, never>>(
 	url: RequestUrl,
@@ -457,16 +470,24 @@ const _requestResponse = async (
 			: _formatError(response, { body, replaceErrorPage });
 	} catch (error) {
 		captureNetworkError(error, url, { method, body, ...config });
+		let message = "Network request failed";
+		if (typeof navigator !== "undefined" && navigator.onLine === false) {
+			message = "You are offline";
+		} else if (_isTransientFetchError(error)) {
+			message =
+				"Could not reach the server. Check your connection and try again.";
+		} else if (
+			error &&
+			typeof error === "object" &&
+			"message" in error &&
+			typeof error.message === "string" &&
+			error.message
+		) {
+			message = error.message;
+		}
 		return {
 			ok: false,
-			error:
-				error &&
-				typeof error === "object" &&
-				"message" in error &&
-				typeof error.message === "string" &&
-				error.message
-					? error.message
-					: "Network request failed",
+			error: message,
 		};
 	}
 };

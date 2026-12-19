@@ -15,6 +15,7 @@ from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 from . import JsonObject, JsonValue
 from .catalog import (
     ACTOR_SCHEMA,
+    DELETE_PLAN_RESULT_SCHEMA,
     GET_DOCUMENT_IMAGES_SAFE_ITEM_PROPERTIES,
     GET_DOCUMENT_IMAGES_SAFE_TOP_FIELDS,
     GET_FILE_PRIVATE_FIELDS,
@@ -24,6 +25,7 @@ from .catalog import (
     REST_SCHEMA_CONTRACT_SCHEMA,
     SAFE_CONTRACT_SCHEMA,
     SAFE_SCHEMA_CONTRACT_SCHEMA,
+    SAFE_PLAN_LIST_SCHEMA,
     SAFE_PLAN_SCHEMA,
     SAFE_RECEIPT_SCHEMA,
     START_CONTRACT_FIELDS,
@@ -67,7 +69,9 @@ class _SubmissionFormat(TypedDict):
 
 PLAN_ROUTES = {
     "start_plan": ("POST", "plans", None),
+    "list_plans": ("GET", "plans", None),
     "get_plan": ("GET", "plans/{plan_id}", None),
+    "delete_plan": ("DELETE", "plans/{plan_id}", None),
     "get_plan_contract": ("GET", "plans/{plan_id}/contract", None),
     "upload_sessions": ("POST", "plans/{plan_id}/uploads", None),
     "upload_finalize": ("POST", "plans/{plan_id}/uploads/finalize", None),
@@ -314,6 +318,10 @@ class LagniappeAdapter:
                     cast(str, value["plan_id"]),
                     include_proposal=bool(value.get("include_proposal", False)),
                 )
+            elif definition.kind == "list_plans":
+                result = await self._list_plans(value)
+            elif definition.kind == "delete_plan":
+                result = await self._delete_plan(cast(str, value["plan_id"]))
             elif definition.kind == "get_plan_contract":
                 selection = cast(_ContractArguments, raw_arguments)
                 result = await self._get_contract_projection(
@@ -325,9 +333,13 @@ class LagniappeAdapter:
                 result = await self._submit_plan(value)
             elif definition.kind == "create_artifact":
                 plan_id = cast(str, value["plan_id"])
+                body: dict[str, object] = {key: value[key] for key in ("page", "name", "html")}
+                for field in ("require_review", "execute", "operation_id"):
+                    if field in value:
+                        body[field] = value[field]
                 raw, _request_id = await self.rest.request_json(
                     "POST", f"plans/{quote_path_segment(plan_id)}/artifacts",
-                    body={key: value[key] for key in ("page", "name", "html")},
+                    body=body,
                     timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
                 )
                 result = AdapterResult(self._safe_receipt(raw, expected_plan_id=plan_id))
@@ -476,6 +488,65 @@ class LagniappeAdapter:
             target,
         )
         return AdapterResult(self._safe_plan(value, expected_plan_id=plan_id))
+
+    async def _list_plans(self, arguments: dict[str, object]) -> AdapterResult:
+        method, route, _tool = PLAN_ROUTES["list_plans"]
+        query: dict[str, str] = {}
+        if "status" in arguments:
+            query["status"] = str(arguments["status"])
+        if "limit" in arguments:
+            query["limit"] = str(arguments["limit"])
+        if "cursor" in arguments:
+            query["cursor"] = str(arguments["cursor"])
+        target = f"{route}?{urlencode(query)}" if query else route
+        raw, _request_id = await self.rest.request_json(method, target)
+        if not isinstance(raw, dict) or set(raw) != {
+            "plans",
+            "returned_count",
+            "has_more",
+            "next_cursor",
+        }:
+            raise TransportError(
+                "invalid_response", "Plan list response has an invalid envelope."
+            )
+        raw_plans = raw.get("plans")
+        if not isinstance(raw_plans, list):
+            raise TransportError(
+                "invalid_response", "Plan list response is missing its plans array."
+            )
+        safe_plans = [self._safe_plan(item) for item in raw_plans]
+        if type(raw.get("returned_count")) is not int or raw["returned_count"] != len(safe_plans):
+            raise TransportError(
+                "invalid_response", "Plan list returned_count disagrees with plans."
+            )
+        result: dict[str, object] = {
+            "plans": safe_plans,
+            "returned_count": len(safe_plans),
+            "has_more": raw["has_more"],
+            "next_cursor": raw["next_cursor"],
+        }
+        validate_value(SAFE_PLAN_LIST_SCHEMA, result, phase="upstream_output")
+        return AdapterResult(result)
+
+    async def _delete_plan(self, plan_id: str) -> AdapterResult:
+        encoded = quote_path_segment(plan_id)
+        method, route, _tool = PLAN_ROUTES["delete_plan"]
+        raw, _request_id = await self.rest.request_json(
+            method,
+            route.format(plan_id=encoded),
+            timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
+        )
+        if (
+            not isinstance(raw, dict)
+            or set(raw) != {"deleted", "id"}
+            or raw.get("deleted") is not True
+            or raw.get("id") != plan_id
+        ):
+            raise TransportError(
+                "invalid_response", "Plan delete response identity does not match the request."
+            )
+        validate_value(DELETE_PLAN_RESULT_SCHEMA, raw, phase="upstream_output")
+        return AdapterResult(raw)
 
     async def _load_contract(
         self, plan_id: str, *, view: str, actions: list[str] | None = None

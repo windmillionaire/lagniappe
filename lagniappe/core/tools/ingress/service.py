@@ -108,6 +108,8 @@ class IngressService:
 
     def __init__(self, entity: Ingress) -> None:
         self.entity = entity
+        self._grouped_testing_tasks: dict[tuple[str, str], object] = {}
+        self._grouped_external_keys: dict[tuple[str, str], Key | None] = {}
 
     @classmethod
     def create(
@@ -493,6 +495,8 @@ class IngressService:
             status.page_form_id = None
             status.index_to = "name"
         else:
+            if value:
+                status.index_field_choice = "page-form"
             status.page_form_id = value
         status.complete = None
         self.workflow["configuration_revision"] = (

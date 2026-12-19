@@ -200,10 +200,6 @@ button:
     classes: flex flex-col sm:flex-row gap-3
     intent: group presentation within button
     surfaces: [server, frontend]
-  cancel:
-    classes: ml-auto grid size-6 translate-x-1 place-items-center rounded-md text-delete-default hover:outline-2 hover:outline-delete-default focus-visible:outline-2 focus-visible:outline-delete-default hover:bg-delete-bg focus-visible:bg-delete-bg transition-colors duration-100
-    intent: cancel presentation within button
-    surfaces: [frontend]
 card:
   secondary:
     classes: group w-full border-base-light/50 bg-surface sm:block sm:basis-1/3 sm:rounded-lg sm:border sm:shadow-sm shrink-0
@@ -271,6 +267,10 @@ disclosure:
     surfaces: [server]
 
 dropdown:
+  divider:
+    classes: my-1 border-0 border-t border-base-light/60
+    intent: horizontal menu group separator between entity dropdown action groups
+    surfaces: [frontend]
   menu:
     classes: lp-popover-panel lp-popover-menu min-w-37.5 flex-col gap-1 rounded-md bg-surface p-1 shadow-lg outline outline-base-light/50
     intent: top-layer menu popover presentation within dropdown
@@ -337,7 +337,7 @@ dropdown:
     more:
       classes: dropdown-option dropdown-option-flow font-semibold text-base-default italic
       intent: supplemental inline-flow row within dropdown search
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [dropdown-option, dropdown-option-flow]
       css: [src/style/content.css]
 
@@ -555,8 +555,8 @@ form:
     hooks: [form-link-label]
     css: [src/style/forms.css]
   restriction:
-    classes: flex flex-row items-center gap-2 px-3 py-2 justify-between
-    intent: selected restriction group row separated by spacing without dividers
+    classes: flex flex-row items-center justify-between gap-2.5 rounded-md border border-base-light/40 bg-base-bg/50 px-3 py-2
+    intent: selected restriction group row styled as a subtle card matching permission rows
     surfaces: [server]
   table:
     body:
@@ -680,6 +680,10 @@ help:
     surfaces: [server]
     hooks: [help-content]
     css: [src/style/content.css]
+  pill:
+    classes: text-xs px-2.5 py-1 rounded border border-base-light/50 bg-surface text-base-dark hover:border-page-default/60 hover:bg-page-bg/50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default
+    intent: anchor jump pill for help categories and article sections
+    surfaces: [server]
 
 home:
   card:
@@ -864,7 +868,7 @@ note:
     page:
       classes: group/note flex w-full items-start justify-between gap-4 rounded-sm border border-note-light bg-note-bg p-4 text-base-dark shadow-sm sm:p-5
       intent: full-width post-it presentation on a Page
-      surfaces: [server]
+      surfaces: [server, frontend]
   content:
     classes: flex min-w-0 flex-1 flex-col gap-3
     intent: note text photo and metadata stack
@@ -881,11 +885,21 @@ note:
     page:
       classes: max-h-96 w-auto max-w-full rounded-md object-contain
       intent: larger Page note photo
-      surfaces: [server]
+      surfaces: [server, frontend]
   meta:
     classes: flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-normal text-base-medium
     intent: note author date and visibility metadata
     surfaces: [server, frontend]
+  metaIcon:
+    classes: note-meta-icon
+    intent: compact visibility icon sized proportionally beside xs note metadata text
+    surfaces: [server]
+    hooks: [note-meta-icon]
+    css: [src/style/icons.css]
+  promoteChip:
+    classes: lp-badge ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-surface py-0.5 pl-1.5 pr-2.5 text-xs/5 font-semibold whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default
+    intent: interactive badge-styled promote chip below Home text notes matching native badge alignment and kind accents
+    surfaces: [server]
   discard:
     classes: grid size-7 shrink-0 place-items-center rounded-md text-base-medium hover:bg-surface-raised hover:text-delete-default focus-visible:outline-2 focus-visible:outline-delete-default
     intent: local discard control for an unsynced Home note
@@ -894,6 +908,28 @@ note:
     classes: rounded-sm border border-dashed border-note-light/80 bg-note-bg/40 px-4 py-3 text-sm italic text-base-medium
     intent: empty-state hint shown in the Home notes list when no notes exist
     surfaces: [server, frontend]
+
+toast:
+  region:
+    classes: lp-toast-region
+    intent: fixed top-layer manual popover container stacking non-intrusive status toasts
+    surfaces: [frontend]
+    hooks: [lp-toast-region]
+    css: [src/style/content.css]
+  item:
+    classes: lp-toast pointer-events-auto flex w-full items-center gap-2.5 rounded-lg border border-kind-light bg-surface px-3.5 py-2.5 shadow-lg
+    intent: single accessible status toast row supporting optional action and dismiss controls
+    surfaces: [frontend]
+    hooks: [lp-toast]
+    css: [src/style/content.css]
+  action:
+    classes: shrink-0 cursor-pointer rounded-md border border-kind-light bg-kind-bg px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-light/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:opacity-50
+    intent: optional shortcut or Undo button inside a shell toast notification
+    surfaces: [frontend]
+  dismiss:
+    classes: inline-grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-base-medium transition-colors hover:bg-base-bg hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-medium
+    intent: explicit keyboard-focusable dismiss button inside a shell toast notification
+    surfaces: [frontend]
 
 icon:
   default:
@@ -930,15 +966,15 @@ index:
     row:
       classes: flex flex-row items-center justify-between gap-3 py-1.5 group/form
       intent: row presentation within index mobile
-      surfaces: [server]
+      surfaces: [server, frontend]
     status:
       classes: inline-flex items-center rounded-md border border-kind-light bg-surface/90 px-2 py-0.5 text-xs font-medium text-kind-dark
       intent: active sort or filter summary badge beside a column title in mobile table controls
-      surfaces: [server]
+      surfaces: [server, frontend]
     unchecked:
       classes: text-base-medium invisible group-data-[active=false]/toggle:visible
       intent: neutral unchecked visibility icon inside mobile table controls
-      surfaces: [server]
+      surfaces: [server, frontend]
   tools:
     dropdown:
       toggle:
@@ -951,12 +987,12 @@ index:
         surfaces: [frontend]
     selector:
       container:
-        classes: flex flex-row flex-wrap items-center gap-4
-        intent: container presentation within index tools selector
+        classes: flex flex-col gap-2
+        intent: vertical list container for user group selector rows
         surfaces: [server]
       show:
-        classes: flex flex-row items-center gap-1 rounded-md bg-surface px-3 py-2 font-semibold text-kind-default hover:bg-kind-bg hover:text-kind-dark loader
-        intent: show presentation within index tools selector
+        classes: flex w-full items-center justify-between gap-3 rounded-lg border border-base-light/70 bg-surface px-3.5 py-2.5 text-left font-semibold text-base-dark transition-colors hover:border-user-default/60 hover:bg-user-bg/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-user-default loader
+        intent: row presentation within user group selector list
         surfaces: [server]
         hooks: [loader]
         css: [src/style/interaction.css]
@@ -976,7 +1012,7 @@ label:
   column:
     classes: flex flex-col gap-1 sm:text-sm font-semibold text-base-dark
     intent: column presentation within label
-    surfaces: [server]
+    surfaces: [server, frontend]
   row:
     classes: flex min-h-6 flex-row items-center gap-1 sm:text-sm font-semibold text-base-dark
     intent: row presentation within label
@@ -1387,7 +1423,7 @@ nav:
       hooks: [nav-search-icon]
       css: [src/style/icons.css]
     input:
-      classes: nav-search-input sm:text-sm rounded-md pl-8 pr-9 sm:pr-7 min-h-9 sm:min-h-0 sm:h-8 w-48 sm:w-64 bg-surface text-base-dark placeholder:text-base-medium ring-1 ring-inset ring-nav-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white
+      classes: nav-search-input sm:text-sm rounded-md pl-8 pr-9 sm:pr-7 min-h-9 sm:min-h-0 sm:h-8 w-48 sm:w-64 bg-surface text-base-dark placeholder:text-base-medium ring-1 ring-inset ring-nav-border focus:outline-none
       intent: input presentation within nav search
       surfaces: [server]
       hooks: [nav-search-input]
@@ -1509,7 +1545,7 @@ select:
   button:
     classes: select-button form-input group/toggle flex h-10 min-w-0 w-full flex-1 flex-row items-center gap-2 rounded-md px-3 text-left sm:text-sm font-semibold disabled:pointer-events-none
     intent: single-line select button with truncated label, thin flat border, and trailing chevron
-    surfaces: [server]
+    surfaces: [server, frontend]
     hooks: [select-button, form-input]
     css: [src/style/forms.css, src/style/icons.css]
   heading:
@@ -1589,7 +1625,7 @@ table:
     th:
       classes: "group/header max-w-48 gap-2 truncate py-2.5 px-3 text-left font-medium data-[active=false]:border-b data-[active=false]:border-base-light/70"
       intent: th presentation within table thead
-      surfaces: [server]
+      surfaces: [server, frontend]
     actionCell:
       classes: sticky right-0 z-20 w-px min-w-px max-w-px p-0 align-top overflow-visible
       intent: zero-width header cell that anchors embedded table actions without consuming a column
@@ -1611,19 +1647,19 @@ table:
     expandButton:
       classes: group/toggle action-icon-button table-expand-toggle cursor-pointer transition-colors duration-100 hover:bg-surface-raised
       intent: desktop full-width toggle button in the trailing header cell of entity index tables
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [action-icon-button, table-expand-toggle]
       css: [src/style/buttons.css, src/style/tables.css]
   cell:
     action:
       classes: w-px px-3 py-2.5 text-right text-lg font-medium whitespace-nowrap
       intent: action presentation within table header selector cell
-      surfaces: [server]
+      surfaces: [server, frontend]
     compact:
       th:
         classes: group/header w-36 min-w-32 max-w-44 py-2.5 px-3 text-left font-medium leading-snug whitespace-nowrap data-[active=false]:border-b data-[active=false]:border-base-light/70
         intent: th presentation within table cell compact
-        surfaces: [server]
+        surfaces: [server, frontend]
   visibility:
     popover:
       classes: table-visibility-popover
@@ -1635,7 +1671,7 @@ table:
     title:
       classes: font-semibold align-middle group-data-[sorting=true]/header:text-kind-dark
       intent: title presentation within table filters
-      surfaces: [server]
+      surfaces: [server, frontend]
     bar:
       classes: p-3 border-t border-base-light/50 bg-kind-bg
       intent: desktop table sort and filter control drawer cell
@@ -1659,16 +1695,16 @@ table:
       container:
         classes: ml-1.5 inline-grid align-middle text-base-medium
         intent: container presentation within table filters icon
-        surfaces: [server]
+        surfaces: [server, frontend]
         css: [src/style/tables.css]
       active:
         classes: "[grid-area:1/1] group-data-[sorting=true]/header:invisible hover:text-kind-default"
         intent: available filter action shown on unfiltered table columns
-        surfaces: [server]
+        surfaces: [server, frontend]
       inactive:
         classes: "[grid-area:1/1] invisible text-kind-default group-data-[sorting=true]/header:visible hover:text-delete-default"
         intent: clear-filter action shown on actively filtered table columns
-        surfaces: [server]
+        surfaces: [server, frontend]
   editStatus:
     classes: table-edit-status hidden sm:inline-flex items-center text-xs font-semibold text-project-dark whitespace-nowrap
     intent: compact pill matching editable table cells as a visual key
@@ -1688,27 +1724,127 @@ table:
     css: [src/style/tables.css]
   continuation:
     bar:
-      classes: flex flex-wrap items-center justify-center gap-3 px-4 py-4
-      intent: centered footer action strip below a lazily paginated entity table
+      classes: flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs text-base-medium sm:px-1
+      intent: footer action strip below a lazily paginated entity table pairing status on the left with load actions on the right
       surfaces: [frontend]
     status:
-      classes: text-sm text-base-medium
+      classes: font-medium tabular-nums text-base-medium
       intent: loaded row count or chunk progress label in the table continuation footer
       surfaces: [frontend]
-    button:
-      classes: inline-flex min-h-9 cursor-pointer items-center justify-center rounded-md bg-surface px-4 py-1.5 text-sm font-semibold text-kind-default shadow-xs action-button-secondary disabled:cursor-not-allowed disabled:opacity-60
-      intent: outlined action button to load the next batch of table rows on demand
+    actions:
+      classes: inline-flex flex-wrap items-center gap-2
+      intent: right-aligned action group holding Load all and Load more buttons in the table continuation footer
       surfaces: [frontend]
-      hooks: [action-button-secondary]
-      css: [src/style/buttons.css]
+    button:
+      classes: inline-flex h-8 cursor-pointer items-center justify-center rounded-md border border-base-light/80 bg-surface px-3 text-xs font-medium text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-40
+      intent: compact bordered action button to load the next batch of table rows on demand
+      surfaces: [frontend]
     link:
-      classes: inline-flex min-h-9 cursor-pointer items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:cursor-not-allowed disabled:opacity-60
+      classes: inline-flex h-8 cursor-pointer items-center justify-center rounded-md px-2.5 text-xs font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-40
       intent: quiet secondary action to load all remaining table rows on demand
       surfaces: [frontend]
     error:
-      classes: w-full text-center text-sm font-medium text-delete-default
+      classes: w-full text-left text-xs font-medium text-delete-default
       intent: inline retryable error feedback in the table continuation footer
       surfaces: [frontend]
+  aggregation:
+    tfoot:
+      classes: table-aggregation-foot
+      intent: summary aggregation footer row aligned to table columns on desktop and rendered as a summary card on mobile
+      surfaces: [frontend]
+      hooks: [table-aggregation-foot]
+      css: [src/style/tables.css]
+    cell:
+      classes: table-aggregation-cell px-3 py-2 text-left align-middle whitespace-nowrap
+      intent: per-column aggregation footer cell matching header column alignment
+      surfaces: [frontend]
+      hooks: [table-aggregation-cell]
+      css: [src/style/tables.css]
+    trigger:
+      classes: table-aggregation-trigger inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-base-bg hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-kind-default
+      intent: interactive button inside a footer cell that opens the column calculation menu
+      surfaces: [frontend]
+      hooks: [table-aggregation-trigger]
+      css: [src/style/tables.css]
+    label:
+      classes: text-[11px] font-medium text-base-medium
+      intent: compact operation prefix beside an active column aggregation value
+      surfaces: [frontend]
+    value:
+      classes: font-semibold tabular-nums text-base-dark
+      intent: calculated tabular value shown inside an active column aggregation trigger
+      surfaces: [frontend]
+    scopeBadge:
+      classes: table-aggregation-scope inline-block text-[11px] font-medium tabular-nums text-base-medium
+      intent: quiet right-aligned loaded-row scope indicator shown when aggregating a partially loaded table
+      surfaces: [frontend]
+      hooks: [table-aggregation-scope]
+      css: [src/style/tables.css]
+    popover:
+      classes: table-aggregation-popover
+      intent: top-layer calculation picker menu anchored to an aggregation footer trigger
+      surfaces: [frontend]
+      hooks: [table-aggregation-popover]
+      css: [src/style/tables.css]
+    menuHeading:
+      classes: mb-1.5 px-2 text-xs font-semibold uppercase tracking-wide text-base-medium truncate
+      intent: column title header inside the aggregation picker popover
+      surfaces: [frontend]
+    menuList:
+      classes: table-aggregation-menu flex max-h-72 flex-col gap-0.5 overflow-y-auto
+      intent: focusgroup menu list of available aggregation operations
+      surfaces: [frontend]
+      hooks: [table-aggregation-menu]
+      css: [src/style/tables.css]
+    menuItem:
+      classes: table-aggregation-item flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-base-dark transition-colors hover:bg-base-bg focus-visible:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-kind-default
+      intent: selectable aggregation operation menuitemradio row with leading checkmark slot
+      surfaces: [frontend]
+      hooks: [table-aggregation-item]
+      css: [src/style/tables.css]
+    menuSeparator:
+      classes: my-1 border-0 border-t border-base-light/50
+      intent: visual separator between aggregation operation groups inside the picker menu
+      surfaces: [frontend]
+    clearAction:
+      classes: mt-1 flex w-full cursor-pointer items-center justify-center rounded-md border-t border-base-light/50 px-2 pt-2 pb-1 text-xs font-medium text-base-medium transition-colors hover:text-delete-default focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-kind-default
+      intent: secondary footer action inside the picker menu to clear all active column aggregations
+      surfaces: [frontend]
+    toggle:
+      classes: table-summary-toggle
+      intent: active-state styling hook for header and toolbar summary row toggle buttons
+      surfaces: [server]
+      hooks: [table-summary-toggle]
+      css: [src/style/tables.css]
+  history:
+    periodButton:
+      classes: history-period-button inline-flex h-8 cursor-pointer items-center justify-center rounded px-2.5 text-xs font-medium text-base-medium transition-colors hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-task-default
+      intent: segmented period preset button inside the Expanded Task History toolbar
+      surfaces: [server, frontend]
+      hooks: [history-period-button]
+      css: [src/style/tables.css]
+    currentBadge:
+      classes: inline-flex w-fit items-center rounded-md bg-surface px-2 py-0.5 text-xs font-semibold leading-4 text-task-dark ring-1 ring-inset ring-task-light
+      intent: standard rounded-md badge marking a recurring task's live completed occurrence in Expanded Task History
+      surfaces: [frontend]
+    chartChip:
+      classes: history-chart-chip inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/75 bg-surface px-2.5 text-xs font-medium text-base-medium transition-colors hover:border-base-medium hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-task-default
+      intent: overlay toggle chip for trendline and moving average controls in the history chart panel
+      surfaces: [frontend]
+      hooks: [history-chart-chip]
+      css: [src/style/tables.css]
+    chartSvg:
+      classes: history-chart-svg block w-full select-none overflow-visible
+      intent: responsive inline SVG canvas for Expanded Task History charts
+      surfaces: [frontend]
+      hooks: [history-chart-svg]
+      css: [src/style/tables.css]
+    chartTooltip:
+      classes: history-chart-tooltip pointer-events-none absolute z-20 min-w-36 max-w-60 rounded-md border border-base-light/80 bg-surface/95 px-2.5 py-2 text-xs text-base-dark shadow-md backdrop-blur-xs
+      intent: floating hover and keyboard-focus readout tooltip inside the history chart stage
+      surfaces: [frontend]
+      hooks: [history-chart-tooltip]
+      css: [src/style/tables.css]
 
 task:
   actionIconContext:
@@ -1812,37 +1948,37 @@ task:
     seg:
       classes: lp-schedule-seg
       intent: segmented mode bar inside the schedule picker
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [lp-schedule-seg]
       css: [src/style/forms.css]
     segOption:
       classes: lp-schedule-seg-option
       intent: selectable option pill inside the schedule segmented bar
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [lp-schedule-seg-option]
       css: [src/style/forms.css]
     srInput:
       classes: lp-schedule-sr-input
       intent: visually hidden native radio or checkbox covering a schedule pill
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [lp-schedule-sr-input]
       css: [src/style/forms.css]
     sub:
       classes: lp-schedule-sub
       intent: white sub-panel holding detailed schedule fields
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [lp-schedule-sub]
       css: [src/style/forms.css]
     days:
       classes: lp-schedule-days
       intent: weekday pill row inside weekly schedule options
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [lp-schedule-days]
       css: [src/style/forms.css]
     day:
       classes: lp-schedule-day
       intent: single weekday toggle pill inside weekly schedule options
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [lp-schedule-day]
       css: [src/style/forms.css]
   home:
@@ -1930,7 +2066,7 @@ toggle:
     enabled:
       classes: text-kind-default invisible group-data-[active=true]/toggle:visible
       intent: enabled presentation within toggle icon
-      surfaces: [server]
+      surfaces: [server, frontend]
     disabled:
       classes: text-kind-default invisible group-data-[active=false]/toggle:visible
       intent: disabled presentation within toggle icon
@@ -2032,10 +2168,6 @@ category:
       classes: mt-4 flex w-full max-w-md flex-col gap-2
       intent: compact borderless inline editor wrapper for changing a category default form
       surfaces: [frontend]
-    label:
-      classes: text-xs font-semibold text-base-medium
-      intent: compact label shown above the inline default form selector
-      surfaces: [frontend]
 
 filterBar:
   container:
@@ -2089,13 +2221,13 @@ filterBar:
   saveButton:
     classes: inline-flex cursor-pointer items-center gap-1 rounded-md border border-kind-light bg-surface px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-bg disabled:pointer-events-none disabled:opacity-50
     intent: compact button saving the active filter bar conditions
-    surfaces: [server]
+    surfaces: [server, frontend]
   clearButton:
     classes: cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark disabled:pointer-events-none disabled:opacity-50
     intent: compact button clearing all active filter bar chips
-    surfaces: [server]
+    surfaces: [server, frontend]
   savedPopover:
-    classes: lp-filter-popover w-80 max-w-[calc(100vw-2rem)] flex-col gap-1 rounded-md bg-surface p-1.5 shadow-lg outline outline-base-light/60
+    classes: lp-filter-popover w-[26rem] max-w-[calc(100vw-2rem)] flex-col divide-y divide-base-light/30 rounded-md bg-surface p-1.5 shadow-lg outline outline-base-light/60
     intent: top-layer anchored popover listing saved filters for one-click application or deletion
     surfaces: [server]
     hooks: [lp-filter-popover]
@@ -2157,11 +2289,11 @@ filterBar:
     intent: empty-state message inside the saved filters or field search popover
     surfaces: [frontend]
   savedRow:
-    classes: flex items-center justify-between gap-2 rounded-sm p-1.5 transition-colors hover:bg-base-bg
+    classes: flex flex-col gap-2 px-2.5 pt-2.5 pb-3.5 transition-colors hover:bg-base-bg first:rounded-t-sm last:rounded-b-sm
     intent: single saved filter entry row inside the saved filters dropdown
     surfaces: [frontend]
   savedApply:
-    classes: flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-1 text-left
+    classes: flex w-full min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-1.5 text-left
     intent: clickable badge summary applying a saved filter in place
     surfaces: [frontend]
   savedDelete:

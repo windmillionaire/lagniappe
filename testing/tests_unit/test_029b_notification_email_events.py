@@ -414,3 +414,114 @@ def test_task_assignment_email_uses_task_copy_without_headers(monkeypatch):
         in html_body
     )
     assert 'href="https://lagniappe.example.test/tasks/assigned-task"' in html_body
+
+
+@pytest.mark.unit
+def test_task_completion_email_presentation():
+    from lagniappe.core.tools.email.notifications import capture as email_capture
+
+    copy = email_presentation.presentation(
+        {
+            "event_type": email_capture.TASK_COMPLETION_EVENT,
+            "sender_name": "Casey",
+            "task_name": "Inspect pump",
+        },
+        "Lagniappe",
+    )
+    assert copy["subject"] == "Task completed on Lagniappe"
+    assert copy["title"] == "Task completed"
+    assert copy["text"] == "Casey completed the task Inspect pump."
+
+
+@pytest.mark.unit
+def test_automation_completion_suppresses_duplicate_notification_email(monkeypatch):
+    from unittest.mock import Mock
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.entities.automation import Automation
+    from lagniappe.core.entities.page import Page
+    from lagniappe.core.entities.user import User
+    from lagniappe.core.tools.automations import completion as automation_completion
+
+    def _make_key(kind: str, ident: str) -> Key:
+        return Key(kind, ident, project="test-project")
+
+    page_row = DatastoreEntity(_make_key("instances", "user-page-20"))
+    page_row.update({"type": "page", "name": "Owner", "hash": "upage0020", "active": True})
+    user_row = DatastoreEntity(_make_key("users", "user-20"))
+    user_row.update(
+        {
+            "name": "Owner",
+            "email": "owner@example.com",
+            "hash": "uhash0020",
+            "active": True,
+            "owner": True,
+            "admin": True,
+            "public": False,
+            "page": page_row.key,
+            "groups": [],
+            "last_login": datetime(2026, 12, 18, 8, 0, tzinfo=UTC),
+        }
+    )
+    user = User(user_row)
+    user._testing = True
+    user.properties.groups._value = []
+    user.properties.permissions._value = {}
+    page_row["user"] = user.key
+    page = Page(page_row)
+    page.properties.user._value = user
+    user.properties.page._value = page
+
+    auto_row = DatastoreEntity(_make_key("automations", "auto-1"))
+    auto_row["type"] = "automation"
+    automation = Automation(auto_row)
+    automation.name = "Daily Digest"
+    automation.delivery = {"notify": True, "email_self": True}
+    automation.properties.user._value = user
+
+    report_row = DatastoreEntity(_make_key("activity", "rep-1"))
+    report_row.update(
+        {
+            "type": "report",
+            "status": "complete",
+            "summary": "All caught up.",
+            "origin": "automation",
+            "automation_manifest": {},
+        }
+    )
+    report = Entities.REPORT(report_row)
+    report.status = "complete"
+    report.summary = "All caught up."
+    report.pending = False
+    report.properties.user._value = user
+    automation.active_report_key = report.urlsafe_key
+
+    monkeypatch.setattr(
+        automation_completion,
+        "_resolve_owner_and_automation",
+        lambda _r: (automation, user),
+    )
+    monkeypatch.setattr(
+        automation_completion, "send_automation_email", lambda _a, _r, _u: True
+    )
+    monkeypatch.setattr(Entities, "save_root", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(Entities, "touch", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        automation_completion, "prune_automation_history", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        automation_completion, "_finish_run", lambda *_args, **_kwargs: True
+    )
+
+    notify_mock = Mock(return_value=(None, True))
+    monkeypatch.setattr(
+        automation_completion.notification_service,
+        "create_ordinary_notification",
+        notify_mock,
+    )
+
+    automation_completion.on_report_settled(report)
+
+    notify_mock.assert_called_once()
+    assert notify_mock.call_args.kwargs["suppress_email"] is True

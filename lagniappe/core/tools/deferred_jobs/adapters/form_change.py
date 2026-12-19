@@ -365,9 +365,13 @@ class FormChangeAdapter(DeferredJobAdapter):
 
     def publish(self, context: DeferredJobContext) -> None:
         from lagniappe.core.mutations import execute_mutation, plan_mutation
-        from lagniappe.core.tools.forms import drafts as form_drafts
+        from lagniappe.core.tools.forms import (
+            drafts as form_drafts,
+            filter_impact,
+        )
 
         form, change = changes.owned_change(context)
+        source_schema = deepcopy(form.schema or [])
         target = definitions.target_definition(form, change)
         target._form_change_write = True
         target._form_change_publication = change["id"]
@@ -396,6 +400,11 @@ class FormChangeAdapter(DeferredJobAdapter):
             raise RuntimeError(
                 "The Form was updated; its display refresh needs retrying."
             )
+        filter_impact.apply_saved_filter_cleanup(
+            target,
+            source_schema=source_schema,
+            target_schema=target.schema or [],
+        )
 
     def before_cancel(self, job: DeferredJob) -> None:
         form = Entities.fetch_one(

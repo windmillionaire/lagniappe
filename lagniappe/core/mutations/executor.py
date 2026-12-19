@@ -218,6 +218,7 @@ def execute_post_commit(
     ]
     if deleted:
         cache.delete(deleted)
+        cache.remove_admin_projections(*deleted)
         _release_deleted_public_slugs(deleted)
         complete(MutationEffectType.CACHE_DELETE)
 

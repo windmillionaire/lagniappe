@@ -23,7 +23,7 @@ from .results import (
     _submission_result,
     _task_structure_result,
 )
-from .references import _resolve_action_page
+from .references import _resolve_action_page, _resolve_entity
 from .checkpoints import _prepared_output_key
 
 
@@ -72,6 +72,18 @@ def _create_task(action, _report, user, created, context=None):
             context,
         )
 
+    assignee = None
+    if data.get("assigned_to"):
+        assignee = _resolve_entity(
+            data.get("assigned_to"),
+            created,
+            expected=Entities.PAGE,
+        )
+        _require_allowed(
+            assignee.allowed(Action.VIEW, user=user),
+            "You do not have permission to assign tasks to this user.",
+        )
+
     task = Entities.TASK.create(
         {
             "page": page,
@@ -83,6 +95,14 @@ def _create_task(action, _report, user, created, context=None):
             "due_date": data.get("due_date") or data.get("due-date"),
         }, key=_prepared_output_key(context),
     )
+    if assignee is not None:
+        task.validate_assignment(assignee, actor=user)
+        task.assigned_to = assignee
+        task.assigned_by = getattr(user, "page", None)
+        raw_revision = task.db.get("assignment_revision")
+        current_revision = raw_revision if isinstance(raw_revision, int) and not isinstance(raw_revision, bool) else 0
+        task.db["assignment_revision"] = current_revision + 1
+        task._add_assignment_notice(user, assignee)
     if form is not None and "submission" in data:
         task.ai_submission(data.get("submission") or {})
     if data.get("schedule") is not None:
@@ -92,6 +112,8 @@ def _create_task(action, _report, user, created, context=None):
 
     metadata = _task_structure_result(task)
     metadata["page"] = _entity_result(page)
+    if assignee is not None:
+        metadata["assigned_to"] = _entity_result(assignee)
     if metadata_schedule is not None:
         metadata["schedule"] = metadata_schedule
     if "submission" in data:

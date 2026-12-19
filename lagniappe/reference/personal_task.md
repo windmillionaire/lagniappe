@@ -11,6 +11,8 @@ keywords:
   - snooze
   - postpone
   - home tasks
+  - due soon
+  - undo
   - overdue
   - due within week
   - unscheduled
@@ -23,6 +25,7 @@ related:
   - quick_tasks
   - task_scheduling
   - task_history
+  - notes
   - offline
   - page_info
   - navigation
@@ -30,20 +33,30 @@ related:
 ---
 Capture personal reminders directly on Home so they live on your personal My Page without cluttering shared workspace pages.
 
-Tasks created from **Home → Tasks (+)** belong to **My Page**. Each one is an ordinary Lagniappe task — you can set a description and schedule right when creating it, or open it later to attach a form, files, or project links and view completion history. See [Tasks](/manual/tasks) for an introduction to tasks and recurrence.
+Tasks created from **Home → Tasks (+)** (or promoted from a Home text note via its **Task** chip) belong to **My Page**. Each one is an ordinary Lagniappe task — you can set a description and schedule right when creating it, or open it later to attach a form, files, or project links and view completion history. See [Tasks](/manual/tasks) for an introduction to tasks and recurrence.
 
 ## Creating and viewing tasks on Home
 
-- **New Task composer**: Open **Home → Tasks (+)** to enter a **Name**, optional **Description**, and optional **Schedule** (exact due date or repeating rule), then click **Create Personal Task**.
-- **What appears in Home Tasks**: Home's **Tasks** panel shows **all incomplete tasks you can view or are assigned to** that are **overdue or due within the next 7 days**, grouped under date headers (`Yesterday`, `Today`, `Tomorrow`, or date) — including shared workspace tasks (displayed as `Page / Task Name`).
-- **Undated and far-future tasks**: Tasks with no due date or due **more than 7 days away** do not appear in Home's **Tasks** panel. Creating one from Home displays a confirmation banner (`saved to My Page (unscheduled)` or `(scheduled beyond this week)`) with a **View on My Page** link.
-- **Two different Home badges**: The **Tasks** card badge counts only overdue and next-7-day tasks currently in the Home window; the **My Page** row badge counts **all** incomplete tasks owned by or assigned to your user page (including undated and far-future tasks).
+- **New Task composer**: Open **Home → Tasks (+)** to enter a **Name**, optional **Description**, and optional **Schedule** (one-time due date or repeating rule), then click **Create Personal Task**.
+- **Tasks outside the active tab**: Creating a task that falls outside your currently selected tab (for example, an undated or far-future task while viewing **Due Soon**, or a dated task while viewing **No Due Date**) shows a confirmation banner with a **View on My Page** link.
+- **Two different Home badges**: The **Tasks** card badge counts overdue and next-7-day tasks; the **My Page** row badge counts **all** incomplete tasks owned by or assigned to your user page (including undated and far-future tasks).
 
-## Snoozing, completing, and working offline
+### Scope tabs in Home Tasks
 
-- **Change due date (Home only)**: Use the snooze (**Change due date**) menu on any Home task to move it to **Tomorrow**, **This Week…** (remaining days through Sunday; hidden on Sunday), **Next Week…** (Monday–Friday), or **No Due Date** (clears the due date and removes it from the Home window without deleting the task). Snoozing preserves the underlying recurrence anchor so repeating tasks stay on cadence — see [Task Due Dates and Schedules](/help/task_scheduling).
+Switch between three views (remembered per account in your browser; requires a live connection to switch); when permitted, an **All Active Tasks →** link at the bottom of the panel opens the full `/tasks` index table:
+
+| Tab | What it shows |
+| --- | --- |
+| **Due Soon** *(default)* | All incomplete tasks you can view or are assigned to that are **overdue or due within the next 7 days**, grouped under date headers (`Yesterday`, `Today`, `Tomorrow`, or date) — including shared workspace tasks (`Page / Task Name`). |
+| **All** | All open tasks assigned to you, ordered by due date first followed by undated tasks under a **No due date** header. |
+| **No Due Date** | Open assigned tasks that have no due date yet, newest first. |
+
+## Snoozing, completing, Undo, and working offline
+
+- **Change due date (Home only)**: Use the snooze (**Change due date**) menu on any Home task to move it to **Tomorrow**, **This Week…** (remaining days through Sunday; hidden on Sunday), **Next Week…** (Monday–Friday), or **No Due Date** (clears the due date without deleting the task). Snoozing preserves the underlying recurrence anchor so repeating tasks stay on cadence — see [Task Due Dates and Schedules](/help/task_scheduling).
+- **Undo toasts**: Completing a **non-recurring** task or changing/removing a due date on Home shows a temporary toast notification with an **Undo** button that reopens the task or restores its exact prior due date and snooze anchor (requires a live connection).
 - **Skipped recurrences**: Repeating tasks with missed past occurrences display `(skipped once)`, `(skipped twice)`, or `(skipped N times)`.
-- **Offline behavior**: **Create Personal Task** and Home task **completion checkboxes** both queue offline in your browser (**Pending sync** appears on offline-created tasks due within the next week, and checking off a pending offline task cancels its creation; if a synced task changed on the server before you reconnect, the queued completion is cancelled with a warning). **Change due date** requires a live connection. Demo guests cannot create, complete, or postpone tasks.
+- **Offline behavior**: **Create Personal Task** and Home task **completion checkboxes** both queue offline in your browser (**Pending sync** appears when the task matches your active scope, and checking off a pending offline task cancels its creation; if a synced task changed on the server before you reconnect, the queued completion is cancelled with a warning). Switching scope tabs, **Change due date**, and **Undo** require a live connection. Demo guests cannot create, complete, or postpone tasks.
 
 ## Shared work and My Page visibility
 

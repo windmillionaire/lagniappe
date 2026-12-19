@@ -1,5 +1,6 @@
 """Shared fail-closed projection of the canonical site owner."""
 
+import json
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, TypedDict, cast
 from redis.typing import FieldT
@@ -31,7 +32,9 @@ class OwnerProjection(TypedDict):
 
 
 OWNER_SCHEMA_VERSION = "1"
+_ADMIN_READY_FIELD = "__ready__"
 _REQUEST_OWNER: ContextVar[OwnerProjection | None] = ContextVar("owner_projection", default=None)
+_REQUEST_ADMINS: ContextVar[list[OwnerProjection] | None] = ContextVar("admin_projections", default=None)
 
 
 def normalize_owner_name(value: object) -> str:
@@ -41,6 +44,7 @@ def normalize_owner_name(value: object) -> str:
 
 def clear_request_owner_projection() -> None:
     _REQUEST_OWNER.set(None)
+    _REQUEST_ADMINS.set(None)
 
 
 def _decode_map[K, V](values: Mapping[K, V] | None) -> dict[str, str]:
@@ -89,8 +93,72 @@ def _mapping(user: User, page_key: str, revision: int) -> dict[FieldT, str]:
     }
 
 
+def _project_json(raw: object) -> OwnerProjection | None:
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw.decode() if isinstance(raw, bytes) else str(raw))
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(parsed, Mapping):
+        return None
+    return _project(parsed)
+
+
+def _sync_additional_admin_projections(*users: Entity) -> None:
+    """Mirror non-owner Administrator inbound-collaboration toggles in Redis."""
+    if cache._redis is None:
+        return
+    touched = False
+    for entity in users:
+        if getattr(entity, "entity_kind", None) != "user":
+            continue
+        user = cast("User", entity)
+        if getattr(user, "is_owner", False):
+            continue
+        try:
+            user_key = user.urlsafe_key
+        except RuntimeError:
+            continue
+        is_admin = bool(getattr(user, "is_admin", False))
+        page_key = user.properties.page.key if is_admin else None
+        if is_admin and page_key:
+            projection = _mapping(user, encode_urlsafe_key(page_key), 1)
+            cache.redis.hset(
+                Keys.ADMIN_PROJECTIONS.value,
+                mapping={
+                    _ADMIN_READY_FIELD: OWNER_SCHEMA_VERSION,
+                    user_key: json.dumps(projection),
+                },
+            )
+            touched = True
+        else:
+            cache.redis.hdel(Keys.ADMIN_PROJECTIONS.value, user_key)
+            touched = True
+    if touched:
+        _REQUEST_ADMINS.set(None)
+
+
+def remove_admin_projections(*users: Entity) -> None:
+    """Remove deleted User rows from the additional-admin projection cache."""
+    if cache._redis is None:
+        return
+    keys: list[str] = []
+    for entity in users:
+        if getattr(entity, "entity_kind", None) != "user":
+            continue
+        try:
+            keys.append(entity.urlsafe_key)
+        except RuntimeError:
+            continue
+    if keys:
+        cache.redis.hdel(Keys.ADMIN_PROJECTIONS.value, *keys)
+        _REQUEST_ADMINS.set(None)
+
+
 def update_owner_projection(*users: Entity) -> OwnerProjection | None:
-    """Publish an owner row only after its durable mutation has committed."""
+    """Publish owner and additional-admin rows after durable mutations commit."""
+    _sync_additional_admin_projections(*users)
     owner = next((cast("User", user) for user in users if getattr(user, "is_owner", False)), None)
     if not owner or not (page_key := owner.properties.page.key):
         return None
@@ -100,6 +168,57 @@ def update_owner_projection(*users: Entity) -> OwnerProjection | None:
     projected = _project(projection)
     _REQUEST_OWNER.set(projected)
     return projected
+
+
+def get_admin_projections(*, repair: bool = True) -> list[OwnerProjection]:
+    """Read request-memoized/Redis projections for additional Administrators."""
+    memo = _REQUEST_ADMINS.get()
+    if memo is not None:
+        return list(memo)
+    if cache._redis is None:
+        return []
+
+    raw_map = _decode_map(cache.redis.hgetall(Keys.ADMIN_PROJECTIONS.value))
+    if raw_map.get(_ADMIN_READY_FIELD) == OWNER_SCHEMA_VERSION:
+        projections = [
+            projected
+            for field, value in raw_map.items()
+            if field != _ADMIN_READY_FIELD and (projected := _project_json(value)) is not None
+        ]
+        _REQUEST_ADMINS.set(projections)
+        return list(projections)
+
+    if not repair:
+        _REQUEST_ADMINS.set([])
+        return []
+
+    from lagniappe.core.definitions import Fetch
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.database import get as database_get
+
+    rows = database_get.users(limit=None).results
+    users = [
+        user
+        for user in Entities.fetch(*rows, request=Fetch.direct())
+        if isinstance(user, Entities.USER)
+        and not user.is_public
+        and not user.is_owner
+        and user.is_admin
+    ]
+    mapping: dict[FieldT, str] = {_ADMIN_READY_FIELD: OWNER_SCHEMA_VERSION}
+    projections: list[OwnerProjection] = []
+    for user in users:
+        page_key = user.properties.page.key
+        if not page_key:
+            continue
+        encoded = _mapping(user, encode_urlsafe_key(page_key), 1)
+        mapping[user.urlsafe_key] = json.dumps(encoded)
+        if projected := _project(encoded):
+            projections.append(projected)
+    cache.redis.delete(Keys.ADMIN_PROJECTIONS.value)
+    cache.redis.hset(Keys.ADMIN_PROJECTIONS.value, mapping=mapping)
+    _REQUEST_ADMINS.set(projections)
+    return list(projections)
 
 
 def get_owner_projection(*, repair: bool = True) -> OwnerProjection | None:

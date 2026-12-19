@@ -481,3 +481,156 @@ def test_condition_details_batches_missing_entity_fetches(monkeypatch):
     monkeypatch.setattr(Entities, "fetch", lambda *identifiers, request: [])
     with pytest.raises(AttributeError, match="Missing referenced filter entity"):
         _ = missing.details
+
+
+@pytest.mark.unit
+def test_time_input_link_out_and_table_subcolumn_filters():
+    from datetime import datetime
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.definitions import FilterOptions
+    from lagniappe.core.entities import Entities
+
+    # FormFilters exposes Table sub-columns with LIST filter options.
+    form_row = DatastoreEntity(key=Key("models", "form-tbl", project="test-project"))
+    form_row.update(
+        type="form",
+        name="Order",
+        hash="form-tbl-hash",
+        schema=[
+            {
+                "id": "items",
+                "type": "table",
+                "label": "Line Items",
+                "columns": [
+                    {"id": "sku", "type": "input", "input": "text", "label": "SKU"},
+                    {"id": "qty", "type": "input", "input": "number", "label": "Qty"},
+                ],
+            },
+            {"id": "start", "type": "input", "input": "time", "label": "Start"},
+            {"id": "url", "type": "link", "link": "out", "label": "Website"},
+        ],
+    )
+    form = Entities.FORM(form_row)
+    fields = form.properties.filters.fields
+    assert "sku" in fields
+    assert fields["sku"].field_options is FilterOptions.LIST.value
+    assert "qty" in fields
+
+    # TimeInput condition parses HH:MM cleanly via set_value() matching TimeInput.filter_value.
+    time_cond = Condition()
+    time_cond.entity = form
+    time_cond.field = "start"
+    time_cond.set_value(["09:30"], default_comparator="EQUALS")
+    assert time_cond.value == datetime.strptime("09:30", "%H:%M").timestamp()
+
+    # Link(out) accepts plain string filter terms without throwing TypeError.
+    link_cond = Condition()
+    link_cond.entity = form
+    link_cond.field = "url"
+    link_cond.set_value(["example.com"], default_comparator="CONTAINS")
+    assert link_cond.value == "example.com"
+
+
+@pytest.mark.unit
+def test_link_in_filter_details_resolves_entities():
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities import Entities
+
+    form_row = DatastoreEntity(key=Key("models", "frm-link-in", project="test-project"))
+    form_row.update(
+        type="form",
+        hash="frmlink1",
+        name="Link Form",
+        form_type="page",
+        schema=[
+            {"id": "link-in", "type": "link", "location": "in", "title": "Related Page"},
+            {"id": "link-out", "type": "link", "location": "out", "title": "External"},
+        ],
+    )
+    form = Entities.FORM(form_row)
+
+    target_row = DatastoreEntity(key=Key("instances", "pg-files", project="test-project"))
+    target_row.update(type="page", hash="pgfiles1", name="Files", active=True)
+    target_page = Entities.PAGE(target_row)
+
+    second_row = DatastoreEntity(key=Key("instances", "pg-arch", project="test-project"))
+    second_row.update(type="page", hash="pgarch01", name="Architecture", active=True)
+    second_page = Entities.PAGE(second_row)
+
+    single = Condition()
+    single.entity = form
+    single.field = "link-in"
+    single.entity_map[target_page.hash] = target_page
+    single.set_value([target_page.hash], default_comparator="EQUALS")
+    single_details = single.details
+    assert single_details["entity"]["name"] == "Files"
+
+    multi = Condition()
+    multi.entity = form
+    multi.field = "link-in"
+    multi.entity_map[target_page.hash] = target_page
+    multi.entity_map[second_page.hash] = second_page
+    multi.set_value([target_page.hash, second_page.hash], default_comparator="IN")
+    multi_details = multi.details
+    assert {item["name"] for item in multi_details["or"]} == {"Files", "Architecture"}
+
+    external = Condition()
+    external.entity = form
+    external.field = "link-out"
+    external.set_value(["Alpha Telemetry"], default_comparator="SUBSTRING")
+    ext_details = external.details
+    assert "entity" not in ext_details
+    assert ext_details["value"] == "Alpha Telemetry"
+
+
+@pytest.mark.unit
+def test_filter_create_trims_and_caps_optional_name(monkeypatch):
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.entities import filter as filter_entity
+    from lagniappe.core.tools.database import get as database_get
+    from lagniappe.core.tools.database import utility as database_utility
+    from lagniappe.core.tools.filters.contract import CompiledFilter
+
+    def _make_key(kind: str, entity_id: str) -> Key:
+        return Key(kind, entity_id, project="test-project")
+
+    cat_row = DatastoreEntity(key=_make_key("models", "cat-1"))
+    cat_row.update({"type": "category", "name": "Ops", "hash": "cat-1-hash"})
+    parent = Entities.CATEGORY(cat_row)
+
+    user_row = DatastoreEntity(key=_make_key("users", "u-1"))
+    user_row.update({"type": "user", "name": "Ada", "admin": True})
+    user = Entities.USER(user_row)
+
+    monkeypatch.setattr(filter_entity, "current_user", user)
+    counter = iter(range(1, 10))
+    monkeypatch.setattr(
+        database_utility,
+        "create_key",
+        lambda kind, _parent=None: _make_key(kind, f"flt-{next(counter)}"),
+    )
+    monkeypatch.setattr(
+        database_get,
+        "entity",
+        lambda key: DatastoreEntity(key=key),
+    )
+
+    compiled = CompiledFilter(
+        definitions=(),
+        contract={"version": 1, "conditions": []},
+        related=(),
+    )
+
+    named = Entities.FILTER.create(parent, compiled, name="  Open Bugs  ")
+    assert named.name == "Open Bugs"
+
+    long_name = "x" * 160
+    capped = Entities.FILTER.create(parent, compiled, name=long_name)
+    assert len(capped.name or "") == 120
+
+    blank = Entities.FILTER.create(parent, compiled, name="   ")
+    assert not blank.name

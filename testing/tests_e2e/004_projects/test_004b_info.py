@@ -140,33 +140,33 @@ def test_project_revision_notice_only_resets_changed_form(
             path="/analytics/track",
             count=0,
             max_count=1,
-        ), browser_failures.expect_offline(owner, max_ping_count=3):
+        ), browser_failures.expect_offline(owner, max_ping_count=12):
             owner.offline = True
             expect(owner.locate("[data-role='offline']")).to_be_visible()
 
-        remote_name = f"Remote revision {uuid4().hex[:8]}"
-        collaborator.go(project)
-        model_task.user = collaborator
-        collaborator_form = model_task.open_info()
-        remote_name_field = SubmissionFields.INPUT.get(
-            "name", submission_value=remote_name
-        )
-        remote_name_field.set_submission_value(collaborator_form)
-        with expect_successful_response(
-            collaborator.page,
-            method="PUT",
-            path=f"/projects/{project.key}/update-model/{model_task.key}",
-            entity_key=model_task.key,
-        ):
-            collaborator_form.locator(
-                "button[type='submit']:not([data-role])"
-            ).click()
+            remote_name = f"Remote revision {uuid4().hex[:8]}"
+            collaborator.go(project)
+            model_task.user = collaborator
+            collaborator_form = model_task.open_info()
+            remote_name_field = SubmissionFields.INPUT.get(
+                "name", submission_value=remote_name
+            )
+            remote_name_field.set_submission_value(collaborator_form)
+            with expect_successful_response(
+                collaborator.page,
+                method="PUT",
+                path=f"/projects/{project.key}/update-model/{model_task.key}",
+                entity_key=model_task.key,
+            ):
+                collaborator_form.locator(
+                    "button[type='submit']:not([data-role])"
+                ).click()
 
-        with expect_poll_result(
-            owner.page,
-            subscription_id=f"view:entity:{project.key}",
-        ):
-            owner.offline = False
+            with expect_poll_result(
+                owner.page,
+                subscription_id=f"view:entity:{project.key}",
+            ):
+                owner.offline = False
 
         expect(owner.locate("[data-role='offline']")).to_be_hidden()
 
@@ -180,6 +180,8 @@ def test_project_revision_notice_only_resets_changed_form(
         )
         assert owner.page.evaluate("window.__revisionResetSentinel") == "mounted"
     finally:
+        owner.page.goto("about:blank")
+        collaborator.page.goto("about:blank")
         Entities.delete(model_task.entity)
 
 

@@ -1058,3 +1058,224 @@ def test_optional_sdks_stay_lazy_at_module_import():
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.unit
+def test_smtp_reply_to_and_automation_email_footer():
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities.automation import Automation
+    from lagniappe.core.tools.email import automations as email_automations
+    from lagniappe.core.tools.email import smtp as smtp_email
+
+    sent_messages = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=None, context=None):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def starttls(self, context=None):
+            pass
+
+        def login(self, user, pwd):
+            pass
+
+        def send_message(self, message):
+            sent_messages.append(message)
+
+    smtp_cfg = {
+        "provider": "smtp",
+        "service": "SMTP",
+        "host": "smtp.example.test",
+        "port": 587,
+        "security": "starttls",
+        "username": "u",
+        "password": "p",
+        "senderEmail": "noreply@example.test",
+        "senderName": "Lagniappe",
+    }
+
+    smtp_email.send_email(
+        "user@example.test",
+        "Digest",
+        "Plain body",
+        "<p>HTML body</p>",
+        config=smtp_cfg,
+        smtp_factory=FakeSMTP,  # type: ignore[arg-type]
+        reply_to="ai@example.test\r\nBcc: evil@attacker.test",
+    )
+    assert len(sent_messages) == 1
+    assert sent_messages[0]["Reply-To"] is None
+
+    sent_messages.clear()
+    smtp_email.send_email(
+        "user@example.test",
+        "Digest",
+        "Plain body",
+        "<p>HTML body</p>",
+        config=smtp_cfg,
+        smtp_factory=FakeSMTP,  # type: ignore[arg-type]
+        reply_to="ai@example.test",
+    )
+    assert sent_messages[0]["Reply-To"] == "ai@example.test"
+
+    row = DatastoreEntity(Key("automations", 42, project="test-project"))
+    row["type"] = "automation"
+    auto = Automation(row)
+    auto.name = "Weekly Summary"
+    rep = SimpleNamespace(
+        urlsafe_key="rep-1",
+        status="complete",
+        summary="Done",
+        proposal={"summary": "Done"},
+        result=None,
+    )
+    _subject, text_body, html_body = email_automations.build_automation_email(
+        auto, rep, base_url="https://app.example.test", reply_to="ai@example.test"  # type: ignore[arg-type]
+    )
+    assert "Reply to this email to follow up with AI." in text_body
+    assert "Reply to this email to follow up with AI." in html_body
+
+
+@pytest.mark.unit
+def test_inbound_email_plus_addressing_note_and_automation_triggers(monkeypatch):
+    from unittest.mock import Mock
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.definitions import AI
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.entities.automation import Automation
+    from lagniappe.core.properties.automation import normalize_inputs, normalize_slug
+    from lagniappe.core.tools.automations import targets as automation_targets
+
+    config = {
+        "provider": "resend",
+        "enabled": True,
+        "domain": "mail.example.test",
+        "resend": {
+            "inboundApiKey": "in-key",
+            "sendingApiKey": "send-key",
+            "senderEmail": "noreply@mail.example.test",
+            "senderName": "Lagniappe",
+            "webhookSecret": "whsec_test",
+            "domainId": "d1",
+            "webhookId": "w1",
+        },
+    }
+    assert ai_email._validate_recipient(["ai@mail.example.test"], config) == ("ai", None)
+    assert ai_email._validate_recipient(["ai+note@mail.example.test"], config) == (
+        "ai",
+        "note",
+    )
+    assert ai_email._validate_recipient(
+        ["ai+Morning_Brief@mail.example.test"], config
+    ) == ("ai", "morning-brief")
+    with pytest.raises(ai_email.AIEmailRejection):
+        ai_email._validate_recipient(
+            ["ai@mail.example.test", "ai+note@mail.example.test"], config
+        )
+
+    assert normalize_slug("Morning Briefing!") == "morning-briefing"
+    with pytest.raises(ValueError, match="reserved"):
+        normalize_slug("note")
+
+    user = SimpleNamespace(
+        key="u-key",
+        urlsafe_key="u-urlsafe",
+        email="alice@example.test",
+        is_public=False,
+        active=True,
+        access=lambda level: level in {AI.ASK, AI.CREATE},
+    )
+    saved_notes = []
+    sent_replies = []
+
+    class FakeClient:
+        def send_email(self, payload, *, idempotency_key):
+            sent_replies.append((payload, idempotency_key))
+            return {"id": "sent-1"}
+
+    monkeypatch.setattr(
+        Entities.NOTE,
+        "save_idempotent",
+        classmethod(
+            lambda cls, data, offline_id=None: saved_notes.append((data, offline_id))
+            or SimpleNamespace()
+        ),
+    )
+    monkeypatch.setattr(Entities, "touch", Mock())
+    monkeypatch.setattr(
+        ai_email, "_site_home_url", lambda _cfg=None: "https://app.example.test/"
+    )
+
+    msg = ai_email.InboundMessage(
+        provider_message_id="msg-1",
+        sender="alice@example.test",
+        recipients=("ai+note@mail.example.test",),
+        subject="Gate code",
+        text_body="4829",
+        headers={},
+        received_at="2026-12-18T00:00:00Z",
+        attachments=(),
+        tag="note",
+    )
+    ai_email._create_email_note(msg, user, (), "digest12345", config, FakeClient())
+    assert len(saved_notes) == 1
+    note_data, offline_id = saved_notes[0]
+    assert note_data["visibility"] == "private"
+    assert note_data["scope"] == "home"
+    assert note_data["body"] == "Gate code\n\n4829"
+    assert offline_id.startswith("email-note-")
+    assert sent_replies[0][0]["subject"] == "Note saved to Home"
+
+    monkeypatch.setattr(
+        automation_targets, "find_user_automation_by_slug", lambda _u, _s: None
+    )
+    unknown_msg = ai_email.InboundMessage(
+        provider_message_id="msg-2",
+        sender="alice@example.test",
+        recipients=("ai+missing-slug@mail.example.test",),
+        subject="Run",
+        text_body="Go",
+        headers={},
+        received_at="2026-12-18T00:00:00Z",
+        attachments=(),
+        tag="missing-slug",
+    )
+    with pytest.raises(ai_email.AIEmailRejection) as err:
+        ai_email._trigger_email_automation(
+            unknown_msg, user, (), "digest999", config, FakeClient()
+        )
+    assert err.value.code == "automation_not_found"
+
+    loc_row = DatastoreEntity(Key("automations", 43, project="test-project"))
+    loc_row["type"] = "automation"
+    loc_auto = Automation(loc_row)
+    loc_auto.name = "Check-in"
+    loc_auto.trigger = "manual"
+    loc_auto.inputs = normalize_inputs(["location"])
+    monkeypatch.setattr(
+        automation_targets, "find_user_automation_by_slug", lambda _u, _s: loc_auto
+    )
+    loc_msg = ai_email.InboundMessage(
+        provider_message_id="msg-3",
+        sender="alice@example.test",
+        recipients=("ai+check-in@mail.example.test",),
+        subject="Here",
+        text_body="",
+        headers={},
+        received_at="2026-12-18T00:00:00Z",
+        attachments=(),
+        tag="check-in",
+    )
+    with pytest.raises(ai_email.AIEmailRejection) as err2:
+        ai_email._trigger_email_automation(
+            loc_msg, user, (), "digest888", config, FakeClient()
+        )
+    assert err2.value.code == "automation_inputs_unsupported"

@@ -65,7 +65,7 @@ def test_category_filters(get_test_entities, get_schema):
         conditions = category.filters.conditions
         assert [c["field"] for c in conditions if "hash" not in c] == [
             "name", "description", "categories", "has_document", "has_image",
-            "is_public", "modified",
+            "is_public", "created", "modified",
         ]
         assert [(c["field"], c["hash"]) for c in conditions if "hash" in c] == [
             tuple(item) for item in category.test_spec["expected_entity_fields"]

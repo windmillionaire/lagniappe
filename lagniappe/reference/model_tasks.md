@@ -32,7 +32,7 @@ Open a [Creating Projects](/help/create_project) view to manage model tasks in t
 ## Progress views, CSV export, and deleting a Model Task
 
 - **In Progress and Completed views**: Clicking **In Progress** or **Completed** on a Model Task switches to the Project's **Tasks** tab with a live filter for that phase and status, and makes that model's form fields available as table columns — see [Category and Project Filters](/help/filters).
-- **Model task actions (`⋯`)**: Offers **Export tasks CSV** (exports tasks linked to that phase) and **Delete** (requires Project **Delete**).
+- **Model task actions (`⋯`)**: Offers **Export tasks CSV** (exports tasks linked to that phase), **Download CSV template** (non-public users with Project **Create** permission), and **Delete** (requires Project **Delete**).
 - **Deleting a Model Task (important form warning)**: Real tasks linked to a deleted Model Task are **not** deleted — they remain intact on their pages and project. **However**, if the Model Task's attached **Form** is not attached to any other Model Task or Category, **deleting the Model Task also deletes that Form** (archiving its final generation first for completed task history).
 
 ## Permissions

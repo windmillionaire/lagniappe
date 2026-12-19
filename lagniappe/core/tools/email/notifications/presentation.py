@@ -15,7 +15,11 @@ from lagniappe import CONFIG
 from ...database import notification_email as email_database
 from .. import smtp
 from . import links
-from .capture import DOCUMENT_MENTION_EVENT, TASK_ASSIGNMENT_EVENT
+from .capture import (
+    DOCUMENT_MENTION_EVENT,
+    TASK_ASSIGNMENT_EVENT,
+    TASK_COMPLETION_EVENT,
+)
 
 
 class NotificationCopy(TypedDict):
@@ -62,9 +66,25 @@ def _task_assignment(item: Mapping[str, object], app_name: str) -> NotificationC
     }
 
 
+def _task_completion(item: Mapping[str, object], app_name: str) -> NotificationCopy:
+    sender_name = str(item.get("sender_name") or "A user")
+    task_name = str(item.get("task_name") or "task")
+    return {
+        "subject": f"Task completed on {app_name}",
+        "title": "Task completed",
+        "text": f"{sender_name} completed the task {task_name}.",
+        "html": (
+            f"{escape(sender_name)} completed the task "
+            f"<i>{escape(task_name)}</i>."
+        ),
+        "standalone_headings": False,
+    }
+
+
 EVENT_PRESENTATIONS = {
     DOCUMENT_MENTION_EVENT: _document_mention,
     TASK_ASSIGNMENT_EVENT: _task_assignment,
+    TASK_COMPLETION_EVENT: _task_completion,
 }
 
 

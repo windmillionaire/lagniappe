@@ -46,18 +46,39 @@
               data-role="start-report"
               class="{{ styles.button.submit }}">Start</button>
     </div>
+    {% set ai_email_cfg = CONFIG.AI_EMAIL_PUBLIC if CONFIG.AI_EMAIL_PUBLIC is defined else {} %}
+    {% if CONFIG.AI_ENABLED and ai_email_cfg and ai_email_cfg.get("enabled") and (ai_email_cfg.get("addresses") or {}).get("ai") and not current_user.is_public and current_user.access(AI.ASK) %}
+      {% set ai_email_addr = ai_email_cfg.get("addresses").get("ai") %}
+      <div data-role="home-ai-email-hint"
+           class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-base-light/50 bg-base-bg px-3 py-2 text-xs text-base-medium">
+        <span class="inline-flex items-center gap-1.5">
+          <span>Or email <code class="font-mono text-base-dark">{{ ai_email_addr }}</code></span>
+          {{ controls.help("ai_email") }}
+        </span>
+        <button type="button"
+                data-copy-text="{{ ai_email_addr }}"
+                class="inline-flex items-center rounded border border-base-light/70 bg-white px-2 py-0.5 text-xs font-semibold text-base-dark hover:bg-base-bg dark:bg-transparent">
+          Copy
+        </button>
+      </div>
+    {% endif %}
   </form>
 {% endmacro %}
 
 {% macro report_list(reports) %}
   {% set report_filters_param = reports.filters_param if reports.filters_param is defined else none %}
   {% set report_counts = reports.counts if reports.counts is defined else none %}
+  {% set report_deletable_counts = reports.deletable_counts if reports.deletable_counts is defined else none %}
   {% set report_total = reports.total_count if reports.total_count is defined else none %}
+  {% set report_has_more = reports.has_more_reports if reports.has_more_reports is defined else false %}
+  {% set report_snapshot_at = reports.snapshot_at if reports.snapshot_at is defined else none %}
   {% set server_filtered = reports.server_filtered if reports.server_filtered is defined else false %}
   <div data-widget="ToolReportList"
        data-route='{{ url_for("internal.get", kind="tools") }}'
        data-visible="false"
        data-server-filtered="{{ server_filtered|yesno }}"
+       data-has-more-reports="{{ report_has_more|yesno }}"
+       {% if report_snapshot_at %}data-snapshot-at="{{ report_snapshot_at }}"{% endif %}
        {% if report_total is not none %}data-total-reports="{{ report_total }}"{% endif %}
        class="flex flex-col gap-3">
     <fieldset class="{{ styles.home.reportFilterSeg }}">
@@ -67,6 +88,7 @@
                data-filter="{{ value }}"
                data-active="{{ (value == 'active')|yesno }}"
                {% if report_counts is not none %}data-total-count="{{ report_counts[value] }}"{% endif %}
+               {% if report_deletable_counts is not none %}data-deletable-count="{{ report_deletable_counts[value] }}"{% endif %}
                class="{{ styles.home.reportFilter }}">
           <input type="radio"
                  name="report-filter"
@@ -82,13 +104,13 @@
     <div class="{{ styles.home.reportList }}">
       {% if not current_user.is_demo_guest %}
         <button type="button"
-                data-role="delete-executed-reports"
+                data-role="delete-reports"
                 data-kind="delete"
-                data-route="{{ url_for('tools.delete_executed_reports') }}"
+                data-route="{{ url_for('tools.delete_reports_bulk') }}"
                 class="{{ styles.home.reportClear }}"
                 hidden>
           {{ render_icon("trash.inactive", styles.icon.default) }}
-          <span data-role="delete-executed-label">Delete all executed proposals</span>
+          <span data-role="delete-reports-label">Delete all</span>
         </button>
       {% endif %}
       <p data-role="report-empty" class="p-3 text-sm text-base-medium" hidden></p>
@@ -102,10 +124,10 @@
           <button type="button"
                   class="{{ styles.home.pagination.button }}"
                   lp-control="previous"
-                  aria-label="First page of reports"
-                  title="First page of reports"
+                  aria-label="Previous page of reports"
+                  title="Previous page of reports"
                   data-route='{{ url_for("internal.get", kind="tools", cursor=None, filters=report_filters_param) }}'>
-            {{ render_icon("start") }}
+            {{ render_icon("back") }}
           </button>
         {% endif %}
         {% if reports.cursor %}
@@ -221,9 +243,17 @@
           <div class="{{ styles.home.card.actions }}">{{ controls.delete(label='Delete ' ~ report.name) }}</div>
         {% endif %}
       </div>
-      {% if stage_label %}
-        <span data-role="report-stage"
-              class="inline-flex w-fit items-center rounded-md border px-2 py-0.5 text-xs font-semibold {{ report_stage_pill_classes(report)|trim }}">{{ stage_label }}</span>
+      {% if stage_label or report.origin == "automation" %}
+        <div class="flex flex-wrap items-center gap-1.5">
+          {% if stage_label %}
+            <span data-role="report-stage"
+                  class="inline-flex w-fit items-center rounded-md border px-2 py-0.5 text-xs font-semibold {{ report_stage_pill_classes(report)|trim }}">{{ stage_label }}</span>
+          {% endif %}
+          {% if report.origin == "automation" %}
+            <span data-role="report-origin-badge"
+                  class="inline-flex w-fit items-center rounded-md border border-base-light/60 bg-base-bg px-2 py-0.5 text-xs font-medium text-base-medium">Automation</span>
+          {% endif %}
+        </div>
       {% endif %}
       {% if report.pending and operation_key %}
         <p class="text-xs text-base-medium" aria-live="polite">

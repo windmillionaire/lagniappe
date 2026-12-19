@@ -605,21 +605,18 @@ def test_automation_detail_edit_menu_actions_and_run_history(get_admin):
         expect(title_span).to_have_text(renamed)
         expect(user.page).to_have_title(f"{renamed} · Automations")
 
-        # Pause / Resume schedule persists across reload.
+        # Pause / Resume schedule updates in place with toast and persists across reload.
         enabled_pill = view.locator("[data-role='automation-enabled-pill']")
         expect(enabled_pill).to_have_text("Active")
         menu = _open_automation_menu(user)
-        with (
-            user.page.expect_navigation(),
-            expect_successful_response(
-                user.page, method="POST", path=f"/automations/{automation.urlsafe_key}"
-            ),
+        with expect_successful_response(
+            user.page, method="POST", path=f"/automations/{automation.urlsafe_key}"
         ):
             menu.get_by_role("menuitem", name="Pause schedule", exact=True).click()
 
-        expect(view).to_have_attribute("initialized", "", timeout=15_000)
         expect(enabled_pill).to_have_text("Paused")
         expect(view).to_have_attribute("data-enabled", "false")
+        expect(user.locate("#lp-toast-region")).to_contain_text("Schedule paused.")
         assert Entities.fetch_one(automation.key, request=Fetch.direct()).enabled is False
 
         user.page.reload()
@@ -627,23 +624,36 @@ def test_automation_detail_edit_menu_actions_and_run_history(get_admin):
         expect(enabled_pill).to_have_text("Paused")
 
         menu = _open_automation_menu(user)
-        with (
-            user.page.expect_navigation(),
-            expect_successful_response(
-                user.page, method="POST", path=f"/automations/{automation.urlsafe_key}"
-            ),
+        with expect_successful_response(
+            user.page, method="POST", path=f"/automations/{automation.urlsafe_key}"
         ):
             menu.get_by_role("menuitem", name="Resume schedule", exact=True).click()
 
-        expect(view).to_have_attribute("initialized", "", timeout=15_000)
         expect(enabled_pill).to_have_text("Active")
         expect(view).to_have_attribute("data-enabled", "true")
+        expect(user.locate("#lp-toast-region")).to_contain_text("Schedule resumed.")
         assert Entities.fetch_one(automation.key, request=Fetch.direct()).enabled is True
 
         # Run History renders on desktop and switches cleanly in mobile tabs.
         history = view.locator("#history")
         run_items = history.locator("[data-role='detail-run-item']")
         expect(history).to_be_visible()
+        expect(run_items).to_have_count(3)
+
+        # Opening a run report shows the Automation run banner linking back.
+        second_run = seeded_runs[1]
+        second_row = history.locator(
+            f"[data-role='detail-run-item'][data-report-key='{second_run.urlsafe_key}']"
+        )
+        with user.page.expect_navigation():
+            second_row.locator("a").first.click()
+        open_auto_link = user.page.get_by_role(
+            "link", name="Open automation", exact=True
+        )
+        expect(open_auto_link).to_be_visible()
+        with user.page.expect_navigation():
+            open_auto_link.click()
+        expect(view).to_have_attribute("initialized", "", timeout=15_000)
         expect(run_items).to_have_count(3)
 
         user.mobile = True
@@ -673,20 +683,30 @@ def test_automation_detail_edit_menu_actions_and_run_history(get_admin):
         expect(run_items).to_have_count(2)
         assert Entities.fetch_one(target_run.key, request=Fetch.direct()) is None
 
-        # Clear run history removes all remaining runs and displays the empty state.
-        with (
-            user.page.expect_navigation(),
-            expect_successful_response(
-                user.page,
-                method="DELETE",
-                path=f"/automations/{automation.urlsafe_key}/history",
-            ),
-        ):
-            history.locator("[data-role='detail-clear-history']").click()
+        # Clear run history asks for confirmation, then clears in place without reload.
+        history.locator("[data-role='detail-clear-history']").click()
+        confirm_dialog = user.locate("dialog[data-role='confirm-clear-history']")
+        expect(confirm_dialog).to_be_visible()
+        confirm_dialog.get_by_role("button", name="Cancel", exact=True).click()
+        expect(confirm_dialog).to_have_count(0)
+        expect(run_items).to_have_count(2)
 
-        expect(view).to_have_attribute("initialized", "", timeout=15_000)
+        history.locator("[data-role='detail-clear-history']").click()
+        confirm_dialog = user.locate("dialog[data-role='confirm-clear-history']")
+        expect(confirm_dialog).to_be_visible()
+        with expect_successful_response(
+            user.page,
+            method="DELETE",
+            path=f"/automations/{automation.urlsafe_key}/history",
+        ):
+            confirm_dialog.locator(
+                "[data-role='confirm-clear-history-submit']"
+            ).click()
+
+        expect(confirm_dialog).to_have_count(0)
         expect(history.locator("[data-role='detail-history-empty']")).to_be_visible()
         expect(history.locator("[data-role='detail-run-item']")).to_have_count(0)
+        expect(user.locate("#lp-toast-region")).to_contain_text("Run history cleared.")
         for remaining in seeded_runs[1:]:
             assert Entities.fetch_one(remaining.key, request=Fetch.direct()) is None
 
@@ -723,3 +743,109 @@ def test_automation_detail_edit_menu_actions_and_run_history(get_admin):
     finally:
         user.mobile = False
         _delete_entities(*(run.key for run in seeded_runs), automation.key)
+
+
+# @template home/automations.html::automation_list
+# @template home/automations.html::automation_item
+# @template layouts/delete.html::delete_action
+def test_home_automation_list_delete_removes_in_place_and_syncs_reports(
+    get_admin, get_user
+):
+    suffix = _suffix()
+    user = get_user(
+        UserDefinition(
+            name=f"Home Auto Delete {suffix}",
+            email=f"home-auto-delete-{suffix}@example.test",
+            ai_access=AI.CREATE,
+        ),
+        creator=get_admin(),
+    )
+    owner = _owner(user)
+    automation = Entities.AUTOMATION.create(
+        user=owner,
+        name=f"Home Deletable Auto {suffix}",
+        prompt="Create a daily summary plan.",
+        trigger="manual",
+        execution_mode="review",
+        inputs={"types": []},
+        delivery={"notify": False, "email_self": False, "skip_if_empty": False},
+        enabled=True,
+    )
+    Entities.save(automation)
+
+    review_report = Entities.REPORT.create(
+        {
+            "parent": automation,
+            "user": owner,
+            "name": f"Needs Review Plan {suffix}",
+            "instructions": automation.prompt,
+            "origin": "automation",
+            "automation_manifest": {
+                "automation_key": automation.urlsafe_key,
+                "automation_name": automation.name,
+                "trigger_source": "manual",
+                "execution_mode": "review",
+            },
+            "status": "ready",
+            "pending": False,
+            "summary": "Reviewable automation plan.",
+            "proposal": {
+                "summary": "Reviewable automation plan.",
+                "actions": [{"type": "needs_review", "data": {}}],
+            },
+        }
+    )
+    Entities.save(review_report)
+    automation.last_status = "needs_review"
+    automation.last_report_key = review_report.urlsafe_key
+    Entities.save(automation)
+    Entities.touch(owner)
+
+    try:
+        home = user.go(SitePages.HOME)
+        reports_panel = home.report_list
+        expect(reports_panel.get_by_role("link", name=review_report.name)).to_be_visible()
+
+        list_panel = _open_automation_list(user, home)
+        row = list_panel.locator(
+            f"[data-role='automation-item'][data-automation-key='{automation.urlsafe_key}']"
+        )
+        expect(row).to_be_visible()
+        delete_trigger = row.locator("button[lp-delete]")
+        expect(delete_trigger).to_be_visible()
+
+        # Escape and Cancel preserve the automation.
+        delete_trigger.click()
+        modal = Modal(user.page)
+        expect(modal.element).to_be_visible()
+        modal.dismiss_escape()
+        expect(row).to_be_visible()
+        assert Entities.fetch_one(automation.key, request=Fetch.direct()) is not None
+
+        delete_trigger.click()
+        expect(modal.element).to_be_visible()
+        modal.close()
+        expect(row).to_be_visible()
+        assert Entities.fetch_one(automation.key, request=Fetch.direct()) is not None
+
+        # Confirming delete removes the card in place on Home and clears its review report.
+        delete_trigger.click()
+        expect(modal.element).to_be_visible()
+        with expect_successful_response(
+            user.page,
+            method="DELETE",
+            path=f"/automations/{automation.urlsafe_key}",
+        ):
+            modal.delete()
+
+        expect(modal.element).to_be_hidden()
+        expect(user.page).to_have_url(re.compile(r"/$"))
+        expect(row).to_have_count(0)
+        expect(list_panel).to_contain_text("No automations yet")
+        expect(
+            reports_panel.get_by_role("link", name=review_report.name)
+        ).to_have_count(0)
+        assert Entities.fetch_one(automation.key, request=Fetch.direct()) is None
+        assert Entities.fetch_one(review_report.key, request=Fetch.direct()) is None
+    finally:
+        _delete_entities(review_report.key, automation.key)

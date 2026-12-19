@@ -654,3 +654,143 @@ def test_format_field_value_emits_field_kind_parity_for_links_iterables_and_fall
             assert expected_kind_attr in python_html, f"{label}: missing {expected_kind_attr}"
             assert _canonical_dom(python_html) == _canonical_dom(jinja_html), label
 
+
+@pytest.mark.http
+def test_cell_response_emits_sort_value_header():
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.properties.form_inputs import EmailInput, TimeInput
+    from lagniappe.web import responses
+
+    page_row = DatastoreEntity(
+        key=Key("instances", "p-cell", project="test-table-parity")
+    )
+    page_row.update(type="page", name="Cell Page")
+    page = Entities.PAGE(page_row)
+    email_field = EmailInput({"id": "email", "label": "Email"}, entity=page)
+    email_field.value = "ada@example.com"
+
+    with app.test_request_context():
+        resp = responses.cell(email_field, page)
+        assert resp.status_code == 200
+        assert resp.headers.get("X-Lagniappe-Sort-Value") == '"ada@example.com"'
+
+        time_field = TimeInput({"id": "time", "label": "Time"}, entity=page)
+        time_field.validate_submission("14:30")
+        time_resp = responses.cell(time_field, page)
+        assert time_resp.status_code == 200
+        assert (
+            time_resp.headers.get("X-Lagniappe-Sort-Value") == '"1900-01-01T14:30:00"'
+        )
+        assert "02:30 PM" in time_resp.get_data(as_text=True)
+
+
+@pytest.mark.http
+def test_signature_thumbnail_trims_transparent_whitespace_and_cell_parity(
+    monkeypatch, http_client
+):
+    from io import BytesIO
+    from flask import get_template_attribute
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from PIL import Image, ImageDraw
+    from lagniappe.core.definitions.asset import ImageAsset
+    from lagniappe.web import auth, table_renderer
+    from lagniappe.web.routes.assets import main as assets_main
+
+    # Wide transparent signature canvas with strokes only in the left corner.
+    canvas = Image.new("RGBA", (600, 160), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+    draw.line([(24, 40), (144, 96)], fill=(0, 0, 0, 255), width=3)
+    buf = BytesIO()
+    canvas.save(buf, format="PNG")
+    sig_bytes = buf.getvalue()
+
+    task_row = DatastoreEntity(
+        key=Key("instances", "t-sig", project="test-table-parity")
+    )
+    task_row.update(
+        type="task",
+        name="Signed Task",
+        hash="sig-task-hash",
+        fingerprint="task-v1",
+    )
+    task = Entities.TASK(task_row)
+    task.allowed = lambda *_args, **_kw: True
+    actor = SimpleNamespace(
+        is_authenticated=True,
+        is_public=False,
+        hash="viewer-sig",
+        fingerprint="user-v1",
+        authorization_fingerprint="perm-v1",
+    )
+    asset = ImageAsset(
+        {
+            "path": "private/t-sig/sig.png",
+            "visibility": "private",
+            "content_type": "image/png",
+            "large": False,
+            "size": len(sig_bytes),
+            "generation": "101",
+            "fingerprint": "md5-sig-thumb",
+        },
+        name="signature",
+    )
+    monkeypatch.setattr(asset, "get", lambda: sig_bytes)
+    monkeypatch.setattr(
+        task,
+        "get_asset",
+        lambda name: asset if name.split(".")[0] == "signature" else None,
+    )
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_kw: (actor, task))
+    monkeypatch.setattr(assets_main, "load_route_entity", lambda entity, **_kw: entity)
+
+    sig_url = f"/assets/{task.urlsafe_key}/signature.png"
+    full_resp = http_client.get(sig_url)
+    thumb_resp = http_client.get(f"{sig_url}?thumb=signature")
+    assert full_resp.status_code == 200
+    assert thumb_resp.status_code == 200
+    assert thumb_resp.mimetype == "image/webp"
+    assert thumb_resp.headers["ETag"] != full_resp.headers["ETag"]
+    with Image.open(BytesIO(thumb_resp.data)) as cropped:
+        assert cropped.format == "WEBP"
+        # Trimmed width is much narrower than the 600px source canvas (approx 150px wide).
+        assert cropped.width < 220
+        assert cropped.height <= 80
+
+    # Verify cell.html and table_renderer.py emit identical signature preview markup.
+    sig_field = SimpleNamespace(
+        id="sig-1",
+        icon="signature",
+        column_value=sig_url,
+        is_entity_valued=False,
+    )
+    col = table_renderer._ColumnSpec(
+        field_id="sig-1",
+        label_escaped="Signature",
+        icon="signature",
+        is_compact=False,
+        is_textarea=False,
+        is_exists_ordering=False,
+        link=False,
+        parent=False,
+        col_obj=SimpleNamespace(link=False, parent=False),
+    )
+    with app.test_request_context("/"):
+        render_cell = get_template_attribute("cell.html", "format_table_cell")
+        jinja_html = " ".join(str(render_cell(sig_field, task, None, None)).split())
+        parent_stub = SimpleNamespace(
+            table=SimpleNamespace(embedded=False, fields={}, kind="task"),
+            is_filter=False,
+            route="",
+            append=None,
+        )
+        py_html = " ".join(
+            table_renderer._TableRenderContext(parent_stub)
+            ._format_field_value(sig_field, task, col, False)
+            .split()
+        )
+    assert f'src="{sig_url}?thumb=signature"' in jinja_html
+    assert "dark:invert" in jinja_html
+    assert jinja_html == py_html
+

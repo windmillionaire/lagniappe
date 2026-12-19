@@ -159,20 +159,21 @@ export default class PermissionSections {
 		const publicOff = level("public") === "FALSE";
 		const modelLevel = level("models");
 		const userLevel = level("users");
-		const models = modelLevel && modelLevel !== "NONE";
-		const users = userLevel && !["NONE", "VIEW"].includes(userLevel);
-		const groups = !!sections
-			.get("groups")
-			?.querySelector("[data-role='permission-list'] li");
+		const modelsCoversAll = modelLevel === "CREATE";
+		const usersCoversAll = userLevel === "DELETE" || userLevel === "CREATE";
 		for (const [name, section] of sections) {
-			section.dataset.visible = String(
-				!(
-					(publicOff && name !== "public") ||
-					(models && ["categories", "projects", "pages"].includes(name)) ||
-					(name === "groups" && users) ||
-					(name === "users" && groups)
-				),
+			const visible = !(
+				(publicOff && name !== "public") ||
+				(modelsCoversAll &&
+					["categories", "projects", "pages"].includes(name)) ||
+				(name === "groups" && usersCoversAll)
 			);
+			section.dataset.visible = String(visible);
+			for (const control of section.querySelectorAll<
+				HTMLInputElement | HTMLButtonElement
+			>("input, button")) {
+				control.disabled = this.readonly ? true : !visible;
+			}
 		}
 	}
 

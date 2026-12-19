@@ -218,3 +218,115 @@ def test_collaboration_search_excludes_self_owner_and_stale_rows(monkeypatch):
     assert collaboration.collaboration_user_results(
         [], "unrelated", "assign", actor, selected_hashes=selected
     ) == []
+
+
+@pytest.mark.unit
+def test_additional_admin_inbound_collaboration_opt_in_parity():
+    from datetime import UTC, datetime
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities.page import Page
+    from lagniappe.core.entities.user import User
+
+    def _make_user(
+        ident: int,
+        *,
+        name: str,
+        email: str,
+        is_admin: bool = False,
+        allow_messages_and_mentions: bool = False,
+        allow_task_assignments: bool = False,
+    ) -> User:
+        page_row = DatastoreEntity(
+            Key("instances", f"user-page-{ident}", project="test-project")
+        )
+        page_row.update(
+            {
+                "type": "page",
+                "name": name,
+                "hash": f"upage{ident:04d}",
+                "active": True,
+            }
+        )
+        user_row = DatastoreEntity(
+            Key("users", f"user-{ident}", project="test-project")
+        )
+        user_row.update(
+            {
+                "name": name,
+                "email": email,
+                "hash": f"uhash{ident:04d}",
+                "active": True,
+                "owner": False,
+                "admin": is_admin,
+                "public": False,
+                "page": page_row.key,
+                "groups": [],
+                "allow_messages_and_mentions": allow_messages_and_mentions,
+                "allow_task_assignments": allow_task_assignments,
+                "notification_email_mode": "DAILY",
+                "last_login": datetime(2026, 12, 18, 8, 0, tzinfo=UTC),
+            }
+        )
+        user = User(user_row)
+        user._testing = True
+        user.properties.groups._value = []
+        user.properties.permissions._value = {}
+        page_row["user"] = user.key
+        page = Page(page_row)
+        page.properties.user._value = user
+        user.properties.page._value = page
+        return user
+
+    actor = _make_user(1, name="Regular", email="regular@example.com")
+    admin = _make_user(
+        2,
+        name="Alex Admin",
+        email="alex@example.com",
+        is_admin=True,
+        allow_messages_and_mentions=False,
+        allow_task_assignments=False,
+    )
+    # Regular user has no global users permission and shares no group with Alex.
+    actor.properties.restrictions._state = {
+        "version": actor.properties.restrictions._session_version,
+        "fingerprint": "fp",
+        "value": [],
+        "belongs_to": [],
+        "pages_by_category": {},
+        "can_initiate_messages": False,
+        "search": [],
+        "task": [],
+        "form": [],
+        "project": [],
+        "models": [],
+        "page": [],
+        "users": [],
+        "category": [],
+        "user_assign": [],
+        "category_edit": [],
+        "user_message": [],
+    }
+    actor.properties.restrictions._value = []
+
+    assert collaboration.recipient_allowed(actor, admin, channel="message") is False
+    assert collaboration.recipient_allowed(actor, admin, channel="assign") is False
+
+    admin.allow_messages_and_mentions = True
+    admin.allow_task_assignments = True
+    assert collaboration.recipient_allowed(actor, admin, channel="message") is True
+    assert collaboration.recipient_allowed(actor, admin, channel="mention") is True
+    assert collaboration.recipient_allowed(actor, admin, channel="assign") is True
+
+    # Additional admin can update their own inbound toggles on their own page.
+    admin_page = admin.page
+    admin_page.update_user(
+        {
+            "name": "Alex Admin",
+            "allow_messages_and_mentions": False,
+            "allow_task_assignments": True,
+        },
+        user=admin,
+    )
+    assert admin.allow_messages_and_mentions is False
+    assert admin.allow_task_assignments is True

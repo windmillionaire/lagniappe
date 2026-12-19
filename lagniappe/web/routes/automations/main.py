@@ -28,6 +28,7 @@ from lagniappe.core.tools.ai.auto_execute import can_auto_execute_onsite_plan
 from lagniappe.core.tools.ai.automations import draft_automation
 from lagniappe.core.tools.automations import runner as automation_runner
 from lagniappe.core.tools.automations import scheduler as automation_scheduler
+from lagniappe.core.tools.automations import targets as automation_targets
 from lagniappe.core.tools.database import automations as database_automations
 from lagniappe.core.tools.email.automations import automation_email_available
 from lagniappe.core.tools.services import places as places_service
@@ -119,6 +120,36 @@ def _validate_automation_fields(
                 f"You can have at most {MAX_ACTIVE_SCHEDULES_PER_USER} active scheduled automations."
             )
 
+    if "target_key" in payload or "target_kind" in payload:
+        target_key, target_kind = automation_targets.validate_automation_target(
+            user,
+            payload.get("target_key"),
+            payload.get("target_kind"),
+        )
+    elif existing is not None:
+        target_key = existing.target_key
+        target_kind = existing.target_kind
+    else:
+        target_key, target_kind = None, None
+
+    if "slug" in payload:
+        slug = automation_targets.resolve_unique_slug(
+            user.key,
+            payload.get("slug"),
+            fallback_name=name,
+            exclude_key=existing.key if existing else None,
+            explicit=True,
+        )
+    elif existing is not None:
+        slug = existing.slug
+    else:
+        slug = automation_targets.resolve_unique_slug(
+            user.key,
+            None,
+            fallback_name=name,
+            explicit=False,
+        )
+
     return {
         "name": name,
         "prompt": prompt,
@@ -128,7 +159,90 @@ def _validate_automation_fields(
         "execution_mode": execution_mode,
         "delivery": delivery,
         "enabled": enabled,
+        "target_key": target_key,
+        "target_kind": target_kind,
+        "slug": slug,
     }
+
+
+def _automation_trigger_email(slug: str | None) -> str | None:
+    if not slug:
+        return None
+    ai_email = getattr(CONFIG, "AI_EMAIL_PUBLIC", None)
+    if not isinstance(ai_email, Mapping) or not ai_email.get("enabled"):
+        return None
+    addresses = ai_email.get("addresses")
+    base = str(addresses.get("ai") or "").strip() if isinstance(addresses, Mapping) else ""
+    if "@" not in base:
+        return None
+    local, domain = base.rsplit("@", 1)
+    return f"{local}+{slug}@{domain}"
+
+
+def _parse_revision(value: object) -> int:
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.isdigit():
+        return int(value)
+    return 0
+
+
+def _active_operation_info(
+    automation: Automation, user
+) -> dict[str, object] | None:
+    if automation.last_status != "running" or not automation.active_report_key:
+        return None
+    active_report = Entities.fetch_one(
+        automation.active_report_key, request=Fetch.direct()
+    )
+    if not isinstance(active_report, Entities.REPORT):
+        return None
+    raw_job = getattr(active_report, "deferred_job", None)
+    job_meta = raw_job if isinstance(raw_job, Mapping) else {}
+    job_key = job_meta.get("key")
+    if not isinstance(job_key, str) or not job_key:
+        return None
+    from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
+
+    statuses = DeferredJobs.statuses([job_key], user)
+    if statuses:
+        st = statuses[0]
+        return {
+            "key": job_key,
+            "revision": _parse_revision(st.get("revision")),
+            "phase_label": st.get("phase_label") or "Working",
+            "elapsed_seconds": st.get("elapsed_seconds") or 0,
+            "recovering": bool(st.get("recovering")),
+            "error": st.get("error"),
+            "note": active_report.note or "Running automation…",
+        }
+    return {
+        "key": job_key,
+        "revision": _parse_revision(job_meta.get("revision")),
+        "phase_label": "Working",
+        "elapsed_seconds": 0,
+        "recovering": False,
+        "error": None,
+        "note": active_report.note or "Running automation…",
+    }
+
+
+@automations.route("/targets", methods=["GET"])
+@logged_in
+def list_targets() -> ResponseReturnValue:
+    _require_non_public()
+    user = authenticated_user()
+    query = request.args.get("q") or ""
+    return jsonify(
+        {
+            "ok": True,
+            "targets": automation_targets.search_bindable_targets(
+                user, query=query, limit=15
+            ),
+        }
+    )
 
 
 @automations.route("/<key>", methods=["GET"])
@@ -146,11 +260,16 @@ def view(key: str) -> ResponseReturnValue:
         for entity in Entities.fetch(*page.results, request=Fetch.direct())
         if getattr(entity, "entity_kind", None) == "report"
     ]
+    bound_target = automation_targets.resolve_automation_target(automation, user)
     return render_template(
         "automations/detail.html",
         automation=automation,
         runs=runs,
         next_cursor=page.next_cursor,
+        active_operation=_active_operation_info(automation, user),
+        bound_target=bound_target,
+        bindable_targets=[],
+        trigger_email=_automation_trigger_email(automation.slug),
         can_ask_ai=user.access(AI.ASK),
         can_create_ai=user.access(AI.CREATE),
         can_auto_manual=can_auto_execute_onsite_plan(user),
@@ -233,6 +352,9 @@ def update(key: str) -> ResponseReturnValue:
         automation.execution_mode = str(fields["execution_mode"])
         automation.delivery = cast(dict[str, bool], fields["delivery"])
         automation.enabled = bool(fields["enabled"])
+        automation.target_key = cast(str | None, fields["target_key"])
+        automation.target_kind = cast(str | None, fields["target_kind"])
+        automation.slug = cast(str | None, fields["slug"])
         if automation.enabled and not was_enabled:
             automation.consecutive_failures = 0
             if automation.last_status == "failed":
@@ -289,12 +411,18 @@ def run(key: str) -> ResponseReturnValue:
             quick_text=quick_text,
             upload_manifest=upload_manifest,
         )
+        raw_job = getattr(report, "deferred_job", None)
+        job_meta = raw_job if isinstance(raw_job, Mapping) else {}
+        op_key = job_meta.get("key") if isinstance(job_meta.get("key"), str) else None
+        op_rev = _parse_revision(job_meta.get("revision")) if op_key else 0
         return jsonify(
             {
                 "ok": True,
                 "started": started,
                 "report_key": report.urlsafe_key,
                 "report_url": url_for("tools.report", key=report.urlsafe_key),
+                "operation_key": op_key,
+                "operation_revision": op_rev,
                 "automation": automation.to_payload(),
             }
         ), 200
@@ -310,26 +438,7 @@ def status(key: str) -> ResponseReturnValue:
     automation = _load_owned_automation(key)
     user = authenticated_user()
     report_key = automation.last_report_key or automation.active_report_key
-    operation: dict[str, object] | None = None
-    if automation.last_status == "running" and automation.active_report_key:
-        active_report = Entities.fetch_one(
-            automation.active_report_key, request=Fetch.direct()
-        )
-        if isinstance(active_report, Entities.REPORT):
-            job_key = (active_report.deferred_job or {}).get("key")
-            if isinstance(job_key, str) and job_key:
-                from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
-
-                statuses = DeferredJobs.statuses([job_key], user)
-                if statuses:
-                    st = statuses[0]
-                    operation = {
-                        "phase_label": st.get("phase_label") or "Working",
-                        "elapsed_seconds": st.get("elapsed_seconds") or 0,
-                        "recovering": bool(st.get("recovering")),
-                        "error": st.get("error"),
-                        "note": active_report.note or "Running automation…",
-                    }
+    operation = _active_operation_info(automation, user)
     return jsonify(
         {
             "ok": True,

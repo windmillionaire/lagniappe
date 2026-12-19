@@ -59,6 +59,7 @@ def _create_mention_delivery_tx(
             recipient,
             body=f"{actor.name} mentioned you in {document.name}.",
             target=document,
+            target_tab="document",
         )
         aggregate = notifications.mutate_notification_aggregate(
             transaction,

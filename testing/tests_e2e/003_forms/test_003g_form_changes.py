@@ -734,10 +734,14 @@ def test_checkbox_replacement_explains_and_preserves_boolean_choices(get_admin, 
     select = Select(builder.condition.locator("[data-combobox-id]"))
     panel = select.open()
     expect(panel.get_by_role("option", name="Time", exact=True)).to_have_count(0)
-    expect(panel.get_by_role("option")).to_have_count(2)
+    expect(panel.get_by_role("option")).to_have_count(3)
     expect(panel.get_by_role("option", name="Multiple select", exact=True)).to_have_count(0)
     select.select_by_name("Text")
     expect(description).to_have_text("Values will be converted to 'True' or 'False'.")
+    select.select_by_name("Select")
+    expect(description).to_have_text(
+        "Component will be converted to a Select with 'True' and 'False' values."
+    )
     select.select_by_name("Radio")
     expect(description).to_have_text(
         "Component will be converted to a Radio with 'True' and 'False' values."
@@ -1347,6 +1351,98 @@ def test_saved_field_edit_locks_and_table_column_conversion(get_admin):
         assert reloaded.schema_field("items")["columns"][0]["input"] == "number"
     finally:
         for key in (task_entity.key, page_entity.key, form.key):
+            saved = Entities.fetch_one(key, request=Fetch.direct())
+            if saved is not None:
+                Entities.delete(saved)
+
+
+def test_builder_migration_confirms_saved_filter_impact_and_cleans_up(get_admin):
+    """Deleting a filtered form field prompts with impacted saved filters and deletes stale ones."""
+    from testing.elements import Filters
+    from testing.resources import Category
+
+    user = get_admin()
+    suffix = uuid4().hex[:8]
+    keep_field = SchemaFields.TEXT_INPUT.get(_id="keep_notes", title="Keep Notes")
+    drop_field = SchemaFields.TEXT_INPUT.get(_id="drop_code", title="Drop Code")
+    form = Form(
+        user=user,
+        definition=FormDefinition(
+            name=f"Filter Impact Form {suffix}",
+            form_type="page",
+            schema=(keep_field, drop_field),
+        ),
+    ).create()
+    category_entity = Entities.CATEGORY.create(
+        {"name": f"Filter Impact Category {suffix}", "form": form.entity}
+    )
+    category_entity.save()
+    page_entity = Entities.PAGE.create(
+        {
+            "name": f"Filter Impact Page {suffix}",
+            "model": category_entity,
+            "form": form.entity,
+            "submission": {"keep_notes": "keep", "drop_code": "ALPHA"},
+        }
+    )
+    page_entity.save()
+    category = Category(user=user)
+    category.entity = category_entity
+    saved_filter_key = None
+    try:
+        user.go(category)
+        filters = Filters(user, category)
+        filters.set_condition(form)
+        filters.set_form_condition("Drop Code").text("contains", "ALPHA").add_filter()
+        filter_name = f"Drop Code Filter {suffix}"
+        saved_filter = filters.save_filter(name=filter_name)
+        saved_filter_key = saved_filter["key"]
+
+        builder = form.builder
+        builder.select_field(drop_field)
+        builder.settings.get_by_role(
+            "button", name="Replace or Delete", exact=True
+        ).click()
+        builder.condition.get_by_role("button", name="Delete", exact=True).click()
+
+        # First Save opens the impact confirmation modal; Cancel keeps the saved filter intact.
+        with expect_successful_response(
+            user.page, method="POST", path=f"/forms/{form.key}/filter-impact"
+        ):
+            user.locate(builder.SAVE_BUTTON).click()
+        impact_modal = user.locate("dialog[data-role='confirm-filter-impact']")
+        expect(impact_modal).to_be_visible()
+        expect(impact_modal).to_contain_text(filter_name)
+        expect(impact_modal).to_contain_text("Will be updated")
+        expect(impact_modal).to_contain_text("drops Drop Code")
+        impact_modal.get_by_role("button", name="Cancel", exact=True).click()
+        expect(impact_modal).to_have_count(0)
+        assert Entities.fetch_one(saved_filter_key, request=Fetch.direct()) is not None
+
+        # Confirming migration updates the form and automatically removes the empty saved filter.
+        with expect_successful_response(
+            user.page, method="POST", path=f"/forms/{form.key}/filter-impact"
+        ):
+            user.locate(builder.SAVE_BUTTON).click()
+        impact_modal = user.locate("dialog[data-role='confirm-filter-impact']")
+        expect(impact_modal).to_be_visible()
+        with expect_successful_response(
+            user.page, method="PUT", path=f"/forms/{form.key}/update", timeout=60_000
+        ):
+            impact_modal.locator(
+                "button[data-role='confirm-filter-impact-submit']"
+            ).click()
+        expect(user.locate("[data-role='form-change-status']")).to_be_hidden(
+            timeout=30_000
+        )
+
+        updated_filter = Entities.fetch_one(saved_filter_key, request=Fetch.direct())
+        assert updated_filter is not None
+        assert "drop_code" not in str(updated_filter.db.get("conditions") or "")
+    finally:
+        for key in (saved_filter_key, page_entity.key, category_entity.key, form.key):
+            if not key:
+                continue
             saved = Entities.fetch_one(key, request=Fetch.direct())
             if saved is not None:
                 Entities.delete(saved)

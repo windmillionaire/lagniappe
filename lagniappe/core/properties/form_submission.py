@@ -95,32 +95,41 @@ class FormSubmission(SubmissionProperty, DBProperty[dict[str, object], "Page | T
         field.validate_submission(value)
         return field
 
-    def is_visible(self, field_id: str) -> bool:
-        visibility = self.fields[field_id].visibility
+    def is_visible(self, field_id: str, _seen: set[str] | None = None) -> bool:
+        if field_id not in self.fields:
+            return False
+        seen = set() if _seen is None else _seen
+        if field_id in seen:
+            return False
+        seen.add(field_id)
+        try:
+            visibility = self.fields[field_id].visibility
 
-        if not visibility:
+            if not visibility:
+                return True
+
+            condition_groups = {}
+
+            for condition in [visibility] if isinstance(visibility, dict) else visibility:
+                ref_id = condition.get("id")
+                if not isinstance(ref_id, str) or not ref_id:
+                    return False
+                condition_groups.setdefault(ref_id, []).append(condition)
+
+            for ref_id, condition_group in condition_groups.items():
+                field = self.fields.get(ref_id)
+                if not field or not self.is_visible(ref_id, seen):
+                    return False
+
+                if not any(
+                    self.condition_matches(condition, require_visible=False)
+                    for condition in condition_group
+                ):
+                    return False
+
             return True
-
-        condition_groups = {}
-
-        for condition in [visibility] if isinstance(visibility, dict) else visibility:
-            ref_id = condition.get("id")
-            if not isinstance(ref_id, str) or not ref_id:
-                return False
-            condition_groups.setdefault(ref_id, []).append(condition)
-
-        for ref_id, condition_group in condition_groups.items():
-            field = self.fields.get(ref_id)
-            if not field:
-                return False
-
-            if not any(
-                self.condition_matches(condition, require_visible=False)
-                for condition in condition_group
-            ):
-                return False
-
-        return True
+        finally:
+            seen.discard(field_id)
 
     def condition_matches(
         self, condition: dict[str, object], require_visible: bool = True

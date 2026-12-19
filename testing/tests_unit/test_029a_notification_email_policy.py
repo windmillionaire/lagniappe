@@ -147,3 +147,76 @@ def test_activity_memo_is_safe_for_concurrent_workers_and_clock_changes(monkeypa
     reads = cache.get.call_count
     assert not email_presence.record_site_activity(recipient, now=now+timedelta(seconds=62))
     assert cache.get.call_count == reads + 1
+
+
+@pytest.mark.unit
+def test_notification_email_categories_gate_capture_and_delivery(monkeypatch):
+    from unittest.mock import Mock
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.definitions import NotificationEmailMode
+    from lagniappe.core.definitions.notification_email import (
+        normalize_notification_email_categories,
+    )
+    from lagniappe.core.entities.page import Page
+    from lagniappe.core.entities.user import User
+    from lagniappe.core.tools.email.notifications import capture as email_capture
+    from lagniappe.core.tools.email.notifications import delivery as email_delivery
+    from lagniappe.core.tools.email.notifications import policy as email_policy
+
+    assert normalize_notification_email_categories(None) == {
+        "collaboration": True,
+        "tasks": True,
+        "ai": True,
+    }
+    page_row = DatastoreEntity(Key("instances", "user-page-30", project="test-project"))
+    page_row.update({"type": "page", "name": "Jordan", "hash": "upage0030", "active": True})
+    user_row = DatastoreEntity(Key("users", "user-30", project="test-project"))
+    user_row.update(
+        {
+            "name": "Jordan",
+            "email": "jordan@example.com",
+            "hash": "uhash0030",
+            "active": True,
+            "owner": False,
+            "admin": False,
+            "public": False,
+            "page": page_row.key,
+            "groups": [],
+            "notification_email_mode": NotificationEmailMode.IMMEDIATE.name,
+            "notification_email_categories": {
+                "collaboration": False,
+                "tasks": True,
+                "ai": False,
+            },
+            "last_login": datetime(2026, 12, 18, 8, 0, tzinfo=UTC),
+        }
+    )
+    user = User(user_row)
+    user._testing = True
+    user.properties.groups._value = []
+    user.properties.permissions._value = {}
+    page_row["user"] = user.key
+    page = Page(page_row)
+    page.properties.user._value = user
+    user.properties.page._value = page
+
+    assert email_policy.category_enabled(user, "collaboration") is False
+    assert email_policy.category_enabled(user, "tasks") is True
+    assert email_policy.category_enabled(user, "ai") is False
+    assert email_policy.category_enabled(user, None) is True
+
+    # Delivery check suppresses queued rows whose category was later disabled.
+    collab_row = {"email_category": "collaboration", "preference_epoch": 0}
+    task_row = {"email_category": "tasks", "preference_epoch": 0}
+    assert email_delivery._valid_for_user(collab_row, user) is False
+    assert email_delivery._valid_for_user(task_row, user) is True
+
+    # Capture skips muted categories before hitting Datastore.
+    put_mock = Mock()
+    monkeypatch.setattr(email_capture.email_database, "put_if_absent", put_mock)
+    msg_row = DatastoreEntity(Key("messages", "m-1", project="test-project"))
+    msg_row.update({"body": "Hello", "sender_name": "Alex"})
+    conv_row = DatastoreEntity(Key("conversations", "c-1", project="test-project"))
+    assert email_capture.record_message(msg_row, conv_row, user) is None
+    put_mock.assert_not_called()

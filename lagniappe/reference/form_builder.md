@@ -30,14 +30,20 @@ Changes remain an unsaved draft until you click **Save**. Form editing requires 
 
 ## Header, Form actions, and Form settings
 
-- **Top bar**: Use the **Forms /** breadcrumb to return to **Form Index**, click the title to rename inline (`Enter` or blur commits to your draft without auto-saving; `Escape` reverts), step through changes with **Undo** / **Redo**, toggle **Preview**, watch the **Saved** / **Save** / **Saving…** pill (disabled while offline or during migrations), or click `?` for this guide.
-- **Form actions (`⋯` next to the title)**:
-  - **Copy Form** (requires Forms **Create**): Creates `"Copy of ..."` from your **current unsaved draft** (including unsaved Document images) without saving the original form.
-  - **Download CSV template** (Administrators/Owner only): Exports a 1-row UTF-8 CSV header for bulk [Importing Data](/help/import_data).
-  - **Delete Form** (requires Forms **Delete**): Deletes the form while archiving its final generation for existing completed task history.
-- **Form settings (right-hand Settings column)**: Opens automatically whenever no field is selected; click the **Form settings** gear in the Settings column header to return to it while editing a field (shown when you can use AI **Generate** or **Access Restrictions**):
-  - **Generate** (requires Forms **Edit** + **Create** AI access): Drafts new fields, edits titles/placeholders/option labels/column names, or updates Document blocks — it **cannot delete or convert existing saved fields** (editing the draft while generating prompts you to **Regenerate**).
-  - **Access Restrictions** (Administrators/Owner only): Sets **Administrators only** or **Group Restrictions** and saves immediately via its own **Save Restrictions** button, independent of the draft **Save** pill.
+- **Top bar**: Use the **Forms /** breadcrumb to return to **Form Index**, click the title to rename inline (`Enter` or blur commits to your draft without auto-saving; `Escape` reverts), step through changes with **Undo** / **Redo**, toggle **Preview**, watch the **Saved** / **Save** / **Saving…** pill (disabled while offline or during migrations), or click `?` for this guide. Global Quick-Jump (`Ctrl/Cmd+K` or `/`) also works in the Form Builder outside text inputs and open dialogs.
+
+### Form actions (`⋯` next to the title)
+
+- **Copy Form** (requires Forms **Create**): Creates `"Copy of ..."` from your **current unsaved draft** (including unsaved Document images) without saving the original form.
+- **Download CSV template** (non-public users with **Models: Create** permission): Exports a 1-row UTF-8 CSV header for bulk [Importing Data](/help/import_data).
+- **Delete Form** (requires Forms **Delete**): Deletes the form while archiving its final generation for existing completed task history.
+
+### Form settings (right-hand Settings column)
+
+Opens automatically whenever no field is selected; click the **Form settings** gear in the Settings column header to return to it while editing a field:
+
+- **Generate** (requires Forms **Edit** + **Create** AI access): Drafts new fields, edits titles/placeholders/option labels/column names, or updates Document blocks — it **cannot delete or convert existing saved fields** (editing the draft while generating prompts you to **Regenerate**).
+- **Access Restrictions** / **Who has access**: Administrators and the Owner edit **Administrators only** or **Group Restrictions** (saving immediately via **Save Restrictions**, independent of the draft **Save** pill; blocked if the form is used by any public page or file) and view a **Who has access** summary; non-administrators see a privacy-safe read-only **Access restrictions** summary when the form is restricted.
 
 ## Building, Undo/Redo, and Preview
 
@@ -49,4 +55,4 @@ Changes remain an unsaved draft until you click **Save**. Form editing requires 
 ## Saving, conflicts, and background updates
 
 - Leaving the page with unsaved changes prompts a browser warning. If another session saves the form before you do, your draft is preserved and a banner offers an **Open saved form** link.
-- Renaming labels, reordering, adding fields/options/columns, and editing Visibility/Status save immediately without locking. Converting or deleting saved answer-bearing elements triggers a background migration ([Converting and Deleting Form Elements](/help/form_element_changes)): builder panels become inert (`Schema migration in progress, Save temporarily disabled`), attached records lock until **Form update finished.** appears, and any failure reports **Form update needs attention.** with error details, affected record links, and **Retry**.
+- Renaming labels, reordering, adding fields/options/columns, and editing Visibility/Status save immediately without locking. Converting or deleting saved answer-bearing elements checks for impacted saved filters first (opening an **Affected Saved Filters** confirmation preview when any saved filters will be updated or deleted automatically) and triggers a background migration ([Converting and Deleting Form Elements](/help/form_element_changes)): builder panels become inert (`Schema migration in progress, Save temporarily disabled`), attached records lock until **Form update finished.** appears, and any failure reports **Form update needs attention.** with error details, affected record links, and **Retry**.

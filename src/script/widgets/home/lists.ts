@@ -24,6 +24,7 @@ type ReportListAttributes = HomeListAttributes & {
 				component: HomeListAttributes["component"],
 				widget: ToolReportList,
 			): Promise<boolean>;
+			refreshAutomations?(): Promise<void>;
 		};
 };
 
@@ -31,10 +32,78 @@ interface DeleteReportsResult {
 	deleted: string[];
 	skipped: string[];
 	failed: string[];
+	skipped_in_progress?: number;
 }
 
 const REPORT_FILTERS = ["active", "executed", "answers"] as const;
 type ReportFilter = (typeof REPORT_FILTERS)[number];
+
+const IN_PROGRESS_REPORT_STATUSES = new Set([
+	"pending",
+	"running",
+	"revising",
+	"undoing",
+]);
+
+const REPORT_DELETE_COPY: Record<
+	ReportFilter,
+	{
+		button: string;
+		title: string;
+		singular: string;
+		plural: string;
+		tabSingular: string;
+		tabPlural: string;
+		detail: string;
+		inProgressSingular: string;
+		inProgressPlural: string;
+	}
+> = {
+	active: {
+		button: "Delete all active proposals",
+		title: "Delete active proposals",
+		singular: "proposal",
+		plural: "proposals",
+		tabSingular: "active proposal",
+		tabPlural: "active proposals",
+		detail:
+			"Unexecuted proposals and report-only uploads will be deleted. Pages, tasks, and other workspace changes will remain.",
+		inProgressSingular: "proposal",
+		inProgressPlural: "proposals",
+	},
+	executed: {
+		button: "Delete all executed proposals",
+		title: "Delete executed proposals",
+		singular: "proposal",
+		plural: "proposals",
+		tabSingular: "executed proposal",
+		tabPlural: "executed proposals",
+		detail:
+			"Their reports and report-only uploads will be deleted. Pages, tasks, and other workspace changes will remain.",
+		inProgressSingular: "proposal",
+		inProgressPlural: "proposals",
+	},
+	answers: {
+		button: "Delete all answers",
+		title: "Delete answers",
+		singular: "answer",
+		plural: "answers",
+		tabSingular: "answer",
+		tabPlural: "answers",
+		detail: "Their saved answers and report-only uploads will be deleted.",
+		inProgressSingular: "answer",
+		inProgressPlural: "answers",
+	},
+};
+
+function isReportItemDeletable(report: DOMStringMap): boolean {
+	if (report.status === "unavailable") return true;
+	if (report.pending === "true") return false;
+	if (report.status && IN_PROGRESS_REPORT_STATUSES.has(report.status)) {
+		return false;
+	}
+	return true;
+}
 
 function isReportFilter(value: unknown): value is ReportFilter {
 	return REPORT_FILTERS.some((filter) => filter === value);
@@ -317,6 +386,15 @@ export class ToolReportList extends BaseList {
 							Number.parseInt(option.dataset.totalCount, 10) + 1,
 						);
 					}
+					if (
+						isReportItemDeletable(item.dataset) &&
+						option?.dataset.deletableCount &&
+						/^\d+$/.test(option.dataset.deletableCount)
+					) {
+						option.dataset.deletableCount = String(
+							Number.parseInt(option.dataset.deletableCount, 10) + 1,
+						);
+					}
 				}
 			}
 		}
@@ -331,6 +409,21 @@ export class ToolReportList extends BaseList {
 			return Number.parseInt(raw, 10);
 		}
 		return null;
+	}
+
+	_serverDeletableCount(category: ReportFilter): number | null {
+		const option = this.target.querySelector<HTMLElement>(
+			`[data-role='report-filter'][data-filter='${category}']`,
+		);
+		const raw = option?.dataset.deletableCount;
+		if (raw !== undefined && /^\d+$/.test(raw)) {
+			return Number.parseInt(raw, 10);
+		}
+		return null;
+	}
+
+	get hasMoreReports(): boolean {
+		return this.target.dataset.hasMoreReports === "true";
 	}
 
 	_followWatchedPending(): boolean {
@@ -377,6 +470,7 @@ export class ToolReportList extends BaseList {
 	_selectFilter(value: ReportFilter) {
 		if (value === this.filter) return;
 		this._watchedPendingKeys.clear();
+		this.resetPagination();
 		this.filter = value;
 		localStore.setJSON(this.storageKey, this.filter);
 		if (this.serverFiltered && this.view.online) {
@@ -405,7 +499,7 @@ export class ToolReportList extends BaseList {
 	_click(event: Event) {
 		if (!(event.target instanceof Element)) return;
 		const clear = event.target.closest<HTMLButtonElement>(
-			"[data-role='delete-executed-reports']",
+			"[data-role='delete-reports']",
 		);
 		if (clear && this.target.contains(clear)) void this._openDelete(clear);
 	}
@@ -441,10 +535,14 @@ export class ToolReportList extends BaseList {
 
 	_renderFilters() {
 		const counts = { active: 0, executed: 0, answers: 0 };
+		const domDeletable = { active: 0, executed: 0, answers: 0 };
 		let visible = 0;
 		for (const item of this.reportItems) {
 			const category = reportCategory(item.dataset);
 			counts[category]++;
+			if (isReportItemDeletable(item.dataset)) {
+				domDeletable[category]++;
+			}
 			item.hidden = category !== this.filter;
 			if (!item.hidden) visible++;
 		}
@@ -467,19 +565,20 @@ export class ToolReportList extends BaseList {
 							}[this.filter]
 						}${suffix}`;
 		}
+		const deletableInTab =
+			(this.serverFiltered ? this._serverDeletableCount(this.filter) : null) ??
+			domDeletable[this.filter];
 		const clear = this.target.querySelector<HTMLButtonElement>(
-			"[data-role='delete-executed-reports']",
+			"[data-role='delete-reports']",
 		);
 		if (clear) {
-			clear.hidden = !(this.filter === "executed" && counts.executed > 0);
+			clear.hidden = !(deletableInTab > 0);
 			clear.disabled = Boolean(this._deleting);
 			const clearLabel = clear.querySelector?.(
-				"[data-role='delete-executed-label']",
+				"[data-role='delete-reports-label']",
 			);
 			if (clearLabel) {
-				clearLabel.textContent = paginated
-					? "Delete executed proposals on this page"
-					: "Delete all executed proposals";
+				clearLabel.textContent = REPORT_DELETE_COPY[this.filter].button;
 			}
 		}
 		const result = this.target.querySelector<HTMLElement>(
@@ -542,18 +641,27 @@ export class ToolReportList extends BaseList {
 	async _openDelete(trigger: HTMLButtonElement) {
 		if (this._openingDelete || this._deleting || this._deleteModal?.modal)
 			return;
-		if (this.filter !== "executed") return;
+		const category = this.filter;
 		if (!this.view.online) {
 			this._deleteMessage = "Connect to the server to delete reports.";
 			this._renderFilters();
 			return;
 		}
-		const keys = this.reportItems
-			.filter((item) => reportCategory(item.dataset) === "executed")
+		const tabItems = this.reportItems.filter(
+			(item) => reportCategory(item.dataset) === category,
+		);
+		const visibleKeys = tabItems
+			.filter((item) => isReportItemDeletable(item.dataset))
 			.map((item) => item.dataset.key)
 			.filter((key): key is string => Boolean(key));
+		const totalInTab =
+			(this.serverFiltered ? this._serverCategoryCount(category) : null) ??
+			tabItems.length;
+		const deletableInTab =
+			(this.serverFiltered ? this._serverDeletableCount(category) : null) ??
+			visibleKeys.length;
 		const route = trigger.dataset.route;
-		if (!keys.length || !route) return;
+		if (deletableInTab <= 0 || !route) return;
 		const element = this.target
 			.querySelector<HTMLTemplateElement>(
 				"[data-role='report-delete-template']",
@@ -562,6 +670,7 @@ export class ToolReportList extends BaseList {
 			?.cloneNode(true);
 		if (!(element instanceof HTMLElement)) return;
 		const content = element.querySelector("#modal-content");
+		const title = element.querySelector("#report-delete-title");
 		const description = element.querySelector(
 			"[data-role='report-delete-description']",
 		);
@@ -577,11 +686,23 @@ export class ToolReportList extends BaseList {
 			this._deleteModal?.destroy();
 			const modal = new Modal(this.view, trigger);
 			this._deleteModal = modal;
-			const noun = keys.length === 1 ? "proposal" : "proposals";
-			description.textContent = `Delete ${keys.length} executed ${noun}? Their reports and report-only uploads will be deleted. Pages, tasks, and other workspace changes will remain.`;
-			confirmLabel.textContent = `Delete ${keys.length} ${noun}`;
+			const copy = REPORT_DELETE_COPY[category];
+			const hasMore = this.hasMoreReports;
+			const isSingle = deletableInTab === 1 && !hasMore;
+			const countText = hasMore ? `${deletableInTab}+` : String(deletableInTab);
+			const inProgressCount = Math.max(0, totalInTab - deletableInTab);
+			if (title) title.textContent = copy.title;
+			const lead = isSingle
+				? `Delete 1 ${copy.tabSingular}?`
+				: `Delete all ${countText} ${copy.tabPlural}?`;
+			const inProgressNote =
+				inProgressCount > 0
+					? ` ${inProgressCount} in-progress ${inProgressCount === 1 ? copy.inProgressSingular : copy.inProgressPlural} will not be deleted.`
+					: "";
+			description.textContent = `${lead} ${copy.detail}${inProgressNote}`;
+			confirmLabel.textContent = `Delete ${countText} ${isSingle ? copy.singular : copy.plural}`;
 			confirm.addEventListener("click", () => {
-				void this._deleteExecuted(keys, route, modal);
+				void this._deleteReports(category, visibleKeys, route, modal);
 			});
 			await modal.attach(element);
 			const activeModal = modal.modal;
@@ -603,10 +724,11 @@ export class ToolReportList extends BaseList {
 		}
 	}
 
-	async _deleteExecuted(
-		keys: string[],
+	async _deleteReports(
+		category: ReportFilter,
+		visibleKeys: string[],
 		route: string,
-		modal: Pick<Modal, "modal" | "remove">,
+		modal: Pick<Modal, "modal" | "remove" | "setBusy">,
 	) {
 		if (this._deleting) return;
 		const confirm = modal.modal?.querySelector<HTMLButtonElement>(
@@ -615,31 +737,65 @@ export class ToolReportList extends BaseList {
 		const error = modal.modal?.querySelector<HTMLElement>(
 			"[data-role='report-delete-error']",
 		);
+		const status = modal.modal?.querySelector<HTMLElement>(
+			"[data-role='delete-status']",
+		);
 		const spinner = confirm?.querySelector<HTMLElement>("#spinner");
 		if (!confirm || !error || !spinner) return;
 		this._deleting = true;
 		confirm.disabled = true;
 		spinner.dataset.visible = "true";
 		error.hidden = true;
+		if (status) {
+			status.textContent = "";
+			status.hidden = true;
+		}
+		modal.setBusy?.(true);
+		const slowTimer = setTimeout(() => {
+			if (this._deleting && status) {
+				status.textContent = "Deleting… this may take a moment.";
+				status.hidden = false;
+			}
+		}, 2000);
 		this._renderFilters();
 		try {
 			const { request } = await import("../../shared/request.ts");
-			const response = await request.delete<DeleteReportsResult>(route, {
-				keys,
-			});
+			const snapshotAt = this.target.dataset.snapshotAt || null;
+			const response = await request.delete<DeleteReportsResult>(
+				route,
+				{
+					category,
+					before: snapshotAt,
+					visible_keys: visibleKeys,
+				},
+				{ replaceErrorPage: false },
+			);
+			clearTimeout(slowTimer);
+			if (status) {
+				status.textContent = "";
+				status.hidden = true;
+			}
 			if (!response?.ok)
-				throw new Error("Reports could not be deleted. Please try again.");
+				throw new Error(
+					response?.error || "Reports could not be deleted. Please try again.",
+				);
 			const deleted = new Set(response.deleted || []);
 			const skipped = response.skipped?.length || 0;
+			const skippedInProgress = Number(response.skipped_in_progress || 0);
 			const failed = response.failed?.length || 0;
 			this._deleteMessage = [
+				skippedInProgress
+					? `${skippedInProgress} in-progress ${skippedInProgress === 1 ? "item was" : "items were"} kept.`
+					: "",
 				skipped ? `${skipped} no longer eligible or already deleted.` : "",
 				failed ? `${failed} could not be deleted. Please try again.` : "",
 			]
 				.filter(Boolean)
 				.join(" ");
+			modal.setBusy?.(false);
 			await modal.remove();
 			if (this._destroyed) return;
+			this.resetPagination();
 			await withTransition(
 				() => {
 					for (const item of this.reportItems) {
@@ -648,17 +804,30 @@ export class ToolReportList extends BaseList {
 					}
 					this.postreconcile();
 				},
-				{ label: "reports:delete-executed" },
+				{ label: "reports:delete-bulk" },
 			);
 			await this.view._refreshHomeWidget(this.component, this);
-		} catch {
-			this._deleteMessage = "Reports could not be deleted. Please try again.";
+			if (category === "active") {
+				await this.view.refreshAutomations?.();
+			}
+		} catch (caught) {
+			clearTimeout(slowTimer);
+			if (status) {
+				status.textContent = "";
+				status.hidden = true;
+			}
+			modal.setBusy?.(false);
+			this._deleteMessage =
+				caught instanceof Error && caught.message
+					? caught.message
+					: "Reports could not be deleted. Please try again.";
 			if (modal.modal) {
 				error.textContent = this._deleteMessage;
 				error.hidden = false;
 				confirm.disabled = false;
 			}
 		} finally {
+			clearTimeout(slowTimer);
 			spinner.dataset.visible = "false";
 			this._deleting = false;
 			if (!this._destroyed) this._renderFilters();

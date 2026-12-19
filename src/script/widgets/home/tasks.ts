@@ -14,6 +14,7 @@ import type {
 	OfflineQueue,
 	QueueContext,
 } from "../../shared/offlineQueue.ts";
+import { localStore } from "../../shared/storage.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import { newOperationId } from "../../shared/utilities.ts";
 import type { RequestResult } from "../../types/api.d.ts";
@@ -23,16 +24,36 @@ type TaskListAttributes = ListAttributes & {
 	component: ListAttributes["component"] & { elt: HTMLElement };
 	view: Pick<Core, "addFlash" | "offlineQueue" | "ensureOfflineQueue"> & {
 		online: boolean;
+		showToast?: Core["showToast"];
 		syncHomeSectionState?(component: TaskListAttributes["component"]): void;
+		_refreshHomeWidget?(
+			component: TaskListAttributes["component"],
+			widget: HomeTaskList,
+		): Promise<boolean>;
 	};
 	endpoints: ReturnType<typeof ENDPOINTS.HomeTaskList>;
 };
+
+const TASK_SCOPES = ["due", "all", "unscheduled"] as const;
+type TaskScope = (typeof TASK_SCOPES)[number];
+
+const TASK_SCOPE_EMPTY_TEXT: Record<TaskScope, string> = {
+	due: "No tasks due in the next 7 days.",
+	all: "No open tasks.",
+	unscheduled: "No unscheduled tasks.",
+};
+
+function parseTaskScope(value: unknown): TaskScope | null {
+	return TASK_SCOPES.find((scope) => scope === value) ?? null;
+}
 
 interface HomeTaskResult {
 	count?: number;
 	removed?: boolean;
 	name?: string;
 	scheduled?: boolean;
+	completed?: boolean;
+	recurring?: boolean;
 }
 
 const WEEKDAY_NAMES = [
@@ -82,21 +103,24 @@ function _isWithinHomeTaskWindow(dueDate: string) {
 	return due >= today && due <= nextWeek;
 }
 
-function _insertSorted(target: HTMLElement, task: HTMLElement) {
-	const dueDate = task.dataset.dueDate;
+function _insertSorted(container: HTMLElement, task: HTMLElement) {
+	const dueDate = task.dataset.dueDate || "";
 
-	for (const item of target.querySelectorAll<HTMLElement>("[lp-entity]")) {
-		const itemDueDate = item.dataset.dueDate;
-		if (
-			itemDueDate !== undefined &&
-			dueDate !== undefined &&
-			itemDueDate > dueDate
-		) {
+	for (const item of container.querySelectorAll<HTMLElement>("[lp-entity]")) {
+		const itemDueDate = item.dataset.dueDate || "";
+		if (!dueDate) {
+			if (!itemDueDate) {
+				item.before(task);
+				return;
+			}
+			continue;
+		}
+		if (!itemDueDate || itemDueDate > dueDate) {
 			item.before(task);
 			return;
 		}
 	}
-	target.append(task);
+	container.append(task);
 }
 
 const _postponeMenu = (
@@ -246,6 +270,9 @@ export class HomeTaskList extends BaseList {
 	declare _pendingUserTaskCount: number | null;
 	declare _pendingFeedback: string | null;
 	declare _boundTarget: HTMLElement | null;
+	declare _baseRoute?: string;
+	declare storageKey: string;
+	declare scope: TaskScope;
 
 	constructor(attributes: TaskListAttributes) {
 		super(attributes);
@@ -257,10 +284,46 @@ export class HomeTaskList extends BaseList {
 		this._pendingUserTaskCount = null;
 		this._pendingFeedback = null;
 		this._boundTarget = null;
+		const user =
+			this.component.elt.dataset.taskUser ||
+			this.component.elt.closest<HTMLElement>("[lp-view]")?.dataset.user ||
+			"";
+		this.storageKey = user ? `home-task-scope:${user}` : "home-task-scope";
+		this.scope =
+			parseTaskScope(localStore.getJSON(this.storageKey)) ??
+			parseTaskScope(this.target?.dataset.scope) ??
+			"due";
+	}
+
+	get route(): string | undefined {
+		const base = this._baseRoute ?? this.target?.dataset.route;
+		if (!base) return base;
+		const [pathname, query = ""] = base.split("?", 2);
+		const params = new URLSearchParams(query);
+		params.set("scope", this.scope || "due");
+		return `${pathname}?${params.toString()}`;
+	}
+
+	set route(value: string | undefined) {
+		this._baseRoute = value;
+	}
+
+	get itemsContainer(): HTMLElement {
+		return (
+			this.target.querySelector<HTMLElement>("[data-role='task-items']") ??
+			this.target
+		);
+	}
+
+	override get itemCount() {
+		return (
+			this._itemCount || this.target.querySelectorAll("[lp-entity]").length
+		);
 	}
 
 	init() {
 		this._bindTarget();
+		this._syncScopeControls();
 	}
 
 	_bindTarget() {
@@ -287,7 +350,65 @@ export class HomeTaskList extends BaseList {
 		this._unbindTarget();
 		this._destroyAllDropdowns();
 		this._bindTarget();
+		this._syncScopeControls();
 		this._initPostponeMenus(nextTarget);
+	}
+
+	_syncScopeControls() {
+		const scopeInput = this.component.elt.querySelector<HTMLInputElement>(
+			"[data-role='task-scope-input']",
+		);
+		if (scopeInput) {
+			scopeInput.value = this.scope;
+			scopeInput.defaultValue = this.scope;
+		}
+
+		this.target.dataset.scope = this.scope;
+		for (const option of this.target.querySelectorAll<HTMLElement>(
+			"[data-role='task-scope']",
+		)) {
+			const value = parseTaskScope(option.dataset.scope);
+			if (!value) continue;
+			const active = value === this.scope;
+			option.dataset.active = String(active);
+			const radio = option.querySelector<HTMLInputElement>(
+				"input[type='radio']",
+			);
+			if (radio) radio.checked = active;
+		}
+	}
+
+	async _selectScope(nextScope: TaskScope) {
+		if (nextScope === this.scope) return;
+		if (!this.view.online) {
+			this._syncScopeControls();
+			this._setTaskFeedback("Connect to switch task filters.");
+			return;
+		}
+		this.scope = nextScope;
+		localStore.setJSON(this.storageKey, nextScope);
+		this._syncScopeControls();
+		const bar = this.target.querySelector<HTMLElement>(
+			"[data-role='task-scope-bar']",
+		);
+		bar?.setAttribute("aria-busy", "true");
+		try {
+			if (typeof this.view._refreshHomeWidget === "function") {
+				await this.view._refreshHomeWidget(this.component, this);
+			} else if (this.route) {
+				const response = await request.get(this.route);
+				if (response && !this._destroyed) {
+					await withTransition(() => this.refresh(response), {
+						label: "home:task-scope",
+					});
+				}
+			}
+		} finally {
+			const liveBar = this.target?.querySelector<HTMLElement>(
+				"[data-role='task-scope-bar']",
+			);
+			liveBar?.removeAttribute("aria-busy");
+		}
 	}
 
 	handleOfflineQueue({ phase, queue, record }: QueueContext) {
@@ -349,6 +470,15 @@ export class HomeTaskList extends BaseList {
 
 	async _change(e: Event) {
 		if (!(e.target instanceof Element)) return;
+		if (
+			e.target instanceof HTMLInputElement &&
+			e.target.type === "radio" &&
+			e.target.name === "home-task-scope"
+		) {
+			const nextScope = parseTaskScope(e.target.value);
+			if (nextScope) await this._selectScope(nextScope);
+			return;
+		}
 		const toggle = e.target.closest<HTMLInputElement>("[data-role='complete']");
 		if (!toggle) return;
 
@@ -366,6 +496,7 @@ export class HomeTaskList extends BaseList {
 		const operationId = toggle.dataset.completionId;
 		data.append("operation_id", operationId);
 		data.append("expected_occurrence", elt.dataset.fingerprint || "");
+		data.append("scope", this.scope);
 
 		const route = this.endpoints.completeTask(key);
 
@@ -409,8 +540,49 @@ export class HomeTaskList extends BaseList {
 			return;
 		}
 
+		const taskName = elt.dataset.name?.trim() || "Task";
+		const prevDueDate = elt.dataset.dueDate || "";
+		const prevPostponedFrom = elt.dataset.postponedFrom || "";
 		await withTransition(() => this._commitTaskResponse(elt, response), {
 			label: "home:task-complete",
+		});
+		if (
+			response.removed &&
+			response.completed === true &&
+			response.recurring !== true
+		) {
+			void this.view.showToast?.({
+				id: `task-complete:${key}`,
+				tone: "success",
+				message: `Completed “${taskName}”.`,
+				action: {
+					label: "Undo",
+					onClick: () =>
+						this._undoComplete(key, prevDueDate, prevPostponedFrom),
+				},
+			});
+		}
+	}
+
+	async _undoComplete(key: string, prevDueDate = "", prevPostponedFrom = "") {
+		if (!this.view.online) {
+			throw new Error("Connect to the server to undo completing this task.");
+		}
+		const data = new FormData();
+		data.append("completed", "false");
+		data.append("restore", "true");
+		data.append("restoreDueDate", prevDueDate);
+		data.append("restorePostponedFrom", prevPostponedFrom);
+		data.append("scope", this.scope);
+		const response = await request.put<HomeTaskResult>(
+			this.endpoints.completeTask(key),
+			data,
+		);
+		if (!response?.ok || response.error) {
+			throw new Error(response?.error || "Could not reopen task.");
+		}
+		await withTransition(() => this._insertRestoredTask(key, response), {
+			label: "home:task-undo-complete",
 		});
 	}
 
@@ -419,6 +591,11 @@ export class HomeTaskList extends BaseList {
 		if (!html) return;
 		this._replaceUserTaskCount(html);
 		super.updated(response);
+		const updatedTarget = !Array.isArray(this._updated) ? this._updated : null;
+		if (updatedTarget) {
+			this._itemCount = updatedTarget.querySelectorAll("[lp-entity]").length;
+			this._isEmpty = this._itemCount === 0;
+		}
 	}
 
 	created(response: unknown) {
@@ -430,9 +607,12 @@ export class HomeTaskList extends BaseList {
 		}
 		if (result.removed) {
 			const name = typeof result.name === "string" ? result.name.trim() : "";
-			const qualifier = result.scheduled
-				? "scheduled beyond this week"
-				: "unscheduled";
+			const qualifier =
+				this.scope === "unscheduled" && result.scheduled
+					? "has a due date"
+					: result.scheduled
+						? "scheduled beyond this week"
+						: "unscheduled";
 			this._pendingFeedback = name
 				? `“${name}” saved to My Page (${qualifier}).`
 				: `Task saved to My Page (${qualifier}).`;
@@ -443,7 +623,7 @@ export class HomeTaskList extends BaseList {
 
 	_insertNewTasks() {
 		this._created.forEach((item) => {
-			_insertSorted(this.target, item);
+			_insertSorted(this.itemsContainer, item);
 			this._initPostponeMenus(item);
 			this.view.addFlash(item);
 		});
@@ -455,14 +635,19 @@ export class HomeTaskList extends BaseList {
 			this._listToggle.disabled = false;
 			this._listToggle.removeAttribute("aria-busy");
 		}
+		this._syncScopeControls();
 		this._syncList();
 		this.loaded = true;
 		this.target.setAttribute("loaded", "");
 	}
 
 	_commitTargetSwap(nextTarget: HTMLElement, html: ListHtml) {
-		this.visible = this.target.dataset.visible === "true";
-		this._isEmpty = nextTarget.children?.length === 0;
+		this.visible =
+			this.visible ||
+			this.target.dataset.visible === "true" ||
+			this.component.active === this;
+		this._itemCount = 0;
+		this._isEmpty = nextTarget.querySelectorAll("[lp-entity]").length === 0;
 		this._replaceUserTaskCount(html);
 		this._swapTarget(nextTarget);
 		this._finishCommit();
@@ -501,11 +686,15 @@ export class HomeTaskList extends BaseList {
 
 		const key = elt.dataset.key;
 		if (!key) return;
+		const taskName = elt.dataset.name?.trim() || "Task";
+		const prevDueDate = elt.dataset.dueDate || "";
+		const prevPostponedFrom = elt.dataset.postponedFrom || "";
 		elt.classList.add("opacity-50", "pointer-events-none");
 		button.disabled = true;
 
 		const data = new FormData();
 		data.append("newDueDate", String(value));
+		data.append("scope", this.scope);
 
 		const route = this.endpoints.changeDueDate(key);
 		const response = await request.put<HomeTaskResult>(route, data);
@@ -522,6 +711,62 @@ export class HomeTaskList extends BaseList {
 		await withTransition(() => this._commitTaskResponse(elt, response), {
 			label: "home:task-postpone",
 		});
+		const toastMsg =
+			value === null
+				? `Removed due date on “${taskName}”.`
+				: `Postponed “${taskName}”.`;
+		void this.view.showToast?.({
+			id: `task-postpone:${key}`,
+			tone: "info",
+			message: toastMsg,
+			action: {
+				label: "Undo",
+				onClick: () => this._undoPostpone(key, prevDueDate, prevPostponedFrom),
+			},
+		});
+	}
+
+	async _undoPostpone(
+		key: string,
+		prevDueDate: string,
+		prevPostponedFrom: string,
+	) {
+		if (!this.view.online) {
+			throw new Error("Connect to the server to undo rescheduling this task.");
+		}
+		const data = new FormData();
+		data.append("restore", "true");
+		data.append("restoreDueDate", prevDueDate);
+		data.append("restorePostponedFrom", prevPostponedFrom);
+		data.append("scope", this.scope);
+		const response = await request.put<HomeTaskResult>(
+			this.endpoints.changeDueDate(key),
+			data,
+		);
+		if (!response?.ok || response.error) {
+			throw new Error(response?.error || "Could not restore task due date.");
+		}
+		await withTransition(() => this._insertRestoredTask(key, response), {
+			label: "home:task-undo-postpone",
+		});
+	}
+
+	_insertRestoredTask(key: string, response: RequestResult<HomeTaskResult>) {
+		const existing = this._taskByKey(this.target, key);
+		if (existing) {
+			this._destroyDropdownsIn(existing);
+			existing.remove();
+		}
+		if (!response.removed && response.html) {
+			const restored = response.html.querySelector<HTMLElement>("[lp-entity]");
+			if (restored) {
+				_insertSorted(this.itemsContainer, restored);
+				this._initPostponeMenus(restored);
+				this.view.addFlash(restored);
+			}
+		}
+		this._syncList();
+		this._updateUserTaskCount(response.count);
 	}
 
 	_destroyDropdownsIn(root: HTMLElement) {
@@ -546,7 +791,7 @@ export class HomeTaskList extends BaseList {
 			if (newTask) {
 				this._destroyDropdownsIn(elt);
 				elt.remove();
-				_insertSorted(this.target, newTask);
+				_insertSorted(this.itemsContainer, newTask);
 				this._initPostponeMenus(newTask);
 			}
 		}
@@ -577,25 +822,34 @@ export class HomeTaskList extends BaseList {
 	}
 
 	_renderDateHeaders() {
-		for (const h of this.target.querySelectorAll("[data-role='date-header']")) {
+		const container = this.itemsContainer;
+		for (const h of container.querySelectorAll("[data-role='date-header']")) {
 			h.remove();
 		}
 
-		let lastDate = null;
-		for (const item of this.target.querySelectorAll<HTMLElement>(
-			"[lp-entity]",
-		)) {
-			const dueDate = item.dataset.dueDate;
-			if (dueDate && dueDate !== lastDate) {
-				const { label, due } = _dateInfo(dueDate);
+		let lastGroup: string | null = null;
+		for (const item of container.querySelectorAll<HTMLElement>("[lp-entity]")) {
+			const dueDate = item.dataset.dueDate || "";
+			if (dueDate) {
+				if (dueDate !== lastGroup) {
+					const { label, due } = _dateInfo(dueDate);
+					const header = document.createElement("div");
+					header.className = STYLES.task.home.group;
+					header.dataset.role = "date-header";
+					header.dataset.date = dueDate;
+					header.dataset.due = due;
+					header.textContent = label;
+					item.before(header);
+					lastGroup = dueDate;
+				}
+			} else if (this.scope !== "unscheduled" && lastGroup !== "__none__") {
 				const header = document.createElement("div");
 				header.className = STYLES.task.home.group;
 				header.dataset.role = "date-header";
-				header.dataset.date = dueDate;
-				header.dataset.due = due;
-				header.textContent = label;
+				header.dataset.due = "none";
+				header.textContent = "No due date";
 				item.before(header);
-				lastDate = dueDate;
+				lastGroup = "__none__";
 			}
 		}
 	}
@@ -653,7 +907,10 @@ export class HomeTaskList extends BaseList {
 	}
 
 	_offlineTaskVisible(record: OfflineMutationRecord, queue: OfflineQueue) {
-		return _isWithinHomeTaskWindow(queue.field(record, "due-date"));
+		const dueDate = queue.field(record, "due-date");
+		if (this.scope === "all") return true;
+		if (this.scope === "unscheduled") return !dueDate;
+		return _isWithinHomeTaskWindow(dueDate);
 	}
 
 	_renderOfflineTask(
@@ -749,7 +1006,21 @@ export class HomeTaskList extends BaseList {
 
 	_updateVisibility() {
 		const count = this.target.querySelectorAll("[lp-entity]").length;
-		this.target.dataset.visible = count > 0 && this.visible ? "true" : "false";
+		const empty = this.target.querySelector<HTMLElement>(
+			"[data-role='task-empty']",
+		);
+		if (empty) {
+			empty.hidden = count > 0;
+			empty.textContent = TASK_SCOPE_EMPTY_TEXT[this.scope];
+		}
+		const hasScopeUi = Boolean(
+			this.target.querySelector("[data-role='task-scope-bar']"),
+		);
+		this.target.dataset.visible = hasScopeUi
+			? Boolean(this.visible || this.component.active === this).toString()
+			: count > 0 && this.visible
+				? "true"
+				: "false";
 		this.view.syncHomeSectionState?.(this.component);
 	}
 
