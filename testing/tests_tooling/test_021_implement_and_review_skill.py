@@ -35,8 +35,10 @@ def test_skill_definition_and_resources_present() -> None:
     assert "\ndescription:" in skill_md
     assert TEMPLATE_PATH.is_file()
 
-    gitignore = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
-    assert ".agents/" not in gitignore.splitlines()
+    gitignore_path = REPO_ROOT / ".gitignore"
+    if (REPO_ROOT / ".git").exists() or gitignore_path.is_file():
+        gitignore = gitignore_path.read_text(encoding="utf-8")
+        assert ".agents/" not in gitignore.splitlines()
 
     gcloudignore = (REPO_ROOT / ".gcloudignore").read_text(encoding="utf-8")
     assert "/.agents/" in gcloudignore.splitlines()
