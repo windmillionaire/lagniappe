@@ -311,11 +311,24 @@ def update_details(
     if not isinstance(before, dict) or not isinstance(after, dict) or not isinstance(changes, dict):
         return
     for field in sorted(changes):
+        if field == "submission":
+            after_submission = after.get("submission")
+            has_after = (
+                bool(after_submission)
+                if isinstance(after_submission, dict)
+                else after_submission is not None
+            )
+            details.add("Submission", "updated" if has_after else "cleared")
+            continue
         values = [before.get(field), after.get(field)]
         if field in RELATION_FIELDS:
             values = [[item.get("name") for item in value] if isinstance(value, list) else value.get("name") if isinstance(value, dict) else value for value in values]
         details.add(field.replace("_", " ").title(), " → ".join(json.dumps(value, ensure_ascii=False, default=str) for value in values))
-    if review.get("removed_values"):
-        details.add("Removed answers", json.dumps(review["removed_values"], ensure_ascii=False, default=str))
+    removed = review.get("removed_values")
+    if isinstance(removed, dict) and removed:
+        count = len(removed)
+        details.add("Removed answers", f"{count} {'field' if count == 1 else 'fields'}")
+    elif removed:
+        details.add("Removed answers", json.dumps(removed, ensure_ascii=False, default=str))
     if (action or {}).get("type") == "update_model_task" and "form" in changes:
         details.add("Existing tasks", "Unchanged. This default applies to future tasks only.")
