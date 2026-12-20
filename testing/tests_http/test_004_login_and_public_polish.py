@@ -1143,9 +1143,6 @@ def test_public_page_preview_route_and_visibility_upload(
         ),
     )
     monkeypatch.setattr(public_documents, "document_images", lambda _p, **_kw: [])
-    monkeypatch.setattr(
-        public_documents, "private_internal_links", lambda _p, _a, **_kw: []
-    )
     page.properties.files._value = []
     page.properties.categories._value = []
 

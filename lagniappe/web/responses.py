@@ -556,11 +556,6 @@ def _public_page_settings_context(page):
             page.get_asset(public_documents.PAGE_PREVIEW_ASSET_NAME),
             ImageAsset,
         ),
-        "private_links": public_documents.private_internal_links(
-            page,
-            actor,
-            public_origin=request.url_root if request else None,
-        ),
         "analytics_url": _public_analytics_url(actor),
         "directory_categories": [
             {"id": category.urlsafe_key, "name": category.name}

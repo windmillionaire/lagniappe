@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 
 from google.cloud.datastore import Entity as DatastoreEntity
 from google.cloud.datastore import Key
@@ -22,7 +21,9 @@ def _ds_row(kind: str, entity_id: str, data: dict[str, object]) -> DatastoreEnti
     return row
 
 
-def test_public_document_link_rewriting_and_private_warnings(monkeypatch):
+def test_public_document_rewrites_published_links_and_preserves_private_links(
+    monkeypatch,
+):
     pub_page = Entities.PAGE(
         _ds_row(
             "instances",
@@ -108,31 +109,21 @@ def test_public_document_link_rewriting_and_private_warnings(monkeypatch):
     assert 'href="/public/published-guide#intro">the guide</a>' in rewritten
     assert 'href="/public/published-guide">Published Guide</a>' in rewritten
     assert 'href="/files/public/filepub9"' in rewritten
-    assert f'href="/pages/{priv_page.urlsafe_key}' not in rewritten
-    assert restricted_page.urlsafe_key not in rewritten
-    assert "minutes" in rewritten
+    assert (
+        f'href="/pages/{priv_page.urlsafe_key}?tab=document">example.test/pages/{priv_page.urlsafe_key}?tab=document</a>'
+        in rewritten
+    )
+    assert f'href="/pages/{restricted_page.urlsafe_key}">minutes</a>' in rewritten
     assert 'href="https://external.example/docs"' in rewritten
 
-    # Private link warnings respect actor Action.VIEW permission and prefer target name over raw pasted URLs.
-    actor = Entities.USER(
-        _ds_row("users", "member-1", {"type": "user", "name": "Member", "admin": False})
+    # Documents with only private internal links are returned unchanged.
+    private_only = f'<p><a href="/pages/{priv_page.urlsafe_key}">Sign in</a></p>'
+    assert (
+        public_documents._rewrite_public_document_links(
+            private_only, public_origin="https://example.test"
+        )
+        == private_only
     )
-    monkeypatch.setattr(priv_page, "allowed", lambda action, user=None: True)
-    monkeypatch.setattr(restricted_page, "allowed", lambda action, user=None: False)
-
-    host_page = SimpleNamespace(
-        properties=SimpleNamespace(document=SimpleNamespace(html=html))
-    )
-    warnings = public_documents.private_internal_links(
-        host_page, actor, public_origin="https://example.test"
-    )
-    assert len(warnings) == 2
-    assert warnings[0] == {
-        "label": "Internal Roadmap",
-        "kind": "page",
-        "url": f"/pages/{priv_page.urlsafe_key}",
-    }
-    assert warnings[1] == {"label": "minutes", "kind": "page", "url": ""}
 
 
 def test_public_page_preview_image_choices_and_fail_closed_resolution(monkeypatch):
