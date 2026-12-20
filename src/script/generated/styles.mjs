@@ -390,10 +390,10 @@ const STYLES = {
   },
   "filterBar": {
     "icon": "icon-sm text-base-medium",
-    "saveButton": "inline-flex cursor-pointer items-center gap-1 rounded-md border border-kind-light bg-surface px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-bg disabled:pointer-events-none disabled:opacity-50",
-    "clearButton": "cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark disabled:pointer-events-none disabled:opacity-50",
+    "saveButton": "lp-filter-control inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md border border-kind-light bg-surface px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-bg disabled:pointer-events-none disabled:opacity-50",
+    "clearButton": "lp-filter-control inline-flex min-h-7 cursor-pointer items-center rounded-md px-2 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark disabled:pointer-events-none disabled:opacity-50",
     "chip": "lp-filter-chip",
-    "chipRemove": "ml-1.5 -my-1 inline-grid w-7 self-stretch cursor-pointer place-items-center border-l border-kind-light text-base-medium transition-colors hover:bg-delete-bg hover:text-delete-default focus-visible:bg-delete-bg focus-visible:text-delete-default focus-visible:outline-none",
+    "chipRemove": "ml-1.5 -my-1 inline-grid w-7 self-stretch cursor-pointer place-items-center border-l border-kind-light pr-px text-base-medium transition-colors hover:bg-delete-bg hover:text-delete-default focus-visible:bg-delete-bg focus-visible:text-delete-default focus-visible:outline-none",
     "searchInput": "form-input w-full rounded-md px-2.5 py-1.5 text-sm",
     "sectionHeading": "px-2 pt-1.5 pb-0.5 text-xs font-semibold uppercase tracking-wide text-base-medium",
     "fieldList": "flex max-h-64 flex-col gap-0.5 overflow-y-auto",

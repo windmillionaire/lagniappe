@@ -514,10 +514,11 @@
 	white-space: nowrap;
 }
 
-/* @style badge.default badge.compact badge.neutral badge.count task.chip.add */
+/* @style badge.default badge.compact badge.neutral badge.count task.chip.add filterBar.savedButton filterBar.addButton filterBar.saveButton filterBar.clearButton filterBar.status table.toolbarButton */
 @supports (text-box: trim-both cap alphabetic) {
-	:is(.lp-badge, .task-chip-add) > :is(a, span):not(.icon),
-	.lp-badge .flex > :is(a, span):not(.icon) {
+	:is(.lp-badge, .task-chip-add, .lp-filter-control) > :is(a, span):not(.icon),
+	.lp-badge .flex > :is(a, span):not(.icon),
+	span.lp-filter-control {
 		padding-block: 0.3em;
 		text-box: trim-both cap alphabetic;
 	}

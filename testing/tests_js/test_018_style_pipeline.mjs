@@ -537,3 +537,52 @@ test("test_page_photo_stays_hidden_until_view_initialization_on_all_viewports", 
 		"Pages with an image must stay hidden until startup resolves max-w-7xl vs max-w-5xl",
 	);
 });
+
+test("test_filter_bar_chips_center_remove_icon_and_trim_control_labels", async () => {
+	const { STYLES } = await import("../../src/script/generated/styles.mjs");
+	const contentCss = readFileSync("./src/style/content.css", "utf8");
+	const stylesYaml = readFileSync("./src/style/styles.yaml", "utf8");
+	const filtersHtml = readFileSync(
+		"./lagniappe/web/templates/filters.html",
+		"utf8",
+	);
+
+	assert.match(
+		STYLES.filterBar.chipRemove,
+		/\bborder-l\b/,
+		"Filter chip remove segment needs its left divider border",
+	);
+	assert.match(
+		STYLES.filterBar.chipRemove,
+		/\bpr-px\b/,
+		"Filter chip remove segment must reserve 1px on the right to mirror its inset right ring and keep the X centered",
+	);
+	assert.match(STYLES.filterBar.saveButton, /\blp-filter-control\b/);
+	assert.match(STYLES.filterBar.saveButton, /\bmin-h-7\b/);
+	assert.match(STYLES.filterBar.clearButton, /\blp-filter-control\b/);
+	assert.match(STYLES.filterBar.clearButton, /\bmin-h-7\b/);
+	for (const key of ["savedButton", "addButton", "status", "toolbarButton"]) {
+		assert.match(
+			stylesYaml,
+			new RegExp(`${key}:\\n\\s+classes:[^\\n]*\\blp-filter-control\\b`),
+			`${key} must carry lp-filter-control for optical cap-alphabetic text centering`,
+		);
+	}
+	assert.match(
+		contentCss,
+		/@supports \(text-box: trim-both cap alphabetic\)\s*\{[\s\S]*?\.lp-filter-control\) > :is\(a, span\):not\(\.icon\),[\s\S]*?span\.lp-filter-control\s*\{[\s\S]*?text-box: trim-both cap alphabetic;/,
+		"Filter bar control labels must opt into text-box: trim-both cap alphabetic",
+	);
+	assert.match(filtersHtml, /<span>Save filter<\/span>/);
+	assert.match(filtersHtml, /<span>Clear<\/span>/);
+	const projectFiltersHtml = readFileSync(
+		"./lagniappe/web/templates/projects/filters.html",
+		"utf8",
+	);
+	const historyHtml = readFileSync(
+		"./lagniappe/web/templates/tasks/history.html",
+		"utf8",
+	);
+	assert.match(projectFiltersHtml, /styles\.table\.toolbarButton/);
+	assert.match(historyHtml, /styles\.table\.toolbarButton/);
+});

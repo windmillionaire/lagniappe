@@ -1617,6 +1617,12 @@ table:
     intent: flush scrollable container framing a card-hosted index table on desktop without double-bordering mobile cards
     surfaces: [server]
     css: [src/style/tables.css]
+  toolbarButton:
+    classes: lp-filter-control inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-surface px-2.5 text-xs font-medium text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default
+    intent: compact h-7 toolbar toggle or action button above embedded tables with optical cap-alphabetic text centering
+    surfaces: [server]
+    hooks: [lp-filter-control]
+    css: [src/style/content.css]
   embedded:
     classes: w-full table-auto border-collapse divide-y divide-base-light/60 sm:text-sm min-w-max bg-surface
     intent: embedded presentation within table
@@ -2205,13 +2211,17 @@ filterBar:
     intent: flow-transparent container placing active condition badges directly inline within the chips group
     surfaces: [server]
   savedButton:
-    classes: inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-surface px-2.5 py-1 text-sm font-medium text-base-dark transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9
+    classes: lp-filter-control inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-surface px-2.5 py-1 text-sm font-medium text-base-dark transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9
     intent: compact saved-filters dropdown trigger in the inline filter bar
     surfaces: [server]
+    hooks: [lp-filter-control]
+    css: [src/style/content.css]
   addButton:
-    classes: inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md border border-dashed border-base-medium/70 bg-surface px-2.5 py-1 text-sm font-medium text-base-medium transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9
+    classes: lp-filter-control inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md border border-dashed border-base-medium/70 bg-surface px-2.5 py-1 text-sm font-medium text-base-medium transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9
     intent: dashed add-filter chip trigger opening the two-step field and condition popover
     surfaces: [server]
+    hooks: [lp-filter-control]
+    css: [src/style/content.css]
   icon:
     classes: icon-sm text-base-medium
     intent: compact leading icon for filter bar controls and field rows
@@ -2229,17 +2239,23 @@ filterBar:
     intent: neutral summary and action tray contrasting cleanly inside a kind-tinted filter bar
     surfaces: [server]
   status:
-    classes: text-xs font-medium text-base-medium
+    classes: lp-filter-control text-xs font-medium text-base-medium
     intent: subtle live status or match count indicator in the filter bar
     surfaces: [server]
+    hooks: [lp-filter-control]
+    css: [src/style/content.css]
   saveButton:
-    classes: inline-flex cursor-pointer items-center gap-1 rounded-md border border-kind-light bg-surface px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-bg disabled:pointer-events-none disabled:opacity-50
+    classes: lp-filter-control inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md border border-kind-light bg-surface px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-bg disabled:pointer-events-none disabled:opacity-50
     intent: compact button saving the active filter bar conditions
     surfaces: [server, frontend]
+    hooks: [lp-filter-control]
+    css: [src/style/content.css]
   clearButton:
-    classes: cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark disabled:pointer-events-none disabled:opacity-50
+    classes: lp-filter-control inline-flex min-h-7 cursor-pointer items-center rounded-md px-2 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark disabled:pointer-events-none disabled:opacity-50
     intent: compact button clearing all active filter bar chips
     surfaces: [server, frontend]
+    hooks: [lp-filter-control]
+    css: [src/style/content.css]
   savedPopover:
     classes: lp-filter-popover w-[26rem] max-w-[calc(100vw-2rem)] flex-col divide-y divide-base-light/30 rounded-md bg-surface p-1.5 shadow-lg outline outline-base-light/60
     intent: top-layer anchored popover listing saved filters for one-click application or deletion
@@ -2259,7 +2275,7 @@ filterBar:
     hooks: [lp-filter-chip]
     css: [src/style/content.css]
   chipRemove:
-    classes: ml-1.5 -my-1 inline-grid w-7 self-stretch cursor-pointer place-items-center border-l border-kind-light text-base-medium transition-colors hover:bg-delete-bg hover:text-delete-default focus-visible:bg-delete-bg focus-visible:text-delete-default focus-visible:outline-none
+    classes: ml-1.5 -my-1 inline-grid w-7 self-stretch cursor-pointer place-items-center border-l border-kind-light pr-px text-base-medium transition-colors hover:bg-delete-bg hover:text-delete-default focus-visible:bg-delete-bg focus-visible:text-delete-default focus-visible:outline-none
     intent: divided right-hand remove segment inside an active filter condition chip
     surfaces: [frontend]
   searchInput:
