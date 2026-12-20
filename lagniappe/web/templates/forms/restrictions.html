@@ -3,7 +3,7 @@
 
 {% macro restrict_access(form) %}
   <form data-role="restrict-access" data-form-control="access-restrictions"
-       class="{{ styles.form.tools }} w-full box-border rounded-lg border border-base-light/50 bg-surface p-4 shadow-2xs"
+       class="group/form flex flex-col gap-4 w-full box-border rounded-lg border border-base-light/50 bg-surface p-4 shadow-2xs"
        data-kind="user"
        data-route="{{ url_for('forms.restrictions', key=form.urlsafe_key) }}"
        method="post">

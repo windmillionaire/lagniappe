@@ -107,7 +107,11 @@ export default class AccessRestrictions {
 		const button = target.closest("[data-role='remove-restriction']");
 		if (!button || !this.root.contains(button)) return;
 		event.preventDefault();
+		const list = this.list;
 		button.closest("li")?.remove();
+		if (list && !list.children.length) {
+			list.replaceChildren();
+		}
 		this.onChange();
 	}
 

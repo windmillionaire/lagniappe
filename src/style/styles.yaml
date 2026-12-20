@@ -958,11 +958,11 @@ iconLabel:
   wrapper:
     classes: flow-root min-w-0 text-left
     intent: text flow whose wrapped lines reclaim the width beneath a leading icon
-    surfaces: [server, frontend]
+    surfaces: [frontend]
   icon:
     classes: float-left mr-2
     intent: leading inline icon aligned to the first label line without reserving a permanent column
-    surfaces: [server, frontend]
+    surfaces: [frontend]
 index:
   header:
     iconContext:
