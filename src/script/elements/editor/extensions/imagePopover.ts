@@ -540,7 +540,7 @@ export class ImagePopover {
 		const badge = document.createElement("span");
 		badge.dataset.role = "image-resize-badge";
 		badge.className =
-			"pointer-events-none absolute top-1/2 left-1/2 hidden -translate-x-1/2 -translate-y-1/2 rounded-md bg-slate-900/85 px-2 py-1 font-sans text-xs font-semibold tabular-nums text-white shadow";
+			"pointer-events-none absolute top-1/2 left-1/2 hidden -translate-x-1/2 -translate-y-1/2 rounded-md bg-code/90 px-2 py-1 font-sans text-xs font-semibold tabular-nums text-code-ink shadow";
 
 		layer.append(left, right, badge);
 		this.leftHandle = left;

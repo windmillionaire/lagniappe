@@ -1,3 +1,5 @@
+{% from 'common.html' import select as ui_select %}
+
 {% macro default_form_choice(file) %}
   <div data-role="default-form">
     <label class="flex flex-row items-start gap-1 sm:text-sm text-base-dark font-semibold">
@@ -61,7 +63,7 @@
     <div data-option="existing-form"
          data-visible="{{ (choose_form.form_choice == 'existing-form' or file.form)|yesno }}"
          class="flex flex-col gap-4">
-      <div class="{{ styles.select.container }}">
+      <div class="{{ styles.select.container }}" data-role="existing-form-select">
         <h3 class="{{ styles.label.sectionHeading }}">Existing Form</h3>
         <input data-action="select-form"
                {% if file.form %}data-preload='{{ file.form.details|tojson }}'{% endif %}
@@ -74,17 +76,17 @@
       </div>
       <label class="{{ styles.label.column }}">
         <span>Multi-value separator</span>
-        <div class="{{ styles.select.wrapper }}">
-          <select name="separator" class="{{ styles.select.default }}">
-            {% set current_sep = choose_form.separator or '' %}
-            <option value="" {{ 'selected' if current_sep == '' else '' }}>Auto-detect (; | ,)</option>
-            <option value=";" {{ 'selected' if current_sep == ';' else '' }}>Semicolon (;)</option>
-            <option value="|" {{ 'selected' if current_sep == '|' else '' }}>Pipe (|)</option>
-            <option value="," {{ 'selected' if current_sep == ',' else '' }}>Comma (,)</option>
-            <option value="__none__" {{ 'selected' if current_sep == '__none__' else '' }}>None (do not split)</option>
-          </select>
-          {{ render_icon("dropdown", styles.select.icon) }}
-        </div>
+        {% set current_sep = choose_form.separator or '' %}
+        {{ ui_select(name="separator",
+                     options=[
+                       ("", "Auto-detect (; | ,)"),
+                       (";", "Semicolon (;)"),
+                       ("|", "Pipe (|)"),
+                       (",", "Comma (,)"),
+                       ("__none__", "None (do not split)"),
+                     ],
+                     selected=current_sep,
+                     wrapper_role="separator-select") }}
         <span class="text-xs font-normal text-base-medium">Used when splitting multi-select columns into individual options.</span>
       </label>
     </div>

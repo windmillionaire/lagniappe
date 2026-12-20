@@ -494,27 +494,27 @@
 	}
 }
 
-/* @style badge.default */
+/* @style badge.default badge.compact badge.neutral badge.count */
 .lp-badge {
 	max-inline-size: 100%;
 	min-inline-size: 0;
 }
 
-/* @style badge.default */
+/* @style badge.default badge.compact badge.neutral badge.count */
 .lp-badge > :not(i) {
 	min-inline-size: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
 
-/* @style badge.default */
+/* @style badge.default badge.compact badge.neutral badge.count */
 .lp-badge :is(a, span) {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-/* @style badge.default task.chip.add */
+/* @style badge.default badge.compact badge.neutral badge.count task.chip.add */
 @supports (text-box: trim-both cap alphabetic) {
 	:is(.lp-badge, .task-chip-add) > :is(a, span):not(.icon),
 	.lp-badge .flex > :is(a, span):not(.icon) {
@@ -523,7 +523,7 @@
 	}
 }
 
-/* @style badge.default */
+/* @style badge.default badge.compact badge.neutral badge.count */
 .lp-badge .link-title {
 	overflow-wrap: normal;
 }

@@ -10,6 +10,9 @@ STYLES = {
 	"badge": {
 		"builder": "ring-kind-light inline-flex items-center gap-1.5 rounded-md bg-surface py-1 pr-2.5 pl-2 text-sm/6 font-medium whitespace-nowrap text-base-default ring ring-inset sm:text-xs/5",
 		"default": "lp-badge ring-kind-light inline-flex min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-md bg-surface py-1 pl-2 pr-2.5 text-sm/6 font-medium whitespace-nowrap text-kind-default ring ring-inset",
+		"compact": "lp-badge ring-kind-light inline-flex min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-md bg-kind-bg px-2 py-0.5 text-xs/5 font-semibold whitespace-nowrap text-kind-default ring ring-inset",
+		"neutral": "lp-badge inline-flex min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-md bg-base-bg px-2 py-0.5 text-xs/5 font-medium whitespace-nowrap text-base-medium ring-1 ring-inset ring-base-light/60",
+		"count": "lp-badge inline-flex min-w-5 items-center justify-center rounded-md bg-kind-solid px-1.5 py-0.5 text-xs/4 font-bold tabular-nums text-white",
 		"icon": "icon-base text-kind-default"
 	},
 	"builder": {
@@ -357,7 +360,6 @@ STYLES = {
 	},
 	"siteSettings": {
 		"migration": {
-			"releaseSummary": "cursor-pointer font-semibold",
 			"migrationList": "mt-1 space-y-2 pl-3",
 			"completion": "text-xs text-base-medium",
 			"attemptList": "mt-1 space-y-1 text-xs text-base-medium"

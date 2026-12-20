@@ -38,6 +38,24 @@ badge:
     surfaces: [server, frontend]
     hooks: [lp-badge]
     css: [src/style/content.css]
+  compact:
+    classes: lp-badge ring-kind-light inline-flex min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-md bg-kind-bg px-2 py-0.5 text-xs/5 font-semibold whitespace-nowrap text-kind-default ring ring-inset
+    intent: compact kind-tinted status or metadata badge with optical text-box centering
+    surfaces: [server, frontend]
+    hooks: [lp-badge]
+    css: [src/style/content.css]
+  neutral:
+    classes: lp-badge inline-flex min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-md bg-base-bg px-2 py-0.5 text-xs/5 font-medium whitespace-nowrap text-base-medium ring-1 ring-inset ring-base-light/60
+    intent: compact neutral metadata badge with optical text-box centering
+    surfaces: [server, frontend]
+    hooks: [lp-badge]
+    css: [src/style/content.css]
+  count:
+    classes: lp-badge inline-flex min-w-5 items-center justify-center rounded-md bg-kind-solid px-1.5 py-0.5 text-xs/4 font-bold tabular-nums text-white
+    intent: compact squarish numeric counter badge with optical text-box centering
+    surfaces: [server, frontend]
+    hooks: [lp-badge]
+    css: [src/style/content.css]
   icon:
     classes: icon-base text-kind-default
     intent: icon presentation within badge
@@ -260,11 +278,11 @@ disclosure:
   summary:
     classes: "flex min-h-9 w-full cursor-pointer list-none items-center justify-between gap-3 sm:min-h-0 [&::-webkit-details-marker]:hidden"
     intent: shared summary row for native details accordions with right-aligned rotating chevron
-    surfaces: [server]
+    surfaces: [server, frontend]
   chevron:
     classes: shrink-0 text-base-medium transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180
     intent: right-aligned Material disclosure chevron that rotates when its parent details element opens
-    surfaces: [server]
+    surfaces: [server, frontend]
 
 dropdown:
   divider:
@@ -1198,10 +1216,6 @@ error:
 
 siteSettings:
   migration:
-    releaseSummary:
-      classes: cursor-pointer font-semibold
-      intent: expandable release heading within site migration history
-      surfaces: [frontend]
     migrationList:
       classes: mt-1 space-y-2 pl-3
       intent: ordered migrations within one site release

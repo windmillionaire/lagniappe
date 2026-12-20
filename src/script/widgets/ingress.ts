@@ -48,7 +48,8 @@ interface IngressStageAction {
 	operation(): Promise<IngressStageResponse | null | undefined>;
 	pausePolling?: boolean;
 }
-type IngressStageControl = SelectBox | FacetsBox;
+type IngressStageControl =
+	SelectBox | FacetsBox | { destroy(): void; clear?(): void };
 interface IngressStageSettings {
 	target: HTMLFormElement | null;
 	destroyables: IngressStageControl[];
@@ -491,14 +492,43 @@ export class ImportData extends Widget<
 
 	_setChooseForm() {
 		const settings = this.stageSettings;
-		const selectButton = settings?.target?.querySelector<HTMLElement>(
-			"[data-option='existing-form']",
-		);
-		if (!settings || !selectButton) return;
-		const selectForm = new FacetsBox(selectButton);
+		const formHost =
+			settings?.target?.querySelector<HTMLElement>(
+				"[data-role='existing-form-select']",
+			) ??
+			settings?.target?.querySelector<HTMLElement>(
+				"[data-option='existing-form']",
+			);
+		if (!settings || !formHost) return;
+		const selectForm = new FacetsBox(formHost);
 
 		selectForm.init();
 		settings.destroyables.push(selectForm);
+
+		const separatorHost = settings.target?.querySelector<HTMLElement>(
+			"[data-role='separator-select'][lp-select]",
+		);
+		if (separatorHost) {
+			const nativeSelect =
+				separatorHost.querySelector<HTMLSelectElement>("select");
+			const selectedOption = nativeSelect
+				? Array.from(nativeSelect.options).find(
+						(option) =>
+							option.hasAttribute("selected") &&
+							!option.hidden &&
+							!option.disabled,
+					)
+				: null;
+			const separatorBox = new SelectBox(separatorHost);
+			separatorBox.init();
+			if (selectedOption && separatorBox.values.size === 0) {
+				separatorBox.values.add(selectedOption.value);
+				separatorBox.updateSelect(true);
+			}
+			settings.destroyables.push({
+				destroy: () => separatorBox.destroy(),
+			});
+		}
 	}
 
 	_setChooseParent() {

@@ -22,7 +22,8 @@ class IngressWizard:
     CREATE_PARENT = "[data-option='create-parent']"
     EXISTING_PARENT = "[data-option='existing-parent']"
     USE_COLUMNS_FORM = "[data-option='use-columns']"
-    EXISTING_FORM = "[data-option='existing-form']"
+    EXISTING_FORM = "[data-role='existing-form-select']"
+    SEPARATOR = "[data-role='separator-select']"
     ASSIGN_COLUMNS_TABLE = "[data-section='assign-columns']"
     PAGE_FORM_INDEX = "[data-section='page-form-index']"
     COMPLETED_RESULTS = "[data-role='completed']"
@@ -136,10 +137,10 @@ class IngressWizard:
             Select(self.progress.locator(self.EXISTING_FORM)).select_by_name(name)
 
     def select_separator(self, value):
-        selector = self.progress.locator("select[name='separator']")
-        expect(selector).to_be_visible()
+        host = self.progress.locator(self.SEPARATOR)
+        expect(host.locator("input[role='combobox']")).to_be_visible()
         with self.page.expect_response("**/update"):
-            selector.select_option(value)
+            Select(host).select_by_key(value)
 
     def column_row(self, column_label):
         row = self.progress.get_by_role("row", name=column_label, exact=True)

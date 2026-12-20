@@ -1,3 +1,4 @@
+import { initSelectBoxes, type SelectBox } from "../elements/combobox/index.ts";
 import { primitives, wrapDateInput } from "../elements/primitives.ts";
 import { STYLES } from "../generated/styles.mjs";
 import { Disposables } from "../shared/disposables.ts";
@@ -362,6 +363,7 @@ export default class TaskHistoryView extends ShellView {
 	declare _columnsToggleGuard: ReturnType<typeof createTriggerToggleGuard>;
 	declare _activeDialog: HTMLDialogElement | null;
 	declare _activeDetailForm: { destroy(): void } | null;
+	declare _selectBoxes: SelectBox[];
 
 	constructor(node: ViewRoot) {
 		super(node);
@@ -377,6 +379,7 @@ export default class TaskHistoryView extends ShellView {
 		this._reorderSort = null;
 		this._columnFilters = new Map();
 		this._openSortColumnId = null;
+		this._selectBoxes = [];
 		this._openMobileSortColumns = new Set();
 		this._page = 1;
 		this._pageSize = 50;
@@ -563,6 +566,12 @@ export default class TaskHistoryView extends ShellView {
 			this._applyFiltersAndRender();
 		});
 
+		this._selectBoxes.push(
+			...initSelectBoxes(
+				this.elt,
+				"[data-role='history-page-size-select'][lp-select]",
+			),
+		);
 		const pageSizeSelect = this.elt.querySelector<HTMLSelectElement>(
 			"[data-role='history-page-size']",
 		);
@@ -2649,6 +2658,10 @@ export default class TaskHistoryView extends ShellView {
 		this._tableAggregationPromise = null;
 		this._tableScrollOverflow?.destroy();
 		this._tableScrollOverflow = null;
+		for (const selectBox of this._selectBoxes) {
+			selectBox.destroy();
+		}
+		this._selectBoxes = [];
 		this._disposables.dispose();
 		super.destroy();
 	}

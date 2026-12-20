@@ -207,6 +207,19 @@
   {%- endif -%}
 {% endmacro %}
 
+{% macro pill(text, kind=None, icon=None, variant="compact", role=None, tag="span", extra_class="", active=None) %}
+  {%- set badge_style = styles.badge.neutral if variant == "neutral" else (styles.badge.count if variant == "count" else (styles.badge.default if variant == "default" else styles.badge.compact)) -%}
+  <{{ tag }} class="{{ badge_style }}{% if extra_class %} {{ extra_class }}{% endif %}"
+       {% if kind %}data-kind="{{ kind }}"{% endif %}
+       {% if role %}data-role="{{ role }}"{% endif %}
+       {% if active is not none %}data-active="{{ active|yesno }}"{% endif %}>
+    {%- if icon -%}
+      {{ render_icon(icon, styles.badge.icon if variant == "default" else "icon-xs") }}
+    {%- endif -%}
+    <span>{{ text }}</span>
+  </{{ tag }}>
+{% endmacro %}
+
 {% macro completed_on_badge(task) %}
   {% set date = task.properties.completed_on.column_value %}
   <div class="{{ styles.badge.default }}"

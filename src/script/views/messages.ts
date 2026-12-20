@@ -1,5 +1,6 @@
 import type { Dropdown } from "../elements/combobox/dropdown.ts";
 import type { ensureMessageComposer } from "../elements/messageComposer.ts";
+import { primitives } from "../elements/primitives.ts";
 import { STYLES } from "../generated/styles.mjs";
 import { createIcon } from "../shared/icons.ts";
 import { ENDPOINTS, request } from "../shared/index.ts";
@@ -577,10 +578,12 @@ export default class Messages extends Core {
 					name.textContent = conversation.peer.name;
 					button.appendChild(name);
 					if (conversation.unread) {
-						const unread = document.createElement("span");
-						unread.className =
-							"rounded-full bg-user-solid px-2 py-0.5 text-xs font-bold text-white";
-						unread.textContent = String(conversation.unread);
+						const unread = primitives.badge({
+							text: String(conversation.unread),
+							kind: "user",
+							variant: "count",
+							tag: "span",
+						});
 						button.appendChild(unread);
 					}
 

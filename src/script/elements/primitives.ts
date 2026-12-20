@@ -351,26 +351,127 @@ const select = (attributes: SelectAttributes) => {
 	return container;
 };
 
-const badge = (attributes: {
+type BadgeVariant = "default" | "compact" | "neutral" | "count";
+
+interface BadgeAttributes {
 	icon?: string | null;
 	text?: string | null;
-	kind: string;
+	kind?: string | null;
+	variant?: BadgeVariant;
+	role?: string | null;
+	tag?: "div" | "span";
+	classes?: string;
 	styles?: PrimitiveStyles;
-}) => {
-	const { icon, text, kind, styles = {} } = attributes;
+}
 
-	const badge = document.createElement("div");
-	badge.className = styles.badge ?? STYLES.badge.default;
-	badge.dataset.kind = kind;
+const badgeStyleFor = (variant: BadgeVariant) => {
+	switch (variant) {
+		case "compact":
+			return STYLES.badge.compact;
+		case "neutral":
+			return STYLES.badge.neutral;
+		case "count":
+			return STYLES.badge.count;
+		default:
+			return STYLES.badge.default;
+	}
+};
 
-	const badgeIcon = badge.appendChild(document.createElement("span"));
-	setIcon(badgeIcon, icon, styles.icon ?? STYLES.badge.icon);
+const badge = (attributes: BadgeAttributes) => {
+	const {
+		icon,
+		text,
+		kind,
+		variant = "default",
+		role = null,
+		tag = "div",
+		classes = "",
+		styles = {},
+	} = attributes;
+
+	const badge = document.createElement(tag);
+	const baseClass = styles.badge ?? badgeStyleFor(variant);
+	badge.className = classes ? `${baseClass} ${classes}`.trim() : baseClass;
+	if (kind) badge.dataset.kind = kind;
+	if (role) badge.dataset.role = role;
+
+	if (icon) {
+		const badgeIcon = badge.appendChild(document.createElement("span"));
+		const iconClasses =
+			styles.icon ?? (variant !== "default" ? "icon-xs" : STYLES.badge.icon);
+		setIcon(badgeIcon, icon, iconClasses);
+	}
 
 	const name = badge.appendChild(document.createElement("span"));
 	name.textContent = text ?? null;
-	name.className = styles.text ?? "text-kind-default";
+	if (styles.text) {
+		name.className = styles.text;
+	} else if (variant === "default") {
+		name.className = "text-kind-default";
+	}
 
 	return badge;
+};
+
+interface DisclosureAttributes {
+	title: string | Node;
+	content?: Node | string | null;
+	open?: boolean;
+	role?: string | null;
+	detailsClass?: string;
+	summaryClass?: string;
+	bodyClass?: string;
+}
+
+const disclosure = (attributes: DisclosureAttributes) => {
+	const {
+		title,
+		content = null,
+		open = false,
+		role = null,
+		detailsClass = "group",
+		summaryClass = "",
+		bodyClass = "",
+	} = attributes;
+
+	const details = document.createElement("details");
+	const detailTokens = detailsClass.split(/\s+/).filter(Boolean);
+	if (
+		!detailTokens.some(
+			(token) => token === "group" || token.startsWith("group/"),
+		)
+	) {
+		detailTokens.unshift("group");
+	}
+	details.className = detailTokens.join(" ");
+	details.open = open;
+	if (role) details.dataset.role = role;
+
+	const summary = details.appendChild(document.createElement("summary"));
+	summary.className = summaryClass
+		? `${STYLES.disclosure.summary} ${summaryClass}`.trim()
+		: STYLES.disclosure.summary;
+
+	if (typeof title === "string") {
+		const titleSpan = document.createElement("span");
+		titleSpan.textContent = title;
+		summary.appendChild(titleSpan);
+	} else {
+		summary.appendChild(title);
+	}
+
+	const chevron = summary.appendChild(document.createElement("span"));
+	setIcon(chevron, "down", STYLES.disclosure.chevron);
+
+	let body: HTMLDivElement | null = null;
+	if (content !== null || bodyClass) {
+		body = details.appendChild(document.createElement("div"));
+		if (bodyClass) body.className = bodyClass;
+		if (typeof content === "string") body.textContent = content;
+		else if (content) body.appendChild(content);
+	}
+
+	return { details, summary, body };
 };
 
 const toggle = (attributes: ControlAttributes) => {
@@ -472,6 +573,7 @@ export const primitives = {
 	select,
 	label,
 	badge,
+	disclosure,
 	toggle,
 	loading,
 	icon,

@@ -1045,6 +1045,10 @@ if __name__ == "__main__":
         from testing.utility import style_traceability
 
         sys.exit(style_traceability.main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "ui-contracts":
+        from testing.utility import ui_contracts
+
+        sys.exit(ui_contracts.main(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "mutation-contracts":
         from testing.utility import mutation_contracts
 
@@ -1082,6 +1086,7 @@ if __name__ == "__main__":
             "test-server",
             "template-contracts",
             "style-contracts",
+            "ui-contracts",
             "upgrade-dependencies",
             "version",
         ],

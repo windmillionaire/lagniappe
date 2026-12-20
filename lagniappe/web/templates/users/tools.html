@@ -1,3 +1,4 @@
+{% from 'badge.html' import pill %}
 {% import 'controls.html' as controls %}
 {% import 'users/permissions.html' as permissions %}
 
@@ -189,11 +190,7 @@
           </span>
         </span>
         <span class="flex shrink-0 items-center gap-2">
-          <span data-role="public-status-badge"
-                data-active="{{ public_enabled|yesno }}"
-                class="inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold leading-4 {{ 'border-project-light bg-project-bg text-project-dark' if public_enabled else 'border-base-light/70 bg-base-bg text-base-medium' }}">
-            {{ 'Enabled' if public_enabled else 'Off' }}
-          </span>
+          {{ pill('Enabled' if public_enabled else 'Off', kind='project' if public_enabled else None, variant='compact' if public_enabled else 'neutral', role='public-status-badge', active=public_enabled) }}
           {{ render_icon("next", "icon-sm text-base-medium") }}
         </span>
       </button>

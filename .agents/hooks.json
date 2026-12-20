@@ -1,0 +1,16 @@
+{
+  "ui-consistency-guard": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd .. && venv/bin/python .agents/hooks/check_ui_contracts.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

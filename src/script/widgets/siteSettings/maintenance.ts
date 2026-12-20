@@ -1,4 +1,5 @@
 import { buttons } from "../../elements/buttons.ts";
+import { primitives } from "../../elements/primitives.ts";
 import { STYLES } from "../../generated/styles.mjs";
 import type { ENDPOINTS } from "../../shared/endpoints.ts";
 import { Modal, request } from "../../shared/index.ts";
@@ -618,17 +619,14 @@ export class SiteMaintenance extends SiteSetting<MaintenanceEndpoints> {
 
 		for (const [release, migrations] of releases) {
 			const releaseItem = document.createElement("li");
-			const releaseDetails = document.createElement("details");
-			releaseDetails.open = migrations.some(
-				(migration) => migration.state !== "complete",
-			);
-			const releaseSummary = document.createElement("summary");
 			const completed = migrations.filter(
 				(migration) => migration.state === "complete",
 			).length;
-			releaseSummary.textContent = `Version ${release} — ${completed}/${migrations.length} completed`;
-			releaseSummary.className = STYLES.siteSettings.migration.releaseSummary;
-			releaseDetails.appendChild(releaseSummary);
+			const { details: releaseDetails } = primitives.disclosure({
+				title: `Version ${release} — ${completed}/${migrations.length} completed`,
+				open: migrations.some((migration) => migration.state !== "complete"),
+				summaryClass: "font-semibold",
+			});
 			const migrationList = document.createElement("ul");
 			migrationList.className = STYLES.siteSettings.migration.migrationList;
 

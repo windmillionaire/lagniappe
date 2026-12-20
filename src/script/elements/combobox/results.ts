@@ -90,8 +90,8 @@ const option = (details: ResultDetails) => {
 		option.setAttribute("aria-disabled", "true");
 		option.classList.add("opacity-50", "cursor-not-allowed");
 	}
-	if (details.id) {
-		option.id = details.id;
+	if (details.id !== undefined) {
+		if (details.id) option.id = details.id;
 		option.dataset.id = details.id;
 	}
 

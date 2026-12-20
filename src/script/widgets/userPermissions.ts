@@ -1,4 +1,5 @@
 import type { FormSubmitOptions } from "../forms/controller.ts";
+import { STYLES } from "../generated/styles.mjs";
 import type { FormRevisionResponse } from "../types/forms";
 import { FormWidget, type FormWidgetSettings } from "./base/formWidget.ts";
 
@@ -19,10 +20,12 @@ export class PublicPermissions extends FormWidget {
 		if (!badge) return;
 		const active = this.target.dataset.active === "true";
 		badge.dataset.active = String(active);
-		badge.textContent = active ? "Enabled" : "Off";
-		badge.className = active
-			? "inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold leading-4 border-project-light bg-project-bg text-project-dark"
-			: "inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold leading-4 border-base-light/70 bg-base-bg text-base-medium";
+		if (active) badge.dataset.kind = "project";
+		else delete badge.dataset.kind;
+		badge.className = active ? STYLES.badge.compact : STYLES.badge.neutral;
+		const label = document.createElement("span");
+		label.textContent = active ? "Enabled" : "Off";
+		badge.replaceChildren(label);
 	}
 
 	onAfterMountCommit() {

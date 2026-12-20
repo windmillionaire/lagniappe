@@ -100,7 +100,7 @@
     {%- if task_files -%}
       <li data-role="task-files-section" class="list-none">
         <details class="group">
-          <summary class="flex cursor-pointer list-none items-center justify-between gap-2 bg-base-bg px-4 py-3 font-semibold text-base-dark select-none [&::-webkit-details-marker]:hidden">
+          <summary class="{{ styles.disclosure.summary }} bg-base-bg px-4 py-3 font-semibold text-base-dark select-none">
             <span class="flex items-center gap-2">
               <span>From tasks</span>
               <span class="inline-flex items-center rounded-md border border-base-light/60 bg-surface px-1.5 py-0.5 text-xs font-semibold leading-4 text-base-medium">{{ task_files|length }}</span>

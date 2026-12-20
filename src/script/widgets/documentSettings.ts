@@ -227,16 +227,14 @@ export class DocumentSettings extends FormWidget {
 		summary.className = "min-w-0 text-sm text-base-dark";
 		const headingRow = document.createElement("div");
 		headingRow.className = "flex flex-wrap items-center gap-2";
-		const statusBadge = document.createElement("span");
-		statusBadge.dataset.role = "public-status-badge";
-		statusBadge.dataset.kind = this.kind;
-		statusBadge.className =
-			"inline-flex items-center gap-1 rounded-full border border-kind-light bg-kind-bg px-2 py-0.5 text-xs font-semibold text-kind-default";
-		const badgeIcon = document.createElement("span");
-		setIcon(badgeIcon, "public", "icon-sm");
-		const badgeText = document.createElement("span");
-		badgeText.textContent = "Public";
-		statusBadge.append(badgeIcon, badgeText);
+		const statusBadge = primitives.badge({
+			icon: "public",
+			text: "Public",
+			kind: this.kind,
+			variant: "compact",
+			role: "public-status-badge",
+			tag: "span",
+		});
 		const lead = document.createElement("span");
 		lead.className = "font-semibold";
 		lead.textContent = `This ${label} is public.`;
