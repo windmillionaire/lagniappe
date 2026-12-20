@@ -11,7 +11,7 @@ Related:
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 
 def local_now() -> datetime:
@@ -49,3 +49,12 @@ def local_postponed_next_week_iso(weekday_offset: int = 0) -> str:
 def local_date_from_utc_datetime(utc_datetime: datetime) -> date:
     """Local date from a UTC datetime."""
     return utc_datetime.astimezone().date()
+
+
+def local_datetime_utc(days: int = 0) -> datetime:
+    """Current local wall-clock time plus *days*, converted to an aware UTC datetime.
+
+    Use when seeding entities programmatically outside a Flask request context so
+    ``due_date`` lands on the intended local calendar day even after UTC midnight.
+    """
+    return (local_now() + timedelta(days=days)).astimezone(UTC)

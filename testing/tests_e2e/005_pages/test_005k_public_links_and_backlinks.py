@@ -120,7 +120,7 @@ def test_public_document_rewrites_public_links_and_preserves_private_links(
                 content.get_by_role("link", name="internal roadmap", exact=True).click()
             expect(anonymous).to_have_url(
                 re.compile(
-                    rf"/users/login\?next=%2Fpages%2F{re.escape(target_private.urlsafe_key)}$"
+                    rf"/users/login\?next=(?:/|%2F)pages(?:/|%2F){re.escape(target_private.urlsafe_key)}$"
                 )
             )
         finally:

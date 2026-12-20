@@ -62,6 +62,7 @@ from testing.utility.local_time import (
     local_date_from_utc_datetime,
     local_date_iso,
     local_date_plus_days_iso,
+    local_datetime_utc,
     local_postponed_next_week_iso,
     local_today,
 )
@@ -473,7 +474,7 @@ def test_home_task_scope_tabs_recurring_create_and_undo_toast(get_user):
         overdue_task.key,
         request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
     )
-    overdue_entity.due_date = local_date_plus_days_iso(-2)
+    overdue_entity.due_date = local_datetime_utc(-2)
     overdue_entity.save()
 
     due_task = Task(
