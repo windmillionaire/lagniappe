@@ -431,6 +431,7 @@ def test_home_task_scope_tabs_recurring_create_and_undo_toast(get_user):
             admin=True,
         )
     )
+    overdue_task_name = f"Overdue Task {uuid4().hex[:8]}"
     due_task_name = f"Due Soon Task {uuid4().hex[:8]}"
     undated_task_name = f"Undated Task {uuid4().hex[:8]}"
     recurring_task_name = f"Recurring Create Task {uuid4().hex[:8]}"
@@ -459,7 +460,22 @@ def test_home_task_scope_tabs_recurring_create_and_undo_toast(get_user):
     assert saved_recurring.properties.recurring.section.get("interval") == 1
     assert saved_recurring.properties.recurring.section.get("unit") == "day"
 
-    # 2. Seed one non-recurring task due today and one undated task.
+    # 2. Seed one overdue task, one non-recurring task due today, and one undated task.
+    overdue_task = Task(
+        user=user,
+        definition=TaskDefinition(
+            name=overdue_task_name,
+            origin=SitePages.HOME,
+            due_date=DueDates.personal_task_due_today,
+        ),
+    ).create()
+    overdue_entity = Entities.fetch_one(
+        overdue_task.key,
+        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+    )
+    overdue_entity.due_date = local_date_plus_days_iso(-2)
+    overdue_entity.save()
+
     due_task = Task(
         user=user,
         definition=TaskDefinition(
@@ -479,20 +495,25 @@ def test_home_task_scope_tabs_recurring_create_and_undo_toast(get_user):
     home = user.go(SitePages.HOME)
     task_list_el = home.task_list.list
     expect(home.task_list.get_item(due_task)).to_be_visible()
+    expect(home.task_list.get_item(overdue_task)).to_have_count(0)
     expect(home.task_list.get_item(undated_task)).to_have_count(0)
 
-    # 3. Switch scope tabs: No Due Date shows only undated; All shows both.
+    # 3. Switch scope tabs: Overdue shows overdue; No Due Date shows undated; Due Soon shows today's task.
+    with user.page.expect_response("**/l/get/tasks?scope=overdue"):
+        task_list_el.locator(
+            "[data-role='task-scope'][data-scope='overdue']"
+        ).click()
+    expect(home.task_list.get_item(overdue_task)).to_be_visible()
+    expect(home.task_list.get_item(due_task)).to_have_count(0)
+    expect(home.task_list.get_item(undated_task)).to_have_count(0)
+
     with user.page.expect_response("**/l/get/tasks?scope=unscheduled"):
         task_list_el.locator(
             "[data-role='task-scope'][data-scope='unscheduled']"
         ).click()
     expect(home.task_list.get_item(undated_task)).to_be_visible()
     expect(home.task_list.get_item(due_task)).to_have_count(0)
-
-    with user.page.expect_response("**/l/get/tasks?scope=all"):
-        task_list_el.locator("[data-role='task-scope'][data-scope='all']").click()
-    expect(home.task_list.get_item(undated_task)).to_be_visible()
-    expect(home.task_list.get_item(due_task)).to_be_visible()
+    expect(home.task_list.get_item(overdue_task)).to_have_count(0)
 
     with user.page.expect_response("**/l/get/tasks?scope=due"):
         task_list_el.locator("[data-role='task-scope'][data-scope='due']").click()

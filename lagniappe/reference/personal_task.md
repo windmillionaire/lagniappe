@@ -38,18 +38,18 @@ Tasks created from **Home → Tasks (+)** (or promoted from a Home text note via
 ## Creating and viewing tasks on Home
 
 - **New Task composer**: Open **Home → Tasks (+)** to enter a **Name**, optional **Description**, and optional **Schedule** (one-time due date or repeating rule), then click **Create Personal Task**.
-- **Tasks outside the active tab**: Creating a task that falls outside your currently selected tab (for example, an undated or far-future task while viewing **Due Soon**, or a dated task while viewing **No Due Date**) shows a confirmation banner with a **View on My Page** link.
-- **Two different Home badges**: The **Tasks** card badge counts overdue and next-7-day tasks; the **My Page** row badge counts **all** incomplete tasks owned by or assigned to your user page (including undated and far-future tasks).
+- **Tasks outside the active tab**: Creating a task that falls outside your currently selected tab (for example, an undated, overdue, or far-future task while viewing **Due Soon**, or a dated task while viewing **No Due Date**) shows a confirmation banner with a **View on My Page** link.
+- **Two different Home badges**: The **Tasks** card badge reflects the active Home Tasks tab (showing `10+` when more than one page exists); the **My Page** row badge counts **all** incomplete tasks owned by or assigned to your user page (including undated and far-future tasks).
 
 ### Scope tabs in Home Tasks
 
-Switch between three views (remembered per account in your browser; requires a live connection to switch); when permitted, an **All Active Tasks →** link at the bottom of the panel opens the full `/tasks` index table:
+Switch between three paginated views (10 tasks per page with **Previous** / **Next** controls; your selected tab is remembered per account in your browser and requires a live connection to switch). Use **All Active Tasks →** at the bottom of the panel to open the full `/tasks/index` table:
 
 | Tab | What it shows |
 | --- | --- |
-| **Due Soon** *(default)* | All incomplete tasks you can view or are assigned to that are **overdue or due within the next 7 days**, grouped under date headers (`Yesterday`, `Today`, `Tomorrow`, or date) — including shared workspace tasks (`Page / Task Name`). |
-| **All** | All open tasks assigned to you, ordered by due date first followed by undated tasks under a **No due date** header. |
-| **No Due Date** | Open assigned tasks that have no due date yet, newest first. |
+| **Overdue** | Incomplete tasks you can view or are assigned to with a due date before today, oldest first, grouped under date headers (`Yesterday` or date). |
+| **Due Soon** *(default)* | Incomplete tasks you can view or are assigned to due **today through the next 7 days**, grouped under date headers (`Today`, `Tomorrow`, or date) — including shared workspace tasks (`Page / Task Name`). |
+| **No Due Date** | Incomplete tasks with no due date yet, most recently updated first. |
 
 ## Snoozing, completing, Undo, and working offline
 

@@ -72,6 +72,7 @@ from lagniappe.core.tools.polling.projections import (
     channel_revisions,
     render_operation_statuses,
 )
+from lagniappe.core.tools.tasks import scheduling
 from lagniappe.core.tools.tasks.ordering import page_task_roots
 
 
@@ -1219,8 +1220,12 @@ def home_task_removed(task: models.Task | None = None) -> tuple[Response, int]:
     count = visible_user_task_count(cast("models.User", current_user))
     payload: dict[str, object] = {"removed": True, "count": count}
     if task is not None:
+        due = task.properties.due_date.value
         payload["name"] = task.name
-        payload["scheduled"] = task.properties.due_date.value is not None
+        payload["scheduled"] = due is not None
+        payload["overdue"] = scheduling.task_in_home_scope(
+            due, "overdue", user=cast("models.User", current_user)
+        )
         payload["completed"] = bool(task.completed)
         payload["recurring"] = bool(task.schedule)
     return jsonify(payload), 200

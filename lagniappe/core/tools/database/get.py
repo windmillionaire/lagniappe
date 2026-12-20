@@ -460,6 +460,8 @@ def _fetch_tasks(
     *,
     order: str = "-modified",
     due_date: Literal["any", "present", "missing"] = "any",
+    due_after: datetime | None = None,
+    due_before: datetime | None = None,
 ) -> Results[Entity]:
     if (
         Restriction.is_denied(kwargs.get("hashes"))
@@ -475,7 +477,10 @@ def _fetch_tasks(
         kwargs.get("assigned_to"),
     )
     if due_date == "present":
-        f.ge("due_date", _TASK_DUE_MIN)
+        lower = due_after if due_after is not None else _TASK_DUE_MIN
+        f.ge("due_date", lower)
+        if due_before is not None:
+            f.lt("due_date", due_before)
     elif due_date == "missing":
         f.is_null("due_date")
 
@@ -580,6 +585,53 @@ def user_task_count(page: _Keyed) -> int:
 def user_open_tasks(page: _Keyed) -> list[Entity]:
     """Fetch active incomplete tasks owned by or assigned to a page."""
     return Query(KINDS.instances).filter(_user_open_tasks_filter(page)).fetch_all()
+
+
+def home_tasks(
+    scope: str,
+    *,
+    start_cursor: str | None = None,
+    limit: int = 10,
+    hashes: QueryHashes = Restriction.UNRESTRICTED,
+    assigned_to: Identifier = None,
+    due_after: datetime | None = None,
+    due_before: datetime | None = None,
+) -> Results[Entity]:
+    """Fetch one paginated slice of Home tasks for ``overdue``, ``due``, or ``unscheduled``."""
+    if Restriction.is_denied(hashes) and assigned_to is None:
+        return _empty_results()
+
+    filters: TaskFilters = {
+        "hashes": hashes,
+        "completed": False,
+        "assigned_to": assigned_to,
+    }
+    if scope == "unscheduled":
+        return _fetch_tasks(
+            start_cursor,
+            limit,
+            filters,
+            order="-modified",
+            due_date="missing",
+        )
+    if scope == "overdue":
+        return _fetch_tasks(
+            start_cursor,
+            limit,
+            filters,
+            order="due_date",
+            due_date="present",
+            due_before=due_before,
+        )
+    return _fetch_tasks(
+        start_cursor,
+        limit,
+        filters,
+        order="due_date",
+        due_date="present",
+        due_after=due_after,
+        due_before=due_before,
+    )
 
 
 def due_tasks(

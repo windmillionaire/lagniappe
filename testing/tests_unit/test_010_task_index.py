@@ -97,6 +97,124 @@ def test_due_tasks_does_not_add_requires_filter_for_unrestricted(monkeypatch):
 
 
 @pytest.mark.unit
+def test_home_tasks_query_builds_expected_bounds_and_order(monkeypatch):
+    from lagniappe.core.tools.database.filter import Results
+
+    captured = []
+
+    class FakeQuery:
+        def __init__(self, kind):
+            self.record = {"kind": kind, "limit": None, "cursor": None}
+
+        def filter(self, filter_builder):
+            self.record["filter"] = filter_builder
+            return self
+
+        def order(self, ordering):
+            self.record["order"] = ordering
+            return self
+
+        def limit(self, value):
+            self.record["limit"] = value
+            return self
+
+        def cursor(self, value):
+            self.record["cursor"] = value
+            return self
+
+        def fetch(self):
+            captured.append(self.record)
+            return Results([], "next-c")
+
+    monkeypatch.setattr(database_get, "Query", FakeQuery)
+
+    today = datetime(2026, 12, 18, 0, 0, tzinfo=UTC)
+    next_week = datetime(2026, 12, 26, 0, 0, tzinfo=UTC)
+
+    res_overdue = database_get.home_tasks(
+        "overdue",
+        start_cursor="c0",
+        limit=10,
+        hashes=database_get.Restriction.UNRESTRICTED,
+        due_before=today,
+    )
+    assert res_overdue.next_cursor == "next-c"
+    overdue_conds = [
+        (c.property_name, c.operator, c.value)
+        for c in captured[-1]["filter"]._conditions
+    ]
+    assert ("due_date", ">=", database_get._TASK_DUE_MIN) in overdue_conds
+    assert ("due_date", "<", today) in overdue_conds
+    assert captured[-1]["order"] == "due_date"
+    assert captured[-1]["limit"] == 10
+    assert captured[-1]["cursor"] == "c0"
+
+    database_get.home_tasks(
+        "due",
+        limit=10,
+        hashes=database_get.Restriction.UNRESTRICTED,
+        due_after=today,
+        due_before=next_week,
+    )
+    due_conds = [
+        (c.property_name, c.operator, c.value)
+        for c in captured[-1]["filter"]._conditions
+    ]
+    assert ("due_date", ">=", today) in due_conds
+    assert ("due_date", "<", next_week) in due_conds
+    assert captured[-1]["order"] == "due_date"
+
+    database_get.home_tasks(
+        "unscheduled",
+        limit=10,
+        hashes=database_get.Restriction.UNRESTRICTED,
+    )
+    uns_conds = [
+        (c.property_name, c.operator, c.value)
+        for c in captured[-1]["filter"]._conditions
+    ]
+    assert ("due_date", "=", None) in uns_conds
+    assert captured[-1]["order"] == "-modified"
+
+
+@pytest.mark.unit
+def test_task_in_home_scope_respects_user_timezone_boundaries(monkeypatch):
+    from lagniappe.core.tools.tasks import scheduling
+
+    # Viewer in America/Chicago (UTC-6 in December) at 2026-12-18 22:00 local (2026-12-19 04:00 UTC).
+    monkeypatch.setattr(
+        scheduling,
+        "user_today",
+        lambda _user=None: datetime(
+            2026,
+            12,
+            18,
+            0,
+            0,
+            tzinfo=__import__("zoneinfo").ZoneInfo("America/Chicago"),
+        ),
+    )
+
+    today_start, due_soon_end = scheduling.home_task_window_bounds()
+    assert today_start == datetime(2026, 12, 18, 6, 0, tzinfo=UTC)
+    assert due_soon_end == datetime(2026, 12, 26, 6, 0, tzinfo=UTC)
+
+    yesterday_late = datetime(2026, 12, 18, 5, 59, tzinfo=UTC)  # Dec 17 23:59 Chicago
+    today_early = datetime(2026, 12, 18, 6, 0, tzinfo=UTC)  # Dec 18 00:00 Chicago
+    day_seven_late = datetime(2026, 12, 26, 5, 59, tzinfo=UTC)  # Dec 25 23:59 Chicago
+    day_eight_early = datetime(2026, 12, 26, 6, 0, tzinfo=UTC)  # Dec 26 00:00 Chicago
+
+    assert scheduling.task_in_home_scope(yesterday_late, "overdue") is True
+    assert scheduling.task_in_home_scope(yesterday_late, "due") is False
+    assert scheduling.task_in_home_scope(today_early, "overdue") is False
+    assert scheduling.task_in_home_scope(today_early, "due") is True
+    assert scheduling.task_in_home_scope(day_seven_late, "due") is True
+    assert scheduling.task_in_home_scope(day_eight_early, "due") is False
+    assert scheduling.task_in_home_scope(None, "unscheduled") is True
+    assert scheduling.task_in_home_scope(today_early, "unscheduled") is False
+
+
+@pytest.mark.unit
 def test_task_index(get_test_entities):
     """Test TaskIndex produces correct column structure for UI.
 

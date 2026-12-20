@@ -13,7 +13,7 @@ registerHooks({
 	},
 });
 
-test("test_home_task_list_scopes_persist_route_and_undated_headers", async (t) => {
+test("test_home_task_list_scopes_persist_paginate_and_fallback_legacy_all", async (t) => {
 	const dom = createBrowser(t, {
 		html: `
 			<div lp-view data-kind="home" data-user="u-scope">
@@ -21,13 +21,16 @@ test("test_home_task_list_scopes_persist_route_and_undated_headers", async (t) =
 					<button type="button" lp-show="tasks:HomeTaskList" data-toggle="true">
 						<div data-role="task-count">0</div>
 					</button>
+					<div data-role="task-feedback" data-visible="false">
+						<span data-role="task-feedback-text"></span>
+					</div>
 					<form data-widget="CreateUserTask">
 						<input type="hidden" name="scope" value="due" data-role="task-scope-input">
 					</form>
-					<div data-widget="HomeTaskList" data-route="/l/get/tasks" data-scope="due" data-visible="true">
+					<div data-widget="HomeTaskList" data-route="/l/get/tasks" data-scope="due" data-has-more="false" data-has-back="false" data-visible="true">
 						<fieldset data-role="task-scope-bar">
+							<label data-role="task-scope" data-scope="overdue" data-active="false"><input type="radio" name="home-task-scope" value="overdue"></label>
 							<label data-role="task-scope" data-scope="due" data-active="true"><input type="radio" name="home-task-scope" value="due" checked></label>
-							<label data-role="task-scope" data-scope="all" data-active="false"><input type="radio" name="home-task-scope" value="all"></label>
 							<label data-role="task-scope" data-scope="unscheduled" data-active="false"><input type="radio" name="home-task-scope" value="unscheduled"></label>
 						</fieldset>
 						<p data-role="task-empty" hidden></p>
@@ -37,6 +40,9 @@ test("test_home_task_list_scopes_persist_route_and_undated_headers", async (t) =
 			</div>
 		`,
 	});
+
+	// Legacy saved "all" preference falls back cleanly to "due".
+	localStorage.setItem("home-task-scope:u-scope", JSON.stringify("all"));
 
 	const requestedRoutes = [];
 	const { HomeTaskList } = await esmock(
@@ -54,6 +60,42 @@ test("test_home_task_list_scopes_persist_route_and_undated_headers", async (t) =
 		},
 	);
 
+	const makeFragment = ({
+		scope,
+		items,
+		hasMore = false,
+		hasBack = false,
+		nextCursor = "",
+	}) => {
+		const frag = document.createElement("div");
+		const listItems = items
+			.map(
+				(item) =>
+					`<li lp-entity data-key="${item.key}" data-due-date="${item.dueDate}">${item.name}</li>`,
+			)
+			.join("");
+		const pagination =
+			hasMore || hasBack
+				? `<div data-role="task-pagination">
+						${hasBack ? `<button type="button" lp-control="previous" data-route="/l/get/tasks?scope=${scope}"></button>` : ""}
+						${hasMore ? `<button type="button" lp-control="next" data-route="/l/get/tasks?scope=${scope}&cursor=${nextCursor}"></button>` : ""}
+				   </div>`
+				: "";
+		frag.innerHTML = `
+			<div data-widget="HomeTaskList" data-route="/l/get/tasks" data-scope="${scope}" data-has-more="${hasMore}" data-has-back="${hasBack}" data-visible="true">
+				<fieldset data-role="task-scope-bar">
+					<label data-role="task-scope" data-scope="overdue" data-active="${scope === "overdue"}"><input type="radio" name="home-task-scope" value="overdue"></label>
+					<label data-role="task-scope" data-scope="due" data-active="${scope === "due"}"><input type="radio" name="home-task-scope" value="due"></label>
+					<label data-role="task-scope" data-scope="unscheduled" data-active="${scope === "unscheduled"}"><input type="radio" name="home-task-scope" value="unscheduled"></label>
+				</fieldset>
+				<p data-role="task-empty" hidden></p>
+				<ul data-role="task-items">${listItems}</ul>
+				${pagination}
+			</div>
+		`;
+		return frag;
+	};
+
 	const tasksElt = document.querySelector("#tasks");
 	const target = tasksElt.querySelector("[data-widget='HomeTaskList']");
 	const widget = new HomeTaskList({
@@ -66,21 +108,20 @@ test("test_home_task_list_scopes_persist_route_and_undated_headers", async (t) =
 			syncHomeSectionState() {},
 			async _refreshHomeWidget(_comp, w) {
 				requestedRoutes.push(w.route);
-				const frag = document.createElement("div");
-				frag.innerHTML = `
-					<div data-widget="HomeTaskList" data-route="/l/get/tasks" data-scope="${w.scope}" data-visible="true">
-						<fieldset data-role="task-scope-bar">
-							<label data-role="task-scope" data-scope="due" data-active="${w.scope === "due"}"><input type="radio" name="home-task-scope" value="due"></label>
-							<label data-role="task-scope" data-scope="all" data-active="${w.scope === "all"}"><input type="radio" name="home-task-scope" value="all"></label>
-							<label data-role="task-scope" data-scope="unscheduled" data-active="${w.scope === "unscheduled"}"><input type="radio" name="home-task-scope" value="unscheduled"></label>
-						</fieldset>
-						<p data-role="task-empty" hidden></p>
-						<ul data-role="task-items">
-							<li lp-entity data-key="t-dated" data-due-date="2026-12-20">Dated</li>
-							<li lp-entity data-key="t-undated" data-due-date="">Undated</li>
-						</ul>
-					</div>
-				`;
+				const items =
+					w.scope === "overdue"
+						? Array.from({ length: 10 }, (_, idx) => ({
+								key: `t-ov-${idx}`,
+								dueDate: "2026-12-01",
+								name: `Overdue ${idx}`,
+							}))
+						: [{ key: "t-uns-1", dueDate: "", name: "Undated" }];
+				const frag = makeFragment({
+					scope: w.scope,
+					items,
+					hasMore: w.scope === "overdue",
+					nextCursor: w.scope === "overdue" ? "ov-p2" : "",
+				});
 				w.refresh({ ok: true, html: frag });
 				return true;
 			},
@@ -93,32 +134,108 @@ test("test_home_task_list_scopes_persist_route_and_undated_headers", async (t) =
 	});
 	widget.component.active = widget;
 	widget.init();
+	assert.equal(widget.scope, "due");
 	assert.equal(widget.route, "/l/get/tasks?scope=due");
 
-	// Switch to All via radio change.
-	const allRadio = target.querySelector("input[value='all']");
-	allRadio.checked = true;
-	allRadio.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+	// Switch to Overdue via radio change -> renders past header and "10+" count badge.
+	const overdueRadio = target.querySelector("input[value='overdue']");
+	overdueRadio.checked = true;
+	overdueRadio.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
 	await new Promise((r) => setTimeout(r, 0));
 
-	assert.equal(widget.scope, "all");
-	assert.deepEqual(requestedRoutes, ["/l/get/tasks?scope=all"]);
+	assert.equal(widget.scope, "overdue");
+	assert.deepEqual(requestedRoutes, ["/l/get/tasks?scope=overdue"]);
 	assert.equal(
 		JSON.parse(localStorage.getItem("home-task-scope:u-scope")),
-		"all",
+		"overdue",
 	);
 	assert.equal(
 		tasksElt.querySelector("[data-role='task-scope-input']").value,
-		"all",
+		"overdue",
 	);
 	assert.equal(
 		tasksElt.querySelector("[data-role='task-scope-input']").defaultValue,
-		"all",
+		"overdue",
 	);
+	const countEl = tasksElt.querySelector("[data-role='task-count']");
+	assert.equal(countEl.textContent, "10+");
+	assert.equal(countEl.dataset.kind, "task");
 	const headers = Array.from(
 		widget.target.querySelectorAll("[data-role='date-header']"),
-	).map((el) => el.textContent);
-	assert.equal(headers.includes("No due date"), true);
+	);
+	assert.equal(headers.length, 1);
+	assert.equal(headers[0].dataset.due, "past");
+
+	// Paginate to page 2 of Overdue -> badge stays "10+", Previous button points back to page 1 route.
+	const paginatedUrls = [];
+	await widget.paginate(
+		"next",
+		"/l/get/tasks?scope=overdue&cursor=ov-p2",
+		async (url) => {
+			paginatedUrls.push(url);
+			return {
+				ok: true,
+				html: makeFragment({
+					scope: "overdue",
+					items: [
+						{ key: "t-ov-11", dueDate: "2026-12-05", name: "Overdue 11" },
+					],
+					hasMore: false,
+					hasBack: true,
+				}),
+			};
+		},
+	);
+	assert.deepEqual(paginatedUrls, ["/l/get/tasks?scope=overdue&cursor=ov-p2"]);
+	assert.equal(countEl.textContent, "10+");
+	assert.equal(
+		widget.target.querySelector("[lp-control='previous']").dataset.route,
+		"/l/get/tasks?scope=overdue",
+	);
+
+	// Switching scope resets pagination stack and shows exact count on single-page tab.
+	const unscheduledRadio = widget.target.querySelector(
+		"input[value='unscheduled']",
+	);
+	unscheduledRadio.checked = true;
+	unscheduledRadio.dispatchEvent(
+		new dom.window.Event("change", { bubbles: true }),
+	);
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(widget.scope, "unscheduled");
+	assert.deepEqual(widget._paginationStack, []);
+	assert.equal(countEl.textContent, "1");
+	assert.equal(
+		widget.target.querySelectorAll("[data-role='date-header']").length,
+		0,
+	);
+
+	// Verify created() feedback qualifiers across Overdue, Due Soon, and No Due Date.
+	widget.scope = "overdue";
+	widget.created({
+		removed: true,
+		name: "Pay rent",
+		scheduled: true,
+		overdue: false,
+	});
+	widget.postreconcile();
+	assert.equal(
+		tasksElt.querySelector("[data-role='task-feedback-text']").textContent,
+		"“Pay rent” saved to My Page (not overdue).",
+	);
+
+	widget.scope = "due";
+	widget.created({
+		removed: true,
+		name: "Old chore",
+		scheduled: true,
+		overdue: true,
+	});
+	widget.postreconcile();
+	assert.equal(
+		tasksElt.querySelector("[data-role='task-feedback-text']").textContent,
+		"“Old chore” saved to My Page (overdue).",
+	);
 
 	// CreateUserTask.formData always stamps the live active scope even when the hidden input was reset to "due".
 	const { CreateUserTask } = await import(

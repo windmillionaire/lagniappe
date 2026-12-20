@@ -842,13 +842,10 @@ def completion_details(
 def _home_task_response(task, scope: str | None = None):
     normalized = normalize_task_scope(scope)
     due = task.properties.due_date.value
-    if not task.completed:
-        if normalized == "all":
-            return responses.home_task(task)
-        if normalized == "unscheduled" and due is None:
-            return responses.home_task(task)
-        if normalized == "due" and scheduling.due_in_home_task_window(due):
-            return responses.home_task(task)
+    if not task.completed and scheduling.task_in_home_scope(
+        due, normalized, user=current_user
+    ):
+        return responses.home_task(task)
 
     return responses.home_task_removed(task)
 
