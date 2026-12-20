@@ -96,8 +96,8 @@ def test_assigned_tasks_on_hidden_page_appear_on_home_and_task_index(get_admin, 
 
     assignee = get_user(Users.create_user)
     home = assignee.go(SitePages.HOME)
-    expect(home.task_list.get_item(due_task)).to_be_visible()
-    expect(home.task_list.get_item(undated_task)).not_to_be_attached()
+    expect(home.task_list.find_item(due_task)).to_be_visible()
+    home.task_list.expect_absent(undated_task)
 
     task_index = assignee.go(SitePages.TASK_INDEX)
     expect(assignee.locate(task_index.TABLE_BODY)).to_have_attribute("loaded", "")
@@ -420,6 +420,7 @@ def test_task_index_shows_delayed_loading_skeleton_when_rows_are_slow(get_admin,
 # @template tasks/index.html::view_header
 # @template table.html::row
 # @template home/tasks.html::task
+# @scaffolding testing/elements/containers.py::List.find_item
 def test_task_index_due_date_completed_quick_edit_cross_view_sync_and_columns_escape(
     get_admin,
 ):
@@ -526,14 +527,16 @@ def test_task_index_due_date_completed_quick_edit_cross_view_sync_and_columns_es
         expect(reloaded_due).not_to_have_text("")
 
         home = user.go(SitePages.HOME)
-        home_item = home.task_list.get_item(task)
+        home_item = home.task_list.find_item(task)
         expect(home_item).to_be_visible()
         expect(home_item).to_have_attribute("data-due-date", today_iso)
-        tasks_button = user.page.get_by_role("button", name=re.compile(r"^Tasks \d+$"))
-        expect(tasks_button).to_be_visible()
-        tasks_match = re.search(r"(\d+)", tasks_button.text_content() or "")
-        assert tasks_match is not None
-        tasks_before = int(tasks_match.group(1))
+        expect(
+            user.page.get_by_role("button", name=re.compile(r"^Tasks \d+\+?$"))
+        ).to_be_visible()
+        user_task_count = user.locate(home.USER_TASK_COUNT)
+        expect(user_task_count).to_have_text(re.compile(r"^\d+$"))
+        user_tasks_before = int((user_task_count.text_content() or "").strip())
+        assert user_tasks_before >= 1
 
         # Toggle completed in TaskIndex and verify persistence + cross-view sync on Home & Page.
         user.go(SitePages.TASK_INDEX)
@@ -555,15 +558,10 @@ def test_task_index_due_date_completed_quick_edit_cross_view_sync_and_columns_es
         expect(user.locate(f"{TASK_ROW}[data-key='{task.key}']")).not_to_be_attached()
 
         home = user.go(SitePages.HOME)
-        expect(user.locate("#tasks [data-widget='HomeTaskList']")).to_have_attribute(
-            "loaded", ""
+        home.task_list.expect_absent(task)
+        expect(user.locate(home.USER_TASK_COUNT)).to_have_text(
+            str(user_tasks_before - 1)
         )
-        expect(
-            user.locate(f"#tasks [data-widget='HomeTaskList'] li[data-key='{task.key}']")
-        ).to_have_count(0)
-        expect(
-            user.page.get_by_role("button", name=f"Tasks {tasks_before - 1}")
-        ).to_be_visible()
 
         user.go(page)
         completed_row = page.completed_task_list.get_item(task)

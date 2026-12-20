@@ -182,7 +182,7 @@ def test_home_task_list_shows_view_only_page_tasks_without_controls(get_admin, g
     expect(complete_checkbox).to_be_disabled()
 
     home = viewer.go(SitePages.HOME)
-    home_task = home.task_list.get_item(task)
+    home_task = home.task_list.find_item(task)
     expect(home_task).to_be_visible()
     expect(home_task.locator(Task.COMPLETE_TASK_CHECKBOX)).not_to_be_attached()
     expect(home_task.locator("[data-role='change-due-date']")).not_to_be_attached()
