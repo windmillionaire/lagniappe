@@ -1,5 +1,4 @@
 {% import 'forms/access_restrictions.html' as access %}
-{% import 'pages/restrictions.html' as restrictions %}
 
 {% macro restrict_access(form) %}
   <form data-role="restrict-access" data-form-control="access-restrictions"
@@ -19,7 +18,6 @@
           to at least one to view this form and the pages or tasks that use it. Page restrictions also apply.
         </p>
       </div>
-      {{ restrictions.access_summary_card(form, "Who has access") }}
       {{ access.fields(form) }}
     </div>
     <div class="{{ styles.button.group }}" data-role="submit-group">

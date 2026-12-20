@@ -43,7 +43,7 @@ Changes remain an unsaved draft until you click **Save**. Form editing requires 
 Opens automatically whenever no field is selected; click the **Form settings** gear in the Settings column header to return to it while editing a field:
 
 - **Generate** (requires Forms **Edit** + **Create** AI access): Drafts new fields, edits titles/placeholders/option labels/column names, or updates Document blocks — it **cannot delete or convert existing saved fields** (editing the draft while generating prompts you to **Regenerate**).
-- **Access Restrictions** / **Who has access**: Administrators and the Owner edit **Administrators only** or **Group Restrictions** (saving immediately via **Save Restrictions**, independent of the draft **Save** pill; blocked if the form is used by any public page or file) and view a **Who has access** summary; non-administrators see a privacy-safe read-only **Access restrictions** summary when the form is restricted.
+- **Access Restrictions**: Administrators and the Owner edit **Administrators only** or **Group Restrictions** (saving immediately via **Save Restrictions**, independent of the draft **Save** pill; blocked if the form is used by any public page or file); non-administrators see a privacy-safe read-only **Access restrictions** summary when the form is restricted.
 
 ## Building, Undo/Redo, and Preview
 

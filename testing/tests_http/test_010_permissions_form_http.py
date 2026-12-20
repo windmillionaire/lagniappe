@@ -533,17 +533,8 @@ def test_effective_permissions_uses_disclosure_chevron_and_kind_colored_chips(
 # @template pages/restrictions.html::restrict_access
 # @template forms/restrictions.html::restrict_access
 # @template forms/access_restrictions.html::fields
-def test_restrict_access_cards_align_header_and_avoid_empty_list_or_double_label_gaps(
-    monkeypatch: pytest.MonkeyPatch,
-):
+def test_restrict_access_cards_align_header_and_avoid_empty_list_or_double_label_gaps():
     from bs4 import BeautifulSoup
-    from lagniappe.web import access_display
-
-    monkeypatch.setattr(
-        access_display,
-        "entity_access_summary",
-        lambda _entity: {"show": False},
-    )
 
     group = SimpleNamespace(urlsafe_key="grp-1", name="Reviewers")
     empty_entity = SimpleNamespace(
@@ -608,3 +599,11 @@ def test_restrict_access_cards_align_header_and_avoid_empty_list_or_double_label
     form_empty_list = form_card.select_one("ul[data-role='restricted-group-list']")
     assert form_empty_list is not None
     assert list(form_empty_list.contents) == []
+    assert form_card.select_one("[data-role='access-summary']") is None
+
+    populated_form_html = _render_permissions_macro(
+        "{% from 'forms/restrictions.html' import restrict_access %}{{ restrict_access(entity) }}",
+        entity=populated_entity,
+    )
+    populated_form_soup = BeautifulSoup(populated_form_html, "html.parser")
+    assert populated_form_soup.select_one("[data-role='access-summary']") is None
