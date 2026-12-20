@@ -1,5 +1,6 @@
 """Report batches share working entities and atomically publish their receipts."""
 from copy import deepcopy
+from datetime import UTC, datetime
 import hashlib
 import json
 from types import SimpleNamespace
@@ -564,3 +565,223 @@ def test_resolve_hydrates_cached_shallow_entity_in_place_without_losing_staged_e
     assert staged_page.description == "Staged edit"
     assert staged_page.properties.form.is_set
     assert staged_page.restricted_to == {"page_form": ["group-dm"]}
+
+
+def test_delete_completed_task_and_recreate_in_same_plan_creates_fresh_tasks(monkeypatch):
+    _patch_fake_keys(monkeypatch)
+
+    def make(kind, name):
+        row = StoredEntity(key=Key("models", name, project="test-project"))
+        row.update(type=kind, name=name, hash=name)
+        return getattr(Entities, kind.upper())(row)
+
+    category = make("category", "rpg-category")
+    project = make("project", "campaign-tracking")
+    task_form = make("form", "encounter-form")
+    task_form.form_type = "task"
+    task_form.schema = [{"id": "notes", "type": "textarea", "title": "Notes"}]
+    model = make("model_task", "npc-encounter")
+    model.project = project
+    model.form = task_form
+
+    page_a = make("page", "varkas")
+    page_a.model = category
+    page_b = make("page", "hollow-thorn")
+    page_b.model = category
+
+    old_a = make("task", "old-cultist")
+    old_a.name = "[Act 1] Cultist"
+    old_a.page = page_a
+    old_a.project = project
+    old_a.model = model
+    old_a.form = task_form
+    old_a.completed = True
+    old_a.completed_on = datetime(2026, 12, 20, tzinfo=UTC)
+    page_a._completed = [old_a]
+
+    old_b = make("task", "old-shadow")
+    old_b.name = "[Act 1] Shadow Port Contact"
+    old_b.page = page_b
+    old_b.project = project
+    old_b.model = model
+    old_b.form = task_form
+    old_b.completed = True
+    old_b.completed_on = datetime(2026, 12, 20, tzinfo=UTC)
+    page_b._completed = [old_b]
+
+    actions = [
+        # Pre-load page_a into WorkingEntities before deleting its completed task.
+        {"id": "touch_a", "type": "update_page", "data": {"entity": page_a.urlsafe_key, "changes": {"description": "Lower docks"}}},
+        {"id": "del_a", "type": "delete_task", "data": {"entity": old_a.urlsafe_key}},
+        {
+            "id": "create_a",
+            "type": "create_task",
+            "depends_on": ["del_a"],
+            "data": {
+                "name": "[Act 1] Cultist",
+                "page": page_a.urlsafe_key,
+                "project": project.urlsafe_key,
+                "model": model.urlsafe_key,
+                "form": task_form.urlsafe_key,
+                "completed": True,
+                "completed_on": "2026-12-07",
+                "submission": {"notes": "Recreated with campaign link."},
+            },
+        },
+        {"id": "del_b", "type": "delete_task", "data": {"entity": old_b.urlsafe_key}},
+        {
+            "id": "create_b",
+            "type": "create_task",
+            "depends_on": ["del_b"],
+            "data": {
+                "name": "[Act 1] Shadow Port Contact",
+                "page": page_b.urlsafe_key,
+                "project": project.urlsafe_key,
+                "model": model.urlsafe_key,
+                "form": task_form.urlsafe_key,
+                "completed": True,
+                "completed_on": "2026-12-06",
+                "submission": {"notes": "Recreated shadow port."},
+            },
+        },
+    ]
+    state = setup_case(
+        monkeypatch,
+        actions,
+        (category, project, task_form, model, page_a, page_b, old_a, old_b),
+    )
+    prepare_entity_updates(state.report.proposal, state.actor)
+    deleted_keys = []
+
+    def fake_delete(entity, **_kwargs):
+        deleted_keys.append(entity.urlsafe_key)
+        state.rows.pop(entity.urlsafe_key, None)
+
+    def fake_entities(*keys):
+        rows = []
+        for item in keys:
+            for key in (item if isinstance(item, (list, set)) else (item,)):
+                name = getattr(key, "name", key)
+                if name in state.rows:
+                    rows.append(state.rows[name].db)
+        return rows
+
+    monkeypatch.setattr(Entities, "delete", fake_delete)
+    monkeypatch.setattr("lagniappe.core.tools.database.get.entities", fake_entities)
+    monkeypatch.setattr(
+        "lagniappe.core.entities.page.database_get.page_tasks",
+        lambda page: [
+            row.db
+            for row in state.rows.values()
+            if row.entity_kind == "task" and getattr(row.page, "key", None) == page.key
+        ],
+    )
+
+    result = runner.run_report(state.report, state.actor)
+
+    assert result["status"] == "complete", state.report.error
+    assert [record["status"] for record in result["actions"]] == ["complete"] * 5
+    assert deleted_keys == [old_a.urlsafe_key, old_b.urlsafe_key]
+    assert old_a.urlsafe_key not in state.rows
+    assert old_b.urlsafe_key not in state.rows
+    created_a_id = result["actions"][2]["entity"]["id"]
+    created_b_id = result["actions"][4]["entity"]["id"]
+    assert created_a_id != old_a.urlsafe_key
+    assert created_b_id != old_b.urlsafe_key
+    assert state.rows[created_a_id].entity_kind == "task"
+    assert state.rows[created_b_id].entity_kind == "task"
+    assert state.rows[created_a_id].completed is True
+    assert state.rows[created_b_id].completed is True
+    assert state.rows[created_a_id].submission == {"notes": "Recreated with campaign link."}
+    assert state.rows[created_b_id].submission == {"notes": "Recreated shadow port."}
+    assert state.rows[page_a.urlsafe_key].description == "Lower docks"
+    assert not any(row.entity_kind == "task_history" for row in state.rows.values())
+
+
+def test_delete_receipt_is_not_rolled_back_when_later_action_fails(monkeypatch):
+    _patch_fake_keys(monkeypatch)
+
+    def make(kind, name):
+        row = StoredEntity(key=Key("models", name, project="test-project"))
+        row.update(type=kind, name=name, hash=name)
+        return getattr(Entities, kind.upper())(row)
+
+    page = make("page", "target-page")
+    task = make("task", "task-to-delete")
+    task.page = page
+
+    actions = [
+        {"id": "del_task", "type": "delete_task", "data": {"entity": task.urlsafe_key}},
+        {
+            "id": "bad_update",
+            "type": "update_task",
+            "data": {"entity": "missing-task-id", "changes": {"description": "Will skip"}},
+        },
+        create("project", "after-delete"),
+    ]
+    state = setup_case(monkeypatch, actions, (page, task))
+    deleted_keys = []
+
+    def fake_delete(entity, **_kwargs):
+        deleted_keys.append(entity.urlsafe_key)
+        state.rows.pop(entity.urlsafe_key, None)
+
+    monkeypatch.setattr(Entities, "delete", fake_delete)
+
+    result = runner.run_report(state.report, state.actor)
+
+    assert result["status"] == "complete", state.report.error
+    assert [record["status"] for record in result["actions"]] == [
+        "complete",
+        "skipped",
+        "complete",
+    ]
+    assert deleted_keys == [task.urlsafe_key]
+    assert task.urlsafe_key not in state.rows
+    assert any(
+        item.entity_kind == "project" and item.name == "after-delete"
+        for item in state.rows.values()
+    )
+
+
+def test_prior_batch_commit_error_before_delete_does_not_blame_delete_action(monkeypatch):
+    _patch_fake_keys(monkeypatch)
+
+    def make(kind, name):
+        row = StoredEntity(key=Key("models", name, project="test-project"))
+        row.update(type=kind, name=name, hash=name)
+        return getattr(Entities, kind.upper())(row)
+
+    page = make("page", "target-page")
+    task = make("task", "task-to-delete")
+    task.page = page
+
+    actions = [
+        create("project", "first"),
+        {"id": "del_task", "type": "delete_task", "data": {"entity": task.urlsafe_key}},
+    ]
+    state = setup_case(monkeypatch, actions, (page, task))
+    state.fail = "before"
+    deleted_keys = []
+
+    def fake_delete(entity, **_kwargs):
+        deleted_keys.append(entity.urlsafe_key)
+        state.rows.pop(entity.urlsafe_key, None)
+
+    monkeypatch.setattr(Entities, "delete", fake_delete)
+
+    first_run = runner.run_report(state.report, state.actor)
+
+    assert first_run["status"] == "failed"
+    assert first_run["failed_at"] == 1
+    assert first_run["actions"][0]["status"] == "failed"
+    assert first_run["actions"][0]["failure"]["scope"] == "batch"
+    assert first_run["actions"][1]["status"] == "pending"
+    assert deleted_keys == []
+    assert task.urlsafe_key in state.rows
+
+    retry_run = runner.run_report(state.report, state.actor)
+    assert retry_run["status"] == "complete", state.report.error
+    assert [record["status"] for record in retry_run["actions"]] == ["complete", "complete"]
+    assert deleted_keys == [task.urlsafe_key]
+    assert task.urlsafe_key not in state.rows

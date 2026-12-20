@@ -19,7 +19,7 @@ from lagniappe.core.definitions import Fetch, FetchReason
 from lagniappe.core.entities import Entities
 
 from ...page_document import DOC_IMAGE_PREFIX
-from ..contracts.actions import DOCUMENT_ACTION_TYPES
+from ..contracts.actions import DELETE_TARGETS, DOCUMENT_ACTION_TYPES
 from ..proposals.validation import validate_proposal
 from .actions.base import (
     ACTION_APPLIED,
@@ -147,6 +147,17 @@ def run_report(
             index += 1
             continue
         adapter = report_action_adapter(action["type"])
+        is_delete_action = action["type"] in DELETE_TARGETS or action["type"] == "delete_note"
+        flushes_before_apply = is_delete_action or (
+            action["type"] == "update_form_schema" and bool(action.get("_schema_change"))
+        )
+        if flushes_before_apply and batch.indices:
+            try:
+                batch.commit()
+            except (DeferredJobInfrastructureError, DeferredJobDeadlineError):
+                raise
+            except Exception as error:
+                return _fail_batch(report, result, batch, error)
         try:
             # An existing ambiguous action can still be reconciled. New ordinary
             # writes publish their complete receipts with the whole batch.
@@ -172,7 +183,7 @@ def run_report(
                 created.new_keys.add(entity.key)
             record["status"] = "complete"
             record.pop("expected", None)
-            batch.stage(index, entity, writes)
+            batch.stage(index, None if metadata.get("deleted") is True else entity, writes)
         except DeferredJobDependencyPendingError:
             # The migration handler flushes staged work before starting its job.
             record["status"] = "waiting"
@@ -208,14 +219,19 @@ def run_report(
             Entities.save(report)
             return result
 
+        immediate_mutation = is_delete_action or (
+            action["type"] == "update_form_schema" and not writes
+        )
         index += 1
-        if batch.full and index < len(actions):
+        if (batch.full or immediate_mutation) and index < len(actions):
             try:
                 batch.commit()
             except (DeferredJobInfrastructureError, DeferredJobDeadlineError):
                 raise
             except Exception as error:
                 return _fail_batch(report, result, batch, error)
+            if immediate_mutation:
+                created, context, batch = begin_batch()
 
     failures = [i for i, record in enumerate(result["actions"]) if record.pop("batch_skipped", False)]
     if failures:

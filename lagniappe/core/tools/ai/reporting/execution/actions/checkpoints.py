@@ -9,6 +9,7 @@ from lagniappe.core.tools.database import utility as database_utility
 from .results import (
     _attachment_target_result,
     _entity_result,
+    _forget_created,
     _remember_created,
 )
 from .common import (
@@ -235,7 +236,10 @@ def _record_action_result(record, action, entity, to_save, metadata, created, co
         metadata["target"] = _entity_result(entity)
         metadata["task_state_fingerprint"] = _task_state_fingerprint(entity)
     if entity:
-        _remember_created(created, action, entity)
+        if metadata.get("deleted") is True:
+            _forget_created(created, entity)
+        else:
+            _remember_created(created, action, entity)
         record["entity"] = _entity_result(entity)
         if action.get("type") == "suggest_page_deletion":
             record["entity"]["fingerprint"] = entity.fingerprint

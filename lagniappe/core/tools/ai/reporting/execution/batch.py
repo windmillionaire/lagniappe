@@ -218,6 +218,22 @@ class WorkingEntities(dict["Key | str | None", "Entity"]):
         self._rebind()
         return self[entity.key]
 
+    def forget(self, entity: Entity) -> None:
+        key = getattr(entity, "key", None)
+        urlsafe = getattr(entity, "urlsafe_key", None)
+        if key is None and urlsafe is None:
+            return
+        for alias, value in list(self.items()):
+            if (key is not None and value.key == key) or (
+                urlsafe is not None and value.urlsafe_key == urlsafe
+            ):
+                self.pop(alias, None)
+        if key is not None:
+            self.new_keys.discard(key)
+            for ref, target in list(self.references.items()):
+                if target == key:
+                    self.references.pop(ref, None)
+
 
 class ExecutionBatch:
     """Stage final entity states; publish documents only after their receipt commits."""

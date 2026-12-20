@@ -41,6 +41,7 @@ class ActionRecord(TypedDict, total=False):
     document_at: str
     document_after: dict[str, str | None]
     entity: dict[str, object]
+    deleted: bool
     migration_id: str
     batch_skipped: bool
 
@@ -115,6 +116,13 @@ def _restore_completed_action_entities(result):
     created = {}
     for record in result.get("actions") or []:
         if record.get("status") != "complete":
+            continue
+        if record.get("deleted") is True:
+            deleted_id = (record.get("entity") or {}).get("id")
+            if deleted_id:
+                for alias, entity in list(created.items()):
+                    if getattr(entity, "urlsafe_key", None) == deleted_id:
+                        created.pop(alias, None)
             continue
         _restore_created_action_entity(created, record)
     return created

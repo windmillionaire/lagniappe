@@ -10,6 +10,7 @@ from ...contracts.actions import DELETE_TARGETS
 from .common import _category_form, _data, _first_data_reference, _require_allowed
 from .results import (
     _entity_result,
+    _forget_created,
     _submission_result,
 )
 from .references import (
@@ -334,6 +335,7 @@ def _delete_entity(action, _report, user, created, context=None):
             Entities.save(*categories)
     else:
         Entities.delete(entity)
+    _forget_created(created, entity)
 
     return (
         entity,
@@ -455,6 +457,7 @@ def _delete_note(action, _report, user, created, context=None):
     parent = note.parent if note.scope == "page" else None
     preview = (note.body or "")[:200]
     Entities.delete(note)
+    _forget_created(created, note)
     metadata: dict[str, object] = {
         "deleted": True,
         "scope": note.scope,
