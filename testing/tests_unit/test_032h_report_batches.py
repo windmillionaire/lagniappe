@@ -450,3 +450,117 @@ def test_concurrent_document_edit_rejects_uncommitted_batch(monkeypatch):
     assert all(state.rows[page.urlsafe_key].properties.document.ydoc == baseline for page in pages)
     assert state.rows[state.report.urlsafe_key].db["execution_documents"] == []
     assert state.report.mutation_intents == []
+
+
+def test_linked_page_from_earlier_update_does_not_poison_later_actions_or_task_restrictions(monkeypatch):
+    def make(kind, name):
+        row = StoredEntity(key=Key("models", name, project="test-project"))
+        row.update(type=kind, name=name, hash=name)
+        return getattr(Entities, kind.upper())(row)
+
+    category = make("category", "world-category")
+    page_form = make("form", "location-form")
+    page_form.form_type = "page"
+    page_form.schema = [{"id": "notes", "type": "textarea", "title": "Notes"}]
+    page_form.db["restricted_to"] = ["group-editors"]
+
+    hub_page = make("page", "hub-page")
+    hub_page.model = category
+    hub_page.form = page_form
+
+    target_page = make("page", "target-page")
+    target_page.model = category
+    target_page.form = page_form
+
+    # Simulate Fetch.direct() on hub_page: its linked_pages contain a depth-0
+    # target_page whose form/model keys exist in db but are not yet loaded.
+    shallow_target = make("page", "target-page")
+    shallow_target._db = deepcopy(target_page.db)
+    assert not shallow_target.properties.form.is_set
+    hub_page.linked_pages = [shallow_target]
+
+    existing_task = make("task", "existing-task")
+    existing_task.page = hub_page
+
+    actions = [
+        {
+            "id": "update_hub",
+            "type": "update_page",
+            "data": {"entity": hub_page.urlsafe_key, "changes": {"description": "Hub overview"}},
+        },
+        {
+            "id": "update_target",
+            "type": "update_page",
+            "data": {"entity": target_page.urlsafe_key, "changes": {"submission": {"notes": "Updated lore"}}},
+        },
+        {
+            "id": "move_existing",
+            "type": "move_task",
+            "data": {"task": existing_task.urlsafe_key, "to_page": target_page.urlsafe_key},
+        },
+        create("task", "created-task", page=target_page.urlsafe_key),
+    ]
+    state = setup_case(monkeypatch, actions, (category, page_form, hub_page, target_page, existing_task))
+    # Preserve the shallow linked_page on the stored hub_page row (clone() copies attached relations).
+    state.rows[hub_page.urlsafe_key].linked_pages = [shallow_target]
+
+    prepare_entity_updates(state.report.proposal, state.actor)
+    result = runner.run_report(state.report, state.actor)
+
+    assert result["status"] == "complete", state.report.error
+    assert [row["status"] for row in result["actions"]] == ["complete"] * 4
+
+    committed = state.commits[-1]
+    saved_hub = next(item for item in committed if item.key == hub_page.key)
+    saved_target = next(item for item in committed if item.key == target_page.key)
+    saved_tasks = [item for item in committed if item.entity_kind == "task"]
+
+    assert saved_target.submission == {"notes": "Updated lore"}
+    assert saved_hub.linked_pages == [saved_target]
+    assert len(saved_tasks) == 2
+    for task in saved_tasks:
+        assert task.page is saved_target
+        assert task.page.properties.form.is_set
+        assert task.page.form.key == page_form.key
+        # Post-commit restriction diffing reads task.restricted_to -> page.form.
+        assert task.restricted_to == {"page_form": ["group-editors"]}
+
+
+def test_resolve_hydrates_cached_shallow_entity_in_place_without_losing_staged_edits(monkeypatch):
+    def make(kind, name):
+        row = StoredEntity(key=Key("models", name, project="test-project"))
+        row.update(type=kind, name=name, hash=name)
+        return getattr(Entities, kind.upper())(row)
+
+    category = make("category", "hydrated-category")
+    page_form = make("form", "hydrated-form")
+    page_form.form_type = "page"
+    page_form.db["restricted_to"] = ["group-dm"]
+
+    staged_page = make("page", "staged-page")
+    staged_page.db["model"] = category.key
+    staged_page.db["form"] = page_form.key
+    staged_page.description = "Staged edit"
+    assert not staged_page.properties.form.is_set
+
+    workspace = batches.WorkingEntities()
+    workspace.remember(staged_page)
+
+    hydrated_calls = []
+
+    def fake_fetch_one(identifier, *, request):
+        hydrated_calls.append((identifier, request))
+        if identifier is staged_page:
+            staged_page.attach({category.key: category, page_form.key: page_form})
+            return staged_page
+        return None
+
+    monkeypatch.setattr(Entities, "fetch_one", fake_fetch_one)
+
+    resolved = workspace.resolve(staged_page.urlsafe_key)
+
+    assert resolved is staged_page
+    assert len(hydrated_calls) == 1
+    assert staged_page.description == "Staged edit"
+    assert staged_page.properties.form.is_set
+    assert staged_page.restricted_to == {"page_form": ["group-dm"]}

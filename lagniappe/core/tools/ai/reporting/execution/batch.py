@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Collection, Iterable
     from google.cloud.datastore import Key
     from lagniappe.core.entities import types as models
     from lagniappe.core.entities.entity import Entity
@@ -21,7 +21,7 @@ from uuid import uuid4
 
 
 from lagniappe.core import exceptions
-from lagniappe.core.definitions import Fetch, MutationIntent, MutationIntentType
+from lagniappe.core.definitions import Fetch, FetchDepth, MutationIntent, MutationIntentType
 from lagniappe.core.mixins.related import RelatedEntityListMixin, RelatedEntityMixin
 from lagniappe.core.entities import Entities
 from lagniappe.core.exceptions import MutationConflict
@@ -78,6 +78,28 @@ def publish_pending_documents(
         report._form_additional_guards = []
 
 
+def _has_unloaded_direct_relations(entity: Entity) -> bool:
+    return any(any(relation.keys) and not relation.is_set for relation in entity.relations)
+
+
+def _needs_hydration(
+    entity: Entity,
+    request: Fetch,
+    *,
+    new_keys: Collection[Key | None],
+) -> bool:
+    if entity.key is None or entity.key in new_keys:
+        return False
+    if _has_unloaded_direct_relations(entity):
+        return True
+    if request.depth is FetchDepth.NESTED:
+        return any(
+            related.key not in new_keys and _has_unloaded_direct_relations(related)
+            for related in entity.related_entities.values()
+        )
+    return False
+
+
 class WorkingEntities(dict["Key | str | None", "Entity"]):
     """Resolve saved references once and share staged outputs by key and alias."""
 
@@ -86,16 +108,41 @@ class WorkingEntities(dict["Key | str | None", "Entity"]):
         self.new_keys: set[Key | None] = set()
         self.references: dict[str | Key, Key | None] = {}
 
-    def resolve(self, reference: str | Key) -> Entity | None:
+    def hydrate(self, entity: Entity, *, derived_page: bool = False) -> Entity:
+        """Load missing report-depth relations on a cached entity in place."""
+        from ...references import stored_file_identifiers
+        from .actions.references import _report_fetch_request
+
+        request = _report_fetch_request(entity, derived_page=derived_page)
+        if not _needs_hydration(entity, request, new_keys=self.new_keys):
+            return entity
+        if isinstance(entity, Entities.TASK_HISTORY):
+            Entities.fetch(
+                entity,
+                entity.properties.task.key,
+                *stored_file_identifiers(entity),
+                request=request,
+            )
+        else:
+            Entities.fetch_one(entity, request=request)
+        self._rebind()
+        return entity
+
+    def resolve(
+        self, reference: str | Key, *, derived_page: bool = False
+    ) -> Entity | None:
         if reference in self:
-            return self[reference]
+            return self.hydrate(self[reference], derived_page=derived_page)
         if reference in self.references:
-            return self[self.references[reference]]
+            return self.hydrate(
+                self[self.references[reference]], derived_page=derived_page
+            )
         from .actions.references import _fetch_report_entity
 
-        entity = _fetch_report_entity(reference)
+        entity = _fetch_report_entity(reference, derived_page=derived_page)
         if entity is not None:
             entity = self.remember(entity, replace=False)
+            entity = self.hydrate(entity, derived_page=derived_page)
             self.references[reference] = entity.key
         return entity
 
@@ -129,23 +176,16 @@ class WorkingEntities(dict["Key | str | None", "Entity"]):
                     relation.attach(self)
         return self[entity.key]
 
-    def remember(self, entity: Entity, *, replace: bool = True) -> Entity:
-        pending = [entity]
-        seen = set()
-        while pending:
-            current = pending.pop()
-            if current.key in seen:
-                continue
-            seen.add(current.key)
-            previous = self.get(current.key)
-            if previous is None or (current is entity and replace):
-                for alias, value in list(self.items()):
-                    if value.key == current.key:
-                        self[alias] = current
-                self[current.key] = self[current.urlsafe_key] = current
-            pending.extend(current.related_entities.values())
+    def _rebind(self) -> None:
         by_key = {key: value for value in self.values() if (key := value.key) is not None}
-        for value in by_key.values():
+        visited: set[int] = set()
+        pending = list(by_key.values())
+        while pending:
+            value = pending.pop()
+            identity = id(value)
+            if identity in visited:
+                continue
+            visited.add(identity)
             rebound = False
             for relation in value.relations:
                 attached = relation.attached_entities
@@ -166,6 +206,16 @@ class WorkingEntities(dict["Key | str | None", "Entity"]):
                 else intent
                 for intent in value.mutation_intents
             ]
+            pending.extend(value.related_entities.values())
+
+    def remember(self, entity: Entity, *, replace: bool = True) -> Entity:
+        previous = self.get(entity.key)
+        if previous is None or replace:
+            for alias, value in list(self.items()):
+                if value.key == entity.key:
+                    self[alias] = entity
+            self[entity.key] = self[entity.urlsafe_key] = entity
+        self._rebind()
         return self[entity.key]
 
 

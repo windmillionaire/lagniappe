@@ -138,14 +138,19 @@ def _resolve(
         entity = outputs.get(action_id)
         if entity is None:
             raise ValidationError(f"Required earlier action {action_id} has no successful output.")
+        if hasattr(outputs, "hydrate"):
+            entity = outputs.hydrate(entity)
     else:
         from .execution.actions.references import _fetch_report_entity
 
-        entity = outputs.get(reference)
-        if entity is None and loaded_by_id is not None:
-            entity = loaded_by_id.get(reference)
-        if entity is None:
-            entity = outputs.resolve(reference) if hasattr(outputs, "resolve") else _fetch_report_entity(reference)
+        if hasattr(outputs, "resolve"):
+            entity = outputs.resolve(reference)
+        else:
+            entity = outputs.get(reference)
+            if entity is None and loaded_by_id is not None:
+                entity = loaded_by_id.get(reference)
+            if entity is None:
+                entity = _fetch_report_entity(reference)
     if entity is None or entity.entity_kind != kind:
         raise ValidationError(f"Expected an exact {kind} reference.")
     return entity

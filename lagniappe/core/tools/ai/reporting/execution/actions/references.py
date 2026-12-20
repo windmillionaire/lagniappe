@@ -148,9 +148,12 @@ def _resolve_action_page(data, created, user):
 
     if reference:
         key = _reference_key(reference)
-        entity = created.get(key)
-        if entity is None:
-            entity = _fetch_report_entity(key, derived_page=True)
+        if hasattr(created, "resolve"):
+            entity = created.resolve(key, derived_page=True)
+        else:
+            entity = created.get(key)
+            if entity is None:
+                entity = _fetch_report_entity(key, derived_page=True)
         if entity is None:
             named_page = _resolve_page_by_exact_name(page_name, user)
             if named_page is not None:
@@ -167,7 +170,9 @@ def _resolve_action_page(data, created, user):
 
         derived_page = _page_from_non_page_reference(entity, page_name)
         if derived_page is not None:
-            return derived_page
+            if hasattr(created, "hydrate"):
+                return created.hydrate(derived_page)
+            return Entities.fetch_one(derived_page, request=Fetch.direct()) or derived_page
 
         named_page = _resolve_page_by_exact_name(page_name, user)
         if named_page is not None:
@@ -280,9 +285,12 @@ def _resolve_entity(reference, created, expected: type[Entity] | None = None, op
         raise exceptions.ValidationError("Missing required entity reference.")
 
     key = _reference_key(reference)
-    entity = created.get(key)
-    if entity is None:
-        entity = created.resolve(key) if hasattr(created, "resolve") else _fetch_report_entity(key)
+    if hasattr(created, "resolve"):
+        entity = created.resolve(key)
+    else:
+        entity = created.get(key)
+        if entity is None:
+            entity = _fetch_report_entity(key)
 
     if entity is None:
         if optional:
@@ -357,24 +365,32 @@ def _load_result_entity(details):
     return _fetch_report_entity(details["id"])
 
 
+def _report_fetch_request(entity: Entity, *, derived_page: bool = False) -> Fetch:
+    if isinstance(entity, Entities.TASK_HISTORY):
+        return Fetch.nested(
+            because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+        )
+    if derived_page and not isinstance(entity, Entities.PAGE):
+        return Fetch.nested(because=FetchReason.DERIVED_PAGE_SAVE_REQUIREMENTS)
+    if isinstance(entity, (Entities.FILE, Entities.TASK)):
+        return Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS)
+    return Fetch.direct()
+
+
 def _fetch_report_entity(identifier, *, derived_page=False):
     entity = Entities.fetch_one(identifier, request=Fetch.root())
     if entity is None:
         return None
 
+    request = _report_fetch_request(entity, derived_page=derived_page)
     if isinstance(entity, Entities.TASK_HISTORY):
         Entities.fetch(
-            entity, entity.properties.task.key, *stored_file_identifiers(entity),
-            request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION),
+            entity,
+            entity.properties.task.key,
+            *stored_file_identifiers(entity),
+            request=request,
         )
         return entity
-
-    if derived_page and not isinstance(entity, Entities.PAGE):
-        request = Fetch.nested(because=FetchReason.DERIVED_PAGE_SAVE_REQUIREMENTS)
-    elif isinstance(entity, (Entities.FILE, Entities.TASK)):
-        request = Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS)
-    else:
-        request = Fetch.direct()
 
     entity = Entities.fetch_one(entity, request=request)
     return entity
