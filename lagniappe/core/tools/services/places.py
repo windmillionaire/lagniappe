@@ -446,11 +446,16 @@ PUBLIC_NEARBY_PLACE_TYPES: tuple[str, ...] = (
     "sporting_goods_store",
     "department_store",
     "pharmacy",
-    # Sports, lodging, community & transit
+    # Sports, lodging, community & transit (Table A only — Table B types like
+    # ``place_of_worship`` are rejected with 400 by Places API New searchNearby).
     "gym",
     "stadium",
     "hotel",
-    "place_of_worship",
+    "church",
+    "mosque",
+    "synagogue",
+    "hindu_temple",
+    "buddhist_temple",
     "transit_station",
 )
 

@@ -527,6 +527,7 @@ class DeleteCollector:
                 self.repair(
                     conversation,
                     "visible_to",
+                    refresh_cache=False,
                     reason="user-delete-message-history-preservation",
                 )
                 continue

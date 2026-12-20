@@ -41,6 +41,14 @@ class MessageConversation(Entity):
     entity_kind = "message_conversation"
 
     @property
+    def to_cache(self) -> dict[str, object]:
+        return {}
+
+    @property
+    def required(self) -> list[str]:
+        return []
+
+    @property
     def exclude_from_index(self) -> frozenset[str]:
         return frozenset(
             {
@@ -96,6 +104,14 @@ class Message(Entity):
         def properties(self) -> property_types.MessageProperties: ...
 
     entity_kind = "message"
+
+    @property
+    def to_cache(self) -> dict[str, object]:
+        return {}
+
+    @property
+    def required(self) -> list[str]:
+        return []
 
     @property
     def exclude_from_index(self) -> frozenset[str]:

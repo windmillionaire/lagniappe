@@ -59,6 +59,15 @@ MISSING_INPUT_MESSAGE = (
 )
 
 
+def _skip_error_capture(error: BaseException) -> bool:
+    """Return True for expected domain validation rejections that belong on the job, not Sentry."""
+    if isinstance(error, exceptions.StaleFormAnswers):
+        return True
+    if isinstance(error, exceptions.MutationConflict):
+        return False
+    return isinstance(error, exceptions.ValidationError)
+
+
 class DeferredJobRunner:
 
     def run(self, job_key: Identifier, *, now: datetime | None = None) -> DeferredJobResult:
@@ -620,7 +629,7 @@ class DeferredJobRunner:
         *,
         capture_error=True,
     ):
-        if capture_error and not isinstance(error, exceptions.StaleFormAnswers):
+        if capture_error and not _skip_error_capture(error):
             exceptions.capture(
                 error,
                 context={

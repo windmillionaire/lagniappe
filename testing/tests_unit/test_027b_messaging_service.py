@@ -265,6 +265,12 @@ def test_user_delete_preserves_or_purges_message_history_by_survivor(monkeypatch
         conversation_values.participant_id(deleted_user)
     ] == "Deleted User"
     assert [item.entity for item in preserving.survivors] == [conversation]
+    assert preserving.survivors[0].refresh_cache is False
+    assert conversation.to_cache == {}
+    assert conversation.required == []
+    assert conversation.properties.requires.value == []
+    assert Message(message_key).to_cache == {}
+    assert Message(message_key).required == []
     assert conversation not in preserving.to_delete
 
     purging = DeleteCollector(MessagingRegistry(survivor, conversation))
