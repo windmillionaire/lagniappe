@@ -72,8 +72,15 @@ metadata without touching the parent's ordinary form fingerprint.
 
 Checkpoint writers now share a bounded per-document Redis write lock, reload
 the editable entity inside that lock, and guard the durable asset metadata with
-a Datastore compare-and-set. The lock serializes the common path; the durable
-guard still rejects an expired-lock/stale writer. HTML/YDoc checkpoint blobs use
+a Datastore compare-and-set. Embedded document image uploads upload their unique
+blob first, then commit only their new `assets` entry under the same
+`document_write_lock` with a guarded CAS merge so concurrent pastes and
+autosaves cannot clobber or race each other. If an unrelated sibling asset write
+still triggers a `MutationConflict` during a checkpoint, `/l/sync` reloads and
+retries while the document fingerprint is unchanged, and falls back to an
+unpersisted acknowledgement (with `replaceErrorPage: false` in `SyncManager`) so
+transient conflicts never replace the active editor view. The lock serializes
+the common path; the durable guard still rejects an expired-lock/stale writer. HTML/YDoc checkpoint blobs use
 attempt-isolated paths, so a losing writer cannot overwrite the winner's blob
 before its metadata commit. After a successful commit, the existing mutation
 cleanup retires only superseded HTML/YDoc objects, never embedded images. Paths

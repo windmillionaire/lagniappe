@@ -261,10 +261,17 @@ class EntityRegistry:
         return outcome
 
     def save_root(
-        self, entity: Entity, *, property_mask: Iterable[str] | None = None
+        self,
+        entity: Entity,
+        *,
+        property_mask: Iterable[str] | None = None,
+        guards: Iterable[tuple[Key, Mapping[str, object] | None]] | None = None,
     ) -> MutationOutcome:
         """Persist one root, optionally updating only selected properties."""
-        return execute_mutation(plan_root(entity, property_mask=property_mask))
+        plan = plan_root(entity, property_mask=property_mask)
+        if guards is not None:
+            return execute_mutation(plan, guards=guards)
+        return execute_mutation(plan)
 
     def touch(self, *entities: Entity) -> MutationOutcome:
         entities = tuple(entity for entity in entities if hasattr(entity, "db"))

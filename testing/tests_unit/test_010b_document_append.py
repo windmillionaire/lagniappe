@@ -644,6 +644,86 @@ def test_guarded_checkpoint_rejects_a_concurrent_asset_change(monkeypatch):
     assert writes == [{"assets": "loser"}]
 
 
+def test_commit_added_assets_merges_under_lock_and_retries_on_conflict(monkeypatch):
+    from contextlib import contextmanager
+    import json
+    from lagniappe.core.mixins.assets import AssetMixin
+
+    key = datastore.Key("instances", "page-img-race", project="test-project")
+    locks = []
+
+    @contextmanager
+    def fake_lock(sync_id):
+        locks.append(sync_id)
+        yield True
+
+    class FakePage(AssetMixin):
+        def __init__(self, raw_assets: str):
+            self.key = key
+            self.db = {"assets": raw_assets}
+            self._assets = None
+
+        def allowed(self, _action, user=None):
+            return True
+
+    fetches = [
+        FakePage(json.dumps({"document": {"path": "doc-v1", "type": "html"}})),
+        FakePage(
+            json.dumps(
+                {
+                    "document": {"path": "doc-v2", "type": "html"},
+                    "image_existing": {"path": "img-1", "type": "image"},
+                }
+            )
+        ),
+    ]
+    saved_calls = []
+
+    def fake_fetch_one(requested_key, request=None):
+        assert requested_key == key
+        return fetches.pop(0)
+
+    def fake_save_root(fresh, *, property_mask=None, guards=None):
+        saved_calls.append(
+            (property_mask, guards, json.loads(fresh.db["assets"]))
+        )
+        if len(saved_calls) == 1:
+            raise exceptions.MutationConflict("Saved state changed while saving; reload and retry.")
+        return SimpleNamespace(durable_committed=True)
+
+    monkeypatch.setattr(documents, "document_write_lock", fake_lock)
+    monkeypatch.setattr(document_updates.Entities, "fetch_one", fake_fetch_one)
+    monkeypatch.setattr(document_updates.Entities, "save_root", fake_save_root)
+
+    target = FakePage(json.dumps({}))
+    outcome = document_updates.commit_added_assets(
+        target,
+        {"image_new": {"path": "img-new", "type": "image"}},
+        user=SimpleNamespace(),
+        lock_sync_id="page-img-race:document",
+    )
+
+    assert outcome.durable_committed is True
+    assert locks == ["page-img-race:document"]
+    assert len(saved_calls) == 2
+    assert saved_calls[0][0] == ("assets",)
+    assert saved_calls[1][0] == ("assets",)
+    assert saved_calls[1][1] == [
+        (
+            key,
+            {
+                "assets": json.dumps(
+                    {
+                        "document": {"path": "doc-v2", "type": "html"},
+                        "image_existing": {"path": "img-1", "type": "image"},
+                    }
+                )
+            },
+        )
+    ]
+    assert set(saved_calls[1][2]) == {"document", "image_existing", "image_new"}
+
+
 @pytest.mark.parametrize(
     "origin,manifest,label",
     [

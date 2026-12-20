@@ -1093,3 +1093,97 @@ test("test_sync_manager_skips_offline_db_open_and_reuses_empty_snapshot", async 
 		"state() reuses empty offline snapshot without second open",
 	);
 });
+
+test("test_sync_manager_posts_with_replace_error_page_disabled_and_keeps_draft_on_failure", async (t) => {
+	const postCalls = [];
+	const savedDrafts = [];
+	const saveStates = [];
+	replaceGlobal(t, "window", {
+		addEventListener() {},
+		removeEventListener() {},
+	});
+	replaceGlobal(t, "indexedDB", {
+		databases: async () => [],
+	});
+	const { SyncManager } = await esmock.strict(
+		"../../src/script/shared/sync.ts",
+		{
+			"../../src/script/elements/editor/headless.ts": {
+				loadHeadlessWidget: async () => null,
+			},
+			"../../src/script/shared/endpoints.ts": {
+				ENDPOINTS: { sync: "/l/sync" },
+			},
+			"../../src/script/shared/offline.ts": {
+				deleteSyncRecord: async () => {},
+				deleteSyncRecords: async () => {},
+				getAllSyncRecords: async () => [],
+				getSyncRecord: async () => null,
+				updateSyncRecord: async (record) => {
+					savedDrafts.push(record);
+				},
+			},
+			"../../src/script/shared/request.ts": {
+				request: {
+					post: async (url, body, options) => {
+						postCalls.push({ url, body, options });
+						return {
+							ok: false,
+							error: "Saved state changed while saving; reload and retry.",
+						};
+					},
+				},
+			},
+			"../../src/script/shared/utilities.ts": {
+				waitForAttribute: async () => undefined,
+			},
+		},
+	);
+	const view = {
+		components: {
+			p: {
+				key: "p",
+				visible: true,
+				widgets: {
+					CollaborativeDocument: {
+						syncId: "p:document",
+						key: "p",
+						setSaveState: (state) => saveStates.push(state),
+					},
+				},
+			},
+		},
+		hidden: false,
+		online: true,
+		PollingCoordinator: {
+			clientId: "client-1",
+			subscribe: () => () => {},
+			get: () => null,
+			update() {},
+		},
+	};
+	const manager = new SyncManager(view).init();
+	await manager.ready;
+
+	const response = await manager.sendUpdates(true, [
+		{
+			key: "p",
+			sync_id: "p:document",
+			generation: "g1",
+			revision: 1,
+			save: true,
+			ydoc: "ydoc-1",
+			html: "<p><img src='/assets/p/image_1'></p>",
+		},
+	]);
+
+	assert.equal(response?.ok, false);
+	assert.equal(postCalls.length, 1);
+	assert.equal(
+		postCalls[0].options?.replaceErrorPage,
+		false,
+		"Background /l/sync posts must never replace the active page DOM on error",
+	);
+	assert.equal(savedDrafts.length, 1);
+	assert.deepEqual(saveStates, ["saving", "error"]);
+});
