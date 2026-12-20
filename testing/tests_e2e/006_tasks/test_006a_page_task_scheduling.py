@@ -94,8 +94,7 @@ def test_page_task_add_due_date(get_admin, get_user):
 
     assigned_user = get_user(Users.create_user)
     assigned_home = assigned_user.go(SitePages.HOME)
-    _ = assigned_home.task_list
-    expect(assigned_user.locate(f"[data-key='{task.key}']")).to_be_visible()
+    expect(assigned_home.task_list.find_item(task)).to_be_visible()
 
 
 def test_page_task_due_today_and_clear_due_date(get_admin, get_user):
@@ -199,6 +198,7 @@ def test_page_task_add_recurring(get_admin, get_user):
 
 # @template pages/tasks.html::task_details
 # @template home/tasks.html::task
+# @scaffolding testing/elements/containers.py::List.find_item
 def test_task_chip_drawer_nested_escape_and_postpone_submenu_reset(get_admin):
     user = get_admin()
     token = uuid4().hex[:8]
@@ -263,7 +263,7 @@ def test_task_chip_drawer_nested_escape_and_postpone_submenu_reset(get_admin):
 
         # On Home, open PostponeDropdown -> Next Week submenu, press Escape, and verify reset.
         home = user.go(SitePages.HOME)
-        task_item = home.task_list.get_item(task)
+        task_item = home.task_list.find_item(task)
         expect(task_item).to_be_visible()
 
         _dropdown, panel = PostponeDropdown.open_next_week(task_item)

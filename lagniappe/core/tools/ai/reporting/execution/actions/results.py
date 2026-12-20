@@ -136,6 +136,19 @@ def _remember_created(created, action, entity):
             created[key] = entity
 
 
+def _forget_created(created, entity):
+    if hasattr(created, "forget"):
+        created.forget(entity)
+        return
+    key = getattr(entity, "key", None)
+    urlsafe = getattr(entity, "urlsafe_key", None)
+    for alias, value in list(created.items()):
+        if (key is not None and getattr(value, "key", None) == key) or (
+            urlsafe is not None and getattr(value, "urlsafe_key", None) == urlsafe
+        ):
+            created.pop(alias, None)
+
+
 def _attachment_target_result(action, to_save):
     if action.get("type") != "attach_file":
         return None

@@ -32,14 +32,17 @@ and review it visually via an interactive HTML checklist in `reports/qa/`.
 
 ### 2. Implement, Build, and Test
 
-- Implement the change following `AGENTS.md` conventions.
+- Implement the change following `AGENTS.md` and `lagniappe-ui` conventions
+  (reuse Lagniappe Jinja macros, TS primitives, and semantic styles).
 - Rebuild generated frontend assets when frontend code or styles change
   (`npm run dev` or `npm run build` as appropriate).
 - Run focused validation before handing off for visual QA:
   - Targeted tests (`venv/bin/python run.py test <path-or-suite>`)
   - Relevant static checks (`venv/bin/python -m ruff check .`,
     `venv/bin/python -m ty check`, `npm run typecheck`, `npm run check`)
-  - Relevant contract checks when touching templates, styles, or entity mutations.
+  - Relevant contract checks when touching templates, styles, or entity
+    mutations (`run.py ui-contracts --changed --check`,
+    `run.py style-contracts --check`, `run.py template-contracts --changed --check`).
 
 ### 3. Deploy and Seed Fixtures (When Reviewing Live)
 

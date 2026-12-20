@@ -67,7 +67,7 @@ Home organizes **My Page**, **Starred**, **Pages**, **Notes**, **Tasks**, **Proj
 ### Counts, expanding, and quick creation
 
 - **Expand & create**: Section headers expand and collapse their lists, and an adjacent **+** button opens creation controls where permitted. Clicking an empty **Pages**, **Tasks**, **Projects**, or **Categories** panel automatically opens its creation form when you have permission.
-- **My Page & Tasks**: **My Page** displays a count of all open personal and assigned tasks. **Tasks** displays the count of tasks due soon (overdue or within 7 days) and offers **Due Soon**, **All**, and **No Due Date** tabs, an **All Active Tasks →** link, and **Undo** toasts after completing non-recurring tasks or snoozing.
+- **My Page & Tasks**: **My Page** displays a count of all open personal and assigned tasks. **Tasks** offers **Overdue**, **Due Soon** (today through the next 7 days), and **No Due Date** tabs (10 tasks per page with **Previous** / **Next** paging and a `10+` badge when more pages exist), an **All Active Tasks →** link to `/tasks/index`, and **Undo** toasts after completing non-recurring tasks or snoozing.
 - **Notes & Starred**: **Notes** shows the note count plus a **New note** unread dot, inline editing, and one-click promotion of text notes to a **Task**, **Page**, or **AI Plan**. **Starred** shows your total pinned count.
 
 ### Starred, Plans & Reports, and Automations

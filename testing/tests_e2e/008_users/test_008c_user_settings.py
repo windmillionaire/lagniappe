@@ -527,6 +527,13 @@ def test_owner_can_reassign_and_remove_user_from_page(get_admin, get_user):
     page_select = Select(settings_panel.locator("[data-role='page-select']"))
     _select_page_option(page_select, target_page_entity)
     _submit_user_settings_and_wait_for_reload(owner, settings_panel)
+    expect(owner.page).to_have_url(
+        re.compile(rf"/pages/{re.escape(target_page_entity.urlsafe_key)}(?:$|\?)")
+    )
+    expect(owner.locate("[lp-view]")).to_have_attribute(
+        "data-key", target_page_entity.urlsafe_key
+    )
+    expect(owner.locate("[lp-view]")).to_have_attribute("initialized", "")
 
     saved_user = Entities.USER.load(created_user.email)
     saved_source_page = Entities.fetch_one(source_page_key, request=Fetch.direct())
@@ -540,7 +547,6 @@ def test_owner_can_reassign_and_remove_user_from_page(get_admin, get_user):
         definition=SimpleNamespace(name=saved_target_page.name),
     )
     target_page.entity = saved_target_page
-    owner.go(target_page)
 
     settings_panel = open_user_settings(owner, target_page)
     settings_panel.locator("input[name='remove-user']").check()

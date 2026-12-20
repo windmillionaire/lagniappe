@@ -121,6 +121,24 @@ def test_home_tasks_get_supports_scope_query_param(
 ):
     admin, admin_page = _make_user("admin-scope", name="Admin", admin=True)
     now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    overdue_task = Entities.TASK(
+        _ds_row(
+            "instances",
+            "task-overdue",
+            {
+                "type": "task",
+                "name": "Overdue task",
+                "hash": "task-overdue-hash",
+                "active": True,
+                "completed": False,
+                "page": admin_page.key,
+                "assigned_to": admin_page.key,
+                "due_date": now - timedelta(days=2),
+                "created": now - timedelta(days=3),
+                "modified": now - timedelta(days=2),
+            },
+        )
+    )
     due_task = Entities.TASK(
         _ds_row(
             "instances",
@@ -157,7 +175,7 @@ def test_home_tasks_get_supports_scope_query_param(
             },
         )
     )
-    for task in (due_task, undated_task):
+    for task in (overdue_task, due_task, undated_task):
         task.attach({admin_page.key: admin_page}, resolved_keys={admin_page.key})
 
     monkeypatch.setattr(
@@ -175,13 +193,22 @@ def test_home_tasks_get_supports_scope_query_param(
         "channel_revisions",
         lambda channels, _user, fingerprint_loader=None: {c: "rev-1" for c in channels},
     )
-    monkeypatch.setattr(database_get, "user_task_count", lambda _page: 2)
-    monkeypatch.setattr(database_get, "due_tasks", lambda **_kw: [due_task])
-    monkeypatch.setattr(
-        database_get,
-        "open_assigned_tasks",
-        lambda **_kw: [due_task, undated_task],
-    )
+    monkeypatch.setattr(database_get, "user_task_count", lambda _page: 3)
+
+    query_calls = []
+
+    def fake_home_tasks(scope, *, start_cursor=None, **_kw):
+        query_calls.append((scope, start_cursor))
+        if scope == "overdue":
+            return SimpleNamespace(
+                results=[overdue_task],
+                next_cursor="ov-next" if start_cursor is None else None,
+            )
+        if scope == "unscheduled":
+            return SimpleNamespace(results=[undated_task], next_cursor=None)
+        return SimpleNamespace(results=[due_task], next_cursor=None)
+
+    monkeypatch.setattr(database_get, "home_tasks", fake_home_tasks)
     monkeypatch.setattr(
         Entities,
         "fetch",
@@ -196,22 +223,51 @@ def test_home_tasks_get_supports_scope_query_param(
     widget_due = soup_due.select_one("[data-widget='HomeTaskList']")
     assert widget_due is not None
     assert widget_due["data-scope"] == "due"
+    assert widget_due["data-has-more"] == "false"
+    assert widget_due["data-has-back"] == "false"
     assert [li["data-name"] for li in soup_due.select("[lp-entity]")] == [
         "Due soon task"
     ]
     assert soup_due.select_one("a[href='/tasks/index']") is not None
+    assert soup_due.select_one("[data-role='task-pagination']") is None
     assert [
         lbl.get_text(strip=True) for lbl in soup_due.select("[data-role='task-scope']")
-    ] == ["Due Soon", "All", "No Due Date"]
+    ] == ["Overdue", "Due Soon", "No Due Date"]
 
-    res_all = client.get("/l/get/tasks?scope=all")
-    assert res_all.status_code == 200
-    soup_all = BeautifulSoup(res_all.get_data(as_text=True), "html.parser")
-    assert soup_all.select_one("[data-widget='HomeTaskList']")["data-scope"] == "all"
-    assert [li["data-name"] for li in soup_all.select("[lp-entity]")] == [
-        "Due soon task",
-        "Backlog task",
+    # Legacy ?scope=all falls back to Due Soon.
+    res_legacy = client.get("/l/get/tasks?scope=all")
+    assert res_legacy.status_code == 200
+    soup_legacy = BeautifulSoup(res_legacy.get_data(as_text=True), "html.parser")
+    assert soup_legacy.select_one("[data-widget='HomeTaskList']")["data-scope"] == "due"
+
+    # Overdue page 1 exposes Next pagination control with scope + cursor.
+    res_overdue = client.get("/l/get/tasks?scope=overdue")
+    assert res_overdue.status_code == 200
+    soup_ov = BeautifulSoup(res_overdue.get_data(as_text=True), "html.parser")
+    widget_ov = soup_ov.select_one("[data-widget='HomeTaskList']")
+    assert widget_ov["data-scope"] == "overdue"
+    assert widget_ov["data-has-more"] == "true"
+    assert widget_ov["data-has-back"] == "false"
+    assert [li["data-name"] for li in soup_ov.select("[lp-entity]")] == [
+        "Overdue task"
     ]
+    next_btn = soup_ov.select_one("button[lp-control='next']")
+    assert next_btn is not None
+    assert "scope=overdue" in next_btn["data-route"]
+    assert "cursor=ov-next" in next_btn["data-route"]
+    assert soup_ov.select_one("button[lp-control='previous']") is None
+
+    # Overdue page 2 exposes Previous pagination control with scope preserved.
+    res_overdue_p2 = client.get("/l/get/tasks?scope=overdue&cursor=ov-next")
+    assert res_overdue_p2.status_code == 200
+    soup_ov2 = BeautifulSoup(res_overdue_p2.get_data(as_text=True), "html.parser")
+    widget_ov2 = soup_ov2.select_one("[data-widget='HomeTaskList']")
+    assert widget_ov2["data-has-more"] == "false"
+    assert widget_ov2["data-has-back"] == "true"
+    prev_btn = soup_ov2.select_one("button[lp-control='previous']")
+    assert prev_btn is not None
+    assert "scope=overdue" in prev_btn["data-route"]
+    assert soup_ov2.select_one("button[lp-control='next']") is None
 
     res_unscheduled = client.get("/l/get/tasks?scope=unscheduled")
     assert res_unscheduled.status_code == 200
@@ -222,48 +278,74 @@ def test_home_tasks_get_supports_scope_query_param(
     )
     assert [li["data-name"] for li in soup_uns.select("[lp-entity]")] == ["Backlog task"]
 
+    # Non-admin users without global Task View permission still get All Active Tasks link.
+    member, member_page = _make_user("member-scope", name="Member", admin=False)
+    member_client, _member_headers = _login(monkeypatch, authenticated_http_client, member)
+    monkeypatch.setattr(database_get, "user_open_tasks", lambda _page: [])
+    res_member = member_client.get("/l/get/tasks?scope=due")
+    assert res_member.status_code == 200
+    soup_member = BeautifulSoup(res_member.get_data(as_text=True), "html.parser")
+    assert soup_member.select_one("a[href='/tasks/index']") is not None
+
 
 def test_home_task_response_respects_active_scope(monkeypatch):
+    from lagniappe.core.tools.tasks import scheduling
+
     admin, admin_page = _make_user("admin-task-scope", name="Admin", admin=True)
-    now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
-    undated = Entities.TASK(
-        _ds_row(
-            "instances",
-            "task-scope-1",
-            {
-                "type": "task",
-                "name": "Loose item",
-                "active": True,
-                "completed": False,
-                "page": admin_page.key,
-                "assigned_to": admin_page.key,
-                "due_date": None,
-                "created": now,
-                "modified": now,
-            },
-        )
+    today_start = datetime(2026, 12, 18, 0, 0, tzinfo=UTC)
+    due_soon_end = datetime(2026, 12, 26, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr(
+        scheduling,
+        "home_task_window_bounds",
+        lambda _user=None: (today_start, due_soon_end),
     )
-    undated.attach({admin_page.key: admin_page}, resolved_keys={admin_page.key})
-    monkeypatch.setattr(database_get, "user_task_count", lambda _page: 1)
+
+    def _task(task_id: str, name: str, due_date):
+        entity = Entities.TASK(
+            _ds_row(
+                "instances",
+                task_id,
+                {
+                    "type": "task",
+                    "name": name,
+                    "active": True,
+                    "completed": False,
+                    "page": admin_page.key,
+                    "assigned_to": admin_page.key,
+                    "due_date": due_date,
+                    "created": today_start,
+                    "modified": today_start,
+                },
+            )
+        )
+        entity.attach({admin_page.key: admin_page}, resolved_keys={admin_page.key})
+        return entity
+
+    overdue = _task("task-scope-ov", "Late item", today_start - timedelta(days=1))
+    due_today = _task("task-scope-due", "Today item", today_start + timedelta(hours=10))
+    far_future = _task("task-scope-far", "Future item", due_soon_end + timedelta(days=2))
+    undated = _task("task-scope-1", "Loose item", None)
+    monkeypatch.setattr(database_get, "user_task_count", lambda _page: 4)
 
     with flask_app.test_request_context("/"):
         monkeypatch.setattr(
             "lagniappe.web.responses.current_user",
-            SimpleNamespace(page=admin_page),
+            SimpleNamespace(page=admin_page, is_admin=True),
         )
         monkeypatch.setattr(
             "lagniappe.web.responses.get_template_attribute",
             lambda _tpl, _macro: lambda t: f"<li data-key='{t.urlsafe_key}'>{t.name}</li>",
         )
 
+        # Undated task: visible only in unscheduled.
         due_res, status_due = tasks_main._home_task_response(undated, scope="due")
         assert status_due == 200
         assert due_res.get_json()["removed"] is True
+        assert due_res.get_json()["scheduled"] is False
+        assert due_res.get_json()["overdue"] is False
 
-        all_res, status_all = tasks_main._home_task_response(undated, scope="all")
-        assert status_all == 200
-        assert "html" in all_res.get_json()
-        assert "removed" not in all_res.get_json()
+        ov_undated, _ = tasks_main._home_task_response(undated, scope="overdue")
+        assert ov_undated.get_json()["removed"] is True
 
         uns_res, status_uns = tasks_main._home_task_response(
             undated, scope="unscheduled"
@@ -271,13 +353,36 @@ def test_home_task_response_respects_active_scope(monkeypatch):
         assert status_uns == 200
         assert "html" in uns_res.get_json()
 
+        # Overdue task: visible in overdue, removed (with overdue=True) in due.
+        ov_res, _ = tasks_main._home_task_response(overdue, scope="overdue")
+        assert "html" in ov_res.get_json()
+        ov_in_due, _ = tasks_main._home_task_response(overdue, scope="due")
+        assert ov_in_due.get_json()["removed"] is True
+        assert ov_in_due.get_json()["overdue"] is True
+
+        # Due-today task: visible in due (and legacy "all"), removed in overdue.
+        today_in_due, _ = tasks_main._home_task_response(due_today, scope="due")
+        assert "html" in today_in_due.get_json()
+        today_in_legacy, _ = tasks_main._home_task_response(due_today, scope="all")
+        assert "html" in today_in_legacy.get_json()
+        today_in_ov, _ = tasks_main._home_task_response(due_today, scope="overdue")
+        assert today_in_ov.get_json()["removed"] is True
+        assert today_in_ov.get_json()["overdue"] is False
+
+        # Far-future task: removed in both overdue and due.
+        far_in_due, _ = tasks_main._home_task_response(far_future, scope="due")
+        assert far_in_due.get_json()["removed"] is True
+        assert far_in_due.get_json()["scheduled"] is True
+        assert far_in_due.get_json()["overdue"] is False
+
 
 def test_task_change_due_date_supports_exact_undo_restore_and_completed_flag(
     monkeypatch, authenticated_http_client
 ):
     admin, admin_page = _make_user("admin-undo-1")
-    now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    now = datetime.now(UTC)
     original_due = now + timedelta(days=1)
+    restore_iso = original_due.strftime("%Y-%m-%d")
     task = Entities.TASK(
         _ds_row(
             "instances",
@@ -324,7 +429,7 @@ def test_task_change_due_date_supports_exact_undo_restore_and_completed_flag(
     # 1. Postpone to tomorrow sets postponed_from.
     res_postpone = client.put(
         f"/tasks/{task.urlsafe_key}/change-due-date",
-        data={"newDueDate": "tomorrow", "scope": "all"},
+        data={"newDueDate": "tomorrow", "scope": "due"},
         headers=headers,
     )
     assert res_postpone.status_code == 200
@@ -335,9 +440,9 @@ def test_task_change_due_date_supports_exact_undo_restore_and_completed_flag(
         f"/tasks/{task.urlsafe_key}/change-due-date",
         data={
             "restore": "true",
-            "restoreDueDate": "2026-12-19",
+            "restoreDueDate": restore_iso,
             "restorePostponedFrom": "",
-            "scope": "all",
+            "scope": "due",
         },
         headers=headers,
     )
@@ -346,14 +451,17 @@ def test_task_change_due_date_supports_exact_undo_restore_and_completed_flag(
     assert "html" in payload
     assert task.postponed_from is None
     assert task.due_date is not None
-    assert task.due_date.strftime("%Y-%m-%d") in {"2026-12-19", "2026-12-20"}
+    assert task.due_date.strftime("%Y-%m-%d") in {
+        restore_iso,
+        (original_due + timedelta(days=1)).strftime("%Y-%m-%d"),
+    }
 
     # 3. _home_task_response includes authoritative completed & recurring flags on removed responses.
     task.completed = True
     with flask_app.test_request_context("/"):
         monkeypatch.setattr(
             "lagniappe.web.responses.current_user",
-            SimpleNamespace(page=admin_page),
+            SimpleNamespace(page=admin_page, is_admin=True),
         )
         res_done, status_done = tasks_main._home_task_response(task, scope="due")
         assert status_done == 200

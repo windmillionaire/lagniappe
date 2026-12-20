@@ -70,21 +70,224 @@ class ProposalDisplayProjector:
             if definition.details:
                 # Display fields extend a copy of the registered report action.
                 definition.details(details, data, cast("ReportAction", item))
-            self._add_submission_preview(details, data, actions_by_id)
+            self._add_submission_preview(
+                details,
+                data,
+                actions_by_id,
+                cast("ReportAction", item),
+            )
             item["details"] = details.values
             item["display_label"] = self._proposal_display_action_label(item)
             display_actions.append(item)
 
         return display_actions
 
-    def _add_submission_preview(self, details, data, actions_by_id):
+    def _add_submission_preview(
+        self,
+        details,
+        data,
+        actions_by_id,
+        action: ReportAction | None = None,
+    ):
         preview = self._proposal_submission_details(data, actions_by_id)
-        if not preview:
+        if preview:
+            for detail in reversed(details.values):
+                if detail.get("label") == "Submission" and detail.get("value") == "created":
+                    detail["items"] = preview
+                    break
+
+        review = (action or {}).get("_entity_update")
+        changes = data.get("changes")
+        if not isinstance(review, dict) or not isinstance(changes, dict):
             return
-        for detail in reversed(details.values):
-            if detail.get("label") == "Submission" and detail.get("value") == "created":
-                detail["items"] = preview
-                return
+        if "submission" in changes:
+            updated_preview = self._proposal_update_submission_details(
+                data,
+                review,
+                actions_by_id,
+            )
+            if updated_preview:
+                for detail in reversed(details.values):
+                    if detail.get("label") == "Submission" and detail.get("value") in {"updated", "cleared"}:
+                        detail["items"] = updated_preview
+                        break
+        removed = review.get("removed_values")
+        if isinstance(removed, dict) and removed:
+            removed_preview = self._proposal_removed_submission_details(
+                data,
+                review,
+                removed,
+                actions_by_id,
+            )
+            if removed_preview:
+                for detail in reversed(details.values):
+                    if detail.get("label") == "Removed answers":
+                        detail["items"] = removed_preview
+                        break
+
+    def _proposal_update_submission_schema(
+        self,
+        data,
+        review,
+        actions_by_id,
+        *,
+        prefer_change_form: bool = True,
+    ):
+        changes = data.get("changes") if isinstance(data.get("changes"), dict) else {}
+        if prefer_change_form and changes.get("form"):
+            form_ref = changes.get("form")
+            action_id = self.references.action_reference(form_ref, "form")
+            if action_id:
+                source = actions_by_id.get(action_id)
+                schema = self._proposal_submission_schema(
+                    (source or {}).get("data") or {},
+                    actions_by_id,
+                )
+                if schema:
+                    return schema
+            identity = self.references.reference_identity(form_ref)
+            entity_details = (
+                self.references.entity_details(identity) if identity else None
+            )
+            entity_schema = (entity_details or {}).get("schema")
+            if isinstance(entity_schema, list):
+                return entity_schema
+        if not prefer_change_form:
+            before = review.get("before") if isinstance(review.get("before"), dict) else {}
+            before_form = before.get("form")
+            identity = self.references.reference_identity(before_form)
+            entity_details = (
+                self.references.entity_details(identity) if identity else None
+            )
+            entity_schema = (entity_details or {}).get("schema")
+            if isinstance(entity_schema, list):
+                return entity_schema
+        entity_ref = data.get("entity")
+        action_id = self.references.action_reference(entity_ref, "entity")
+        if action_id:
+            source = actions_by_id.get(action_id)
+            schema = self._proposal_submission_schema(
+                (source or {}).get("data") or {},
+                actions_by_id,
+            )
+            if schema:
+                return schema
+        identity = self.references.reference_identity(entity_ref)
+        entity_details = self.references.entity_details(identity) if identity else None
+        entity_schema = (entity_details or {}).get("schema")
+        return entity_schema if isinstance(entity_schema, list) else []
+
+    def _proposal_update_submission_details(self, data, review, actions_by_id):
+        changes = data.get("changes") if isinstance(data.get("changes"), dict) else {}
+        patched = changes.get("submission")
+        before = review.get("before") if isinstance(review.get("before"), dict) else {}
+        after = (
+            review.get("display_after")
+            if isinstance(review.get("display_after"), dict)
+            else {}
+        )
+        before_raw = before.get("submission")
+        before_sub = before_raw if isinstance(before_raw, dict) else {}
+        after_raw = after.get("submission")
+        after_sub = after_raw if isinstance(after_raw, dict) else {}
+        form_changed = "form" in changes and before.get("form") != after.get("form")
+        schema = self._proposal_update_submission_schema(
+            data,
+            review,
+            actions_by_id,
+            prefer_change_form=True,
+        )
+        fields = {
+            field.get("id"): field
+            for field in schema
+            if isinstance(field, dict) and field.get("id")
+        }
+
+        if form_changed:
+            source = after_sub if after_sub else (patched if isinstance(patched, dict) else {})
+            ordered_ids = [fid for fid in fields if fid in source]
+            ordered_ids.extend(fid for fid in source if fid not in fields)
+            return [
+                {
+                    "label": (fields.get(fid) or {}).get("title") or fid,
+                    "value": self._proposal_submission_value(
+                        source.get(fid),
+                        fields.get(fid),
+                    ),
+                    "kind": "default",
+                }
+                for fid in ordered_ids
+            ]
+
+        touched = list(patched.keys()) if isinstance(patched, dict) else []
+        changed = [
+            fid
+            for fid in dict.fromkeys((*before_sub.keys(), *after_sub.keys()))
+            if before_sub.get(fid) != after_sub.get(fid)
+        ]
+        target_ids = list(dict.fromkeys((*touched, *changed)))
+        if not target_ids:
+            return []
+        ordered_ids = [fid for fid in fields if fid in target_ids]
+        ordered_ids.extend(fid for fid in target_ids if fid not in fields)
+        return [
+            {
+                "label": (fields.get(fid) or {}).get("title") or fid,
+                "value": self._proposal_submission_diff_value(
+                    before_sub.get(fid),
+                    after_sub.get(fid),
+                    fields.get(fid),
+                ),
+                "kind": "default",
+            }
+            for fid in ordered_ids
+        ]
+
+    def _proposal_removed_submission_details(self, data, review, removed, actions_by_id):
+        schema = self._proposal_update_submission_schema(
+            data,
+            review,
+            actions_by_id,
+            prefer_change_form=False,
+        )
+        fields = {
+            field.get("id"): field
+            for field in schema
+            if isinstance(field, dict) and field.get("id")
+        }
+        ordered_ids = [fid for fid in fields if fid in removed]
+        ordered_ids.extend(fid for fid in removed if fid not in fields)
+        return [
+            {
+                "label": (fields.get(fid) or {}).get("title") or fid,
+                "value": self._proposal_submission_value(
+                    removed.get(fid),
+                    fields.get(fid),
+                ),
+                "kind": "default",
+            }
+            for fid in ordered_ids
+        ]
+
+    def _proposal_submission_diff_value(self, before_value, after_value, field):
+        def is_empty(value):
+            return value is None or value == "" or value == [] or value == {}
+
+        before_text = (
+            "(blank)"
+            if is_empty(before_value)
+            else self._proposal_submission_value(before_value, field, max_length=140)
+        )
+        after_text = (
+            "(blank)"
+            if is_empty(after_value)
+            else self._proposal_submission_value(after_value, field, max_length=140)
+        )
+        if before_value == after_value:
+            return after_text
+        if before_text == after_text:
+            return f"{after_text} (updated)"
+        return f"{before_text} → {after_text}"
 
     def _proposal_submission_details(self, data, actions_by_id):
         submission = data.get("submission")
@@ -138,7 +341,7 @@ class ProposalDisplayProjector:
                 return entity_schema
         return []
 
-    def _proposal_submission_value(self, value, field):
+    def _proposal_submission_value(self, value, field, *, max_length: int = 300):
         def display(item, item_field=None):
             item_field = item_field or {}
             field_type = item_field.get("type")
@@ -216,7 +419,9 @@ class ProposalDisplayProjector:
             return str(item)
 
         rendered = " ".join(display(value, field).split())
-        return f"{rendered[:297]}..." if len(rendered) > 300 else rendered
+        if len(rendered) > max_length:
+            return f"{rendered[: max_length - 3]}..."
+        return rendered
 
     def _group_proposal_display_actions(self, actions, action_labels, file_labels):
         by_id = {action["id"]: action for action in actions if action.get("id")}

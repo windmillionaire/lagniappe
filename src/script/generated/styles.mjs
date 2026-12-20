@@ -3,6 +3,9 @@ const STYLES = {
   "badge": {
     "builder": "ring-kind-light inline-flex items-center gap-1.5 rounded-md bg-surface py-1 pr-2.5 pl-2 text-sm/6 font-medium whitespace-nowrap text-base-default ring ring-inset sm:text-xs/5",
     "default": "lp-badge ring-kind-light inline-flex min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-md bg-surface py-1 pl-2 pr-2.5 text-sm/6 font-medium whitespace-nowrap text-kind-default ring ring-inset",
+    "compact": "lp-badge ring-kind-light inline-flex min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-md bg-kind-bg px-2 py-0.5 text-xs/5 font-semibold whitespace-nowrap text-kind-default ring ring-inset",
+    "neutral": "lp-badge inline-flex min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-md bg-base-bg px-2 py-0.5 text-xs/5 font-medium whitespace-nowrap text-base-medium ring-1 ring-inset ring-base-light/60",
+    "count": "lp-badge inline-flex min-w-5 items-center justify-center rounded-md bg-kind-solid px-1.5 py-0.5 text-xs/4 font-bold tabular-nums text-white",
     "icon": "icon-base text-kind-default"
   },
   "builder": {
@@ -40,6 +43,10 @@ const STYLES = {
     "wrap": "lp-date-wrap relative inline-flex w-full items-center",
     "trigger": "lp-date-trigger",
     "popover": "lp-dp-popover"
+  },
+  "disclosure": {
+    "summary": "flex min-h-9 w-full cursor-pointer list-none items-center justify-between gap-3 sm:min-h-0 [&::-webkit-details-marker]:hidden",
+    "chevron": "shrink-0 text-base-medium transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180"
   },
   "dropdown": {
     "divider": "my-1 border-0 border-t border-base-light/60",
@@ -203,7 +210,6 @@ const STYLES = {
   },
   "siteSettings": {
     "migration": {
-      "releaseSummary": "cursor-pointer font-semibold",
       "migrationList": "mt-1 space-y-2 pl-3",
       "completion": "text-xs text-base-medium",
       "attemptList": "mt-1 space-y-1 text-xs text-base-medium"
@@ -384,10 +390,10 @@ const STYLES = {
   },
   "filterBar": {
     "icon": "icon-sm text-base-medium",
-    "saveButton": "inline-flex cursor-pointer items-center gap-1 rounded-md border border-kind-light bg-surface px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-bg disabled:pointer-events-none disabled:opacity-50",
-    "clearButton": "cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark disabled:pointer-events-none disabled:opacity-50",
+    "saveButton": "lp-filter-control inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md border border-kind-light bg-surface px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-bg disabled:pointer-events-none disabled:opacity-50",
+    "clearButton": "lp-filter-control inline-flex min-h-7 cursor-pointer items-center rounded-md px-2 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark disabled:pointer-events-none disabled:opacity-50",
     "chip": "lp-filter-chip",
-    "chipRemove": "ml-1.5 -my-1 inline-grid w-7 self-stretch cursor-pointer place-items-center border-l border-kind-light text-base-medium transition-colors hover:bg-delete-bg hover:text-delete-default focus-visible:bg-delete-bg focus-visible:text-delete-default focus-visible:outline-none",
+    "chipRemove": "ml-1.5 -my-1 inline-grid w-7 self-stretch cursor-pointer place-items-center border-l border-kind-light pr-px text-base-medium transition-colors hover:bg-delete-bg hover:text-delete-default focus-visible:bg-delete-bg focus-visible:text-delete-default focus-visible:outline-none",
     "searchInput": "form-input w-full rounded-md px-2.5 py-1.5 text-sm",
     "sectionHeading": "px-2 pt-1.5 pb-0.5 text-xs font-semibold uppercase tracking-wide text-base-medium",
     "fieldList": "flex max-h-64 flex-col gap-0.5 overflow-y-auto",

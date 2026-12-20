@@ -439,3 +439,171 @@ def test_public_permissions_omits_entity_polling_when_unsaved_and_disables_hidde
     assert models_section is not None
     assert models_section.get("data-visible") == "false"
     assert all(inp.has_attr("disabled") for inp in models_section.select("input"))
+
+
+@pytest.mark.http
+def test_effective_permissions_uses_disclosure_chevron_and_kind_colored_chips(
+    monkeypatch, authenticated_http_client
+):
+    from bs4 import BeautifulSoup
+    from lagniappe.web import access_display
+
+    member, page = _perm_http_user(
+        52, name="Volunteer", email="volunteer@example.com", groups=[]
+    )
+    app = authenticated_http_client(member).application
+    monkeypatch.setattr(
+        member.properties.permissions,
+        "permissions_form",
+        lambda: {
+            "sections": {
+                "models": {
+                    "title": "Models",
+                    "kind": "default",
+                    "permission": {"level": "NONE"},
+                },
+                "forms": {
+                    "title": "Forms",
+                    "kind": "form",
+                    "permission": {"level": "VIEW"},
+                },
+                "users": {
+                    "title": "Users",
+                    "kind": "user",
+                    "permission": {"level": "NONE"},
+                },
+                "categories": {
+                    "title": "Categories",
+                    "kind": "category",
+                    "permissions": [
+                        {"label": "Adoptable Pets", "level": "VIEW"},
+                    ],
+                },
+                "groups": {
+                    "title": "User Groups",
+                    "kind": "group",
+                    "permissions": [
+                        {"label": "Reviewers", "level": "ASSIGN"},
+                    ],
+                },
+            }
+        },
+    )
+
+    summary = access_display.user_effective_permissions(member)
+    assert [g["kind"] for g in summary["general"]] == ["default", "form", "user"]
+    assert [g["active"] for g in summary["general"]] == [False, True, False]
+    assert [s["kind"] for s in summary["specific"]] == ["category", "group"]
+
+    with app.test_request_context("/"):
+        macro = app.jinja_env.get_template("pages/info.html").module.user_settings
+        html = macro(
+            page,
+            is_own_page=True,
+            is_admin_viewer=False,
+            is_owner_viewer=False,
+            is_owner_page=False,
+            view_permissions=False,
+        )
+
+    soup = BeautifulSoup(html, "html.parser")
+    details = soup.select_one("details[data-role='effective-permissions']")
+    assert details is not None
+    assert "group" in (details.get("class") or [])
+    assert details.select_one("summary [data-icon='down']") is not None
+    assert details.select(".rounded-full:not([aria-hidden='true'])") == []
+
+    forms_chip = details.select_one("[data-kind='form'].lp-badge")
+    assert forms_chip is not None
+    assert "Forms:" in forms_chip.get_text()
+    assert "View" in forms_chip.get_text()
+    assert forms_chip.select_one("[data-icon='form']") is not None
+
+    category_chip = details.select_one("[data-kind='category'].lp-badge")
+    assert category_chip is not None
+    assert "Adoptable Pets" in category_chip.get_text()
+    assert category_chip.select_one("[data-icon='category']") is not None
+
+    group_chip = details.select_one("[data-kind='group'].lp-badge")
+    assert group_chip is not None
+    assert "Reviewers" in group_chip.get_text()
+    assert group_chip.select_one("[data-icon='group']") is not None
+
+
+# @template pages/restrictions.html::restrict_access
+# @template forms/restrictions.html::restrict_access
+# @template forms/access_restrictions.html::fields
+def test_restrict_access_cards_align_header_and_avoid_empty_list_or_double_label_gaps():
+    from bs4 import BeautifulSoup
+
+    group = SimpleNamespace(urlsafe_key="grp-1", name="Reviewers")
+    empty_entity = SimpleNamespace(
+        urlsafe_key="entity-empty",
+        groups=[],
+        properties=SimpleNamespace(restricted_to=SimpleNamespace(stored=[])),
+    )
+    populated_entity = SimpleNamespace(
+        urlsafe_key="entity-pop",
+        groups=[group],
+        properties=SimpleNamespace(restricted_to=SimpleNamespace(stored=["h1"])),
+    )
+
+    page_html = _render_permissions_macro(
+        "{% from 'pages/restrictions.html' import restrict_access %}{{ restrict_access(entity) }}",
+        entity=empty_entity,
+    )
+    page_soup = BeautifulSoup(page_html, "html.parser")
+    page_card = page_soup.select_one("[data-role='restrict-access']")
+    assert page_card is not None
+
+    header = page_card.find("div", recursive=False)
+    assert header is not None
+    header_classes = set(header.get("class") or [])
+    assert {"flex", "items-center"}.issubset(header_classes)
+    assert "flow-root" not in header_classes
+    header_icon = header.select_one("[data-icon='group']")
+    assert header_icon is not None
+    assert "float-left" not in (header_icon.get("class") or [])
+
+    group_input = page_card.select_one("[data-role='restrict-group-input']")
+    assert group_input is not None
+    group_label = group_input.find_parent("label")
+    assert group_label is not None
+    assert "gap-1" not in (group_label.get("class") or [])
+
+    empty_list = page_card.select_one("ul[data-role='restricted-group-list']")
+    assert empty_list is not None
+    assert "empty:hidden" in (empty_list.get("class") or [])
+    assert list(empty_list.contents) == []
+
+    populated_html = _render_permissions_macro(
+        "{% from 'pages/restrictions.html' import restrict_access %}{{ restrict_access(entity) }}",
+        entity=populated_entity,
+    )
+    populated_list = BeautifulSoup(populated_html, "html.parser").select_one(
+        "ul[data-role='restricted-group-list']"
+    )
+    assert populated_list is not None
+    assert [child.name for child in populated_list.contents] == ["li"]
+
+    form_html = _render_permissions_macro(
+        "{% from 'forms/restrictions.html' import restrict_access %}{{ restrict_access(entity) }}",
+        entity=empty_entity,
+    )
+    form_soup = BeautifulSoup(form_html, "html.parser")
+    form_card = form_soup.select_one("form[data-role='restrict-access']")
+    assert form_card is not None
+    form_classes = set(form_card.get("class") or [])
+    assert "gap-4" in form_classes
+    assert "gap-6" not in form_classes
+    form_empty_list = form_card.select_one("ul[data-role='restricted-group-list']")
+    assert form_empty_list is not None
+    assert list(form_empty_list.contents) == []
+    assert form_card.select_one("[data-role='access-summary']") is None
+
+    populated_form_html = _render_permissions_macro(
+        "{% from 'forms/restrictions.html' import restrict_access %}{{ restrict_access(entity) }}",
+        entity=populated_entity,
+    )
+    populated_form_soup = BeautifulSoup(populated_form_html, "html.parser")
+    assert populated_form_soup.select_one("[data-role='access-summary']") is None

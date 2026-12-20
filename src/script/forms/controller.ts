@@ -625,14 +625,27 @@ export class FormController {
 	markUnsavedState(event: Event | null = null) {
 		if (!this.tracksUnsavedState) return;
 		const control = event?.target;
-		if (
-			control &&
-			(!("matches" in control) ||
+		if (control) {
+			const role =
+				"dataset" in control &&
+				control.dataset &&
+				typeof control.dataset === "object" &&
+				"role" in control.dataset
+					? control.dataset.role
+					: "getAttribute" in control &&
+							typeof control.getAttribute === "function"
+						? control.getAttribute("data-role")
+						: undefined;
+			if (
+				!("matches" in control) ||
 				typeof control.matches !== "function" ||
 				!control.matches("input, select, textarea, [contenteditable='true']") ||
-				("disabled" in control && control.disabled))
-		) {
-			return;
+				role === "permission-picker" ||
+				role === "restrict-group-input" ||
+				("disabled" in control && control.disabled)
+			) {
+				return;
+			}
 		}
 
 		this._queued = false;

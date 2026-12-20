@@ -1208,3 +1208,229 @@ def test_document_image_browser_preview_thumbnails_are_same_origin(monkeypatch):
     assert "image_existing9" in replace_previews[0]["value"]
     assert replace_previews[1]["value"].startswith("/assets/")
     assert staged_file.urlsafe_key in replace_previews[1]["value"]
+
+
+def test_ai_report_proposal_display_actions_format_entity_update_submission_diffs(
+    monkeypatch,
+):
+    from lagniappe.core.entities import Entities
+
+    task_form = TestEntities.get(
+        "FORM",
+        {
+            "name": "Scene Form",
+            "form_type": "task",
+        },
+    )
+    task_form.schema = [
+        {"id": "link-campaign", "type": "link", "location": "in", "title": "Campaign"},
+        {
+            "id": "select-type",
+            "type": "select",
+            "title": "Scene Type",
+            "options": [
+                {"value": "combat", "label": "Combat Encounter"},
+                {"value": "social", "label": "Social Intrigue"},
+            ],
+        },
+        {
+            "id": "table-lore",
+            "type": "table",
+            "title": "Lore",
+            "columns": [
+                {"id": "col-ref", "type": "link", "location": "in", "title": "Lore"},
+                {"id": "col-note", "type": "input", "input": "text", "title": "Note"},
+            ],
+        },
+        {"id": "check-visited", "type": "checkbox", "title": "Visited"},
+        {"id": "textarea-notes", "type": "textarea", "title": "Notes"},
+    ]
+    task = TestEntities.get("TASK", {"name": "Ambush Scene"})
+    task.form = task_form
+    loaded = {task.urlsafe_key: task, task_form.urlsafe_key: task_form}
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *ids, **kwargs: [loaded[key] for key in ids if key in loaded],
+    )
+
+    unchanged_notes = "Long narrative paragraph " * 20
+    before_sub = {
+        "select-type": "combat",
+        "table-lore": {
+            "rows": [
+                {"col-ref": {"name": "Faction A", "id": "ah123", "requires": ["a"]}, "col-note": "Old"},
+                {"col-ref": {"name": "Faction B", "id": "ah456", "requires": ["b"]}, "col-note": "Same"},
+            ]
+        },
+        "check-visited": False,
+        "textarea-notes": unchanged_notes,
+    }
+    after_sub = {
+        "link-campaign": {
+            "name": "Campaign Alpha",
+            "kind": "page",
+            "hash": "abc123",
+            "id": "ah999",
+            "requires": ["models", "abc123"],
+        },
+        "select-type": "combat",
+        "table-lore": {
+            "rows": [
+                {"col-ref": {"name": "Faction A", "id": "ah123", "requires": ["a"]}, "col-note": "Revised"},
+                {"col-ref": {"name": "Faction B", "id": "ah456", "requires": ["b"]}, "col-note": "Same"},
+            ]
+        },
+        "check-visited": True,
+        "textarea-notes": unchanged_notes,
+    }
+
+    user = TestEntities.get("USER", {"name": "Reviewer"})
+    report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Update scene review",
+            "parent": user,
+            "user": user,
+            "proposal": {
+                "summary": "Link campaign and update scene fields",
+                "confidence": 0.95,
+                "actions": [
+                    {
+                        "id": "upd_scene",
+                        "type": "update_task",
+                        "display_label": "Link Campaign on Ambush Scene",
+                        "data": {
+                            "entity": task.urlsafe_key,
+                            "changes": {
+                                "submission": {
+                                    "link-campaign": "hash:abc123",
+                                    "table-lore": after_sub["table-lore"],
+                                    "check-visited": True,
+                                }
+                            },
+                        },
+                        "_entity_update": {
+                            "before": {"submission": before_sub},
+                            "display_after": {"submission": after_sub},
+                            "removed_values": {},
+                        },
+                    }
+                ],
+            },
+        },
+    )
+
+    actions = report.properties.proposal.display_actions
+    assert len(actions) == 1
+    submission_detail = next(
+        detail for detail in actions[0]["details"] if detail["label"] == "Submission"
+    )
+    assert submission_detail["value"] == "updated"
+    assert submission_detail["items"] == [
+        {"label": "Campaign", "value": "(blank) → Campaign Alpha", "kind": "default"},
+        {"label": "Lore", "value": "2 rows (updated)", "kind": "default"},
+        {"label": "Visited", "value": "No → Yes", "kind": "default"},
+    ]
+    assert "requires" not in str(submission_detail)
+    assert "select-type" not in str(submission_detail)
+    assert "textarea-notes" not in str(submission_detail)
+
+
+def test_ai_report_proposal_display_actions_format_reassigned_form_and_removed_answers(
+    monkeypatch,
+):
+    from lagniappe.core.entities import Entities
+
+    old_form = TestEntities.get(
+        "FORM",
+        {
+            "name": "Old Form",
+            "form_type": "task",
+        },
+    )
+    old_form.schema = [
+        {"id": "old-notes", "type": "textarea", "title": "Legacy Notes"},
+    ]
+    task = TestEntities.get("TASK", {"name": "Follow-up"})
+    task.form = old_form
+    loaded = {task.urlsafe_key: task, old_form.urlsafe_key: old_form}
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *ids, **kwargs: [loaded[key] for key in ids if key in loaded],
+    )
+
+    user = TestEntities.get("USER", {"name": "Reviewer"})
+    report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Reassign form review",
+            "parent": user,
+            "user": user,
+            "proposal": {
+                "summary": "Move task to new form",
+                "confidence": 0.95,
+                "actions": [
+                    {
+                        "id": "new_form",
+                        "type": "create_form",
+                        "data": {
+                            "name": "New Form",
+                            "form_type": "task",
+                            "schema": [
+                                {"id": "summary", "type": "textarea", "title": "Summary"},
+                                {"id": "steps", "type": "todo", "title": "Steps"},
+                            ],
+                        },
+                    },
+                    {
+                        "id": "upd_task",
+                        "type": "update_task",
+                        "data": {
+                            "entity": task.urlsafe_key,
+                            "changes": {
+                                "form": "$new_form",
+                                "submission": {
+                                    "summary": "Migrated summary",
+                                    "steps": {"items": [{"text": "Verify", "checked": False}]},
+                                },
+                            },
+                        },
+                        "_entity_update": {
+                            "before": {
+                                "form": {"id": old_form.urlsafe_key, "name": "Old Form"},
+                                "submission": {"old-notes": "Archived note"},
+                            },
+                            "display_after": {
+                                "form": {"id": "$new_form", "name": "New Form"},
+                                "submission": {
+                                    "summary": "Migrated summary",
+                                    "steps": {"items": [{"text": "Verify", "checked": False}]},
+                                },
+                            },
+                            "removed_values": {"old-notes": "Archived note"},
+                        },
+                    },
+                ],
+            },
+        },
+    )
+
+    actions = report.properties.proposal.display_actions
+    update_action = next(a for a in actions if a["type"] == "update_task")
+    submission_detail = next(
+        detail for detail in update_action["details"] if detail["label"] == "Submission"
+    )
+    removed_detail = next(
+        detail for detail in update_action["details"] if detail["label"] == "Removed answers"
+    )
+    assert submission_detail["value"] == "updated"
+    assert submission_detail["items"] == [
+        {"label": "Summary", "value": "Migrated summary", "kind": "default"},
+        {"label": "Steps", "value": "1 item (0 complete)", "kind": "default"},
+    ]
+    assert removed_detail["value"] == "1 field"
+    assert removed_detail["items"] == [
+        {"label": "Legacy Notes", "value": "Archived note", "kind": "default"},
+    ]

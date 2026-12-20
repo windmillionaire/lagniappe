@@ -1,4 +1,4 @@
-{% macro group_row(group=None) %}
+{% macro group_row(group=None) -%}
   <li class="{{ styles.form.restriction }}">
     <input type="hidden" name="group-key" value="{{ group.urlsafe_key if group else '' }}">
     <span class="flex min-w-0 items-center gap-2">
@@ -15,7 +15,7 @@
       {{ render_icon('close', 'icon-sm') }}
     </button>
   </li>
-{% endmacro %}
+{%- endmacro %}
 
 {% macro fields(entity, label='Group Restrictions') %}
   <input type="hidden" name="restrictions" value="true">
@@ -28,13 +28,13 @@
     </div>
     <span>Administrators only</span>
   </label>
-  <label class="flex flex-col gap-1">
+  <label class="flex flex-col">
     <span class="{{ styles.label.sectionHeading }}">{{ label }}</span>
     <input data-index="group" data-role="restrict-group-input" data-kind="user"
            data-placeholder="Add group restriction..." name="restriction-group" class="{{ styles.input }}">
   </label>
   <ul class="flex flex-col gap-2 empty:hidden" data-role="restricted-group-list">
-    {% for group in entity.groups %}{{ group_row(group) }}{% endfor %}
+    {%- for group in entity.groups -%}{{ group_row(group) }}{%- endfor -%}
   </ul>
   <template data-role="restriction-template">{{ group_row() }}</template>
 {% endmacro %}

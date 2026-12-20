@@ -333,11 +333,12 @@
           {% if not page.user.is_public %}
             {% set eff = user_effective_permissions(page.user) %}
             <details data-role="effective-permissions"
-                     class="rounded-md border border-base-light/60 bg-base-bg/40 p-3 text-sm text-base-dark">
-              <summary class="cursor-pointer font-semibold text-base-dark">
-                Effective permissions
+                     class="group rounded-md border border-base-light/60 bg-base-bg/40 p-3 text-sm text-base-dark">
+              <summary class="{{ styles.disclosure.summary }} rounded-sm font-semibold text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-dark">
+                <span>Effective permissions</span>
+                {{ render_icon("down", styles.disclosure.chevron) }}
               </summary>
-              <div class="mt-2.5 flex flex-col gap-2.5 text-xs">
+              <div class="mt-2.5 flex flex-col gap-3 text-xs">
                 {% if eff.is_admin %}
                   <p class="text-base-medium">
                     Full administrator access across workspace models, forms, users, groups, and site settings.{% if eff.ai_access %} AI access: <strong>{{ eff.ai_access }}</strong>.{% endif %}
@@ -345,26 +346,35 @@
                 {% else %}
                   <div class="flex flex-wrap gap-1.5">
                     {% for item in eff.general %}
-                      <span class="inline-flex items-center gap-1 rounded-full border border-base-light/70 bg-surface px-2.5 py-0.5 text-base-dark">
-                        <span class="text-base-medium">{{ item.title }}:</span>
-                        <strong>{{ item.level }}</strong>
+                      <span data-kind="{{ item.kind }}"
+                            class="{{ styles.permissions.chip.active if item.active else styles.permissions.chip.muted }}">
+                        {{ render_icon(item.icon, "icon-xs text-kind-default" ~ ("" if item.active else " opacity-70")) }}
+                        <span>{{ item.title }}:</span>
+                        <span class="shrink-0 {{ 'font-semibold text-kind-dark' if item.active else 'text-base-medium' }}">{{ item.level }}</span>
                       </span>
                     {% endfor %}
                     {% if eff.ai_access %}
-                      <span class="inline-flex items-center gap-1 rounded-full border border-base-light/70 bg-surface px-2.5 py-0.5 text-base-dark">
-                        <span class="text-base-medium">AI:</span>
-                        <strong>{{ eff.ai_access }}</strong>
+                      <span data-kind="default"
+                            class="{{ styles.permissions.chip.active if eff.ai_active else styles.permissions.chip.muted }}">
+                        {{ render_icon("generate", "icon-xs text-kind-default" ~ ("" if eff.ai_active else " opacity-70")) }}
+                        <span>AI:</span>
+                        <span class="shrink-0 {{ 'font-semibold text-kind-dark' if eff.ai_active else 'text-base-medium' }}">{{ eff.ai_access }}</span>
                       </span>
                     {% endif %}
                   </div>
                   {% for section in eff.specific %}
-                    <div class="flex flex-col gap-1">
-                      <span class="font-semibold text-base-medium">{{ section.title }}</span>
+                    <div data-kind="{{ section.kind }}" class="flex flex-col gap-1.5">
+                      <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-kind-default">
+                        <span class="{{ styles.permissions.dot }}" aria-hidden="true"></span>
+                        <span>{{ section.title }}</span>
+                      </span>
                       <div class="flex flex-wrap gap-1.5">
                         {% for item in section['items'] %}
-                          <span class="inline-flex items-center gap-1 rounded border border-base-light/60 bg-surface px-2 py-0.5 text-base-dark">
+                          <span data-kind="{{ section.kind }}"
+                                class="{{ styles.permissions.chip.active }}">
+                            {{ render_icon(section.icon, "icon-xs text-kind-default") }}
                             <span>{{ item.label }}</span>
-                            <span class="text-base-medium">· {{ item.level }}</span>
+                            <span class="shrink-0 text-base-medium">· {{ item.level }}</span>
                           </span>
                         {% endfor %}
                       </div>

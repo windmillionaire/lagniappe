@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import suppress
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -9,6 +10,7 @@ if TYPE_CHECKING:
     from typing import Unpack
 
 from flask import request, abort, get_template_attribute
+from redis.exceptions import LockError
 
 from lagniappe.core.definitions.asset import ImageAsset
 from lagniappe.core.definitions import AI, Action, DeferredJobType, Fetch
@@ -16,7 +18,7 @@ from lagniappe.core.properties.form_special import HTML
 from lagniappe.core.entities import Entities
 from lagniappe.core import exceptions
 from lagniappe.core.tools.database import get as database_get
-from lagniappe.core.tools import document_history
+from lagniappe.core.tools import document_history, document_updates
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
 from lagniappe.core.tools.files.html import sanitize_form_content_html
 from lagniappe.core.tools.forms.definitions import (
@@ -180,6 +182,8 @@ def add_document_image(
             return responses.error("no file selected")
 
     visibility = request.form.get("visibility", "private")
+    before_assets = set(entity.assets)
+    lock_sync_id: str | None = None
 
     if field and isinstance(entity, Entities.FORM):
         url = entity.add_html_field_image(field, file, visibility)
@@ -192,10 +196,36 @@ def add_document_image(
         url = image_field.add_image(file, visibility)
     elif isinstance(entity, (Entities.PAGE, Entities.PROJECT)):
         url = entity.properties.document.add_image(file, visibility)
+        lock_sync_id = entity.properties.document.sync_id
     else:
         return responses.error("field is required")
 
-    Entities.save(entity)
+    added_assets = {
+        name: dict(entity.assets[name])
+        for name in entity.assets
+        if name not in before_assets
+    }
+    if not url or not added_assets:
+        return responses.error("Unable to upload image.")
+
+    try:
+        document_updates.commit_added_assets(
+            entity,
+            added_assets,
+            user=authenticated_user(),
+            lock_sync_id=lock_sync_id,
+        )
+    except (exceptions.MutationConflict, exceptions.ValidationError, LockError) as error:
+        for name in added_assets:
+            asset = entity.get_asset(name)
+            if asset is not None:
+                with suppress(Exception):
+                    asset.delete()
+        if isinstance(error, (exceptions.MutationConflict, LockError)):
+            return responses.error(
+                "Document is busy saving; please retry pasting the image."
+            )
+        return responses.error(str(error))
 
     return responses.document_image(url)
 

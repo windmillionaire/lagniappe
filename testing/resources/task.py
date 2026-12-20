@@ -37,25 +37,25 @@ from playwright.sync_api import expect
 from lagniappe.core.definitions import Fetch, FetchReason
 from lagniappe.core.entities import Entities
 from testing.utility.network import expect_successful_response
-from testing.utility.local_time import local_date_iso, local_date_plus_days_iso
+from testing.utility.local_time import local_datetime_utc
 from ..elements import SpinnerButtons
 from .core import SiteResource
 
 
 def _resolve_due_date(due_date_enum):
-    """Convert a DueDates enum to a date string for the task entity."""
+    """Convert a DueDates enum to an aware UTC datetime anchored in local time."""
     if not due_date_enum:
         return None
 
     definition = due_date_enum.value
 
     if definition.days_from_today is not None:
-        return local_date_plus_days_iso(definition.days_from_today)
+        return local_datetime_utc(definition.days_from_today)
 
     from testing.definitions.due_date_definitions import DueDateOptions
 
     if definition.option == DueDateOptions.TODAY:
-        return local_date_iso()
+        return local_datetime_utc()
 
     return None
 

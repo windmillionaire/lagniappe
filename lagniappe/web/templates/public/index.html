@@ -1,4 +1,5 @@
 {% extends 'public/base.html' %}
+{% from 'badge.html' import pill %}
 {% from 'public/nav.html' import public_nav with context %}
 
 {% block og_type %}website{% endblock og_type %}
@@ -71,8 +72,7 @@
                       <span class="flex items-baseline justify-between gap-3">
                         <span class="font-semibold text-base-dark">{{ page.title }}</span>
                         {% if badge_label %}
-                          <span data-role="directory-item-kind"
-                                class="shrink-0 rounded-full bg-base-bg px-2 py-0.5 text-xs font-medium text-base-medium ring-1 ring-inset ring-base-light/60">{{ badge_label }}</span>
+                          {{ pill(badge_label, variant="neutral", role="directory-item-kind", extra_class="shrink-0") }}
                         {% endif %}
                       </span>
                       {% if page.description %}<span class="mt-1 block text-sm whitespace-pre-wrap leading-6 text-base-medium">{{ page.description }}</span>{% endif %}

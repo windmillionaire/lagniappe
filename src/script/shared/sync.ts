@@ -868,7 +868,7 @@ export class SyncManager {
 				client_id: this.view.PollingCoordinator?.clientId,
 				updates: batch,
 			},
-			{ keepalive, headers: offlineHeaders() },
+			{ keepalive, headers: offlineHeaders(), replaceErrorPage: false },
 		);
 		if (response?.ok === false) {
 			for (const update of batch) {

@@ -99,7 +99,9 @@ export class SelectBox extends Submitter(Combobox) {
 		if (this.select.options.length === 0) return;
 
 		this.items = Array.from(this.select.options)
-			.filter((option) => option.value)
+			.filter(
+				(option) => option.value !== "" || (!option.hidden && !option.disabled),
+			)
 			.map((option) => {
 				const details: ResultDetails = JSON.parse(
 					option.dataset.details || "{}",

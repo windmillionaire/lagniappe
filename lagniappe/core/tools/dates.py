@@ -22,7 +22,7 @@ def user_timezone(user: DateUser = None) -> ZoneInfo:
     if user is None:
         user = current_context_user()
     user_timezone_name = session.get("timezone") if has_request_context() else None
-    if not user_timezone_name and user and user.is_authenticated:
+    if not user_timezone_name and user and getattr(user, "is_authenticated", False):
         user_db = getattr(user, "db", None)
         user_timezone_name = user_db.get("timezone") if isinstance(user_db, Mapping) else None
     try:

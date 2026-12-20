@@ -283,6 +283,33 @@ class ProposalReferenceResolver:
             data = action.get("data") or {}
             references.extend(self.entity_reference_values(data))
             references.extend(self.opaque_submission_references(data.get("submission")))
+            changes = data.get("changes")
+            if isinstance(changes, dict):
+                references.extend(self.reference_strings(changes.get("form")))
+                references.extend(
+                    self.opaque_submission_references(changes.get("submission"))
+                )
+            review = action.get("_entity_update")
+            if isinstance(review, dict):
+                before = review.get("before")
+                if isinstance(before, dict):
+                    references.extend(self.reference_strings(before.get("form")))
+                    references.extend(
+                        self.opaque_submission_references(before.get("submission"))
+                    )
+                display_after = review.get("display_after")
+                if isinstance(display_after, dict):
+                    references.extend(
+                        self.reference_strings(display_after.get("form"))
+                    )
+                    references.extend(
+                        self.opaque_submission_references(
+                            display_after.get("submission")
+                        )
+                    )
+                references.extend(
+                    self.opaque_submission_references(review.get("removed_values"))
+                )
             if action.get("type") in DOCUMENT_ACTION_TYPES:
                 source = data.get("document_markdown")
                 if isinstance(source, str) and DOC_IMAGE_PREFIX in source:

@@ -289,7 +289,7 @@ ICONS = {
 		"fill": 1
 	},
 	"group": {
-		"glyph": "group",
+		"glyph": "groups",
 		"fill": 1
 	},
 	"h1": {

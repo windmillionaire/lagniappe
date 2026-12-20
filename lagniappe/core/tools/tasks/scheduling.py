@@ -17,6 +17,7 @@ from flask import url_for
 
 from lagniappe import CONFIG
 from ..dates import (
+    DateUser,
     beginning_of_day,
     user_timezone,
     user_today,
@@ -215,6 +216,43 @@ def calculate_postponed_due_date(value: str) -> datetime | None:
         new_date = None
 
     return new_date
+
+
+def home_task_window_bounds(user: DateUser = None) -> tuple[datetime, datetime]:
+    """Return UTC ``(today_start, due_soon_end)`` bounds for Home Tasks tabs.
+
+    ``Overdue`` covers ``due_date < today_start``.
+    ``Due Soon`` covers ``today_start <= due_date < due_soon_end`` (today
+    through the next 7 calendar days in the viewer's timezone).
+    """
+    today_local = user_today(user)
+    today_start = today_local.astimezone(UTC)
+    due_soon_end = (today_local + timedelta(days=8)).astimezone(UTC)
+    return today_start, due_soon_end
+
+
+def task_in_home_scope(
+    due_date: datetime | None,
+    scope: str,
+    *,
+    user: DateUser = None,
+) -> bool:
+    """Return whether ``due_date`` belongs in a Home Tasks scope tab."""
+    if scope == "unscheduled":
+        return due_date is None
+    if due_date is None:
+        return False
+    normalized_due = (
+        due_date.replace(tzinfo=UTC)
+        if due_date.tzinfo is None
+        else due_date.astimezone(UTC)
+    )
+    today_start, due_soon_end = home_task_window_bounds(user)
+    if scope == "overdue":
+        return normalized_due < today_start
+    if scope == "due":
+        return today_start <= normalized_due < due_soon_end
+    return False
 
 
 def due_in_home_task_window(due_date: datetime | None) -> bool:

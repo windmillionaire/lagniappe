@@ -1186,3 +1186,127 @@ test("test_collaborative_document_does_not_save_untouched_empty_state", async ()
 	ydocUpdateHandler("later-user-update", "local");
 	assert.equal(documentWidget.checkpoint("save").status, "ready");
 });
+
+test("test_core_init_does_not_register_beforeunload_alert", async (t) => {
+	const { windowListeners } = installShellEnvironment(t, "app");
+	class ShellView {
+		constructor() {
+			this.components = {};
+		}
+		async init() {}
+		destroy() {}
+	}
+	const emptyService = () => null;
+	const { default: Core } = await esmock.strict(
+		"../../src/script/views/base/core.ts",
+		{
+			"../../src/script/shared/connectivity.ts": {
+				connectivity: { online: true },
+			},
+			"../../src/script/shared/endpoints.ts": { ENDPOINTS: {} },
+			"../../src/script/shared/errors.ts": { captureError() {} },
+			"../../src/script/shared/request.ts": { request: {} },
+			"../../src/script/shared/transitions.ts": {
+				withTransition: async (callback) => callback(),
+			},
+			"../../src/script/views/base/component.ts": { default: class {} },
+			"../../src/script/views/base/reconciliation.ts": {
+				collectRefreshTargets: () => [],
+				reconcileChange() {},
+				refreshCollectionComponents() {},
+			},
+			"../../src/script/views/base/services.ts": {
+				ensureDeferredOperations: emptyService,
+				ensureEditWatcher: emptyService,
+				ensureEntityMenu: emptyService,
+				ensureModalClasses: emptyService,
+				ensureNotifications: emptyService,
+				ensureOfflineModal: emptyService,
+				ensureOfflineQueue: emptyService,
+				ensurePollingCoordinator: emptyService,
+				ensureSearchBox: emptyService,
+				ensureSubmissionManager: emptyService,
+				ensureSyncManager: emptyService,
+				initializeCoreServices() {},
+			},
+			"../../src/script/views/base/shell.ts": { default: ShellView },
+			"../../src/script/views/base/task.ts": { Task: class {} },
+		},
+	);
+	const view = new Core(createRoot());
+	await view.init();
+	assert.equal(windowListeners.has("beforeunload"), false);
+	assert.equal(windowListeners.has("offline-work-changed"), true);
+	view.destroy();
+});
+
+test("test_handle_response_envelope_redirects_before_reload", async (t) => {
+	installShellEnvironment(t, "app");
+	const assigned = [];
+	let reloads = 0;
+	globalThis.window.location = {
+		assign(url) {
+			assigned.push(url);
+		},
+		reload() {
+			reloads += 1;
+		},
+	};
+	const emptyService = () => null;
+	const { handleResponseEnvelope } = await esmock.strict(
+		"../../src/script/views/base/core.ts",
+		{
+			"../../src/script/shared/connectivity.ts": {
+				connectivity: { online: true },
+			},
+			"../../src/script/shared/endpoints.ts": { ENDPOINTS: {} },
+			"../../src/script/shared/errors.ts": { captureError() {} },
+			"../../src/script/shared/request.ts": { request: {} },
+			"../../src/script/shared/transitions.ts": {
+				withTransition: async (callback) => callback(),
+			},
+			"../../src/script/views/base/component.ts": { default: class {} },
+			"../../src/script/views/base/reconciliation.ts": {
+				collectRefreshTargets: () => [],
+				reconcileChange() {},
+				refreshCollectionComponents() {},
+			},
+			"../../src/script/views/base/services.ts": {
+				ensureDeferredOperations: emptyService,
+				ensureEditWatcher: emptyService,
+				ensureEntityMenu: emptyService,
+				ensureModalClasses: emptyService,
+				ensureNotifications: emptyService,
+				ensureOfflineModal: emptyService,
+				ensureOfflineQueue: emptyService,
+				ensurePollingCoordinator: emptyService,
+				ensureSearchBox: emptyService,
+				ensureSubmissionManager: emptyService,
+				ensureSyncManager: emptyService,
+				initializeCoreServices() {},
+			},
+			"../../src/script/views/base/shell.ts": { default: class {} },
+			"../../src/script/views/base/task.ts": { Task: class {} },
+		},
+	);
+
+	assert.equal(
+		handleResponseEnvelope(null, {
+			ok: true,
+			redirect: "/pages/target-key",
+			reload: true,
+		}),
+		false,
+	);
+	assert.deepEqual(assigned, ["/pages/target-key"]);
+	assert.equal(reloads, 0);
+
+	assert.equal(
+		handleResponseEnvelope(null, {
+			ok: true,
+			reload: true,
+		}),
+		false,
+	);
+	assert.equal(reloads, 1);
+});

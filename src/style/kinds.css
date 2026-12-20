@@ -51,7 +51,8 @@
 	--kind-solid-hover: var(--color-task-solid-hover);
 }
 
-[data-kind="user"] {
+[data-kind="user"],
+[data-kind="group"] {
 	--kind-bg: var(--color-user-bg);
 	--kind-light: var(--color-user-light);
 	--kind-default: var(--color-user-default);

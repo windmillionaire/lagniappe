@@ -1071,3 +1071,86 @@ def test_acting_as_user_binds_context_user_for_background_workers():
     with acting_as_user(worker_user):  # type: ignore[arg-type]
         assert current_context_user() is worker_user
     assert current_context_user() is before
+
+
+@pytest.mark.unit
+def test_user_page_promotion_deletes_stale_page_search_entry_and_updates_auth_fingerprint():
+    from lagniappe.core.definitions import MutationIntentType, MutationOperation
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.mutations.base import MutationPlanBuilder
+
+    users_db = Entity(Key("models", "users", project="test"))
+    users_db.update({"name": "Users", "type": "users", "hash": "users-model"})
+    users_model = Entities.USERS(users_db)
+
+    adopters_db = Entity(Key("models", "adopters", project="test"))
+    adopters_db.update({"name": "Adopters", "type": "category", "hash": "cat-adopters"})
+    adopters = Entities.CATEGORY(adopters_db)
+
+    old_page_db = Entity(Key("instances", "old-page", project="test"))
+    old_page_db.update(
+        {
+            "name": "Old User Page",
+            "type": "page",
+            "hash": "old-page",
+            "model": users_model.key,
+        }
+    )
+    old_page = Entities.PAGE(old_page_db)
+    old_page.properties.model._value = users_model
+    old_page.properties.categories._value = []
+
+    target_page_db = Entity(Key("instances", "marcus-page", project="test"))
+    target_page_db.update(
+        {
+            "name": "Marcus Reed",
+            "type": "page",
+            "hash": "marcus-page",
+            "model": adopters.key,
+        }
+    )
+    target_page = Entities.PAGE(target_page_db)
+    target_page.properties.model._value = adopters
+    target_page.properties.categories._value = []
+
+    user_db = Entity(Key("users", "test-account", project="test"))
+    user_db.update(
+        {
+            "name": "Test Account",
+            "email": "test-account@example.test",
+            "type": "user",
+            "hash": "test-account",
+            "page": old_page.key,
+            "requires": ["users"],
+            "permissions": "{}",
+        }
+    )
+    user = User(user_db)
+    user.properties.page._value = old_page
+
+    before_fp = user.authorization_fingerprint
+    with patch(
+        "lagniappe.core.properties.user_related.Entities.USERS.get",
+        return_value=users_model,
+    ):
+        user.page = target_page
+
+    assert user.authorization_fingerprint != before_fp
+    search_deletes = [
+        intent
+        for intent in user.mutation_intents
+        if intent.intent is MutationIntentType.CACHE_SEARCH_DELETE
+    ]
+    assert len(search_deletes) == 1
+    assert search_deletes[0].cache_kind == "page"
+    assert search_deletes[0].entity is target_page
+
+    builder = MutationPlanBuilder(MutationOperation.SAVE, (target_page,))
+    builder.delete_from_search("page", target_page, reason="promote")
+    builder.delete_from_search("user", target_page, reason="demote")
+    search_effects = [
+        effect
+        for effect in builder._effects.values()
+        if effect.cache_kind in {"page", "user"}
+    ]
+    assert {effect.cache_kind for effect in search_effects} == {"page", "user"}

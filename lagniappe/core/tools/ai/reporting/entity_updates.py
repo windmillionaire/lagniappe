@@ -138,14 +138,19 @@ def _resolve(
         entity = outputs.get(action_id)
         if entity is None:
             raise ValidationError(f"Required earlier action {action_id} has no successful output.")
+        if hasattr(outputs, "hydrate"):
+            entity = outputs.hydrate(entity)
     else:
         from .execution.actions.references import _fetch_report_entity
 
-        entity = outputs.get(reference)
-        if entity is None and loaded_by_id is not None:
-            entity = loaded_by_id.get(reference)
-        if entity is None:
-            entity = outputs.resolve(reference) if hasattr(outputs, "resolve") else _fetch_report_entity(reference)
+        if hasattr(outputs, "resolve"):
+            entity = outputs.resolve(reference)
+        else:
+            entity = outputs.get(reference)
+            if entity is None and loaded_by_id is not None:
+                entity = loaded_by_id.get(reference)
+            if entity is None:
+                entity = _fetch_report_entity(reference)
     if entity is None or entity.entity_kind != kind:
         raise ValidationError(f"Expected an exact {kind} reference.")
     return entity
@@ -306,11 +311,24 @@ def update_details(
     if not isinstance(before, dict) or not isinstance(after, dict) or not isinstance(changes, dict):
         return
     for field in sorted(changes):
+        if field == "submission":
+            after_submission = after.get("submission")
+            has_after = (
+                bool(after_submission)
+                if isinstance(after_submission, dict)
+                else after_submission is not None
+            )
+            details.add("Submission", "updated" if has_after else "cleared")
+            continue
         values = [before.get(field), after.get(field)]
         if field in RELATION_FIELDS:
             values = [[item.get("name") for item in value] if isinstance(value, list) else value.get("name") if isinstance(value, dict) else value for value in values]
         details.add(field.replace("_", " ").title(), " → ".join(json.dumps(value, ensure_ascii=False, default=str) for value in values))
-    if review.get("removed_values"):
-        details.add("Removed answers", json.dumps(review["removed_values"], ensure_ascii=False, default=str))
+    removed = review.get("removed_values")
+    if isinstance(removed, dict) and removed:
+        count = len(removed)
+        details.add("Removed answers", f"{count} {'field' if count == 1 else 'fields'}")
+    elif removed:
+        details.add("Removed answers", json.dumps(removed, ensure_ascii=False, default=str))
     if (action or {}).get("type") == "update_model_task" and "form" in changes:
         details.add("Existing tasks", "Unchanged. This default applies to future tasks only.")

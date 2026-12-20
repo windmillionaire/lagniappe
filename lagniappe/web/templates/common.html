@@ -150,3 +150,59 @@
     </div>
   {% endif %}
 {% endmacro %}
+
+{% macro disclosure(title, open=False, role=None, details_class="group rounded-md border border-base-light/50", summary_class="px-3 py-2 font-semibold text-base-dark", body_class="") %}
+  <details class="{{ details_class }}"
+           {% if role %}data-role="{{ role }}"{% endif %}
+           {% if open %}open{% endif %}>
+    <summary class="{{ styles.disclosure.summary }}{% if summary_class %} {{ summary_class }}{% endif %}">
+      <span>{{ title }}</span>
+      {{ render_icon("down", styles.disclosure.chevron) }}
+    </summary>
+    {% if body_class %}
+      <div class="{{ body_class }}">{{ caller() }}</div>
+    {% else %}
+      {{ caller() }}
+    {% endif %}
+  </details>
+{% endmacro %}
+
+{% macro select(name=None, options=None, selected=None, placeholder=None, kind="default", multiple=False, role=None, wrapper_role=None, wrapper_class="", select_class="", aria_label=None) %}
+  <div class="{{ styles.select.wrapper }}{% if wrapper_class %} {{ wrapper_class }}{% endif %}"
+       {% if wrapper_role %}data-role="{{ wrapper_role }}"{% endif %}
+       lp-select>
+    <select {% if name %}name="{{ name }}"{% endif %}
+            data-kind="{{ kind }}"
+            data-multiple="{{ multiple|tojson }}"
+            {% if placeholder %}data-placeholder="{{ placeholder }}"{% endif %}
+            {% if role %}data-role="{{ role }}"{% endif %}
+            {% if aria_label %}aria-label="{{ aria_label }}"{% endif %}
+            class="{{ styles.select.default }}{% if select_class %} {{ select_class }}{% endif %}">
+      {% if caller is defined %}
+        {{ caller() }}
+      {% else %}
+        {% for opt_value, opt_label in options or [] %}
+          <option value="{{ opt_value }}"
+                  {% if selected is not none and (opt_value|string) == (selected|string) %}selected{% endif %}>{{ opt_label }}</option>
+        {% endfor %}
+      {% endif %}
+    </select>
+    {{ render_icon("dropdown", styles.select.icon) }}
+  </div>
+{% endmacro %}
+
+{% macro checkbox(label, name=None, value=None, checked=False, kind=None, role=None, label_class="", text_class="") %}
+  <label class="{{ styles.checkbox.label }} cursor-pointer{% if label_class %} {{ label_class }}{% endif %}">
+    <div class="{{ styles.checkbox.container }}">
+      <input type="checkbox"
+             {% if name %}name="{{ name }}"{% endif %}
+             {% if value is not none %}value="{{ value }}"{% endif %}
+             {% if kind %}data-kind="{{ kind }}"{% endif %}
+             {% if role %}data-role="{{ role }}"{% endif %}
+             {% if checked %}checked{% endif %}
+             class="{{ styles.checkbox.default }}">
+      {{ render_icon("check", styles.checkbox.icon) }}
+    </div>
+    <span{% if text_class %} class="{{ text_class }}"{% endif %}>{{ label }}</span>
+  </label>
+{% endmacro %}

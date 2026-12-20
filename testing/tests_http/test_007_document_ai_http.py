@@ -504,3 +504,249 @@ def test_markdown_paste_endpoint_renders_210_blocks(
     assert 'data-type="taskList"' in markup
     assert '<pre><code class="language-prompt">Summarize this inspection.\n</code></pre>' in markup
     assert "<script" not in markup
+
+
+@pytest.mark.http
+def test_sync_retries_checkpoint_on_sibling_asset_conflict_and_returns_unpersisted_on_document_conflict(
+    monkeypatch,
+):
+    from contextlib import contextmanager
+    from flask import g
+    from lagniappe.core import exceptions
+    from lagniappe.web.routes.home import sync as sync_route
+
+    actor = SimpleNamespace(
+        is_authenticated=True,
+        is_active=True,
+        is_public=False,
+        details={"hash": "u1", "name": "Owner"},
+    )
+
+    def make_entity(fp: str):
+        return SimpleNamespace(
+            urlsafe_key="page-sync-conflict",
+            sync_ids={"document": {"id": "page-sync-conflict:document"}},
+            allowed=lambda _action, user=None: True,
+            properties=SimpleNamespace(
+                document=SimpleNamespace(fingerprint=fp, ydoc="ydoc-1", html="<p>1</p>")
+            ),
+        )
+
+    @contextmanager
+    def fake_lock(_sync_id):
+        yield True
+
+    def fake_apply(_sync_id, **kwargs):
+        return {
+            "generation": kwargs["generation"],
+            "revision": 3,
+            "fingerprint": kwargs["durable_fingerprint"],
+            "checkpoint_accepted": True,
+            "cursor_accepted": True,
+        }
+
+    save_payload = {
+        "client_id": "client-1",
+        "updates": [
+            {
+                "key": "page-sync-conflict",
+                "sync_id": "page-sync-conflict:document",
+                "generation": "gen-1",
+                "revision": 2,
+                "save": True,
+                "ydoc": "ydoc-2",
+                "html": "<p><img src='/assets/k/image_1'></p>",
+            }
+        ],
+    }
+
+    monkeypatch.setattr(sync_route.documents, "document_write_lock", fake_lock)
+    monkeypatch.setattr(sync_route.cache, "apply_document_update", fake_apply)
+    monkeypatch.setattr(sync_route, "current_user", actor)
+    monkeypatch.setattr(sync_route, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(
+        sync_route,
+        "_document_seed",
+        lambda target: {
+            "ydoc": target.properties.document.ydoc,
+            "fingerprint": target.properties.document.fingerprint,
+            "markup": None,
+        },
+    )
+
+    # 1. Sibling asset changed (same document fingerprint): reload and retry succeeds.
+    checkpoint_attempts = []
+    asset_updates = []
+    mention_calls = []
+
+    def retry_then_succeed(entity, **kwargs):
+        checkpoint_attempts.append(entity.properties.document.fingerprint)
+        if len(checkpoint_attempts) == 1:
+            raise exceptions.MutationConflict(
+                "Saved state changed while saving; reload and retry."
+            )
+
+    monkeypatch.setattr(sync_route, "fresh_document", lambda _e, _u: make_entity("fp-1"))
+    monkeypatch.setattr(sync_route, "save_checkpoint", retry_then_succeed)
+    monkeypatch.setattr(
+        sync_route.cache,
+        "update_document_asset",
+        lambda sync_id, seed=None: asset_updates.append((sync_id, seed)),
+    )
+    monkeypatch.setattr(
+        sync_route.mentions,
+        "deliver_mentions",
+        lambda *args: mention_calls.append(args),
+    )
+
+    with app.test_request_context("/l/sync", method="POST", json=save_payload):
+        g.sync_payload = save_payload
+        g.request_context_entities = {"page-sync-conflict": make_entity("fp-1")}
+        response = app.make_response(sync_route.sync.__wrapped__())
+
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["updates"][0]["checkpoint_persisted"] is True
+    assert body["updates"][0]["checkpoint_accepted"] is True
+    assert checkpoint_attempts == ["fp-1", "fp-1"]
+    assert len(asset_updates) == 1
+    assert len(mention_calls) == 1
+
+    # 2. Another document checkpoint changed the document fingerprint: return unpersisted JSON, not 500.
+    checkpoint_attempts.clear()
+    asset_updates.clear()
+    mention_calls.clear()
+    fresh_sequence = [make_entity("fp-1"), make_entity("fp-other-writer")]
+
+    def conflict_always(entity, **kwargs):
+        checkpoint_attempts.append(entity.properties.document.fingerprint)
+        raise exceptions.MutationConflict(
+            "Saved state changed while saving; reload and retry."
+        )
+
+    monkeypatch.setattr(
+        sync_route, "fresh_document", lambda _e, _u: fresh_sequence.pop(0)
+    )
+    monkeypatch.setattr(sync_route, "save_checkpoint", conflict_always)
+
+    with app.test_request_context("/l/sync", method="POST", json=save_payload):
+        g.sync_payload = save_payload
+        g.request_context_entities = {"page-sync-conflict": make_entity("fp-1")}
+        response = app.make_response(sync_route.sync.__wrapped__())
+
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["updates"][0]["checkpoint_persisted"] is False
+    assert body["updates"][0]["checkpoint_accepted"] is False
+    assert checkpoint_attempts == ["fp-1"]
+    assert asset_updates == []
+    assert mention_calls == []
+
+
+@pytest.mark.http
+def test_add_document_image_commits_under_document_lock_and_cleans_up_on_conflict(
+    monkeypatch,
+):
+    from io import BytesIO
+    from lagniappe.core import exceptions
+    from lagniappe.web.routes.assets import editor as editor_assets
+
+    actor = SimpleNamespace(
+        is_authenticated=True,
+        is_active=True,
+        is_public=False,
+    )
+    deleted_blobs = []
+
+    class FakePage(Entities.PAGE):
+        def __init__(self):
+            self._assets = {"document": {"path": "doc-1", "type": "html"}}
+            self._uploaded = SimpleNamespace(
+                delete=lambda: deleted_blobs.append("image_new")
+            )
+            self._fake_properties = SimpleNamespace(
+                document=SimpleNamespace(
+                    sync_id="page-1:document",
+                    add_image=self._add_image,
+                )
+            )
+
+        @property
+        def properties(self):
+            return self._fake_properties
+
+        def _add_image(self, _file, visibility="private"):
+            self.assets["image_new"] = {
+                "path": "img-new",
+                "type": "image",
+                "visibility": visibility,
+            }
+            return "/assets/page-1/image_new"
+
+        def get_asset(self, name):
+            return self._uploaded if name == "image_new" else None
+
+    commit_calls = []
+
+    def fake_commit(entity, added_assets, *, user=None, lock_sync_id=None, attempts=3):
+        commit_calls.append((added_assets, user, lock_sync_id))
+
+    def forbid_full_save(*_args, **_kwargs):
+        raise AssertionError("add_document_image must not call unguarded Entities.save")
+
+    monkeypatch.setattr(editor_assets, "abort_public_user_action", lambda: None)
+    monkeypatch.setattr(editor_assets, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(editor_assets.Entities, "save", forbid_full_save)
+    monkeypatch.setattr(
+        editor_assets.document_updates, "commit_added_assets", fake_commit
+    )
+
+    page = FakePage()
+    monkeypatch.setattr(editor_assets, "load_route_entity", lambda _e, **_kw: page)
+
+    with app.test_request_context(
+        "/assets/page-1/document/image",
+        method="POST",
+        data={"role": "upload", "add-image": (BytesIO(b"img"), "paste.png")},
+        content_type="multipart/form-data",
+    ):
+        response = app.make_response(
+            editor_assets.add_document_image.__wrapped__("page-1", entity=page)
+        )
+
+    assert response.status_code == 200
+    assert response.get_json() == {"src": "/assets/page-1/image_new"}
+    assert commit_calls == [
+        (
+            {"image_new": {"path": "img-new", "type": "image", "visibility": "private"}},
+            actor,
+            "page-1:document",
+        )
+    ]
+    assert deleted_blobs == []
+
+    # Unrecoverable conflict cleans up the newly uploaded blob and returns 422 text error.
+    def fail_commit(*_args, **_kwargs):
+        raise exceptions.MutationConflict(
+            "Saved state changed while saving; reload and retry."
+        )
+
+    monkeypatch.setattr(
+        editor_assets.document_updates, "commit_added_assets", fail_commit
+    )
+    page2 = FakePage()
+    monkeypatch.setattr(editor_assets, "load_route_entity", lambda _e, **_kw: page2)
+
+    with app.test_request_context(
+        "/assets/page-1/document/image",
+        method="POST",
+        data={"role": "upload", "add-image": (BytesIO(b"img"), "paste.png")},
+        content_type="multipart/form-data",
+    ):
+        response = app.make_response(
+            editor_assets.add_document_image.__wrapped__("page-1", entity=page2)
+        )
+
+    assert response.status_code == 422
+    assert "busy saving" in response.get_data(as_text=True).lower()
+    assert deleted_blobs == ["image_new"]

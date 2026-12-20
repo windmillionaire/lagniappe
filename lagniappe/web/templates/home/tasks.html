@@ -36,14 +36,19 @@
 
 {% macro list(tasks) %}
   {% set active_scope = tasks.scope if tasks.scope is defined else 'due' %}
+  {% set task_items = tasks.list %}
+  {% set has_more = tasks.cursor is not none and tasks.cursor != '' %}
+  {% set has_back = tasks.back if tasks.back is defined else False %}
   <div data-widget="HomeTaskList"
        data-route='{{ url_for("internal.get", kind="tasks") }}'
        data-scope="{{ active_scope }}"
+       data-has-more="{{ has_more|yesno }}"
+       data-has-back="{{ has_back|yesno }}"
        data-visible="false"
        class="flex flex-col gap-3">
     <fieldset class="{{ styles.home.reportFilterSeg }}" data-role="task-scope-bar">
       <legend class="sr-only">Task filter</legend>
-      {% for value, label in [("due", "Due Soon"), ("all", "All"), ("unscheduled", "No Due Date")] %}
+      {% for value, label in [("overdue", "Overdue"), ("due", "Due Soon"), ("unscheduled", "No Due Date")] %}
         <label data-role="task-scope"
                data-scope="{{ value }}"
                data-active="{{ (value == active_scope)|yesno }}"
@@ -60,9 +65,11 @@
     <div class="{{ styles.home.card.list }}">
       <p data-role="task-empty"
          class="px-3 py-2.5 text-sm text-base-medium"
-         {% if tasks.list %}hidden{% endif %}>
-        {%- if active_scope == 'all' -%}
-          No open tasks.
+         {% if task_items %}hidden{% endif %}>
+        {%- if has_back -%}
+          No more tasks on this page.
+        {%- elif active_scope == 'overdue' -%}
+          No overdue tasks.
         {%- elif active_scope == 'unscheduled' -%}
           No unscheduled tasks.
         {%- else -%}
@@ -70,15 +77,38 @@
         {%- endif -%}
       </p>
       <ul data-role="task-items">
-        {% for t in tasks.list %}{{ task(t) }}{% endfor %}
+        {% for t in task_items %}{{ task(t) }}{% endfor %}
       </ul>
-      {% if Resource.TASK.allowed(Action.VIEW) %}
-        <div class="border-t border-base-light/50 px-3 py-2 text-right text-xs">
-          <a href="{{ url_for('tasks.task_index') }}"
-             data-kind="task"
-             class="font-semibold text-task-default hover:underline focus-visible:underline">All Active Tasks &rarr;</a>
+      {% if has_more or has_back %}
+        <div class="{{ styles.home.pagination.container }} border-t border-base-light/50"
+             data-role="task-pagination">
+          {% if has_back %}
+            <button type="button"
+                    class="{{ styles.home.pagination.button }} bg-task-bg/50"
+                    lp-control="previous"
+                    aria-label="Previous page of tasks"
+                    title="Previous page of tasks"
+                    data-route='{{ url_for("internal.get", kind="tasks", scope=active_scope, cursor=None) }}'>
+              {{ render_icon("back") }}
+            </button>
+          {% endif %}
+          {% if has_more %}
+            <button type="button"
+                    class="{{ styles.home.pagination.button }} bg-task-bg/50"
+                    lp-control="next"
+                    aria-label="Next page of tasks"
+                    title="Next page of tasks"
+                    data-route='{{ url_for("internal.get", kind="tasks", scope=active_scope, cursor=tasks.cursor) }}'>
+              {{ render_icon("next") }}
+            </button>
+          {% endif %}
         </div>
       {% endif %}
+      <div class="border-t border-base-light/50 px-3 py-2 text-right text-xs">
+        <a href="{{ url_for('tasks.task_index') }}"
+           data-kind="task"
+           class="font-semibold text-task-default hover:underline focus-visible:underline">All Active Tasks &rarr;</a>
+      </div>
     </div>
   </div>
 {% endmacro %}

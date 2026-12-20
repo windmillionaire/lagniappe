@@ -50,6 +50,7 @@ from lagniappe.core.definitions import (
 )
 from lagniappe.core.definitions.manual import VALID_MANUAL_SECTIONS
 from lagniappe.core.entities import Entities
+from lagniappe.core.properties.home import visible_user_task_count
 from lagniappe.core.properties.schema import SchemaFields
 from lagniappe.core.tools.forms.definitions import (
     definition_for,
@@ -71,6 +72,7 @@ from lagniappe.core.tools.polling.projections import (
     channel_revisions,
     render_operation_statuses,
 )
+from lagniappe.core.tools.tasks import scheduling
 from lagniappe.core.tools.tasks.ordering import page_task_roots
 
 
@@ -554,11 +556,6 @@ def _public_page_settings_context(page):
         "has_uploaded_preview": isinstance(
             page.get_asset(public_documents.PAGE_PREVIEW_ASSET_NAME),
             ImageAsset,
-        ),
-        "private_links": public_documents.private_internal_links(
-            page,
-            actor,
-            public_origin=request.url_root if request else None,
         ),
         "analytics_url": _public_analytics_url(actor),
         "directory_categories": [
@@ -1215,16 +1212,20 @@ def home_section(section: HomeProperty) -> tuple[str, int] | None:
 
 def home_task(task: models.Task) -> tuple[Response, int]:
     template = get_template_attribute("home/tasks.html", "task")
-    count = database_get.user_task_count(current_user.page)
+    count = visible_user_task_count(cast("models.User", current_user))
     return jsonify({"html": template(task), "count": count}), 200
 
 
 def home_task_removed(task: models.Task | None = None) -> tuple[Response, int]:
-    count = database_get.user_task_count(current_user.page)
+    count = visible_user_task_count(cast("models.User", current_user))
     payload: dict[str, object] = {"removed": True, "count": count}
     if task is not None:
+        due = task.properties.due_date.value
         payload["name"] = task.name
-        payload["scheduled"] = task.properties.due_date.value is not None
+        payload["scheduled"] = due is not None
+        payload["overdue"] = scheduling.task_in_home_scope(
+            due, "overdue", user=cast("models.User", current_user)
+        )
         payload["completed"] = bool(task.completed)
         payload["recurring"] = bool(task.schedule)
     return jsonify(payload), 200

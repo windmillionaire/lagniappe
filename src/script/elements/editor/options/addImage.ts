@@ -154,7 +154,9 @@ class Image extends BaseUpload {
 		formData.append("content", this.toolbar.editor.getText());
 
 		if (submitter) submitter.disabled = true;
-		const response = await request.post<{ src: string }>(route, formData);
+		const response = await request.post<{ src: string }>(route, formData, {
+			replaceErrorPage: false,
+		});
 		if (submitter) submitter.disabled = false;
 
 		if (response?.ok && response.modal) {

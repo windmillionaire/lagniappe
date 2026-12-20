@@ -1,4 +1,4 @@
-"""End-to-end coverage for public document link rewriting, private warnings, and page backlinks."""
+"""End-to-end coverage for public document link rewriting and page backlinks."""
 
 import re
 from uuid import uuid4
@@ -25,7 +25,7 @@ def _open_document_settings(user, page):
 
 
 # @template pages/document.html::document_settings
-def test_public_document_rewrites_public_links_unwraps_private_and_warns(
+def test_public_document_rewrites_public_links_and_preserves_private_links(
     get_admin,
     browser,
     setup_test_server,
@@ -73,14 +73,7 @@ def test_public_document_rewrites_public_links_unwraps_private_and_warns(
         with owner.page.expect_response("**/visibility"):
             SpinnerButtons.UPDATE.click(settings)
 
-        # Publishing settings warns non-blockingly about the private internal link.
-        warning = settings.locator("[data-role='private-links-warning']")
-        expect(warning).to_be_visible()
-        expect(warning).to_contain_text("1 link in this document points to a private item")
-        expect(warning).to_contain_text("internal roadmap")
-        expect(
-            warning.locator(f"a[href='/pages/{target_private.urlsafe_key}']")
-        ).to_be_visible()
+        expect(settings.locator("[data-role='private-links-warning']")).to_have_count(0)
 
         public_link = settings.locator("a[href*='/public/']")
         expect(public_link).to_be_visible()
@@ -105,18 +98,30 @@ def test_public_document_rewrites_public_links_unwraps_private_and_warns(
             )
             assert target_public.urlsafe_key not in anonymous.content()
 
-            # Private target text remains readable, but its <a> and internal key are stripped.
-            expect(content).to_contain_text("internal roadmap")
-            expect(
-                content.get_by_role("link", name="internal roadmap", exact=True)
-            ).to_have_count(0)
-            assert target_private.urlsafe_key not in anonymous.content()
+            # Private target link stays intact and redirects anonymous visitors to sign in.
+            private_link = content.get_by_role(
+                "link", name="internal roadmap", exact=True
+            )
+            expect(private_link).to_be_visible()
+            expect(private_link).to_have_attribute(
+                "href", f"/pages/{target_private.urlsafe_key}"
+            )
 
             # Clicking the rewritten link reaches the published target anonymously.
             with anonymous.expect_navigation():
                 rewritten_link.click()
             expect(anonymous.locator("#content")).to_contain_text(
                 "Public target body marker."
+            )
+
+            # Clicking the private link redirects signed-out visitors to login with ?next=.
+            anonymous.goto(public_url)
+            with anonymous.expect_navigation():
+                content.get_by_role("link", name="internal roadmap", exact=True).click()
+            expect(anonymous).to_have_url(
+                re.compile(
+                    rf"/users/login\?next=(?:/|%2F)pages(?:/|%2F){re.escape(target_private.urlsafe_key)}$"
+                )
             )
         finally:
             anonymous_context.close()

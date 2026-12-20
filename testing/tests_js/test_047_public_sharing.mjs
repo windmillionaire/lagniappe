@@ -172,7 +172,7 @@ test("test_public_share_initialization_binds_one_click_handler", async (t) => {
 	);
 });
 
-test("test_document_settings_renders_public_badge_analytics_link_and_private_link_warning", async (t) => {
+test("test_document_settings_renders_public_badge_and_analytics_link", async (t) => {
 	createBrowser(t, {
 		url: "https://lagniappe.test/pages/pg-pub",
 		html: `
@@ -185,7 +185,6 @@ test("test_document_settings_renders_public_badge_analytics_link_and_private_lin
 			      data-preview-images='[]'
 			      data-allow-preview-upload="true"
 			      data-has-uploaded-preview="false"
-			      data-private-links='[{"label":"Internal Spec","kind":"page","url":"/pages/p-spec"},{"label":"Secret Brief","kind":"page","url":""}]'
 			      data-directory-categories='[]'
 			      data-site-directory="true"
 			      data-site-indexing="true"
@@ -210,26 +209,15 @@ test("test_document_settings_renders_public_badge_analytics_link_and_private_lin
 	const analyticsLink = status.querySelector("[data-role='view-in-analytics']");
 	assert.ok(analyticsLink);
 	assert.equal(analyticsLink.getAttribute("href"), "/analytics/?tab=activity");
-
-	// Private links warning callout: viewable link is clickable, restricted link is plain text
-	const warning = discovery.querySelector(
-		"[data-role='private-links-warning']",
+	assert.equal(
+		discovery.querySelector("[data-role='private-links-warning']"),
+		null,
 	);
-	assert.ok(warning);
-	assert.match(
-		warning.textContent,
-		/2 links in this document point to private items/,
-	);
-	const anchor = warning.querySelector("a[href='/pages/p-spec']");
-	assert.ok(anchor);
-	assert.equal(anchor.textContent, "Internal Spec");
-	assert.equal(warning.querySelectorAll("a").length, 1);
-	assert.match(warning.textContent, /Secret Brief/);
 
 	widget.destroy();
 });
 
-test("test_document_settings_refreshes_private_links_on_reactivate_and_document_saved", async (t) => {
+test("test_document_settings_refreshes_on_reactivate_and_document_saved", async (t) => {
 	createBrowser(t, {
 		url: "https://lagniappe.test/pages/pg-pub",
 		html: `
@@ -243,7 +231,6 @@ test("test_document_settings_refreshes_private_links_on_reactivate_and_document_
 				      data-preview-images='[]'
 				      data-allow-preview-upload="true"
 				      data-has-uploaded-preview="false"
-				      data-private-links='[]'
 				      data-directory-categories='[]'
 				      data-site-directory="true"
 				      data-site-indexing="true"
@@ -256,6 +243,7 @@ test("test_document_settings_refreshes_private_links_on_reactivate_and_document_
 	});
 
 	let calls = 0;
+	let appliedRevisions = 0;
 	const { DocumentSettings } = await esmock(
 		"../../src/script/widgets/documentSettings.ts",
 		{
@@ -267,9 +255,8 @@ test("test_document_settings_refreshes_private_links_on_reactivate_and_document_
 							`<form data-widget="DocumentSettings"
 							       data-url="/public/launch-notes"
 							       data-public-settings='{"allow_indexing":true,"show_in_directory":true}'
-							       data-preview-images='[]'
-							       data-has-uploaded-preview="false"
-							       data-private-links='[{"label":"Private Yard","kind":"page","url":"/pages/p-yard"}]'></form>`,
+							       data-preview-images='[{"name":"image_1","url":"/assets/image_1","alt":"Hero"}]'
+							       data-has-uploaded-preview="false"></form>`,
 							"text/html",
 						);
 						return { ok: true, html: doc };
@@ -287,22 +274,21 @@ test("test_document_settings_refreshes_private_links_on_reactivate_and_document_
 		kind: "page",
 		component: { elt: compEl },
 	});
+	widget.applyLocalRevision = async () => {
+		appliedRevisions += 1;
+	};
 	const [status, visibility, discovery] = widget.buildHtml();
 	form.append(status, visibility, discovery);
 	widget.initialized = true;
 	widget.enable();
-	assert.equal(form.querySelector("[data-role='private-links-warning']"), null);
 
-	// Emitting document-saved while visible fetches fresh private links and inserts warning in place
+	// Emitting document-saved while visible fetches fresh preview choices
 	compEl.dispatchEvent(new CustomEvent("document-saved", { bubbles: true }));
 	await new Promise((r) => setTimeout(r, 20));
 
 	assert.equal(calls, 1);
-	const refreshedWarning = form.querySelector(
-		"[data-role='private-links-warning']",
-	);
-	assert.ok(refreshedWarning);
-	assert.match(refreshedWarning.textContent, /Private Yard/);
+	assert.equal(appliedRevisions, 1);
+	assert.match(form.dataset.previewImages, /image_1/);
 
 	// Closing and reopening triggers onActivated refresh
 	widget.onDeactivated();

@@ -458,3 +458,166 @@ def test_user_settings_omits_unused_schema_and_submission_and_refresh_drops_filt
     )
     assert refreshed.status_code == 200
     assert refreshed.get_json()["targets"] == [{"id": "table", "fallback": True}]
+
+
+def test_user_page_reassignment_redirects_hides_unviewable_category_and_surfaces_my_page_tasks(
+    offline_env, monkeypatch
+):
+    from bs4 import BeautifulSoup
+    from lagniappe.core.tools import cache as cache_tools
+    from testing.utility.mock_restrictions import MockRestrictions
+
+    owner = offline_env.create_user(
+        name="Reassign Owner",
+        email="reassign-owner@example.test",
+        owner=True,
+        admin=True,
+    )
+    staff_group = Entities.USER_GROUP.create({"name": "Staff Only"})
+    staff_group.save()
+    adopters = Entities.CATEGORY.create({"name": "Adopters"})
+    adopters.save()
+
+    open_form = Entities.FORM.create(
+        {
+            "name": "Adoption Agreement",
+            "form-type": "task",
+            "schema": [{"id": "notes", "type": "text", "label": "Notes"}],
+        }
+    )
+    open_form.save()
+    restricted_form = Entities.FORM.create(
+        {
+            "name": "Internal Screening",
+            "form-type": "task",
+            "schema": [{"id": "score", "type": "text", "label": "Score"}],
+        }
+    )
+    restricted_form.groups = [staff_group]
+    restricted_form.save()
+
+    target_page = Entities.PAGE.create(
+        {"name": "Marcus Reed", "model": adopters}
+    )
+    target_page.save()
+
+    due_soon = datetime.now(UTC) + timedelta(days=2)
+    visible_task = Entities.TASK.create(
+        {
+            "name": "Adoption Agreement",
+            "page": target_page,
+            "form": open_form,
+            "due_date": due_soon,
+        }
+    )
+    visible_task.save()
+    hidden_task = Entities.TASK.create(
+        {
+            "name": "Internal Screening",
+            "page": target_page,
+            "form": restricted_form,
+            "due_date": due_soon,
+        }
+    )
+    hidden_task.save()
+
+    member = offline_env.create_user(
+        name="Test Account",
+        email="reassigned-adopter@example.test",
+    )
+    original_page_key = member.page.urlsafe_key
+    original_auth_fp = member.authorization_fingerprint
+
+    deleted_search_entries: list[tuple[str, str]] = []
+    real_delete_search = cache_tools.delete_entity_from_search
+
+    def _spy_delete_search(kind, entity, *args, **kwargs):
+        deleted_search_entries.append((kind, entity.urlsafe_key))
+        return real_delete_search(kind, entity, *args, **kwargs)
+
+    monkeypatch.setattr(cache_tools, "delete_entity_from_search", _spy_delete_search)
+
+    owner_client = offline_env.client_for(owner)
+    owner_headers = offline_env.csrf_headers(owner_client)
+
+    reassign_resp = owner_client.put(
+        f"/pages/{original_page_key}/update",
+        data={
+            "role": "user-settings",
+            "name": member.name,
+            "email": member.email,
+            "reassign-page": target_page.urlsafe_key,
+        },
+        headers=owner_headers,
+    )
+    assert reassign_resp.status_code == 200, reassign_resp.get_data(as_text=True)
+    assert reassign_resp.get_json() == {
+        "redirect": f"/pages/{target_page.urlsafe_key}"
+    }
+    assert ("page", target_page.urlsafe_key) in deleted_search_entries
+    assert ("user", original_page_key) in deleted_search_entries
+
+    reloaded_member = Entities.USER.load(member.email)
+    assert reloaded_member is not None
+    assert reloaded_member.page.key == target_page.key
+    assert reloaded_member.invalidate_cache is True
+    assert reloaded_member.authorization_fingerprint != original_auth_fp
+
+    # Simulate production Redis ENTITY_HASHES where user pages have kind == "user".
+    with MockRestrictions(
+        kind_overrides={
+            target_page.hash: {
+                "hash": target_page.hash,
+                "kind": "user",
+                "requires": ["users"],
+            },
+            adopters.hash: {
+                "hash": adopters.hash,
+                "kind": "category",
+                "requires": ["models"],
+            },
+        }
+    ).patch_cache():
+        member_client = offline_env.client_for(reloaded_member)
+
+        # 1. Unviewable category breadcrumb is hidden on the reassigned My Page header.
+        page_resp = member_client.get(f"/pages/{target_page.urlsafe_key}")
+        assert page_resp.status_code == 200, page_resp.get_data(as_text=True)
+        page_soup = BeautifulSoup(page_resp.get_data(as_text=True), "html.parser")
+        header_nav = page_soup.select_one("nav[data-nav='view']")
+        assert header_nav is not None
+        assert header_nav.select("a[data-kind='category']") == []
+        assert "Adopters" not in header_nav.get_text()
+
+        # 2. Home Tasks shows the viewable My Page task and filters the badge count to 1.
+        home_tasks_resp = member_client.get("/l/get/tasks?scope=due")
+        assert home_tasks_resp.status_code == 200, home_tasks_resp.get_data(as_text=True)
+        home_soup = BeautifulSoup(
+            home_tasks_resp.get_data(as_text=True), "html.parser"
+        )
+        badge = home_soup.select_one("[data-role='user-task-count']")
+        assert badge is not None
+        assert badge.get_text(strip=True) == "1"
+        task_names = [li["data-name"] for li in home_soup.select("[lp-entity]")]
+        assert task_names == ["Adoption Agreement"]
+
+        # 3. Active Tasks index also shows the viewable My Page task and hides the restricted one.
+        index_rows_resp = member_client.get("/tasks/rows")
+        assert index_rows_resp.status_code == 200, index_rows_resp.get_data(as_text=True)
+        index_text = index_rows_resp.get_data(as_text=True)
+        assert "Adoption Agreement" in index_text
+        assert "Internal Screening" not in index_text
+
+    # 4. Removing the user still returns {"reload": True}.
+    remove_resp = owner_client.put(
+        f"/pages/{target_page.urlsafe_key}/update",
+        data={
+            "role": "user-settings",
+            "name": target_page.name,
+            "email": member.email,
+            "remove-user": "true",
+        },
+        headers=owner_headers,
+    )
+    assert remove_resp.status_code == 200, remove_resp.get_data(as_text=True)
+    assert remove_resp.get_json() == {"reload": True}

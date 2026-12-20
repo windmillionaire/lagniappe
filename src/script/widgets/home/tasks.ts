@@ -34,12 +34,12 @@ type TaskListAttributes = ListAttributes & {
 	endpoints: ReturnType<typeof ENDPOINTS.HomeTaskList>;
 };
 
-const TASK_SCOPES = ["due", "all", "unscheduled"] as const;
+const TASK_SCOPES = ["overdue", "due", "unscheduled"] as const;
 type TaskScope = (typeof TASK_SCOPES)[number];
 
 const TASK_SCOPE_EMPTY_TEXT: Record<TaskScope, string> = {
+	overdue: "No overdue tasks.",
 	due: "No tasks due in the next 7 days.",
-	all: "No open tasks.",
 	unscheduled: "No unscheduled tasks.",
 };
 
@@ -52,6 +52,7 @@ interface HomeTaskResult {
 	removed?: boolean;
 	name?: string;
 	scheduled?: boolean;
+	overdue?: boolean;
 	completed?: boolean;
 	recurring?: boolean;
 }
@@ -91,16 +92,13 @@ function _dateInfo(dateStr: string) {
 	return { label, due: dateStr < today ? "past" : "future" };
 }
 
+function _isOverdueDate(dueDate: string) {
+	return Boolean(dueDate) && dueDate < _toDateStr();
+}
+
 function _isWithinHomeTaskWindow(dueDate: string) {
 	if (!dueDate) return false;
-
-	const today = new Date();
-	today.setHours(0, 0, 0, 0);
-	const nextWeek = new Date(today);
-	nextWeek.setDate(nextWeek.getDate() + 7);
-
-	const due = new Date(`${dueDate}T00:00:00`);
-	return due >= today && due <= nextWeek;
+	return dueDate >= _toDateStr() && dueDate <= _toDateStr(7);
 }
 
 function _insertSorted(container: HTMLElement, task: HTMLElement) {
@@ -385,6 +383,7 @@ export class HomeTaskList extends BaseList {
 			this._setTaskFeedback("Connect to switch task filters.");
 			return;
 		}
+		this.resetPagination();
 		this.scope = nextScope;
 		localStore.setJSON(this.storageKey, nextScope);
 		this._syncScopeControls();
@@ -427,11 +426,13 @@ export class HomeTaskList extends BaseList {
 			if (!key) return;
 			this._updateUserTaskCountOffline(1);
 			if (!this._offlineTaskVisible(record, queue)) {
+				const dueDate = queue.field(record, "due-date");
 				return {
 					ok: true,
 					removed: true,
 					name: queue.field(record, "name") || "Untitled task",
-					scheduled: Boolean(queue.field(record, "due-date")),
+					scheduled: Boolean(dueDate),
+					overdue: _isOverdueDate(dueDate),
 				};
 			}
 			return queue.response(this._renderOfflineTask(record, queue, key));
@@ -610,9 +611,13 @@ export class HomeTaskList extends BaseList {
 			const qualifier =
 				this.scope === "unscheduled" && result.scheduled
 					? "has a due date"
-					: result.scheduled
-						? "scheduled beyond this week"
-						: "unscheduled";
+					: this.scope === "overdue" && result.scheduled
+						? "not overdue"
+						: result.overdue
+							? "overdue"
+							: result.scheduled
+								? "scheduled beyond this week"
+								: "unscheduled";
 			this._pendingFeedback = name
 				? `“${name}” saved to My Page (${qualifier}).`
 				: `Task saved to My Page (${qualifier}).`;
@@ -642,6 +647,9 @@ export class HomeTaskList extends BaseList {
 	}
 
 	_commitTargetSwap(nextTarget: HTMLElement, html: ListHtml) {
+		if (!this._inPaginationCommit) {
+			this.resetPagination();
+		}
 		this.visible =
 			this.visible ||
 			this.target.dataset.visible === "true" ||
@@ -657,6 +665,7 @@ export class HomeTaskList extends BaseList {
 		this.visible = this.target.dataset.visible === "true";
 
 		if (this._updated) {
+			this.resetPagination();
 			this.updateTarget();
 		} else if (this._created.length > 0) {
 			this._insertNewTasks();
@@ -854,14 +863,35 @@ export class HomeTaskList extends BaseList {
 		}
 	}
 
+	_hasMorePages() {
+		return (
+			this.target.dataset.hasMore === "true" ||
+			Boolean(this.target.querySelector("[lp-control='next']"))
+		);
+	}
+
+	_hasPreviousPages() {
+		return (
+			this.target.dataset.hasBack === "true" ||
+			Boolean(this.target.querySelector("[lp-control='previous']"))
+		);
+	}
+
 	_updateTaskCount() {
 		const taskCount = this.component.elt.querySelector<HTMLElement>(
 			"[data-role='task-count']",
 		);
 		const count = this.target.querySelectorAll("[lp-entity]").length;
 		if (!taskCount) return;
-		taskCount.textContent = String(count);
-		taskCount.dataset.kind = count > 0 ? "task" : "success";
+		const hasMore = this._hasMorePages();
+		const hasBack = this._hasPreviousPages();
+		const hasAny = count > 0 || hasBack || hasMore;
+		taskCount.textContent = hasBack
+			? "10+"
+			: hasMore
+				? `${count}+`
+				: String(count);
+		taskCount.dataset.kind = hasAny ? "task" : "success";
 		taskCount.dataset.visible = "true";
 	}
 
@@ -908,7 +938,7 @@ export class HomeTaskList extends BaseList {
 
 	_offlineTaskVisible(record: OfflineMutationRecord, queue: OfflineQueue) {
 		const dueDate = queue.field(record, "due-date");
-		if (this.scope === "all") return true;
+		if (this.scope === "overdue") return _isOverdueDate(dueDate);
 		if (this.scope === "unscheduled") return !dueDate;
 		return _isWithinHomeTaskWindow(dueDate);
 	}
@@ -1011,7 +1041,9 @@ export class HomeTaskList extends BaseList {
 		);
 		if (empty) {
 			empty.hidden = count > 0;
-			empty.textContent = TASK_SCOPE_EMPTY_TEXT[this.scope];
+			empty.textContent = this._hasPreviousPages()
+				? "No more tasks on this page."
+				: TASK_SCOPE_EMPTY_TEXT[this.scope];
 		}
 		const hasScopeUi = Boolean(
 			this.target.querySelector("[data-role='task-scope-bar']"),

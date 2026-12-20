@@ -235,27 +235,49 @@ def user_role_label(user: User | None) -> str:
     return "Managed User"
 
 
+_GENERAL_ICONS = {
+    "models": "model",
+    "forms": "form",
+    "users": "users",
+}
+
+_SPECIFIC_KINDS = {
+    "categories": "category",
+    "projects": "project",
+    "pages": "page",
+    "groups": "group",
+}
+
+
 def user_effective_permissions(user: User | None) -> dict[str, Any]:
     """Build a compact, read-only effective-permissions summary for User Info."""
     if not user or getattr(user, "is_public", False):
-        return {"is_admin": False, "general": [], "specific": [], "ai_access": None}
+        return {
+            "is_admin": False,
+            "general": [],
+            "specific": [],
+            "ai_access": None,
+            "ai_active": False,
+        }
 
     ai_label = (
         _AI_LABELS.get(str(getattr(user, "ai_access", "NONE") or "NONE"), "None")
         if getattr(CONFIG, "AI_ENABLED", False)
         else None
     )
+    ai_active = bool(ai_label and ai_label != "None")
     if getattr(user, "is_admin", False):
         return {
             "is_admin": True,
             "general": [],
             "specific": [],
             "ai_access": ai_label,
+            "ai_active": ai_active,
         }
 
     raw_sections = user.properties.permissions.permissions_form().get("sections", {})
     sections = raw_sections if isinstance(raw_sections, dict) else {}
-    general: list[dict[str, str]] = []
+    general: list[dict[str, Any]] = []
     for key in ("models", "forms", "users"):
         section = sections.get(key)
         if not isinstance(section, dict):
@@ -264,8 +286,12 @@ def user_effective_permissions(user: User | None) -> dict[str, Any]:
         raw_level = str(perm.get("level") or "NONE")
         general.append(
             {
+                "key": key,
                 "title": str(section.get("title") or key.title()),
                 "level": _LEVEL_LABELS.get(raw_level, raw_level.title()),
+                "kind": str(section.get("kind") or "default"),
+                "icon": _GENERAL_ICONS[key],
+                "active": raw_level != "NONE",
             }
         )
 
@@ -287,9 +313,13 @@ def user_effective_permissions(user: User | None) -> dict[str, Any]:
             if isinstance(item, dict) and (item.get("label") or item.get("name"))
         ]
         if items:
+            kind = str(section.get("kind") or _SPECIFIC_KINDS[key])
             specific.append(
                 {
+                    "key": key,
                     "title": str(section.get("title") or key.title()),
+                    "kind": kind,
+                    "icon": kind,
                     "items": items,
                 }
             )
@@ -299,6 +329,7 @@ def user_effective_permissions(user: User | None) -> dict[str, Any]:
         "general": general,
         "specific": specific,
         "ai_access": ai_label,
+        "ai_active": ai_active,
     }
 
 

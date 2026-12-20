@@ -45,34 +45,60 @@ class List:
 
         return self.list.locator(f"li[lp-entity][data-key='{entity.key}']")
 
+    def _click_pagination_control(self, control, visited):
+        route = control.get_attribute("data-route")
+        target = urlsplit(route)
+        with expect_successful_response(
+            self.list.page,
+            method="GET",
+            path=target.path,
+            query=dict(parse_qsl(target.query)),
+        ) as response:
+            control.click()
+        url = response.value.url
+        assert url not in visited, f"Home pagination returned {url} twice"
+        visited.add(url)
+        # The response arrives before the widget replaces the outgoing controls.
+        outgoing = self.list.locator(f'button[lp-control][data-route="{route}"]')
+        expect(outgoing).not_to_be_attached()
+        return url
+
     def find_item(self, entity):
         """Find a named row in a loaded Home list, following its pagination controls."""
         row = self.get_item(entity)
-        first_page = self.list.locator("button[lp-control='previous']")
+        previous_page = self.list.locator("button[lp-control='previous']")
         next_page = self.list.locator("button[lp-control='next']")
-        control = first_page if first_page.count() else next_page
         visited = set()
+        # Rewind to page 1 first if the list is currently on a later page.
+        while not row.count() and previous_page.count():
+            expect(
+                previous_page, f"Missing a page containing {entity.name!r}"
+            ).to_have_attribute("data-route", re.compile(r"\S+"))
+            self._click_pagination_control(previous_page, visited)
+        visited.clear()
         while not row.count():
-            expect(control, f"Missing a page containing {entity.name!r}").to_have_attribute(
-                "data-route", re.compile(r"\S+")
-            )
-            route = control.get_attribute("data-route")
-            target = urlsplit(route)
-            with expect_successful_response(
-                self.list.page,
-                method="GET",
-                path=target.path,
-                query=dict(parse_qsl(target.query)),
-            ) as response:
-                control.click()
-            url = response.value.url
-            assert url not in visited, f"Home pagination returned {url} twice"
-            visited.add(url)
-            # The response arrives before the widget replaces the outgoing controls.
-            outgoing = self.list.locator(f'button[lp-control][data-route="{route}"]')
-            expect(outgoing).not_to_be_attached()
-            control = next_page
+            expect(
+                next_page, f"Missing a page containing {entity.name!r}"
+            ).to_have_attribute("data-route", re.compile(r"\S+"))
+            self._click_pagination_control(next_page, visited)
         return row
+
+    def expect_absent(self, entity):
+        """Assert that an entity does not appear on any page of a loaded Home list."""
+        row = self.get_item(entity)
+        previous_page = self.list.locator("button[lp-control='previous']")
+        next_page = self.list.locator("button[lp-control='next']")
+        visited = set()
+        expect(row).to_have_count(0)
+        while previous_page.count():
+            expect(previous_page).to_have_attribute("data-route", re.compile(r"\S+"))
+            self._click_pagination_control(previous_page, visited)
+            expect(row).to_have_count(0)
+        visited.clear()
+        while next_page.count():
+            expect(next_page).to_have_attribute("data-route", re.compile(r"\S+"))
+            self._click_pagination_control(next_page, visited)
+            expect(row).to_have_count(0)
 
     def count(self):
         return self.list.count()

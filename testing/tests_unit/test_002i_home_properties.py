@@ -44,7 +44,12 @@ def test_home_sections_keep_their_viewer_across_lazy_and_paginated_reads(monkeyp
     ]
     monkeypatch.setattr(CONFIG, "TEST_CURRENT_USER", None)
     monkeypatch.setattr(
-        home_properties.database_get, "due_tasks", lambda **_kwargs: tasks
+        home_properties.database_get,
+        "home_tasks",
+        lambda _scope, **_kwargs: SimpleNamespace(
+            results=tasks,
+            next_cursor="next-task",
+        ),
     )
     monkeypatch.setattr(
         home_properties.database_get,
@@ -54,27 +59,45 @@ def test_home_sections_keep_their_viewer_across_lazy_and_paginated_reads(monkeyp
             next_cursor="next-page",
         ),
     )
+    extra_task_b = TestEntities.get(
+        "TASK",
+        {
+            "hash": "task-b2",
+            "page": {"hash": "page-b"},
+        },
+    )
+    extra_task_b.properties.page._value = pages[1]
     monkeypatch.setattr(
         home_properties.Entities,
         "fetch",
         lambda *_args, **_kwargs: (
-            [*tasks, *pages] if _args and hasattr(_args[0], "db") else pages
+            list(_args) if _args and hasattr(_args[0], "db") else pages
         ),
     )
-    counts = {viewers[0].page.key: 2, viewers[1].page.key: 7}
+    open_by_page = {
+        viewers[0].page.key: [tasks[0], tasks[1]],
+        viewers[1].page.key: [tasks[0], tasks[1], extra_task_b],
+    }
     monkeypatch.setattr(
-        home_properties.database_get, "user_task_count", lambda page: counts[page.key]
+        home_properties.database_get,
+        "user_open_tasks",
+        lambda page: open_by_page[page.key],
     )
     first, second = [Home(user=viewer) for viewer in viewers]
 
     with MockRestrictions().patch_cache():
         assert first.tasks.list == [tasks[0]]
         assert second.tasks.list == [tasks[1]]
-        assert first.tasks.count == 2
-        assert second.tasks.count == 7
+        assert first.tasks.count == 1
+        assert second.tasks.count == 2
         assert first.pages.list == [pages[0]]
         assert second.pages.list == [pages[1]]
         assert second.section("tasks").list == [tasks[1]]
+        next_tasks = first.section("tasks", scope="overdue", cursor="previous-task")
+        assert next_tasks.back is True
+        assert next_tasks.scope == "overdue"
+        assert next_tasks.list == [tasks[0]]
+        assert next_tasks.cursor == "next-task"
         next_pages = first.section("pages", cursor="previous-page")
         assert next_pages.back is True
         assert next_pages.list == [pages[0]]
@@ -272,33 +295,36 @@ def test_home_task_list_restrictions_visibility_and_count(monkeypatch):
         {"id": "task-3", "page": "page-3"},
     ]
 
-    def due_tasks(**kwargs):
-        due_requests.append(kwargs)
-        return stored_tasks
+    def home_tasks(scope, **kwargs):
+        due_requests.append((scope, kwargs))
+        return SimpleNamespace(results=stored_tasks, next_cursor=None)
 
     def load_entities(*keys, request):
         load_requests.append((keys, request))
         return tasks
 
-    def user_task_count(page):
+    def user_open_tasks(page):
         count_requests.append(page)
-        return 7
+        return stored_tasks
 
-    monkeypatch.setattr(home_properties.database_get, "due_tasks", due_tasks)
+    monkeypatch.setattr(home_properties.database_get, "home_tasks", home_tasks)
     monkeypatch.setattr(home_properties.Entities, "fetch", load_entities)
     monkeypatch.setattr(
-        home_properties.database_get, "user_task_count", user_task_count
+        home_properties.database_get, "user_open_tasks", user_open_tasks
     )
 
     section = home_properties.TaskList(user=user)
     visible_tasks = section.list
 
-    assert due_requests == [
-        {
-            "hashes": ("task-a", "task-b"),
-            "assigned_to": viewer_page,
-        }
-    ]
+    assert len(due_requests) == 1
+    scope_arg, query_kwargs = due_requests[0]
+    assert scope_arg == "due"
+    assert query_kwargs["start_cursor"] is None
+    assert query_kwargs["limit"] == home_properties.HOME_TASK_PAGE_SIZE
+    assert query_kwargs["hashes"] == ("task-a", "task-b")
+    assert query_kwargs["assigned_to"] is viewer_page
+    assert query_kwargs["due_after"] is not None
+    assert query_kwargs["due_before"] is not None
     assert load_requests == [
         (
             (
@@ -316,9 +342,50 @@ def test_home_task_list_restrictions_visibility_and_count(monkeypatch):
         [(home_properties.Action.VIEW, user)],
         [(home_properties.Action.VIEW, user)],
     ]
+    assert section.cursor is None
+    assert section.back is False
     assert section.list is visible_tasks
-    assert section.count == 7
+    assert section.count == 2
     assert count_requests == [viewer_page]
+
+
+@pytest.mark.unit
+def test_visible_user_task_count_uses_fast_path_for_admin_and_filters_for_member(
+    monkeypatch,
+):
+    admin_page = SimpleNamespace(key="admin-page")
+    admin = SimpleNamespace(page=admin_page, is_admin=True)
+    member_page = SimpleNamespace(key="member-page")
+    member = SimpleNamespace(page=member_page, is_admin=False)
+
+    fast_path_calls = []
+    monkeypatch.setattr(
+        home_properties.database_get,
+        "user_task_count",
+        lambda page: fast_path_calls.append(page) or 9,
+    )
+    monkeypatch.setattr(
+        home_properties.database_get,
+        "user_open_tasks",
+        lambda page: [
+            {"id": "visible", "page": page.key},
+            {"id": "restricted", "page": page.key},
+        ],
+    )
+    monkeypatch.setattr(
+        home_properties.Entities,
+        "fetch",
+        lambda *_items, **_kwargs: [
+            SimpleNamespace(kind="task", allowed=lambda _action, user=None: True),
+            SimpleNamespace(kind="task", allowed=lambda _action, user=None: False),
+            member_page,
+        ],
+    )
+
+    assert home_properties.visible_user_task_count(admin) == 9
+    assert fast_path_calls == [admin_page]
+    assert home_properties.visible_user_task_count(member) == 1
+    assert home_properties.visible_user_task_count(SimpleNamespace(page=None)) == 0
 
 
 @pytest.mark.unit
@@ -663,14 +730,15 @@ def test_starred_list_upgrades_file_and_task_with_nested_permission_fetch(monkey
 def test_normalize_task_scope_accepts_known_values_and_defaults_to_due():
     assert home_properties.normalize_task_scope(None) == "due"
     assert home_properties.normalize_task_scope("") == "due"
+    assert home_properties.normalize_task_scope(" OVERDUE ") == "overdue"
     assert home_properties.normalize_task_scope(" DUE ") == "due"
-    assert home_properties.normalize_task_scope("All") == "all"
     assert home_properties.normalize_task_scope("unscheduled") == "unscheduled"
+    assert home_properties.normalize_task_scope("all") == "due"
     assert home_properties.normalize_task_scope("bogus") == "due"
 
 
 @pytest.mark.unit
-def test_home_task_list_scopes_sort_and_enforce_permissions(monkeypatch):
+def test_home_task_list_scopes_bounds_and_permissions(monkeypatch):
     from datetime import UTC, datetime, timedelta
     from google.cloud.datastore import Key
     from lagniappe.core.definitions import Action, Restriction
@@ -694,7 +762,6 @@ def test_home_task_list_scopes_sort_and_enforce_permissions(monkeypatch):
         name: str,
         *,
         due_date: datetime | None,
-        created: datetime,
         viewable: bool = True,
     ):
         return SimpleNamespace(
@@ -705,86 +772,177 @@ def test_home_task_list_scopes_sort_and_enforce_permissions(monkeypatch):
                 "type": "task",
                 "name": name,
                 "due_date": due_date,
-                "created": created,
                 "page": None,
             },
             allowed=lambda action, user=None: viewable and action is Action.VIEW,
         )
 
-    now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    today_start = datetime(2026, 12, 18, 0, 0, tzinfo=UTC)
+    due_soon_end = datetime(2026, 12, 26, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr(
+        home_properties.scheduling,
+        "home_task_window_bounds",
+        lambda _user=None: (today_start, due_soon_end),
+    )
+
+    overdue_task = _fake_task(
+        "t-overdue",
+        "Overdue check",
+        due_date=today_start - timedelta(days=2),
+    )
     due_soon = _fake_task(
         "t-soon",
         "Inspect pump",
-        due_date=now + timedelta(days=1),
-        created=now - timedelta(days=2),
+        due_date=today_start + timedelta(days=1),
     )
-    due_later = _fake_task(
-        "t-later",
-        "Annual audit",
-        due_date=now + timedelta(days=20),
-        created=now - timedelta(days=3),
-    )
-    undated_old = _fake_task(
-        "t-undated-old",
+    undated = _fake_task(
+        "t-undated",
         "Archive manuals",
         due_date=None,
-        created=now - timedelta(days=5),
-    )
-    undated_new = _fake_task(
-        "t-undated-new",
-        "Call electrician",
-        due_date=None,
-        created=now - timedelta(hours=1),
     )
     hidden = _fake_task(
         "t-hidden",
         "Secret task",
-        due_date=None,
-        created=now,
+        due_date=today_start - timedelta(days=1),
         viewable=False,
     )
 
-    due_calls = []
-    open_calls = []
+    calls = []
+    responses = {
+        "overdue": SimpleNamespace(results=[overdue_task, hidden], next_cursor=None),
+        "due": SimpleNamespace(results=[due_soon], next_cursor="due-c2"),
+        "unscheduled": SimpleNamespace(results=[undated], next_cursor=None),
+    }
 
-    monkeypatch.setattr(
-        database_get,
-        "due_tasks",
-        lambda **kwargs: (due_calls.append(kwargs), [due_soon])[1],
-    )
-    monkeypatch.setattr(
-        database_get,
-        "open_assigned_tasks",
-        lambda **kwargs: (
-            open_calls.append(kwargs),
-            [undated_old, due_later, hidden, due_soon, undated_new],
-        )[1],
-    )
+    def fake_home_tasks(scope, **kwargs):
+        calls.append((scope, kwargs))
+        return responses[scope]
+
+    monkeypatch.setattr(database_get, "home_tasks", fake_home_tasks)
     monkeypatch.setattr(
         Entities,
         "fetch",
         staticmethod(lambda *items, **_kwargs: list(items)),
     )
 
+    overdue_list = home_properties.TaskList(user=user, scope="overdue")
+    assert overdue_list.scope == "overdue"
+    assert [t.name for t in overdue_list.list] == ["Overdue check"]
+    assert overdue_list.cursor is None
+    assert calls[-1][0] == "overdue"
+    assert calls[-1][1]["due_after"] is None
+    assert calls[-1][1]["due_before"] == today_start
+
     due_list = home_properties.TaskList(user=user, scope="due")
     assert due_list.scope == "due"
     assert [t.name for t in due_list.list] == ["Inspect pump"]
-    assert len(due_calls) == 1
-    assert len(open_calls) == 0
-
-    all_list = home_properties.TaskList(user=user, scope="all")
-    assert all_list.scope == "all"
-    assert [t.name for t in all_list.list] == [
-        "Inspect pump",
-        "Annual audit",
-        "Call electrician",
-        "Archive manuals",
-    ]
-    assert len(open_calls) == 1
+    assert due_list.cursor == "due-c2"
+    assert calls[-1][0] == "due"
+    assert calls[-1][1]["due_after"] == today_start
+    assert calls[-1][1]["due_before"] == due_soon_end
 
     unscheduled_list = home_properties.TaskList(user=user, scope="unscheduled")
     assert unscheduled_list.scope == "unscheduled"
-    assert [t.name for t in unscheduled_list.list] == [
-        "Call electrician",
-        "Archive manuals",
+    assert [t.name for t in unscheduled_list.list] == ["Archive manuals"]
+    assert unscheduled_list.cursor is None
+    assert calls[-1][0] == "unscheduled"
+    assert calls[-1][1]["due_after"] is None
+    assert calls[-1][1]["due_before"] is None
+
+
+@pytest.mark.unit
+def test_home_task_list_paginates_and_fills_restricted_gaps(monkeypatch):
+    from datetime import UTC, datetime
+    from google.cloud.datastore import Key
+    from lagniappe.core.definitions import Action, Restriction
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.database import get as database_get
+
+    def _make_key(kind: str, entity_id: str) -> Key:
+        return Key(kind, entity_id, project="offline-home-test")
+
+    page = SimpleNamespace(key=_make_key("instances", "user-page-fill"))
+    user = SimpleNamespace(
+        key=_make_key("users", "u-fill"),
+        page=page,
+        properties=SimpleNamespace(
+            restrictions=SimpleNamespace(task=Restriction.UNRESTRICTED)
+        ),
+    )
+
+    def _task(idx: int, viewable: bool = True):
+        return SimpleNamespace(
+            key=_make_key("instances", f"task-{idx}"),
+            kind="task",
+            name=f"Task {idx}",
+            db={"type": "task", "name": f"Task {idx}", "page": None},
+            allowed=lambda action, user=None: viewable and action is Action.VIEW,
+        )
+
+    today_start = datetime(2026, 12, 18, 0, 0, tzinfo=UTC)
+    due_soon_end = datetime(2026, 12, 26, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr(
+        home_properties.scheduling,
+        "home_task_window_bounds",
+        lambda _user=None: (today_start, due_soon_end),
+    )
+
+    # Batch 1 returns 10 rows (7 viewable, 3 restricted); batch 2 fetches only the remaining 3.
+    batch_1 = [_task(i, viewable=(i not in {2, 5, 8})) for i in range(1, 11)]
+    batch_2 = [_task(11), _task(12), _task(13)]
+    calls = []
+
+    def fake_home_tasks(scope, *, start_cursor=None, limit=10, **_kwargs):
+        calls.append((scope, start_cursor, limit))
+        if start_cursor is None:
+            return SimpleNamespace(results=batch_1[:limit], next_cursor="c-1")
+        if start_cursor == "c-1":
+            return SimpleNamespace(results=batch_2[:limit], next_cursor="c-2")
+        return SimpleNamespace(results=[], next_cursor=None)
+
+    monkeypatch.setattr(database_get, "home_tasks", fake_home_tasks)
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        staticmethod(lambda *items, **_kwargs: list(items)),
+    )
+
+    section = home_properties.TaskList(user=user, scope="due")
+    items = section.list
+    assert len(items) == 10
+    assert [t.name for t in items] == [
+        "Task 1",
+        "Task 3",
+        "Task 4",
+        "Task 6",
+        "Task 7",
+        "Task 9",
+        "Task 10",
+        "Task 11",
+        "Task 12",
+        "Task 13",
     ]
+    assert section.cursor == "c-2"
+    assert section.back is False
+    assert calls == [
+        ("due", None, 10),
+        ("due", "c-1", 3),
+    ]
+
+    # When every fetched row is restricted, batching stops after HOME_TASK_MAX_FETCH_ROUNDS.
+    bounded_calls = []
+
+    def all_hidden(scope, *, start_cursor=None, limit=10, **_kwargs):
+        round_num = len(bounded_calls) + 1
+        bounded_calls.append((scope, start_cursor, limit))
+        return SimpleNamespace(
+            results=[_task(round_num * 100 + i, viewable=False) for i in range(limit)],
+            next_cursor=f"hidden-{round_num}",
+        )
+
+    monkeypatch.setattr(database_get, "home_tasks", all_hidden)
+    bounded = home_properties.TaskList(user=user, scope="overdue", cursor="start-c")
+    assert bounded.list == []
+    assert bounded.back is True
+    assert bounded.cursor == f"hidden-{home_properties.HOME_TASK_MAX_FETCH_ROUNDS}"
+    assert len(bounded_calls) == home_properties.HOME_TASK_MAX_FETCH_ROUNDS

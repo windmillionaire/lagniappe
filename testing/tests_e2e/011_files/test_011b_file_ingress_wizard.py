@@ -274,7 +274,9 @@ def test_import_wizard_selects_existing_parent_and_form(get_admin, get_user):
     expect(wizard.progress).to_contain_text(category.definition.name)
     wizard.choose_form_mode("existing-form")
     wizard.select_existing_form(form.definition.name)
-    expect(wizard.progress.locator("select[name='separator']")).to_be_visible()
+    expect(
+        wizard.progress.locator(f"{wizard.SEPARATOR} input[role='combobox']")
+    ).to_be_visible()
 
     wizard.continue_stage("ASSIGN_COLUMNS", "Assign Columns")
     expect(wizard.progress).to_contain_text(form.definition.name)

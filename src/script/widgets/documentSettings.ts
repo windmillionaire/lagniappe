@@ -44,12 +44,6 @@ interface DirectoryCategory {
 	name: string;
 }
 
-interface PrivateInternalLink {
-	label: string;
-	kind: string;
-	url?: string;
-}
-
 export class DocumentSettings extends FormWidget {
 	declare _freshFromLoad: boolean;
 	declare _openRefreshSeq: number;
@@ -130,17 +124,6 @@ export class DocumentSettings extends FormWidget {
 
 	_hasUploadedPreview(target: HTMLElement | undefined = this.target): boolean {
 		return target?.dataset.hasUploadedPreview === "true";
-	}
-
-	_privateLinks(
-		target: HTMLElement | undefined = this.target,
-	): PrivateInternalLink[] {
-		try {
-			const parsed = JSON.parse(target?.dataset.privateLinks || "[]");
-			return Array.isArray(parsed) ? (parsed as PrivateInternalLink[]) : [];
-		} catch {
-			return [];
-		}
 	}
 
 	_analyticsUrl(target: HTMLElement | undefined = this.target): string {
@@ -244,16 +227,14 @@ export class DocumentSettings extends FormWidget {
 		summary.className = "min-w-0 text-sm text-base-dark";
 		const headingRow = document.createElement("div");
 		headingRow.className = "flex flex-wrap items-center gap-2";
-		const statusBadge = document.createElement("span");
-		statusBadge.dataset.role = "public-status-badge";
-		statusBadge.dataset.kind = this.kind;
-		statusBadge.className =
-			"inline-flex items-center gap-1 rounded-full border border-kind-light bg-kind-bg px-2 py-0.5 text-xs font-semibold text-kind-default";
-		const badgeIcon = document.createElement("span");
-		setIcon(badgeIcon, "public", "icon-sm");
-		const badgeText = document.createElement("span");
-		badgeText.textContent = "Public";
-		statusBadge.append(badgeIcon, badgeText);
+		const statusBadge = primitives.badge({
+			icon: "public",
+			text: "Public",
+			kind: this.kind,
+			variant: "compact",
+			role: "public-status-badge",
+			tag: "span",
+		});
 		const lead = document.createElement("span");
 		lead.className = "font-semibold";
 		lead.textContent = `This ${label} is public.`;
@@ -619,69 +600,8 @@ export class DocumentSettings extends FormWidget {
 		if (previews) previewBody.append(previews);
 		previewCard.append(previewFieldset);
 
-		const privateLinksWarning = this._buildPrivateLinksWarning(target);
-		if (privateLinksWarning) {
-			wrapper.append(marker, privateLinksWarning, discoveryCard, previewCard);
-		} else {
-			wrapper.append(marker, discoveryCard, previewCard);
-		}
+		wrapper.append(marker, discoveryCard, previewCard);
 		return wrapper;
-	}
-
-	_buildPrivateLinksWarning(target: HTMLElement): HTMLElement | null {
-		const links = this._privateLinks(target);
-		if (!links.length) return null;
-
-		const box = document.createElement("div");
-		box.dataset.role = "private-links-warning";
-		box.className =
-			"flex flex-col gap-2 rounded-md border border-task-light bg-task-bg p-3.5 text-sm text-base-dark";
-
-		const header = document.createElement("div");
-		header.className = "flex items-center gap-1.5 font-semibold text-task-dark";
-		const icon = document.createElement("span");
-		setIcon(icon, "calloutWarning", "icon-sm text-task-default");
-		const heading = document.createElement("span");
-		heading.textContent =
-			links.length === 1
-				? "1 link in this document points to a private item"
-				: `${links.length} links in this document point to private items`;
-		header.append(icon, heading);
-
-		const body = document.createElement("p");
-		body.className = "text-xs leading-5 text-base-medium";
-		body.textContent =
-			"Public visitors will see these links as plain text until the linked pages or files are published.";
-
-		const list = document.createElement("ul");
-		list.className = "flex flex-col gap-1 pl-4 text-xs list-disc";
-		for (const item of links) {
-			const li = document.createElement("li");
-			li.className = "text-base-dark";
-			if (item.url) {
-				const link = document.createElement("a");
-				link.href = item.url;
-				link.target = "_blank";
-				link.rel = "noopener noreferrer";
-				link.dataset.kind = item.kind === "file" ? "file" : "page";
-				link.className = `${STYLES.link.default} font-medium`;
-				link.textContent = item.label || "Private link";
-				li.append(link);
-			} else {
-				const text = document.createElement("span");
-				text.className = "font-medium";
-				text.textContent = item.label || "Private link";
-				li.append(text);
-			}
-			const kindTag = document.createElement("span");
-			kindTag.className = "ml-1.5 text-base-medium";
-			kindTag.textContent = `(${item.kind === "file" ? "file" : "page"})`;
-			li.append(kindTag);
-			list.append(li);
-		}
-
-		box.append(header, body, list);
-		return box;
 	}
 
 	_buildPreviewPickerElement(mount: MountedFormState) {
@@ -860,7 +780,6 @@ export class DocumentSettings extends FormWidget {
 			"previewImages",
 			"allowPreviewUpload",
 			"hasUploadedPreview",
-			"privateLinks",
 			"analyticsUrl",
 			"directoryCategories",
 			"siteIndexing",
@@ -869,33 +788,8 @@ export class DocumentSettings extends FormWidget {
 		]) {
 			if (updatedTarget.dataset[name] !== undefined) {
 				this.target.dataset[name] = updatedTarget.dataset[name];
-			} else if (name === "analyticsUrl" || name === "privateLinks") {
+			} else if (name === "analyticsUrl") {
 				delete this.target.dataset[name];
-			}
-		}
-	}
-
-	_syncPrivateLinksWarningDom() {
-		const wrapper = this.target.querySelector<HTMLElement>(
-			"[data-role='public-options']",
-		);
-		if (!wrapper) return;
-		const existing = wrapper.querySelector<HTMLElement>(
-			"[data-role='private-links-warning']",
-		);
-		const nextWarning = this._buildPrivateLinksWarning(this.target);
-		if (existing && nextWarning) {
-			existing.replaceWith(nextWarning);
-		} else if (existing) {
-			existing.remove();
-		} else if (nextWarning) {
-			const discovery = wrapper.querySelector<HTMLElement>(
-				"[data-role='discovery-section']",
-			);
-			if (discovery) {
-				wrapper.insertBefore(nextWarning, discovery);
-			} else {
-				wrapper.prepend(nextWarning);
 			}
 		}
 	}
@@ -937,8 +831,6 @@ export class DocumentSettings extends FormWidget {
 		);
 		if (!updatedTarget) return;
 
-		const prevPrivateLinks = this.target.dataset.privateLinks || "";
-		const nextPrivateLinks = updatedTarget.dataset.privateLinks || "";
 		const structuralChanged =
 			(updatedTarget.dataset.url || "") !== (this.target.dataset.url || "") ||
 			(updatedTarget.dataset.previewImages || "") !==
@@ -951,16 +843,6 @@ export class DocumentSettings extends FormWidget {
 		if (structuralChanged && !this.unsavedState) {
 			this._syncDatasetFrom(updatedTarget);
 			await this.applyLocalRevision(response as FormRevisionResponse);
-			return;
-		}
-
-		if (prevPrivateLinks !== nextPrivateLinks) {
-			if (updatedTarget.dataset.privateLinks !== undefined) {
-				this.target.dataset.privateLinks = updatedTarget.dataset.privateLinks;
-			} else {
-				delete this.target.dataset.privateLinks;
-			}
-			this._syncPrivateLinksWarningDom();
 		}
 	}
 

@@ -64,6 +64,7 @@ is an optional mode described in [INFRA_EXPERIMENTS.md](INFRA_EXPERIMENTS.md).
 | [FRONTEND_VIEWS_LIFECYCLE.md](FRONTEND_VIEWS_LIFECYCLE.md) | Initialization, suspension, teardown, widget loading, and replacement. |
 | [FRONTEND_VIEWS_RECONCILIATION.md](FRONTEND_VIEWS_RECONCILIATION.md) | Poll-driven refresh, edit watching, deferred operations, and notifications. |
 | [FRONTEND_ELEMENTS.md](FRONTEND_ELEMENTS.md) | Element registry, field classes, renderers, parsing, and validation. |
+| [FRONTEND_UI_LANGUAGE.md](FRONTEND_UI_LANGUAGE.md) | Reusable Jinja macros, JS primitives, badge/disclosure/select defaults, and UI contracts. |
 | [FRONTEND_FORMS.md](FRONTEND_FORMS.md) | Form lifecycle, submission, uploads, optimistic state, and offline commands. |
 | [FRONTEND_COMBOBOX.md](FRONTEND_COMBOBOX.md) | Select, facet, location, search, dropdown, and results controls. |
 | [FRONTEND_EDITOR.md](FRONTEND_EDITOR.md) | TipTap editors, Yjs collaboration, toolbar, extensions, and users. |
@@ -121,10 +122,10 @@ Release-note summaries are stored under [`documentation/releases/`](releases/).
 | Add an entity or property | [BACKEND_ENTITIES.md](BACKEND_ENTITIES.md), [BACKEND_ENTITIES_PROPERTIES.md](BACKEND_ENTITIES_PROPERTIES.md) |
 | Change saves, relations, or deletion | [BACKEND_ENTITIES_MUTATIONS.md](BACKEND_ENTITIES_MUTATIONS.md) |
 | Add a route or template fragment | [BACKEND_WEB.md](BACKEND_WEB.md), [BACKEND_WEB_PERMISSIONS.md](BACKEND_WEB_PERMISSIONS.md) |
-| Add a view, widget, or field | [FRONTEND_VIEWS.md](FRONTEND_VIEWS.md), [FRONTEND_ELEMENTS.md](FRONTEND_ELEMENTS.md) |
+| Add a view, widget, or field | [FRONTEND_VIEWS.md](FRONTEND_VIEWS.md), [FRONTEND_ELEMENTS.md](FRONTEND_ELEMENTS.md), [FRONTEND_UI_LANGUAGE.md](FRONTEND_UI_LANGUAGE.md) |
 | Change offline or collaborative state | [SYNC_ARCHITECTURE.md](SYNC_ARCHITECTURE.md), [SYNC_OFFLINE.md](SYNC_OFFLINE.md) |
 | Add background work | [BACKEND_JOBS.md](BACKEND_JOBS.md) |
-| Change styles or icons | [INFRA_BUILD_STYLES.md](INFRA_BUILD_STYLES.md) |
+| Change styles or icons | [INFRA_BUILD_STYLES.md](INFRA_BUILD_STYLES.md), [FRONTEND_UI_LANGUAGE.md](FRONTEND_UI_LANGUAGE.md) |
 | Add a persisted-data transform | [DATA_MIGRATIONS.md](DATA_MIGRATIONS.md) |
 | Change setup or deployment | [INFRA_SETUP.md](INFRA_SETUP.md), [INFRA_DEPLOYMENT.md](INFRA_DEPLOYMENT.md) |
 | Add or review tests | [TESTING_WRITING_TESTS.md](TESTING_WRITING_TESTS.md) |

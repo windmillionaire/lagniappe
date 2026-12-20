@@ -41,7 +41,7 @@ Within a single restriction list (such as a page's allowed groups), belonging to
 
 ## Viewing and editing restrictions
 
-- **Read-only access summaries (all viewers)**: A privacy-safe summary card appears on **Page Info** (**Who has access**), **File Info** (**Inherited access**), and the Form Builder's **Form settings** (**Who has access** / **Access restrictions**). Administrators see all restricting groups; non-administrators see only restricting groups they belong to (or a generic **Restricted access** badge).
+- **Read-only access summaries**: A privacy-safe summary card appears on **Page Info** (**Who has access**), **File Info** (**Inherited access**), and—for non-administrators viewing a restricted form—the Form Builder's **Form settings** (**Access restrictions**). Administrators see all restricting groups; non-administrators see only restricting groups they belong to (or a generic **Restricted access** badge).
 - **Who can edit**: **Only Administrators and the Owner** can edit restrictions (regular editors and creators cannot). On another Administrator's user page, only the **Owner** can edit restrictions.
 
 ### Where to edit restrictions

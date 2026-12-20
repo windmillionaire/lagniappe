@@ -45,6 +45,7 @@ These instructions apply to the whole repository unless a more specific
   - `venv/bin/python run.py test tooling`
   - `venv/bin/python run.py test setup`
   - `venv/bin/python run.py style-contracts --check`
+  - `venv/bin/python run.py ui-contracts --check`
   - `venv/bin/python run.py mutation-contracts --check`
   - `venv/bin/python run.py template-contracts`
 - Run test commands directly, without shell redirection, pipes, or wrapper
@@ -121,9 +122,15 @@ These instructions apply to the whole repository unless a more specific
   quick-reference table.
 - Use `documentation/BACKEND_ENTITIES.md` before changing entities,
   properties, mixins, indexes, or task scheduling.
-- Use `documentation/FRONTEND_VIEWS.md` and
-  `documentation/FRONTEND_ELEMENTS.md` before changing view/component/widget or
-  form-element behavior.
+- Use `documentation/FRONTEND_VIEWS.md`,
+  `documentation/FRONTEND_ELEMENTS.md`, and
+  `documentation/FRONTEND_UI_LANGUAGE.md` (plus the `lagniappe-ui` skill) before
+  changing templates, views, widgets, or UI controls: reuse Lagniappe's Jinja
+  macros (`common.html`, `badge.html`, `controls.html`, `menus.html`), TS
+  primitives (`elements/primitives.ts`, `elements/buttons.ts`,
+  `elements/combobox/index.ts`), and semantic styles—never ship raw browser
+  `<details>`/`<select>`, `rounded-full` text pills, or raw Tailwind palette
+  colors.
 - Use `documentation/SYNC_ARCHITECTURE.md` before changing sync routes,
   `SyncManager`, offline replay, or collaborative document/form state.
 - Use `documentation/INFRA_SETUP.md` and `documentation/INFRA_CONFIG.md` before
@@ -148,6 +155,7 @@ These instructions apply to the whole repository unless a more specific
 - Check the contracts affected by your changes:
   - `venv/bin/python run.py template-contracts --changed --check` for Jinja and DOM selectors.
   - `venv/bin/python run.py style-contracts --check` for styles, icons, and contract links.
+  - `venv/bin/python run.py ui-contracts --changed --check` for UI primitives, macros, badges, disclosures, selects, and semantic colors.
   - `venv/bin/python run.py mutation-contracts --check` for entity mutations.
 
 - Update `documentation/` when changing architecture, commands, invariants,

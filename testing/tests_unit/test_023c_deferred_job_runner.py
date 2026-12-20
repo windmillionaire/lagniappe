@@ -708,6 +708,37 @@ def test_stale_answers_fail_visibly_without_reporting_a_server_error(monkeypatch
     assert captured == []
 
 
+def test_validation_error_fails_visibly_without_reporting_a_server_error(monkeypatch):
+    job = RunnerJob(attempt=1)
+    error = exceptions.ValidationError(
+        "Completed answers and their original form cannot be changed."
+    )
+    adapter = RecordingAdapter(error=error)
+    registry = make_runner(monkeypatch, job, adapter)
+    captured = []
+    monkeypatch.setattr(exceptions, "capture", lambda exc, **kwargs: captured.append(exc))
+
+    result = registry.run(job.urlsafe_key)
+
+    assert result.state is DeferredJobRunState.FAILED
+    assert job.status == DeferredJobStatus.FAILED.value
+    assert job.error["message"] == str(error)
+    assert not job.error["retryable"]
+    assert captured == []
+
+    conflict_job = RunnerJob(attempt=1)
+    conflict = exceptions.MutationConflict(
+        "Saved state changed while saving; reload and retry."
+    )
+    conflict_registry = make_runner(
+        monkeypatch, conflict_job, RecordingAdapter(error=conflict)
+    )
+    conflict_result = conflict_registry.run(conflict_job.urlsafe_key)
+
+    assert conflict_result.state is DeferredJobRunState.FAILED
+    assert captured == [conflict]
+
+
 def test_runner_persists_terminal_domain_failure_without_provider_retry(monkeypatch):
     job = RunnerJob(attempt=1)
     error = ValueError("invalid domain input")

@@ -386,7 +386,9 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		const cancelBtn = document.createElement("button");
 		cancelBtn.type = "button";
 		cancelBtn.className = STYLES.filterBar.clearButton;
-		cancelBtn.textContent = "Cancel";
+		const cancelLabel = document.createElement("span");
+		cancelLabel.textContent = "Cancel";
+		cancelBtn.appendChild(cancelLabel);
 		cancelBtn.addEventListener("click", (e) => {
 			e.preventDefault();
 			e.stopPropagation();
@@ -398,7 +400,9 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		submitBtn.type = "submit";
 		submitBtn.dataset.kind = this.kind || "default";
 		submitBtn.className = STYLES.filterBar.saveButton;
-		submitBtn.textContent = "Save";
+		const submitLabel = document.createElement("span");
+		submitLabel.textContent = "Save";
+		submitBtn.appendChild(submitLabel);
 
 		actions.append(cancelBtn, submitBtn);
 		form.append(label, actions);
@@ -1497,12 +1501,13 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		const saving = this._savingContracts.has(current);
 		this.saveButton.disabled = saved || saving;
 		if (saved) {
-			this.saveButton.replaceChildren(
-				createIcon("check", "icon-xs"),
-				document.createTextNode("Saved"),
-			);
+			const label = document.createElement("span");
+			label.textContent = "Saved";
+			this.saveButton.replaceChildren(createIcon("check", "icon-xs"), label);
 		} else {
-			this.saveButton.textContent = saving ? "Saving…" : this._saveButtonLabel;
+			const label = document.createElement("span");
+			label.textContent = saving ? "Saving…" : this._saveButtonLabel;
+			this.saveButton.replaceChildren(label);
 		}
 	}
 

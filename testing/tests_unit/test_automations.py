@@ -813,8 +813,13 @@ def test_search_nearby_places_text_query_uses_search_text_and_allowlist_drops_ge
     from lagniappe.core.tools.services import places as places_service
 
     assert "store" not in places_service.PUBLIC_NEARBY_PLACE_TYPES
+    assert "place_of_worship" not in places_service.PUBLIC_NEARBY_PLACE_TYPES
     assert "convenience_store" in places_service.PUBLIC_NEARBY_PLACE_TYPES
+    assert "church" in places_service.PUBLIC_NEARBY_PLACE_TYPES
     assert len(places_service.PUBLIC_NEARBY_PLACE_TYPES) <= 50
+    assert len(places_service.PUBLIC_NEARBY_PLACE_TYPES) == len(
+        set(places_service.PUBLIC_NEARBY_PLACE_TYPES)
+    )
 
     seen_calls: list[tuple[str, dict]] = []
 

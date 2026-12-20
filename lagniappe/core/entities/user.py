@@ -185,11 +185,17 @@ class User(AssetMixin, UserMixin, Entity):
     def authorization_fingerprint(self) -> str:
         role = "owner" if self.is_owner else "admin" if self.is_admin else "user"
         groups = ",".join(sorted(set(self.requires) - {"users"}))
+        raw_page = self.db.get("page")
+        page_key = (
+            (database_get.urlsafe_key(raw_page) or str(raw_page))
+            if raw_page is not None
+            else ""
+        )
         value = (
             f"{role}:{self.permissions_fingerprint}:{self.ai_access}:"
             f"{getattr(CONFIG, 'AI_ENABLED', True)}:"
             f"{getattr(CONFIG, 'EXTERNAL_AI_ENABLED', True)}:"
-            f"{self.allow_auto_execute}:{self.is_demo_guest}:{groups}"
+            f"{self.allow_auto_execute}:{self.is_demo_guest}:{groups}:{page_key}"
         )
         return hashlib.md5(value.encode("utf-8")).hexdigest()
 

@@ -774,13 +774,27 @@ function maintenanceTarget() {
 
 const maintenanceStyles = {
 	link: { emphasized: "link-emphasized" },
+	disclosure: {
+		summary: "disclosure-summary",
+		chevron: "disclosure-chevron",
+	},
 	siteSettings: {
 		migration: {
-			releaseSummary: "release-summary",
 			migrationList: "migration-list",
 			completion: "completion",
 			attemptList: "attempt-list",
 		},
+	},
+};
+
+const maintenancePrimitives = {
+	disclosure({ title, open = false }) {
+		const details = new FakeNode();
+		details.open = open;
+		const summary = new FakeNode();
+		summary.textContent = title;
+		details.appendChild(summary);
+		return { details, summary, body: null };
 	},
 };
 
@@ -793,6 +807,9 @@ async function loadMaintenance({
 		"../../src/script/widgets/siteSettings/maintenance.ts",
 		{
 			"../../src/script/elements/buttons.ts": { buttons },
+			"../../src/script/elements/primitives.ts": {
+				primitives: maintenancePrimitives,
+			},
 			"../../src/script/generated/styles.mjs": { STYLES: maintenanceStyles },
 			"../../src/script/shared/index.ts": { Modal: class {}, request },
 			"../../src/script/shared/storage.ts": {

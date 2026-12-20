@@ -9,7 +9,9 @@ if TYPE_CHECKING:
 
 from flask import g, request
 from flask_login import current_user
+from redis.exceptions import LockError
 
+from lagniappe.core import exceptions
 from lagniappe.core.definitions import Action, Fetch
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools import cache
@@ -93,28 +95,70 @@ def sync() -> ResponseReturnValue:
     acknowledgements = []
     actor = authenticated_user()
     for update in updates:
-        with documents.document_write_lock(update["sync_id"]) as uncontended:
-            if uncontended and _is_delta_only_update(update):
-                entity = entities[update["key"]]
-                acknowledgements.append(
-                    _sync_document(
-                        update,
-                        entity,
-                        reconcile=False,
-                        seed_loader=lambda current=entity: _document_seed(
-                            fresh_document(current, actor)
-                        ),
+        try:
+            with documents.document_write_lock(update["sync_id"]) as uncontended:
+                if uncontended and _is_delta_only_update(update):
+                    entity = entities[update["key"]]
+                    acknowledgements.append(
+                        _sync_document(
+                            update,
+                            entity,
+                            actor=actor,
+                            reconcile=False,
+                            seed_loader=lambda current=entity: _document_seed(
+                                fresh_document(current, actor)
+                            ),
+                        )
                     )
-                )
-            else:
-                entity = fresh_document(entities[update["key"]], actor)
-                entities[update["key"]] = entity
-                acknowledgements.append(_sync_document(update, entity))
+                else:
+                    entity = fresh_document(entities[update["key"]], actor)
+                    entities[update["key"]] = entity
+                    acknowledgements.append(
+                        _sync_document(update, entity, actor=actor)
+                    )
+        except LockError:
+            return responses.error("Document is busy saving; retry in a moment.")
+        except exceptions.ValidationError as error:
+            return responses.error(str(error))
 
     return responses.json_response({"updates": acknowledgements})
 
 
-def _sync_document(update, entity, *, reconcile: bool = True, seed_loader=None):
+def _persist_checkpoint(
+    entity,
+    *,
+    actor,
+    expected_document_fingerprint: str | None,
+    html: str,
+    ydoc: str,
+    advance_parent: bool,
+    attempts: int = 3,
+):
+    """Persist a checkpoint, retrying if only unrelated sibling assets changed."""
+    current = entity
+    for attempt in range(attempts):
+        try:
+            save_checkpoint(
+                current,
+                html=html,
+                ydoc=ydoc,
+                advance_parent=advance_parent,
+                publish=False,
+            )
+            return current
+        except exceptions.MutationConflict:
+            if attempt == attempts - 1:
+                return None
+            reloaded = fresh_document(current, actor)
+            if _document_fingerprint(reloaded) != expected_document_fingerprint:
+                return None
+            current = reloaded
+    return None
+
+
+def _sync_document(
+    update, entity, *, actor=None, reconcile: bool = True, seed_loader=None
+):
     durable_fingerprint = _document_fingerprint(entity)
     has_document_payload = any(
         update.get(name) is not None for name in ("update", "ydoc", "html")
@@ -143,24 +187,31 @@ def _sync_document(update, entity, *, reconcile: bool = True, seed_loader=None):
     checkpoint_persisted = acknowledgement["checkpoint_accepted"] and "html" in update
     entity_touched = False
     if checkpoint_persisted:
-        save_checkpoint(
+        resolved_actor = actor if actor is not None else authenticated_user()
+        saved_entity = _persist_checkpoint(
             entity,
+            actor=resolved_actor,
+            expected_document_fingerprint=durable_fingerprint,
             html=update.get("html"),
             ydoc=update.get("ydoc"),
             advance_parent=update.get("touch_parent", False),
-            publish=False,
         )
-        entity_touched = update.get("touch_parent", False)
-        cache.update_document_asset(
-            update["sync_id"],
-            seed=_document_seed(entity),
-        )
-        mentions.deliver_mentions(
-            authenticated_user(),
-            entity,
-            update.get("html") or "",
-            update.get("mentions") or [],
-        )
+        if saved_entity is None:
+            checkpoint_persisted = False
+            acknowledgement["checkpoint_accepted"] = False
+        else:
+            entity = saved_entity
+            entity_touched = update.get("touch_parent", False)
+            cache.update_document_asset(
+                update["sync_id"],
+                seed=_document_seed(entity),
+            )
+            mentions.deliver_mentions(
+                resolved_actor,
+                entity,
+                update.get("html") or "",
+                update.get("mentions") or [],
+            )
     elif update.get("touch_parent") and not has_document_payload:
         Entities.advance_document_parent(entity)
         entity_touched = True

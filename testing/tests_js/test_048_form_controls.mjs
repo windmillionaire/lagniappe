@@ -1104,3 +1104,52 @@ test("test_form_renderer_clears_status_when_visibility_hides_trigger", async (t)
 	assert.equal(status.elt.dataset.visible, "true");
 	assert.equal(status.messageElement.textContent, "conditional checked");
 });
+
+test("test_form_controller_ignores_transient_picker_inputs_for_unsaved_state", async (t) => {
+	createBrowser(t, {
+		html: `<form>
+				<input type="text" name="name" value="Reviewers">
+				<input type="text" data-role="permission-picker" name="pages-picker">
+				<input type="text" data-role="restrict-group-input" name="group-picker">
+				<button type="submit">Update</button>
+			</form>`,
+	});
+	const { FormController } = await import(
+		"../../src/script/forms/controller.ts"
+	);
+	const formElt = document.querySelector("form");
+	const widget = {
+		target: formElt,
+		readonly: false,
+		unsavedState: false,
+		markUnsavedState() {
+			this.unsavedState = true;
+		},
+		clearUnsavedState() {
+			this.unsavedState = false;
+		},
+	};
+	const controller = new FormController(widget);
+	const permissionPicker = formElt.querySelector(
+		"[data-role='permission-picker']",
+	);
+	const restrictPicker = formElt.querySelector(
+		"[data-role='restrict-group-input']",
+	);
+	const nameInput = formElt.querySelector("[name='name']");
+
+	controller.markUnsavedState({ target: permissionPicker });
+	assert.equal(widget.unsavedState, false);
+
+	controller.markUnsavedState({ target: restrictPicker });
+	assert.equal(widget.unsavedState, false);
+
+	controller.markUnsavedState({ target: nameInput });
+	assert.equal(widget.unsavedState, true);
+
+	controller.clearUnsavedState();
+	assert.equal(widget.unsavedState, false);
+
+	controller.markUnsavedState();
+	assert.equal(widget.unsavedState, true);
+});

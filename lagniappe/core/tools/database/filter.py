@@ -141,6 +141,14 @@ class Filter:
         self._conditions.append(datastore_query.PropertyFilter(prop, "=", None))
         return self
 
+    def lt(self, prop: str, value: object) -> Filter:
+        """Less than (<)"""
+        if value is not None:
+            self._conditions.append(
+                datastore_query.PropertyFilter(prop, "<", value)
+            )
+        return self
+
     def le(self, prop: str, value: object) -> Filter:
         """Less than or equal to (<=)"""
         if value is not None:

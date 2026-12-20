@@ -417,7 +417,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 					optionElt.tabIndex = -1;
 				}
 				if (this.items) {
-					if (!this.items[index].id) {
+					if (this.items[index].id === undefined) {
 						this.items[index].id = optionElt.id;
 					}
 					this.options.push(this.items[index]);

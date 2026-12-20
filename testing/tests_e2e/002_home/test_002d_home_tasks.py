@@ -62,6 +62,7 @@ from testing.utility.local_time import (
     local_date_from_utc_datetime,
     local_date_iso,
     local_date_plus_days_iso,
+    local_datetime_utc,
     local_postponed_next_week_iso,
     local_today,
 )
@@ -246,7 +247,7 @@ def test_complete_task_from_home_page(get_admin, get_user):
     task = Tasks.test_complete_task_from_home_page.get(user)
     home = user.go(SitePages.HOME)
 
-    task_item = home.task_list.get_item(task)
+    task_item = home.task_list.find_item(task)
     task_item.locator(home.COMPLETE_TASK_CHECKBOX).click()
     expect(task_item).to_be_hidden()
 
@@ -261,7 +262,7 @@ def test_complete_task_from_home_page(get_admin, get_user):
     task.set_due_date(DueDates.personal_task_due_today)
 
     home = user.go(SitePages.HOME)
-    task_item = home.task_list.get_item(task)
+    task_item = home.task_list.find_item(task)
     expect(task_item).to_have_attribute("data-due-date", local_date_iso())
 
 
@@ -280,7 +281,7 @@ def test_complete_recurring_task_from_home_page_reappears(get_admin, get_user):
     _make_recurring_daily(task)
     home = user.go(SitePages.HOME)
 
-    task_item = home.task_list.get_item(task)
+    task_item = home.task_list.find_item(task)
 
     with user.page.expect_response("**/complete"):
         task_item.locator(home.COMPLETE_TASK_CHECKBOX).click()
@@ -311,7 +312,7 @@ def test_postpone_task_due_date_to_tomorrow(get_admin, get_user):
     task = Tasks.test_postpone_task_due_date_to_tomorrow.get(user)
     home = user.go(SitePages.HOME)
 
-    task_item = home.task_list.get_item(task)
+    task_item = home.task_list.find_item(task)
     tomorrow = local_date_plus_days_iso(1)
 
     PostponeDropdown.TOMORROW.select(task_item)
@@ -326,7 +327,7 @@ def test_postpone_task_due_date_to_this_week(get_admin, get_user):
     task = Tasks.test_postpone_task_due_date_to_this_week.get(user)
     home = user.go(SitePages.HOME)
 
-    task_item = home.task_list.get_item(task)
+    task_item = home.task_list.find_item(task)
     today = local_today()
 
     if today.weekday() == 6:
@@ -369,7 +370,7 @@ def test_postpone_task_due_date_to_next_week(get_admin, get_user):
     task = Tasks.test_postpone_task_due_date_to_next_week.get(user)
     home = user.go(SitePages.HOME)
 
-    task_item = home.task_list.get_item(task)
+    task_item = home.task_list.find_item(task)
     expected = local_postponed_next_week_iso(4)
 
     dropdown, panel = PostponeDropdown.open_next_week(task_item)
@@ -401,7 +402,7 @@ def test_postpone_task_due_date_to_no_due_date(get_admin, get_user):
     task = Tasks.test_postpone_task_due_date_to_no_due_date.get(user)
     home = user.go(SitePages.HOME)
 
-    task_item = home.task_list.get_item(task)
+    task_item = home.task_list.find_item(task)
     PostponeDropdown.NO_DUE_DATE.select(task_item)
     expect(task_item).to_be_hidden()
 
@@ -414,7 +415,7 @@ def test_postpone_task_due_date_to_no_due_date(get_admin, get_user):
     task.set_due_date(DueDates.personal_task_due_today)
 
     home = user.go(SitePages.HOME)
-    task_item = home.task_list.get_item(task)
+    task_item = home.task_list.find_item(task)
     expect(task_item).to_have_attribute("data-due-date", local_date_iso())
 
 
@@ -431,6 +432,7 @@ def test_home_task_scope_tabs_recurring_create_and_undo_toast(get_user):
             admin=True,
         )
     )
+    overdue_task_name = f"Overdue Task {uuid4().hex[:8]}"
     due_task_name = f"Due Soon Task {uuid4().hex[:8]}"
     undated_task_name = f"Undated Task {uuid4().hex[:8]}"
     recurring_task_name = f"Recurring Create Task {uuid4().hex[:8]}"
@@ -459,7 +461,22 @@ def test_home_task_scope_tabs_recurring_create_and_undo_toast(get_user):
     assert saved_recurring.properties.recurring.section.get("interval") == 1
     assert saved_recurring.properties.recurring.section.get("unit") == "day"
 
-    # 2. Seed one non-recurring task due today and one undated task.
+    # 2. Seed one overdue task, one non-recurring task due today, and one undated task.
+    overdue_task = Task(
+        user=user,
+        definition=TaskDefinition(
+            name=overdue_task_name,
+            origin=SitePages.HOME,
+            due_date=DueDates.personal_task_due_today,
+        ),
+    ).create()
+    overdue_entity = Entities.fetch_one(
+        overdue_task.key,
+        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+    )
+    overdue_entity.due_date = local_datetime_utc(-2)
+    overdue_entity.save()
+
     due_task = Task(
         user=user,
         definition=TaskDefinition(
@@ -478,25 +495,39 @@ def test_home_task_scope_tabs_recurring_create_and_undo_toast(get_user):
 
     home = user.go(SitePages.HOME)
     task_list_el = home.task_list.list
-    expect(home.task_list.get_item(due_task)).to_be_visible()
+    expect(home.task_list.find_item(due_task)).to_be_visible()
+    expect(home.task_list.get_item(overdue_task)).to_have_count(0)
     expect(home.task_list.get_item(undated_task)).to_have_count(0)
 
-    # 3. Switch scope tabs: No Due Date shows only undated; All shows both.
+    # 3. Switch scope tabs: Overdue shows overdue; No Due Date shows undated; Due Soon shows today's task.
+    with user.page.expect_response("**/l/get/tasks?scope=overdue"):
+        task_list_el.locator(
+            "[data-role='task-scope'][data-scope='overdue']"
+        ).click()
+    expect(task_list_el.locator("[data-role='task-scope-bar']")).not_to_have_attribute(
+        "aria-busy", "true"
+    )
+    expect(home.task_list.find_item(overdue_task)).to_be_visible()
+    expect(home.task_list.get_item(due_task)).to_have_count(0)
+    expect(home.task_list.get_item(undated_task)).to_have_count(0)
+
     with user.page.expect_response("**/l/get/tasks?scope=unscheduled"):
         task_list_el.locator(
             "[data-role='task-scope'][data-scope='unscheduled']"
         ).click()
-    expect(home.task_list.get_item(undated_task)).to_be_visible()
+    expect(task_list_el.locator("[data-role='task-scope-bar']")).not_to_have_attribute(
+        "aria-busy", "true"
+    )
+    expect(home.task_list.find_item(undated_task)).to_be_visible()
     expect(home.task_list.get_item(due_task)).to_have_count(0)
-
-    with user.page.expect_response("**/l/get/tasks?scope=all"):
-        task_list_el.locator("[data-role='task-scope'][data-scope='all']").click()
-    expect(home.task_list.get_item(undated_task)).to_be_visible()
-    expect(home.task_list.get_item(due_task)).to_be_visible()
+    expect(home.task_list.get_item(overdue_task)).to_have_count(0)
 
     with user.page.expect_response("**/l/get/tasks?scope=due"):
         task_list_el.locator("[data-role='task-scope'][data-scope='due']").click()
-    due_item = home.task_list.get_item(due_task)
+    expect(task_list_el.locator("[data-role='task-scope-bar']")).not_to_have_attribute(
+        "aria-busy", "true"
+    )
+    due_item = home.task_list.find_item(due_task)
     expect(due_item).to_be_visible()
 
     # 4. Snooze to Tomorrow shows Undo toast; clicking Undo restores today's due date.

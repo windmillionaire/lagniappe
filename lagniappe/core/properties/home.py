@@ -10,6 +10,7 @@ if TYPE_CHECKING:
 from ..definitions import Action, Fetch, FetchReason
 from ..entities import Entities
 from lagniappe.core.tools.database import get as database_get
+from lagniappe.core.tools.tasks import scheduling
 from .base_property import UNSET
 
 
@@ -128,7 +129,9 @@ class PageList(HomeProperty):
         return self._list
 
 
-TASK_SCOPES = frozenset({"due", "all", "unscheduled"})
+TASK_SCOPES = frozenset({"overdue", "due", "unscheduled"})
+HOME_TASK_PAGE_SIZE = 10
+HOME_TASK_MAX_FETCH_ROUNDS = 5
 
 
 def normalize_task_scope(value: str | None) -> str:
@@ -136,8 +139,29 @@ def normalize_task_scope(value: str | None) -> str:
     return normalized if normalized in TASK_SCOPES else "due"
 
 
-def _datetime_timestamp(value: object) -> float:
-    return value.timestamp() if isinstance(value, datetime) else 0.0
+def visible_user_task_count(user: User) -> int:
+    """Count active incomplete tasks on or assigned to ``user.page`` that ``user`` can view."""
+    viewer_page = getattr(user, "page", None)
+    if viewer_page is None:
+        return 0
+    if getattr(user, "is_admin", False):
+        return database_get.user_task_count(viewer_page)
+
+    rows = database_get.user_open_tasks(viewer_page)
+    if not rows:
+        return 0
+
+    task_pages = [
+        viewer_page if page_key == viewer_page.key else page_key
+        for row in rows
+        if (page_key := getattr(row, "db", row).get("page"))
+    ]
+    return sum(
+        1
+        for task in Entities.fetch(*rows, *task_pages, request=Fetch.direct())
+        if getattr(task, "kind", None) == "task"
+        and task.allowed(Action.VIEW, user=user)
+    )
 
 
 class TaskList(HomeProperty):
@@ -166,64 +190,62 @@ class TaskList(HomeProperty):
 
         hashes = self._user.properties.restrictions.task
         viewer_page = self._user.page
-        if self._scope == "due":
-            tasks = database_get.due_tasks(
+        today_start, due_soon_end = scheduling.home_task_window_bounds(self._user)
+        due_after: datetime | None = None
+        due_before: datetime | None = None
+        if self._scope == "overdue":
+            due_before = today_start
+        elif self._scope == "due":
+            due_after = today_start
+            due_before = due_soon_end
+
+        loaded: _List[Entity] = []
+        next_cursor = self.cursor
+
+        for _ in range(HOME_TASK_MAX_FETCH_ROUNDS):
+            remaining = HOME_TASK_PAGE_SIZE - len(loaded)
+            if remaining <= 0:
+                break
+            batch = database_get.home_tasks(
+                self._scope,
+                start_cursor=next_cursor,
+                limit=remaining,
                 hashes=hashes,
                 assigned_to=viewer_page,
+                due_after=due_after,
+                due_before=due_before,
             )
-        else:
-            tasks = database_get.open_assigned_tasks(
-                hashes=hashes,
-                assigned_to=viewer_page,
-            )
-            if self._scope == "unscheduled":
-                tasks = [
-                    task
-                    for task in tasks
-                    if getattr(task, "db", task).get("due_date") is None
-                ]
+            next_cursor = batch.next_cursor
+            if not batch.results:
+                next_cursor = None
+                break
 
-        task_pages = [
-            viewer_page if viewer_page and page_key == viewer_page.key else page_key
-            for task in tasks
-            if (page_key := getattr(task, "db", task).get("page"))
-        ]
-        loaded = [
-            t
-            # Task permission checks inherit restrictions from both the Task's
-            # Form and its parent Page's Form. Treat the Pages as direct roots
-            # so routine list rendering does not require a nested request.
-            for t in Entities.fetch(*tasks, *task_pages, request=Fetch.direct())
-            if getattr(t, "kind", None) == "task"
-            if t.allowed(Action.VIEW, user=self._user)
-        ]
-
-        if self._scope == "all":
-            loaded.sort(
-                key=lambda t: (
-                    0 if t.db.get("due_date") is not None else 1,
-                    (
-                        _datetime_timestamp(t.db.get("due_date"))
-                        if t.db.get("due_date") is not None
-                        else -_datetime_timestamp(t.db.get("created"))
-                    ),
-                    (t.name or "").casefold(),
+            task_pages = [
+                viewer_page if viewer_page and page_key == viewer_page.key else page_key
+                for row in batch.results
+                if (page_key := getattr(row, "db", row).get("page"))
+            ]
+            loaded.extend(
+                t
+                # Task permission checks inherit restrictions from both the Task's
+                # Form and its parent Page's Form. Treat the Pages as direct roots
+                # so routine list rendering does not require a nested request.
+                for t in Entities.fetch(
+                    *batch.results, *task_pages, request=Fetch.direct()
                 )
+                if getattr(t, "kind", None) == "task"
+                and t.allowed(Action.VIEW, user=self._user)
             )
-        elif self._scope == "unscheduled":
-            loaded.sort(
-                key=lambda t: (
-                    -_datetime_timestamp(t.db.get("created")),
-                    (t.name or "").casefold(),
-                )
-            )
+            if next_cursor is None or len(batch.results) < remaining:
+                break
 
         self._list = loaded
+        self.cursor = next_cursor
         return self._list
 
     @property
     def count(self) -> int:
-        return database_get.user_task_count(self._user.page)
+        return visible_user_task_count(self._user)
 
 
 class StarredList(HomeProperty[str | int]):

@@ -13,12 +13,11 @@ if TYPE_CHECKING:
     from lagniappe.core.definitions.asset import FileAsset
     from lagniappe.core.entities.entity import Entity
     from lagniappe.core.entities.page import Page
-    from lagniappe.core.entities.user import User
 
 from bs4 import BeautifulSoup, Tag
 
 from lagniappe import CONFIG
-from lagniappe.core.definitions import Action, Fetch, FetchReason
+from lagniappe.core.definitions import Fetch, FetchReason
 from lagniappe.core.definitions.asset import ImageAsset
 from lagniappe.core.entities import Entities
 from lagniappe.core.properties.page_public import normalize_public_settings
@@ -672,7 +671,7 @@ def _resolve_internal_link_targets(
 def _rewrite_public_document_links(
     content: str, *, public_origin: str | None = None
 ) -> str:
-    """Rewrite published internal links to /public/<slug> and unwrap private ones."""
+    """Rewrite published internal links to their canonical public URLs, leaving private links intact."""
     if not content or "<a" not in content.lower():
         return content
     if "/pages/" not in content and "/files/" not in content:
@@ -691,77 +690,19 @@ def _rewrite_public_document_links(
         return content
 
     targets = _resolve_internal_link_targets([raw_key for _, _, raw_key, _ in matched])
+    changed = False
     for anchor, kind, raw_key, fragment in matched:
         target = targets.get(raw_key)
         public_url = _canonical_public_target_url(target, fragment)
-        if public_url:
-            anchor["href"] = public_url
-            if _is_raw_internal_url_text(
-                anchor.get_text(" ", strip=True), kind, raw_key, allowed_hosts
-            ):
-                anchor.string = _canonical_public_target_label(target, public_url)
-        else:
-            anchor.unwrap()
-    return str(soup)
-
-
-def private_internal_links(
-    page: Page,
-    actor: User | None = None,
-    *,
-    public_origin: str | None = None,
-) -> list[dict[str, str]]:
-    """Return internal /pages/ or /files/ links in a Page doc whose targets are private."""
-    raw_html = page.properties.document.html or ""
-    if not raw_html or "<a" not in raw_html.lower():
-        return []
-    if "/pages/" not in raw_html and "/files/" not in raw_html:
-        return []
-
-    allowed_hosts = _allowed_internal_hosts(public_origin)
-    soup = BeautifulSoup(raw_html, "html.parser")
-    found: list[tuple[str, str, str]] = []
-    seen_pairs: set[tuple[str, str]] = set()
-    for anchor in soup.find_all("a"):
-        parsed = _parse_internal_href(anchor.get("href"), allowed_hosts)
-        if parsed is None:
+        if not public_url:
             continue
-        kind, raw_key, _fragment = parsed
-        if (kind, raw_key) in seen_pairs:
-            continue
-        seen_pairs.add((kind, raw_key))
-        text = " ".join(anchor.get_text(" ", strip=True).split())[:120]
-        found.append((kind, raw_key, text))
-    if not found:
-        return []
-
-    targets = _resolve_internal_link_targets([raw_key for _, raw_key, _ in found])
-    results: list[dict[str, str]] = []
-    for kind, raw_key, link_text in found:
-        target = targets.get(raw_key)
-        if _canonical_public_target_url(target) is not None:
-            continue
-        can_view = bool(
-            target is not None
-            and actor is not None
-            and target.allowed(Action.VIEW, user=actor)
-        )
-        if can_view and target is not None:
-            target_name = str(getattr(target, "name", "") or "").strip()
-            prefer_name = _is_raw_internal_url_text(
-                link_text, kind, raw_key, allowed_hosts
-            )
-            label = (
-                (target_name or link_text)
-                if prefer_name
-                else (link_text or target_name or f"Private {kind}")
-            )
-            url = f"/{'pages' if kind == 'page' else 'files'}/{target.urlsafe_key}"
-        else:
-            label = link_text or f"Private {kind}"
-            url = ""
-        results.append({"label": label, "kind": kind, "url": url})
-    return results
+        anchor["href"] = public_url
+        if _is_raw_internal_url_text(
+            anchor.get_text(" ", strip=True), kind, raw_key, allowed_hosts
+        ):
+            anchor.string = _canonical_public_target_label(target, public_url)
+        changed = True
+    return str(soup) if changed else content
 
 
 def _compiled_public_document(

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+import json
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from ..definitions.asset import AssetDefinition
     from ..entities.entity import Entity
     from ..entities.user import User
     from ..definitions import MutationOutcome
@@ -14,6 +17,7 @@ if TYPE_CHECKING:
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import Action, Fetch
 from lagniappe.core.entities import Entities
+from lagniappe.core.mixins.assets import AssetMixin
 from lagniappe.core.tools.cache import documents
 from lagniappe.core.tools.document_crdt import document_state
 
@@ -82,3 +86,50 @@ def save_checkpoint(
             _document(entity).sync_id, seed=document_seed(entity)
         )
     return outcome
+
+
+def commit_added_assets(
+    entity: Entity,
+    added_assets: Mapping[str, Mapping[str, object]],
+    *,
+    user: User | None = None,
+    lock_sync_id: str | None = None,
+    attempts: int = 3,
+) -> MutationOutcome:
+    """Merge newly uploaded asset entries into entity.assets with a guarded CAS write."""
+    if not added_assets:
+        raise ValueError("At least one added asset definition is required.")
+    key = entity.key
+    if key is None:
+        raise ValueError("A guarded asset update needs a persisted key.")
+
+    lock_ctx = (
+        documents.document_write_lock(lock_sync_id)
+        if lock_sync_id
+        else nullcontext(True)
+    )
+    with lock_ctx:
+        for attempt in range(attempts):
+            fresh = Entities.fetch_one(key, request=Fetch.direct())
+            if fresh is None or (
+                user is not None and not fresh.allowed(Action.EDIT, user=user)
+            ):
+                raise exceptions.ValidationError(
+                    "Document is unavailable or no longer editable."
+                )
+            if not isinstance(fresh, AssetMixin):
+                raise exceptions.ValidationError("Target cannot store image assets.")
+            expected_assets = fresh.db.get("assets")
+            for name, definition in added_assets.items():
+                fresh.assets[name] = cast("AssetDefinition", dict(definition))
+            fresh.db["assets"] = json.dumps(fresh.assets)
+            try:
+                return Entities.save_root(
+                    fresh,
+                    property_mask=("assets",),
+                    guards=[(key, {"assets": expected_assets})],
+                )
+            except exceptions.MutationConflict:
+                if attempt == attempts - 1:
+                    raise
+    raise AssertionError("Asset metadata commit retries ended without a result.")
