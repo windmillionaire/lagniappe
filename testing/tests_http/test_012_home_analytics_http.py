@@ -504,6 +504,102 @@ def test_analytics_ai_operation_diagnostics_and_clear_all(
     deleted_activity.assert_not_called()
 
 
+def test_analytics_ai_recent_runs_labels_and_hides_succeeded_email_ingest(
+    monkeypatch: pytest.MonkeyPatch,
+    authenticated_http_client,
+):
+    """Recent Runs uses clear labels for document generation and email plans and hides succeeded email-ingest rows."""
+    _patch_entity_keys(monkeypatch)
+    owner = _make_user()
+    monkeypatch.setattr(CONFIG, "AI_OBSERVABILITY", True)
+    monkeypatch.setattr(CONFIG, "ANALYTICS", False)
+
+    now = datetime.now(UTC)
+    operations = [
+        {
+            "key": "job-doc-text",
+            "type": "document-ai",
+            "status": "succeeded",
+            "source_widget": "document-ai:text",
+            "telemetry_id": "tel-doc-text",
+            "input_refs": {},
+            "created_at": now.isoformat(),
+        },
+        {
+            "key": "job-doc-image",
+            "type": "document-ai",
+            "status": "succeeded",
+            "source_widget": "document-ai:image",
+            "telemetry_id": "tel-doc-image",
+            "input_refs": {},
+            "created_at": now.isoformat(),
+        },
+        {
+            "key": "job-email-plan",
+            "type": "report-ai",
+            "status": "succeeded",
+            "operation_id": "ai-email/report/abc123",
+            "telemetry_id": "tel-email-plan",
+            "input_refs": {"report": {"kind": "report", "id": "report-email-1"}},
+            "created_at": now.isoformat(),
+        },
+        {
+            "key": "job-web-report",
+            "type": "report-ai",
+            "status": "succeeded",
+            "operation_id": "web-op-1",
+            "telemetry_id": "tel-web-report",
+            "input_refs": {"report": {"kind": "report", "id": "report-web-1"}},
+            "created_at": now.isoformat(),
+        },
+        {
+            "key": "job-email-ingest-ok",
+            "type": "email-ingest",
+            "status": "succeeded",
+            "operation_id": "ai-email/ingest/abc123",
+            "telemetry_id": "tel-ingest-ok",
+            "input_refs": {},
+            "created_at": now.isoformat(),
+        },
+        {
+            "key": "job-email-ingest-failed",
+            "type": "email-ingest",
+            "status": "failed",
+            "operation_id": "ai-email/ingest/def456",
+            "telemetry_id": "tel-ingest-failed",
+            "input_refs": {},
+            "created_at": now.isoformat(),
+        },
+    ]
+    monkeypatch.setattr(
+        database_utility,
+        "site_fingerprints",
+        lambda paths, **_kw: {path: "site-fp-1" for path in paths},
+    )
+    monkeypatch.setattr(DeferredJobs, "recent", lambda limit=250: list(operations))
+    monkeypatch.setattr(
+        analytics_database,
+        "ai_observability_records",
+        lambda **_kwargs: [],
+    )
+
+    owner_client = authenticated_http_client(owner)
+    resp = owner_client.get("/analytics/?tab=ai")
+    assert resp.status_code == 200
+    soup = BeautifulSoup(resp.data, "html.parser")
+    runs = {
+        node["data-job-id"]: _normalize_text(node.select_one("summary span.font-semibold"))
+        for node in soup.select('[data-role="ai-run"]')
+    }
+    assert runs == {
+        "job-doc-text": "Document Text Generation",
+        "job-doc-image": "Document Image Generation",
+        "job-email-plan": "Email Plan",
+        "job-web-report": "Report",
+        "job-email-ingest-failed": "Email Ingest",
+    }
+
+
 def test_analytics_track_enriches_geo_ua_daily_hash_and_clamps_engagement(
     monkeypatch: pytest.MonkeyPatch,
     http_client,

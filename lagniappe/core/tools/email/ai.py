@@ -1100,6 +1100,41 @@ def _create_email_report(
     return report
 
 
+def _claim_digest(digest_secret: str, scope: str, identifier: str) -> str:
+    return hmac.new(
+        str(digest_secret).encode("utf-8"),
+        f"{scope}:{identifier}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _rfc_message_id(
+    raw_message: Mapping[str, object], headers: Mapping[str, object]
+) -> str | None:
+    raw = raw_message.get("message_id")
+    candidate = raw.strip() if isinstance(raw, str) else ""
+    if not candidate:
+        candidate = _header(headers, "message-id").strip()
+    candidate = candidate.strip("<> \t\r\n")
+    if (
+        not candidate
+        or len(candidate) > 512
+        or any(ord(character) <= 32 or ord(character) == 127 for character in candidate)
+    ):
+        return None
+    return candidate
+
+
+def _has_expected_attachments(
+    event_data: Mapping[str, object], raw_message: Mapping[str, object]
+) -> bool:
+    for container in (event_data, raw_message):
+        attachments = container.get("attachments")
+        if isinstance(attachments, list) and bool(attachments):
+            return True
+    return False
+
+
 def process_resend_email(event: ReceivedEvent, event_id: str, config: AIEmailConfig, digest_secret: str, *, client: ResendAIEmailClient | None = None) -> AIEmailSubmissionResult:
     """Retrieve, authorize, and durably hand one signed event to report ingestion."""
     from lagniappe.core.definitions import Fetch
@@ -1109,16 +1144,42 @@ def process_resend_email(event: ReceivedEvent, event_id: str, config: AIEmailCon
 
     if event.get("type") != "email.received":
         return AIEmailSubmissionResult("ignored")
-    digest = hmac.new(
-        str(digest_secret).encode("utf-8"),
-        f"resend:{event_id}".encode(),
-        hashlib.sha256,
-    ).hexdigest()
+    event_digest = _claim_digest(digest_secret, "resend", event_id)
     lease_token = uuid.uuid4().hex
     now = datetime.now(UTC)
-    claim = email_database.claim_ai_email_event(digest, lease_token, now)
-    if not claim.get("claimed"):
-        return AIEmailSubmissionResult("duplicate", code=claim.get("reason"))
+    claimed_digests: list[str] = []
+
+    def _release_claimed() -> None:
+        release_time = datetime.now(UTC)
+        for claimed_digest in reversed(claimed_digests):
+            email_database.release_ai_email_event(
+                claimed_digest, lease_token, release_time
+            )
+        claimed_digests.clear()
+
+    def _finish_claimed(state: str) -> None:
+        finish_time = datetime.now(UTC)
+        for claimed_digest in reversed(claimed_digests):
+            email_database.finish_ai_email_event(
+                claimed_digest, lease_token, state, finish_time
+            )
+        claimed_digests.clear()
+
+    def _acquire_claim(digest: str) -> AIEmailSubmissionResult | None:
+        claim = email_database.claim_ai_email_event(digest, lease_token, now)
+        if claim.get("claimed"):
+            claimed_digests.append(digest)
+            return None
+        reason = claim.get("reason")
+        if reason == "terminal":
+            _finish_claimed("ignored")
+        else:
+            _release_claimed()
+        return AIEmailSubmissionResult("duplicate", code=reason)
+
+    duplicate = _acquire_claim(event_digest)
+    if duplicate is not None:
+        return duplicate
 
     client = client or ResendAIEmailClient(
         config["resend"]["inboundApiKey"],
@@ -1126,11 +1187,19 @@ def process_resend_email(event: ReceivedEvent, event_id: str, config: AIEmailCon
     )
     terminal_state = None
     try:
-        email_id = _provider_id((event.get("data") or {}).get("email_id"), "received-email")
+        event_data = event.get("data") or {}
+        email_id = _provider_id(event_data.get("email_id"), "received-email")
+        email_digest = _claim_digest(digest_secret, "resend-email", email_id)
+        duplicate = _acquire_claim(email_digest)
+        if duplicate is not None:
+            return duplicate
+
         raw_message = client.retrieve_received_email(email_id)
         if str(raw_message.get("id") or "") != email_id:
             raise AIEmailProviderError("Resend returned a different received email.")
         attachment_rows = client.list_received_attachments(email_id)
+        if _has_expected_attachments(event_data, raw_message) and not attachment_rows:
+            raise AIEmailProviderError("Resend attachment metadata is not ready yet.")
         message = normalize_resend_message(raw_message, attachment_rows, config)
 
         raw_user = database_get.user(message.sender)
@@ -1146,19 +1215,30 @@ def process_resend_email(event: ReceivedEvent, event_id: str, config: AIEmailCon
             terminal_state = "ignored"
             return AIEmailSubmissionResult("ignored", code="sender_unknown")
 
+        rfc_message_id = _rfc_message_id(raw_message, message.headers)
+        if rfc_message_id:
+            rfc_digest = _claim_digest(
+                digest_secret,
+                "rfc-message",
+                f"{message.sender}:{message.tag or ''}:{rfc_message_id}",
+            )
+            duplicate = _acquire_claim(rfc_digest)
+            if duplicate is not None:
+                return duplicate
+
         try:
             instructions, attachments = _preflight_submission(
                 message, user, config
             )
             if message.tag == "note":
                 _create_email_note(
-                    message, user, attachments, digest, config, client
+                    message, user, attachments, email_digest, config, client
                 )
                 terminal_state = "accepted"
                 return AIEmailSubmissionResult("accepted", code="note_created")
             if message.tag:
                 report = _trigger_email_automation(
-                    message, user, attachments, digest, config, client
+                    message, user, attachments, email_digest, config, client
                 )
                 terminal_state = "accepted"
                 return AIEmailSubmissionResult(
@@ -1168,7 +1248,7 @@ def process_resend_email(event: ReceivedEvent, event_id: str, config: AIEmailCon
             if rejection.silent:
                 terminal_state = "ignored"
                 return AIEmailSubmissionResult("ignored", code=rejection.code)
-            _send_rejection(config, user, rejection, digest, client)
+            _send_rejection(config, user, rejection, email_digest, client)
             terminal_state = "rejected"
             return AIEmailSubmissionResult("rejected", code=rejection.code)
 
@@ -1177,7 +1257,7 @@ def process_resend_email(event: ReceivedEvent, event_id: str, config: AIEmailCon
             user,
             instructions,
             attachments,
-            digest,
+            email_digest,
             config,
         )
         terminal_state = "accepted"
@@ -1186,18 +1266,11 @@ def process_resend_email(event: ReceivedEvent, event_id: str, config: AIEmailCon
         terminal_state = "ignored" if rejection.silent else "rejected"
         return AIEmailSubmissionResult(terminal_state, code=rejection.code)
     except Exception:
-        email_database.release_ai_email_event(
-            digest, lease_token, datetime.now(UTC)
-        )
+        _release_claimed()
         raise
     finally:
         if terminal_state:
-            email_database.finish_ai_email_event(
-                digest,
-                lease_token,
-                terminal_state,
-                datetime.now(UTC),
-            )
+            _finish_claimed(terminal_state)
 
 
 __all__ = [

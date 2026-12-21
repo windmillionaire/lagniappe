@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 from google import genai
 from google.genai import types
 
+from config.ai_models import uses_thinking_level_model
 from lagniappe import CONFIG
 
 from ... import exceptions
@@ -216,9 +217,6 @@ def extract_first_json_value(response_text: str) -> str | None:
     return None
 
 
-_THINKING_LEVEL_MODEL_RE = re.compile(
-    r"(?:^|/)gemini-(?:[3-9]|\d{2,})(?:\.|-|$)"
-)
 _ESCALATING_GUIDELINE_TASKS = frozenset(
     {
         "workspace_design",
@@ -274,9 +272,7 @@ def _function_calls_require_thinking_escalation(
 
 
 def _uses_thinking_level_model(model: str | None) -> bool:
-    if not model:
-        return False
-    return bool(_THINKING_LEVEL_MODEL_RE.search(model.strip().casefold()))
+    return uses_thinking_level_model(model)
 
 
 class GenAI:

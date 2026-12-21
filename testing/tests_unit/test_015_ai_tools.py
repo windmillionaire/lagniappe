@@ -222,14 +222,14 @@ def test_ai_model_discovery_falls_back_to_catalog_and_preserves_custom():
     )
 
     assert fallback_options["pricing_url"] == config_ai_models.AI_PRICING_URL
-    assert "gemini-3.7-flash" in config_ai_models.known_model_ids(
+    fallback_text_ids = config_ai_models.known_model_ids(
         fallback_options,
         kind="text",
     )
-    assert "gemini-3.5-flash-lite" in config_ai_models.known_model_ids(
-        fallback_options,
-        kind="text",
-    )
+    assert "gemini-4-neon" in fallback_text_ids
+    assert "gemini-helium" in fallback_text_ids
+    assert "gemini-3.7-flash" not in fallback_text_ids
+    assert "gemini-3.5-flash-lite" not in fallback_text_ids
     assert "gemini-nano-banana-3" in config_ai_models.known_model_ids(
         fallback_options,
         kind="image",
@@ -253,8 +253,8 @@ def test_ai_model_discovery_falls_back_to_catalog_and_preserves_custom():
         def list(self):
             return [
                 SimpleNamespace(
-                    name="publishers/google/models/gemini-3.8-flash-preview",
-                    display_name="Gemini 3.8 Flash Preview",
+                    name="publishers/google/models/gemini-helium-preview",
+                    display_name="Gemini Helium Preview",
                     description="Preview option",
                     supported_actions=["generateContent"],
                 )
@@ -267,7 +267,7 @@ def test_ai_model_discovery_falls_back_to_catalog_and_preserves_custom():
     live = next(
         option
         for option in live_options["text"]
-        if option["id"] == "gemini-3.8-flash-preview"
+        if option["id"] == "gemini-helium-preview"
     )
     assert live["source"] == "provider"
     assert live["preview"] is True
@@ -286,9 +286,26 @@ def test_ai_model_discovery_uses_agent_platform_catalog_and_filters_specialized_
         def list(self, *, config):
             captured["list_config"] = config
             return [
+                SimpleNamespace(name="publishers/google/models/gemini-4-neon"),
+                SimpleNamespace(name="publishers/google/models/gemini-4-hydrogen"),
+                SimpleNamespace(name="publishers/google/models/gemini-4-carbon"),
+                SimpleNamespace(name="publishers/google/models/gemini-4-argon"),
+                SimpleNamespace(name="publishers/google/models/gemini-helium"),
+                SimpleNamespace(name="publishers/google/models/gemini-helium-preview"),
+                SimpleNamespace(
+                    name="publishers/google/models/gemini-4-carbon-cyber-permissive"
+                ),
+                SimpleNamespace(name="publishers/google/models/gemini-3.8-flash"),
                 SimpleNamespace(name="publishers/google/models/gemini-3.5-flash-lite"),
-                SimpleNamespace(name="publishers/google/models/gemini-3.6-flash"),
-                SimpleNamespace(name="publishers/google/models/gemini-3.7-flash"),
+                SimpleNamespace(name="publishers/google/models/gemini-3.5-transcribe"),
+                SimpleNamespace(name="publishers/google/models/gemini-4-transcribe"),
+                SimpleNamespace(name="publishers/google/models/gemini-pro"),
+                SimpleNamespace(name="publishers/google/models/gemini-pro-vision"),
+                SimpleNamespace(name="publishers/google/models/gemini-flash-latest"),
+                SimpleNamespace(name="publishers/google/models/gemini-exp-1206"),
+                SimpleNamespace(
+                    name="publishers/google/models/gemini-robotics-er-1.5-preview"
+                ),
                 SimpleNamespace(
                     name="publishers/google/models/gemini-nano-banana-3"
                 ),
@@ -299,6 +316,7 @@ def test_ai_model_discovery_uses_agent_platform_catalog_and_filters_specialized_
                 SimpleNamespace(
                     name="publishers/google/models/gemini-3.1-flash-image-preview"
                 ),
+                SimpleNamespace(name="publishers/google/models/gemini-2.0-flash-image"),
                 SimpleNamespace(name="publishers/google/models/gemini-embedding-2"),
                 SimpleNamespace(name="publishers/google/models/gemini-2.5-pro-tts"),
                 SimpleNamespace(
@@ -330,15 +348,18 @@ def test_ai_model_discovery_uses_agent_platform_catalog_and_filters_specialized_
     assert captured["client"]["http_options"].api_version == "v1beta1"
     assert captured["list_config"].page_size == 100
     assert [option["id"] for option in options["text"]] == [
-        "gemini-3.7-flash",
-        "gemini-3.6-flash",
-        "gemini-3.5-flash-lite",
+        "gemini-helium",
+        "gemini-4-argon",
+        "gemini-4-carbon",
+        "gemini-4-hydrogen",
+        "gemini-4-neon",
     ]
     assert [option["id"] for option in options["image"]] == [
         "gemini-nano-banana-3",
         "gemini-3.1-flash-image",
     ]
-    assert options["text"][0]["label"] == "Gemini 3.7 Flash"
+    assert options["text"][0]["label"] == "Gemini Helium"
+    assert options["text"][0]["tier"] == "utility"
     assert all(option["source"] == "provider" for option in options["text"])
 
 
@@ -384,7 +405,7 @@ def test_ai_model_discovery_limits_options_and_preserves_current_models():
 def test_ai_settings_normalize_validates_models_and_keeps_current_custom():
     current = {
         "AI_MODEL": "custom-primary-model",
-        "AI_UTILITY_MODEL": "gemini-3.1-flash-lite",
+        "AI_UTILITY_MODEL": "gemini-helium",
         "AI_IMAGE_MODEL": "custom-image-model",
         "AI_LOCATION": "global",
     }
@@ -537,9 +558,27 @@ def test_ai_config_combines_search_tools_json_and_thinking_settings():
         ).thinking_config.thinking_budget
         == 0
     )
-    gemini3_config = ai_core.GenAI.create_config(prompt, model="gemini-3.1-pro-preview")
-    assert gemini3_config.thinking_config.thinking_level == ai_core.types.ThinkingLevel.LOW
-    assert gemini3_config.thinking_config.thinking_budget is None
+    for thinking_level_model in (
+        "gemini-3.1-pro-preview",
+        "gemini-4-neon",
+        "gemini-helium",
+        "publishers/google/models/gemini-helium",
+    ):
+        level_model_config = ai_core.GenAI.create_config(
+            prompt, model=thinking_level_model
+        )
+        assert (
+            level_model_config.thinking_config.thinking_level
+            == ai_core.types.ThinkingLevel.LOW
+        )
+        assert level_model_config.thinking_config.thinking_budget is None
+
+    assert (
+        ai_core.GenAI.create_config(
+            prompt, model="gemini-pro"
+        ).thinking_config.thinking_budget
+        == 0
+    )
 
     with pytest.raises(ValueError, match="Service tier"):
         prompt.set_service_tier("fastest")
