@@ -809,7 +809,7 @@ class GenAI:
                 try:
                     observer = current_observer()
                     with generation_timing("tool"):
-                        tool_responses, file_parts = execute_function_calls(
+                        tool_responses, _file_parts = execute_function_calls(
                             response.function_calls,
                             cast("User", prompt.user),
                             cache=tool_cache,
@@ -848,8 +848,6 @@ class GenAI:
                         iteration_trace["calls"],
                     )
 
-                turn_parts: list[types.Part] = list(tool_responses)
-
                 if (
                     getattr(prompt, "prompt_type", None) == "ai report"
                     and _function_calls_require_thinking_escalation(
@@ -858,43 +856,11 @@ class GenAI:
                 ):
                     _escalate_thinking()
 
-                if file_parts:
-                    for media in file_parts:
-                        raw_bytes = media.get("bytes")
-                        if isinstance(raw_bytes, bytes):
-                            if ref := media.get("report_file_ref"):
-                                turn_parts.append(
-                                    types.Part.from_text(
-                                        text=f"Fetched image preview for {ref}:"
-                                    )
-                                )
-                            elif label := media.get("file_label"):
-                                turn_parts.append(
-                                    types.Part.from_text(text=f"{label}:")
-                                )
-                            turn_parts.append(
-                                types.Part.from_bytes(
-                                    data=raw_bytes,
-                                    mime_type=media["mime_type"],
-                                )
-                            )
-                        else:
-                            uri = media.get("uri")
-                            if isinstance(uri, str):
-                                if label := media.get("file_label"):
-                                    turn_parts.append(
-                                        types.Part.from_text(text=f"{label}:")
-                                    )
-                                turn_parts.append(
-                                    types.Part.from_uri(
-                                        file_uri=uri,
-                                        mime_type=media["mime_type"],
-                                    )
-                                )
-
-                # Gemini API only accepts "user" and "model" content roles;
-                # function responses and follow-up fetched media share one user turn.
-                contents.append(types.Content(role="user", parts=turn_parts))
+                # Gemini API only accepts "user" and "model" content roles, and
+                # newer Vertex AI models reject sibling text/media parts mixed
+                # into a functionResponse turn. Tool-returned media is attached
+                # inside each call's FunctionResponse.parts by execute_function_calls.
+                contents.append(types.Content(role="user", parts=list(tool_responses)))
 
             if (
                 not retrieval_finished
@@ -916,10 +882,19 @@ class GenAI:
                     "Clearly identify unsupported changes instead of searching again."
                 ))
                 last_content = contents[-1] if contents else None
+                last_has_function_response = (
+                    isinstance(last_content, types.Content)
+                    and last_content.parts is not None
+                    and any(
+                        getattr(part, "function_response", None) is not None
+                        for part in last_content.parts
+                    )
+                )
                 if (
                     isinstance(last_content, types.Content)
                     and last_content.role == "user"
                     and last_content.parts is not None
+                    and not last_has_function_response
                 ):
                     last_content.parts.append(finish_part)
                 else:

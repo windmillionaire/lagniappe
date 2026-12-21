@@ -386,6 +386,44 @@ def _mark_file_parts_omitted(
     return marked
 
 
+def _media_part_display_name(media: ToolMediaPart) -> str | None:
+    ref = media.get("report_file_ref")
+    if isinstance(ref, str) and ref:
+        return f"Fetched image preview for {ref}"
+    label = media.get("file_label")
+    if isinstance(label, str) and label:
+        return label
+    return None
+
+
+def _build_function_response_parts(
+    media_parts: Sequence[ToolMediaPart],
+) -> list[types.FunctionResponsePart]:
+    built: list[types.FunctionResponsePart] = []
+    for media in media_parts:
+        display_name = _media_part_display_name(media)
+        raw_bytes = media.get("bytes")
+        if isinstance(raw_bytes, bytes):
+            built.append(
+                types.FunctionResponsePart.from_bytes(
+                    data=raw_bytes,
+                    mime_type=media["mime_type"],
+                    display_name=display_name,
+                )
+            )
+            continue
+        uri = media.get("uri")
+        if isinstance(uri, str):
+            built.append(
+                types.FunctionResponsePart.from_uri(
+                    file_uri=uri,
+                    mime_type=media["mime_type"],
+                    display_name=display_name,
+                )
+            )
+    return built
+
+
 def execute_function_calls(
     function_calls: Iterable[types.FunctionCall],
     user: User,
@@ -402,7 +440,8 @@ def execute_function_calls(
 
     Handlers may return a tuple of (result, file_parts) when they need
     to attach files for the model to analyze directly. file_parts are
-    dicts with either "uri" or "bytes" alongside "mime_type".
+    dicts with either "uri" or "bytes" alongside "mime_type", and are
+    nested inside each call's multimodal FunctionResponse.parts.
     """
     if cache is None:
         cache = {}
@@ -527,8 +566,15 @@ def execute_function_calls(
         if trace is not None:
             trace.append(trace_record)
 
+        call_id = getattr(fc, "id", None)
+        response_parts = _build_function_response_parts(allowed_parts) or None
         responses.append(
-            types.Part.from_function_response(name=fc.name, response={"result": result})
+            types.Part.from_function_response(
+                name=fc.name,
+                id=call_id if isinstance(call_id, str) and call_id else None,
+                response={"result": result},
+                parts=response_parts,
+            )
         )
 
     return responses, file_parts

@@ -444,25 +444,33 @@ def test_onsite_planner_tool_loop_stages_verifies_commits_only_used_image_and_re
                 usage_metadata=None,
             )
 
-        # Turn 2: Inspect the tool responses and preview parts sent to Gemini in one user turn.
+        # Turn 2: Inspect the tool responses and nested multimodal previews sent to Gemini.
         user_turn = contents[-1]
         assert user_turn.role == "user"
+        assert len(user_turn.parts) == 2
+        assert all(
+            getattr(p, "function_response", None) is not None
+            and getattr(p, "text", None) is None
+            and getattr(p, "inline_data", None) is None
+            for p in user_turn.parts
+        )
         tool_payloads = [
             json.loads(p.function_response.response["result"])
             for p in user_turn.parts
-            if getattr(p, "function_response", None) is not None
         ]
         bad_ref = tool_payloads[0]["report_file_ref"]
         good_ref = tool_payloads[1]["report_file_ref"]
 
-        # Both labeled inline previews were attached in the user turn.
-        preview_texts = [p.text for p in user_turn.parts if getattr(p, "text", None)]
+        # Both labeled inline previews were attached inside each call's FunctionResponse.parts.
         preview_blobs = [
-            p.inline_data for p in user_turn.parts if getattr(p, "inline_data", None)
+            part.inline_data
+            for p in user_turn.parts
+            for part in (p.function_response.parts or ())
+            if getattr(part, "inline_data", None) is not None
         ]
-        assert f"Fetched image preview for {bad_ref}:" in preview_texts
-        assert f"Fetched image preview for {good_ref}:" in preview_texts
         assert len(preview_blobs) == 2
+        assert preview_blobs[0].display_name == f"Fetched image preview for {bad_ref}"
+        assert preview_blobs[1].display_name == f"Fetched image preview for {good_ref}"
 
         file_usage = [
             {"file": f"hash:{uploaded_photo.hash}", "usage": "evidence"},

@@ -79,12 +79,14 @@ model returns function calls, the application:
 2. executes each handler in deterministic order;
 3. enforces the requesting User's permissions in the handler;
 4. caches the exact `(tool, normalized arguments)` result for this generation;
-5. appends calls, responses, and allowed file parts to the transcript; and
+5. appends calls and responses—with any allowed file/image media nested inside each call's multimodal `FunctionResponse.parts`—to the transcript; and
 6. sends the growing transcript back to Gemini.
 
 Gemini can request several independent functions in one turn. The dispatcher
 executes that list serially to keep Flask/entity context and failure order
-deterministic.
+deterministic. Tool response turns contain only `function_response` parts (no
+sibling text or media parts in the same `role="user"` content); closing
+instructions such as `retrieval_finished` are appended in a separate user turn.
 
 Function tools in the shared external/internal registry (`DECLARATIONS`) are
 retrieval only. On-site report planning additionally exposes the session-scoped
