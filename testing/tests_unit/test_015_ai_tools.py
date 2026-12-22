@@ -222,14 +222,14 @@ def test_ai_model_discovery_falls_back_to_catalog_and_preserves_custom():
     )
 
     assert fallback_options["pricing_url"] == config_ai_models.AI_PRICING_URL
-    assert "gemini-3.7-flash" in config_ai_models.known_model_ids(
+    fallback_text_ids = config_ai_models.known_model_ids(
         fallback_options,
         kind="text",
     )
-    assert "gemini-3.5-flash-lite" in config_ai_models.known_model_ids(
-        fallback_options,
-        kind="text",
-    )
+    assert "gemini-4-neon" in fallback_text_ids
+    assert "gemini-helium" in fallback_text_ids
+    assert "gemini-3.7-flash" not in fallback_text_ids
+    assert "gemini-3.5-flash-lite" not in fallback_text_ids
     assert "gemini-nano-banana-3" in config_ai_models.known_model_ids(
         fallback_options,
         kind="image",
@@ -253,8 +253,8 @@ def test_ai_model_discovery_falls_back_to_catalog_and_preserves_custom():
         def list(self):
             return [
                 SimpleNamespace(
-                    name="publishers/google/models/gemini-3.8-flash-preview",
-                    display_name="Gemini 3.8 Flash Preview",
+                    name="publishers/google/models/gemini-helium-preview",
+                    display_name="Gemini Helium Preview",
                     description="Preview option",
                     supported_actions=["generateContent"],
                 )
@@ -267,7 +267,7 @@ def test_ai_model_discovery_falls_back_to_catalog_and_preserves_custom():
     live = next(
         option
         for option in live_options["text"]
-        if option["id"] == "gemini-3.8-flash-preview"
+        if option["id"] == "gemini-helium-preview"
     )
     assert live["source"] == "provider"
     assert live["preview"] is True
@@ -286,9 +286,26 @@ def test_ai_model_discovery_uses_agent_platform_catalog_and_filters_specialized_
         def list(self, *, config):
             captured["list_config"] = config
             return [
+                SimpleNamespace(name="publishers/google/models/gemini-4-neon"),
+                SimpleNamespace(name="publishers/google/models/gemini-4-hydrogen"),
+                SimpleNamespace(name="publishers/google/models/gemini-4-carbon"),
+                SimpleNamespace(name="publishers/google/models/gemini-4-argon"),
+                SimpleNamespace(name="publishers/google/models/gemini-helium"),
+                SimpleNamespace(name="publishers/google/models/gemini-helium-preview"),
+                SimpleNamespace(
+                    name="publishers/google/models/gemini-4-carbon-cyber-permissive"
+                ),
+                SimpleNamespace(name="publishers/google/models/gemini-3.8-flash"),
                 SimpleNamespace(name="publishers/google/models/gemini-3.5-flash-lite"),
-                SimpleNamespace(name="publishers/google/models/gemini-3.6-flash"),
-                SimpleNamespace(name="publishers/google/models/gemini-3.7-flash"),
+                SimpleNamespace(name="publishers/google/models/gemini-3.5-transcribe"),
+                SimpleNamespace(name="publishers/google/models/gemini-4-transcribe"),
+                SimpleNamespace(name="publishers/google/models/gemini-pro"),
+                SimpleNamespace(name="publishers/google/models/gemini-pro-vision"),
+                SimpleNamespace(name="publishers/google/models/gemini-flash-latest"),
+                SimpleNamespace(name="publishers/google/models/gemini-exp-1206"),
+                SimpleNamespace(
+                    name="publishers/google/models/gemini-robotics-er-1.5-preview"
+                ),
                 SimpleNamespace(
                     name="publishers/google/models/gemini-nano-banana-3"
                 ),
@@ -299,6 +316,7 @@ def test_ai_model_discovery_uses_agent_platform_catalog_and_filters_specialized_
                 SimpleNamespace(
                     name="publishers/google/models/gemini-3.1-flash-image-preview"
                 ),
+                SimpleNamespace(name="publishers/google/models/gemini-2.0-flash-image"),
                 SimpleNamespace(name="publishers/google/models/gemini-embedding-2"),
                 SimpleNamespace(name="publishers/google/models/gemini-2.5-pro-tts"),
                 SimpleNamespace(
@@ -330,15 +348,18 @@ def test_ai_model_discovery_uses_agent_platform_catalog_and_filters_specialized_
     assert captured["client"]["http_options"].api_version == "v1beta1"
     assert captured["list_config"].page_size == 100
     assert [option["id"] for option in options["text"]] == [
-        "gemini-3.7-flash",
-        "gemini-3.6-flash",
-        "gemini-3.5-flash-lite",
+        "gemini-helium",
+        "gemini-4-argon",
+        "gemini-4-carbon",
+        "gemini-4-hydrogen",
+        "gemini-4-neon",
     ]
     assert [option["id"] for option in options["image"]] == [
         "gemini-nano-banana-3",
         "gemini-3.1-flash-image",
     ]
-    assert options["text"][0]["label"] == "Gemini 3.7 Flash"
+    assert options["text"][0]["label"] == "Gemini Helium"
+    assert options["text"][0]["tier"] == "utility"
     assert all(option["source"] == "provider" for option in options["text"])
 
 
@@ -384,7 +405,7 @@ def test_ai_model_discovery_limits_options_and_preserves_current_models():
 def test_ai_settings_normalize_validates_models_and_keeps_current_custom():
     current = {
         "AI_MODEL": "custom-primary-model",
-        "AI_UTILITY_MODEL": "gemini-3.1-flash-lite",
+        "AI_UTILITY_MODEL": "gemini-helium",
         "AI_IMAGE_MODEL": "custom-image-model",
         "AI_LOCATION": "global",
     }
@@ -537,9 +558,27 @@ def test_ai_config_combines_search_tools_json_and_thinking_settings():
         ).thinking_config.thinking_budget
         == 0
     )
-    gemini3_config = ai_core.GenAI.create_config(prompt, model="gemini-3.1-pro-preview")
-    assert gemini3_config.thinking_config.thinking_level == ai_core.types.ThinkingLevel.LOW
-    assert gemini3_config.thinking_config.thinking_budget is None
+    for thinking_level_model in (
+        "gemini-3.1-pro-preview",
+        "gemini-4-neon",
+        "gemini-helium",
+        "publishers/google/models/gemini-helium",
+    ):
+        level_model_config = ai_core.GenAI.create_config(
+            prompt, model=thinking_level_model
+        )
+        assert (
+            level_model_config.thinking_config.thinking_level
+            == ai_core.types.ThinkingLevel.LOW
+        )
+        assert level_model_config.thinking_config.thinking_budget is None
+
+    assert (
+        ai_core.GenAI.create_config(
+            prompt, model="gemini-pro"
+        ).thinking_config.thinking_budget
+        == 0
+    )
 
     with pytest.raises(ValueError, match="Service tier"):
         prompt.set_service_tier("fastest")
@@ -880,12 +919,21 @@ def test_ai_function_call_dispatch_serializes_caches_and_attaches_files(monkeypa
         fake_get_details_by_hash,
     )
 
-    repeated = SimpleNamespace(name="get_file", args={"id": "hash:abc123def456"})
+    first_call = SimpleNamespace(
+        id="call-file-1",
+        name="get_file",
+        args={"id": "hash:abc123def456"},
+    )
+    second_call = SimpleNamespace(
+        id="call-file-2",
+        name="get_file",
+        args={"id": "hash:abc123def456"},
+    )
     unknown = SimpleNamespace(name="missing_tool", args={"id": "x"})
     trace = []
 
     responses, file_parts = ai_functions.execute_function_calls(
-        [repeated, repeated, unknown], user, cache={}, trace=trace
+        [first_call, second_call, unknown], user, cache={}, trace=trace
     )
 
     assert hash_lookups == [["abc123def456"]]
@@ -896,6 +944,18 @@ def test_ai_function_call_dispatch_serializes_caches_and_attaches_files(monkeypa
         "get_file",
         "missing_tool",
     ]
+    assert [response.function_response.id for response in responses] == [
+        "call-file-1",
+        "call-file-2",
+        None,
+    ]
+    assert responses[0].function_response.parts is not None
+    assert len(responses[0].function_response.parts) == 1
+    assert responses[0].function_response.parts[0].file_data.file_uri == "gs://bucket/file.pdf"
+    assert responses[0].function_response.parts[0].file_data.mime_type == "application/pdf"
+    assert responses[1].function_response.parts is not None
+    assert len(responses[1].function_response.parts) == 1
+    assert responses[2].function_response.parts is None
     assert responses[0].function_response.response == {
         "result": '{"name": "File", "id": "file-1"}'
     }
@@ -947,6 +1007,10 @@ def test_ai_function_call_dispatch_caps_file_parts_per_turn(monkeypatch):
     )
 
     assert file_parts == [file_parts_by_id["file-1"]]
+    assert responses[0].function_response.parts is not None
+    assert len(responses[0].function_response.parts) == 1
+    assert responses[0].function_response.parts[0].file_data.file_uri == "gs://bucket/file-1.pdf"
+    assert responses[1].function_response.parts is None
     omitted = json.loads(responses[1].function_response.response["result"])
     assert omitted["original_file"] == {
         "supported": True,
@@ -4342,7 +4406,16 @@ def test_tool_loop_validation_repair_after_retrieval_finished_preserves_stage_an
     monkeypatch.setattr(
         ai_core,
         "execute_function_calls",
-        lambda *_args, **_kwargs: ([types.Part.from_text(text='{"ok": true}')], []),
+        lambda *_args, **_kwargs: (
+            [
+                types.Part.from_function_response(
+                    name="get_entity",
+                    id="call-entity-1",
+                    response={"result": '{"ok": true}'},
+                )
+            ],
+            [],
+        ),
     )
     monkeypatch.setattr(
         observability,
@@ -4371,6 +4444,16 @@ def test_tool_loop_validation_repair_after_retrieval_finished_preserves_stage_an
 
     assert result == {"status": "good"}
     assert stages == ["initial", "structured_final", "validation_repair"]
+    structured_contents = calls[1]["contents"]
+    tool_response_turn = structured_contents[-2]
+    finish_notice_turn = structured_contents[-1]
+    assert tool_response_turn.role == "user"
+    assert len(tool_response_turn.parts) == 1
+    assert tool_response_turn.parts[0].function_response is not None
+    assert tool_response_turn.parts[0].text is None
+    assert finish_notice_turn.role == "user"
+    assert len(finish_notice_turn.parts) == 1
+    assert "Retrieval is finished." in (finish_notice_turn.parts[0].text or "")
     repair_call = calls[2]
     assert repair_call["config"].tools is None
     repair_contents = repair_call["contents"]
@@ -4392,6 +4475,118 @@ def test_tool_loop_validation_repair_after_retrieval_finished_preserves_stage_an
         if getattr(part, "text", None) and "Retrieval is finished." in part.text
     ]
     assert len(retrieval_notices) == 1
+
+
+@pytest.mark.unit
+def test_tool_loop_nests_file_uri_inside_function_response_without_sibling_parts(
+    monkeypatch,
+):
+    from google.genai import types
+
+    user = SimpleNamespace(email="owner@example.com")
+    file_part = {
+        "uri": "gs://bucket/kitchen-spec.pdf",
+        "mime_type": "application/pdf",
+        "file_label": "Kitchen Spec",
+    }
+    monkeypatch.setitem(
+        ai_functions.HANDLERS,
+        "get_page_details",
+        lambda args, _user: {"id": args["id"], "name": "Pettis"},
+    )
+    monkeypatch.setitem(
+        ai_functions.HANDLERS,
+        "get_file",
+        lambda args, _user: (
+            {
+                "id": args["id"],
+                "name": "Kitchen Spec",
+                "original_file": {"supported": True, "attached": True},
+            },
+            [file_part],
+        ),
+    )
+
+    captured_contents = []
+    call_count = 0
+
+    def fake_request(_self, _stage, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        captured_contents.append(list(kwargs["contents"]))
+        if call_count == 1:
+            fc_page = types.FunctionCall(
+                id="call-page-1",
+                name="get_page_details",
+                args={"id": "page-1"},
+            )
+            fc_file = types.FunctionCall(
+                id="call-file-2",
+                name="get_file",
+                args={"id": "file-1", "include_original": True},
+            )
+            return SimpleNamespace(
+                function_calls=[fc_page, fc_file],
+                candidates=[
+                    SimpleNamespace(
+                        finish_reason="STOP",
+                        content=types.Content(
+                            role="model",
+                            parts=[
+                                types.Part(function_call=fc_page),
+                                types.Part(function_call=fc_file),
+                            ],
+                        ),
+                    )
+                ],
+            )
+        return SimpleNamespace(
+            function_calls=[],
+            candidates=[
+                SimpleNamespace(
+                    finish_reason="STOP",
+                    content=types.Content(
+                        role="model",
+                        parts=[types.Part.from_text(text="Quartz countertops.")],
+                    ),
+                )
+            ],
+        )
+
+    monkeypatch.setattr(ai_core.GenAI, "_request_text", fake_request)
+
+    prompt = Prompt("Find countertop material", user=user, type="ai report")
+    prompt.enable_tools("get_page_details", "get_file")
+    prompt.set_max_tool_file_parts_per_turn(2)
+    prompt.set_output_format("TEXT")
+
+    result = ai_core.ai_model._generate_content_once(prompt, model="gemini-4-neon")
+
+    assert result == "Quartz countertops."
+    assert len(captured_contents) == 2
+    tool_turn = captured_contents[1][-1]
+    assert tool_turn.role == "user"
+    assert len(tool_turn.parts) == 2
+    assert all(
+        part.function_response is not None
+        and part.text is None
+        and part.file_data is None
+        and part.inline_data is None
+        for part in tool_turn.parts
+    )
+    page_response = tool_turn.parts[0].function_response
+    file_response = tool_turn.parts[1].function_response
+    assert page_response.name == "get_page_details"
+    assert page_response.id == "call-page-1"
+    assert page_response.parts is None
+    assert file_response.name == "get_file"
+    assert file_response.id == "call-file-2"
+    assert file_response.parts is not None
+    assert len(file_response.parts) == 1
+    assert file_response.parts[0].file_data is not None
+    assert file_response.parts[0].file_data.file_uri == "gs://bucket/kitchen-spec.pdf"
+    assert file_response.parts[0].file_data.mime_type == "application/pdf"
+    assert file_response.parts[0].file_data.display_name == "Kitchen Spec"
 
 
 @pytest.mark.unit

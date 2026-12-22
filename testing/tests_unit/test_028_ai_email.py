@@ -737,10 +737,220 @@ def test_process_resend_email_hands_off_to_existing_report_pipeline(
     assert mismatched.state == "ignored"
     assert mismatched.code == "sender_unknown"
 
-    assert [row["state"] for row in email_event_store.rows.values()] == [
-        "accepted",
-        "ignored",
+    def _row_state(digest_value: str) -> str:
+        key = email_database.create_named_key("site", f"ai-email-event:{digest_value}")
+        return email_event_store.rows[key]["state"]
+
+    event_one_digest = hmac.digest(b"secret", b"resend:event-1", "sha256").hex()
+    email_one_digest = hmac.digest(b"secret", b"resend-email:email-1", "sha256").hex()
+    event_two_digest = hmac.digest(b"secret", b"resend:event-2", "sha256").hex()
+    email_two_digest = hmac.digest(b"secret", b"resend-email:email-2", "sha256").hex()
+    assert _row_state(event_one_digest) == "accepted"
+    assert _row_state(email_one_digest) == "accepted"
+    assert _row_state(event_two_digest) == "ignored"
+    assert _row_state(email_two_digest) == "ignored"
+    assert handoff.call_args.args[4] == email_one_digest
+
+
+def test_process_resend_email_deduplicates_by_email_id_and_rfc_message_id(
+    monkeypatch, email_event_store
+):
+    from unittest.mock import Mock
+
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.database import ai_email as email_database
+    from lagniappe.core.tools.database import get as database_get
+
+    user = TestEntities.get("USER", {"name": "Owner", "owner": False})
+    user.email = "Owner@example.com"
+    user.is_public = False
+    report = SimpleNamespace(urlsafe_key="report-one")
+    monkeypatch.setattr(database_get, "user", lambda _email: "raw-user")
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        lambda value, *, request: user if value == "raw-user" else None,
+    )
+    monkeypatch.setattr(
+        ai_email,
+        "_preflight_submission",
+        lambda message, actor, config: ("Subject: Invoice\n\nPlease organize.", ()),
+    )
+    handoff = Mock(return_value=report)
+    monkeypatch.setattr(ai_email, "_create_email_report", handoff)
+
+    class MessageClient:
+        def __init__(self, *, recipient="ai@inbound.example.com", message_id="<dup-1@mail.example>"):
+            self.recipient = recipient
+            self.message_id = message_id
+            self.retrieve_calls = 0
+
+        def retrieve_received_email(self, email_id):
+            self.retrieve_calls += 1
+            return {
+                "id": email_id,
+                "from": "Owner@example.com",
+                "to": [self.recipient],
+                "subject": "Invoice",
+                "text": "Please organize.",
+                "message_id": self.message_id,
+                "headers": {"Message-ID": self.message_id},
+            }
+
+        def list_received_attachments(self, _email_id):
+            return []
+
+    now = datetime.now(UTC)
+    monkeypatch.setattr(ai_email, "datetime", SimpleNamespace(now=lambda _tz: now))
+
+    def _row_state(digest_value: str) -> str:
+        key = email_database.create_named_key("site", f"ai-email-event:{digest_value}")
+        return email_event_store.rows[key]["state"]
+
+    # Active email_id claim blocks a second svix-id with retryable duplicate and releases its event lease.
+    email_one_digest = hmac.digest(b"secret", b"resend-email:email-1", "sha256").hex()
+    assert email_database.claim_ai_email_event(email_one_digest, "other-worker", now)["claimed"]
+    active_dup = ai_email.process_resend_email(
+        {"type": "email.received", "data": {"email_id": "email-1"}},
+        "event-second-active",
+        _config(),
+        "secret",
+        client=MessageClient(),
+    )
+    assert (active_dup.state, active_dup.code) == ("duplicate", "active")
+    second_active_digest = hmac.digest(b"secret", b"resend:event-second-active", "sha256").hex()
+    assert _row_state(second_active_digest) == "retry"
+    handoff.assert_not_called()
+
+    # After expiry, the first delivery succeeds.
+    now += timedelta(minutes=5)
+    first_client = MessageClient()
+    first = ai_email.process_resend_email(
+        {"type": "email.received", "data": {"email_id": "email-1"}},
+        "event-1",
+        _config(),
+        "secret",
+        client=first_client,
+    )
+    assert first.state == "accepted"
+    assert handoff.call_count == 1
+
+    # A second webhook with a new svix-id for the SAME email_id is deduplicated before calling Resend.
+    same_email_client = MessageClient()
+    dup_email = ai_email.process_resend_email(
+        {"type": "email.received", "data": {"email_id": "email-1"}},
+        "event-2",
+        _config(),
+        "secret",
+        client=same_email_client,
+    )
+    assert (dup_email.state, dup_email.code) == ("duplicate", "terminal")
+    assert same_email_client.retrieve_calls == 0
+    event_two_digest = hmac.digest(b"secret", b"resend:event-2", "sha256").hex()
+    assert _row_state(event_two_digest) == "ignored"
+    assert handoff.call_count == 1
+
+    # A second SMTP delivery with a new svix-id AND new email_id but the SAME RFC Message-ID is deduplicated.
+    dup_rfc = ai_email.process_resend_email(
+        {"type": "email.received", "data": {"email_id": "email-2"}},
+        "event-3",
+        _config(),
+        "secret",
+        client=MessageClient(),
+    )
+    assert (dup_rfc.state, dup_rfc.code) == ("duplicate", "terminal")
+    assert handoff.call_count == 1
+
+    # A different +tag (e.g. ai+note@) with the same RFC Message-ID is not blocked.
+    note_created = Mock()
+    monkeypatch.setattr(ai_email, "_create_email_note", note_created)
+    other_tag = ai_email.process_resend_email(
+        {"type": "email.received", "data": {"email_id": "email-3"}},
+        "event-4",
+        _config(),
+        "secret",
+        client=MessageClient(recipient="ai+note@inbound.example.com"),
+    )
+    assert (other_tag.state, other_tag.code) == ("accepted", "note_created")
+    note_created.assert_called_once()
+
+
+def test_process_resend_email_retries_when_expected_attachments_are_not_ready(
+    monkeypatch, email_event_store
+):
+    from unittest.mock import Mock
+
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.database import get as database_get
+
+    user = TestEntities.get("USER", {"name": "Owner", "owner": False})
+    user.email = "Owner@example.com"
+    user.is_public = False
+    monkeypatch.setattr(database_get, "user", lambda _email: "raw-user")
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        lambda value, *, request: user if value == "raw-user" else None,
+    )
+    handoff = Mock(return_value=SimpleNamespace(urlsafe_key="report-one"))
+    monkeypatch.setattr(ai_email, "_create_email_report", handoff)
+
+    class DelayedAttachmentClient:
+        def __init__(self):
+            self.attachments = []
+
+        def retrieve_received_email(self, email_id):
+            return {
+                "id": email_id,
+                "from": "Owner@example.com",
+                "to": ["ai@inbound.example.com"],
+                "subject": "Receipt",
+                "text": "Please file this.",
+                "headers": {},
+            }
+
+        def list_received_attachments(self, _email_id):
+            return list(self.attachments)
+
+    client = DelayedAttachmentClient()
+    event = {
+        "type": "email.received",
+        "data": {
+            "email_id": "email-delayed",
+            "attachments": [{"id": "att-1", "filename": "receipt.pdf"}],
+        },
+    }
+
+    with pytest.raises(ai_email.AIEmailProviderError, match="not ready"):
+        ai_email.process_resend_email(
+            event, "event-delayed", _config(), "secret", client=client
+        )
+    handoff.assert_not_called()
+    # Both event and email_id leases were released so retry can reclaim immediately.
+    assert {row["state"] for row in email_event_store.rows.values()} == {"retry"}
+
+    client.attachments = [
+        {
+            "id": "att-1",
+            "filename": "receipt.pdf",
+            "content_type": "application/pdf",
+            "size": 1024,
+        }
     ]
+    monkeypatch.setattr(
+        ai_email,
+        "_preflight_submission",
+        lambda message, actor, config: (
+            "Subject: Receipt\n\nPlease file this.",
+            message.attachments,
+        ),
+    )
+    retried = ai_email.process_resend_email(
+        event, "event-delayed", _config(), "secret", client=client
+    )
+    assert retried.state == "accepted"
+    handoff.assert_called_once()
+    assert len(handoff.call_args.args[3]) == 1
 
 
 def test_create_shared_address_email_report_preserves_routing_input(monkeypatch):

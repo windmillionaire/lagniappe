@@ -23,6 +23,7 @@ from lagniappe import CONFIG
 from lagniappe.core.definitions import (
     Action,
     DEFERRED_JOB_HEARTBEAT_SECONDS,
+    DeferredJobStatus,
     DeferredJobType,
     Resource,
 )
@@ -1049,6 +1050,21 @@ def _activity_context(period: str, now: datetime) -> dict[str, object]:
     }
 
 
+def _operation_label(operation: Mapping[str, object]) -> str:
+    job_type = str(operation.get("type") or "")
+    if job_type == DeferredJobType.DOCUMENT_AI.value:
+        source_widget = str(operation.get("source_widget") or "")
+        if source_widget.startswith("document-ai:image"):
+            return "Document Image Generation"
+        return "Document Text Generation"
+    if job_type == DeferredJobType.REPORT_AI.value:
+        operation_id = str(operation.get("operation_id") or "")
+        if operation_id.startswith("ai-email/report/"):
+            return "Email Plan"
+        return "Report"
+    return job_type.replace("-", " ").title()
+
+
 def _ai_context(period: str, now: datetime) -> dict[str, object]:
     ai_records = _ai_records(period, now=now)
     deferred_operations = DeferredJobs.recent(limit=100)
@@ -1066,9 +1082,17 @@ def _ai_context(period: str, now: datetime) -> dict[str, object]:
         if record.get("telemetry_id"):
             ai_records_by_telemetry[record["telemetry_id"]].append(record)
     deferred_operations = [
-        operation for operation in deferred_operations
-        if operation.get("type") != DeferredJobType.REPORT_EXECUTION.value
-        or ai_records_by_telemetry.get(operation.get("telemetry_id"))
+        {**operation, "display_label": _operation_label(operation)}
+        for operation in deferred_operations
+        if (
+            operation.get("type") != DeferredJobType.REPORT_EXECUTION.value
+            or ai_records_by_telemetry.get(operation.get("telemetry_id"))
+        )
+        and not (
+            operation.get("type") == DeferredJobType.EMAIL_INGEST.value
+            and operation.get("status") == DeferredJobStatus.SUCCEEDED.value
+            and not ai_records_by_telemetry.get(operation.get("telemetry_id"))
+        )
     ]
     own_report_keys = set()
     for operation in deferred_operations:

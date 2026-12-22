@@ -269,8 +269,8 @@ generations and the Administrator form (including the opt-in boolean
 `AI_AUTO_EXECUTE`, which defaults to `false` fail-closed); deployed values are
 the fallback for model settings.
 Each top-level generation resolves one model and pins it through its calls.
-The current defaults are `gemini-3.7-flash` for primary generation,
-`gemini-3.5-flash-lite` for utility work, and `gemini-3.1-flash-image` for image
+The current defaults are `gemini-4-neon` for primary generation,
+`gemini-helium` for utility work, and `gemini-nano-banana-3` for image
 generation, using the `global` endpoint. Existing saved `site/ai` choices are
 preserved across update and restore operations rather than silently replaced.
 

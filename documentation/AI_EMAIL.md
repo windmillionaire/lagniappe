@@ -38,11 +38,14 @@ installation fields.
 ## Inbound boundary
 
 The webhook verifies the untouched request body, signature, and five-minute
-timestamp window before processing the event. It claims a five-minute lease
-on the event before retrieving the message through Resend, normalizing it,
-and matching one exact stored User email. It does not store raw webhook payloads,
-raw provider headers, full mail, signed attachment URLs, or authentication
-headers.
+timestamp window before processing the event. It claims five-minute leases on
+HMAC-digested event (`svix-id`), received-message (`email_id`), and sender-scoped
+RFC `Message-ID` identities before retrieving/handing off the message,
+normalizing it, and matching one exact stored User email. If the webhook or
+received-message metadata declares attachments but Resend's attachment list is
+still empty, it fails retryably (`503`) so Resend retries once attachment
+indexing completes. It does not store raw webhook payloads, raw provider headers,
+full mail, signed attachment URLs, or authentication headers.
 
 A duplicate delivery during an active lease receives HTTP 503 so Resend can
 retry. If the worker stops before handoff, a later delivery can reclaim the

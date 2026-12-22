@@ -24,8 +24,8 @@ This section appears only when `AI_ENABLED` is turned on for the installation. I
 
 ## Model roles, defaults, and endpoint
 
-- **Primary Model** *(default: `gemini-3.7-flash`)*: Powers AI Plans, workspace answers, form/category/project generation, page/task autofill, document text generation, and heavier reasoning workflows.
-- **Utility Model** *(default: `gemini-3.5-flash-lite`)*: Handles focused, lightweight tasks such as short parsing, aspect-ratio choice, and file summaries.
+- **Primary Model** *(default: `gemini-4-neon`)*: Powers AI Plans, workspace answers, form/category/project generation, page/task autofill, document text generation, and heavier reasoning workflows.
+- **Utility Model** *(default: `gemini-helium`)*: Handles focused, lightweight tasks such as short parsing, aspect-ratio choice, and file summaries.
 - **Image Model** *(default: `gemini-nano-banana-3`)*: Generates page cover images and inline document images where image generation is enabled.
 - **Endpoint**: Read-only and fixed to **`global`** (`AI_LOCATION`) to reduce pay-as-you-go rate-limit (`429`) pressure across Google Cloud regions.
 
@@ -37,5 +37,5 @@ This section appears only when `AI_ENABLED` is turned on for the installation. I
 ## Discovery catalog, applying changes, and testing
 
 - **Takes effect immediately**: New requests use saved selections right away (reading live Datastore first, falling back to deployed config if unreadable); in-flight generations finish on the model they began with. Running `./setup.sh update` (Windows: `.\setup.cmd update`) also syncs saved AI settings back into `lagniappe_settings.yaml`.
-- **Model discovery and limits**: Dropdowns query Vertex AI live discovery (`global`, cached **6 hours** on success and **60 seconds** on failure; falls back to the curated catalog on failure), filtering to Gemini `2.5.0+` and excluding `audio`, `embedding`, `live`, and `tts` families, capped at **10 options** per role. Arbitrary free-text model IDs are not accepted; if a previously saved model drops out of discovery, it stays selectable as **`Current custom model:`**.
+- **Model discovery and limits**: Dropdowns query Vertex AI live discovery (`global`, cached **6 hours** on success and **60 seconds** on failure; falls back to the curated catalog on failure), filtering text models to Gemini `4+` and post-4 unnumbered releases (such as `gemini-helium`), keeping `2.5+` and Nano Banana image models, and excluding `audio`, `cyber`, `embedding`, `live`, `robotics`, `transcribe`, and `tts` families, capped at **10 options** per role. Arbitrary free-text model IDs are not accepted; if a previously saved model drops out of discovery, it stays selectable as **`Current custom model:`**.
 - **Pricing and verification**: A model appearing in the list does not guarantee project quota or workflow compatibility — review the panel's **Pricing** link and test each role directly (ask a question for Primary, summarize a file for Utility, generate a cover image for Image). Model settings never change any user's **None / Ask / Create** tier or workspace permissions.

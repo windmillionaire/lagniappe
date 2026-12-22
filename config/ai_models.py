@@ -47,9 +47,19 @@ DISCOVERY_TIMEOUT_MS = 10 * 1000
 DISCOVERY_CACHE_SECONDS = 6 * 60 * 60
 DISCOVERY_FAILURE_CACHE_SECONDS = 60
 MAX_MODEL_OPTIONS_PER_KIND = 10
-MINIMUM_GEMINI_GENERATION_VERSION = (2, 5, 0)
+MINIMUM_GEMINI_GENERATION_VERSION = (4, 0, 0)
+MINIMUM_GEMINI_IMAGE_VERSION = (2, 5, 0)
 
-UNSUPPORTED_MODEL_FAMILIES = frozenset({"audio", "embedding", "live", "tts"})
+UNSUPPORTED_MODEL_FAMILIES = frozenset(
+    {"audio", "cyber", "embedding", "live", "robotics", "transcribe", "tts"}
+)
+LEGACY_UNNUMBERED_MODEL_PREFIXES = (
+    "gemini-exp",
+    "gemini-flash",
+    "gemini-latest",
+    "gemini-pro",
+    "gemini-ultra",
+)
 
 class _DiscoveryCacheEntry(TypedDict):
     time: float
@@ -63,53 +73,39 @@ _LOGGER = logging.getLogger(__name__)
 
 MODEL_CATALOG = [
     {
-        "id": "gemini-3.7-flash",
-        "label": "Gemini 3.7 Flash",
+        "id": "gemini-4-neon",
+        "label": "Gemini 4 Neon",
         "kind": "text",
         "tier": "primary",
-        "description": "Best default for rich generation, reports, and durable workspace changes.",
+        "description": "Default primary model for rich generation, reports, and durable workspace changes.",
     },
     {
-        "id": "gemini-3.5-flash-lite",
-        "label": "Gemini 3.5 Flash-Lite",
+        "id": "gemini-helium",
+        "label": "Gemini Helium",
         "kind": "text",
         "tier": "utility",
-        "description": "Lower-cost default for short parsing, classification, and summaries.",
+        "description": "Default utility model for fast parsing, classification, and summaries.",
     },
     {
-        "id": "gemini-3.5-flash",
-        "label": "Gemini 3.5 Flash",
+        "id": "gemini-4-carbon",
+        "label": "Gemini 4 Carbon",
         "kind": "text",
         "tier": "primary",
-        "description": "Fallback for general text generation at Flash latency and cost.",
+        "description": "Higher-capability frontier reasoning option for complex multi-step work.",
     },
     {
-        "id": "gemini-3.1-flash-lite",
-        "label": "Gemini 3.1 Flash-Lite",
+        "id": "gemini-4-argon",
+        "label": "Gemini 4 Argon",
+        "kind": "text",
+        "tier": "primary",
+        "description": "Efficient frontier reasoning option for complex workspace tasks.",
+    },
+    {
+        "id": "gemini-4-hydrogen",
+        "label": "Gemini 4 Hydrogen",
         "kind": "text",
         "tier": "utility",
-        "description": "Earlier low-cost fallback for simple structured outputs.",
-    },
-    {
-        "id": "gemini-2.5-flash",
-        "label": "Gemini 2.5 Flash",
-        "kind": "text",
-        "tier": "primary",
-        "description": "Stable fallback for general text generation at Flash latency and cost.",
-    },
-    {
-        "id": "gemini-2.5-flash-lite",
-        "label": "Gemini 2.5 Flash-Lite",
-        "kind": "text",
-        "tier": "utility",
-        "description": "Stable low-cost utility fallback for simple structured outputs.",
-    },
-    {
-        "id": "gemini-2.5-pro",
-        "label": "Gemini 2.5 Pro",
-        "kind": "text",
-        "tier": "primary",
-        "description": "Higher-capability option for complex reasoning when cost is less important.",
+        "description": "Fast fallback model for lightweight everyday text tasks.",
     },
     {
         "id": "gemini-nano-banana-3",
@@ -169,27 +165,75 @@ def _model_version(model_id):
     return tuple(int(part or 0) for part in match.groups())
 
 
+def _is_legacy_unnumbered_model(model_id: str) -> bool:
+    lowered = model_id.lower()
+    return any(
+        lowered == prefix or lowered.startswith(f"{prefix}-")
+        for prefix in LEGACY_UNNUMBERED_MODEL_PREFIXES
+    )
+
+
+def _is_post_numbered_gemini_model(model_id: str) -> bool:
+    lowered = model_id.lower()
+    if not lowered.startswith("gemini-") or _is_nano_banana_model(lowered):
+        return False
+    if _model_version(lowered) is not None:
+        return False
+    tokens = set(re.findall(r"[a-z0-9]+", lowered))
+    if tokens & UNSUPPORTED_MODEL_FAMILIES:
+        return False
+    return not _is_legacy_unnumbered_model(lowered)
+
+
+def uses_thinking_level_model(model: str | None) -> bool:
+    """Return True for Gemini 3+ and post-4 unnumbered models using thinking_level."""
+    if not model:
+        return False
+    model_id = _model_id(model.strip()).lower()
+    if not model_id.startswith("gemini-") or _is_nano_banana_model(model_id):
+        return False
+    version = _model_version(model_id)
+    if version is not None:
+        return version >= (3, 0, 0)
+    return _is_post_numbered_gemini_model(model_id)
+
+
 def _model_kind(model_id):
     tokens = set(re.findall(r"[a-z0-9]+", model_id.lower()))
     if tokens & UNSUPPORTED_MODEL_FAMILIES:
         return None
     is_nano_banana = _is_nano_banana_model(model_id)
+    is_image = "image" in tokens or is_nano_banana
     version = _model_version(model_id)
-    if not is_nano_banana and version and version < MINIMUM_GEMINI_GENERATION_VERSION:
+    if is_image:
+        if not is_nano_banana and version and version < MINIMUM_GEMINI_IMAGE_VERSION:
+            return None
+        return "image"
+    if version is None:
+        return "text" if _is_post_numbered_gemini_model(model_id) else None
+    if version < MINIMUM_GEMINI_GENERATION_VERSION:
         return None
-    return "image" if ("image" in tokens or is_nano_banana) else "text"
+    return "text"
 
 
 def _model_sort_key(option):
     model_id = option["id"].lower()
-    version = _model_version(model_id) or (0, 0, 0)
-    if _is_nano_banana_model(model_id):
+    version = _model_version(model_id)
+    unnumbered_rank = 0 if version is None else 1
+    sort_version = version or (0, 0, 0)
+    if _is_nano_banana_model(model_id) and version is not None:
         # Nano Banana generations (e.g. nano-banana-3) outrank older
         # gemini-3.1-flash-image releases with the same major number.
-        version = (version[0], 99, version[1])
+        sort_version = (version[0], 99, version[1])
     prerelease = int(any(marker in model_id for marker in ("preview", "-exp")))
     family_rank = 0 if "-pro" in model_id else 2 if "-lite" in model_id else 1
-    return tuple(-part for part in version) + (prerelease, family_rank, model_id)
+    return (
+        unnumbered_rank,
+        *tuple(-part for part in sort_version),
+        prerelease,
+        family_rank,
+        model_id,
+    )
 
 
 def _has_stable_replacement(model_id, provider_ids):

@@ -457,7 +457,7 @@ def test_execute_function_calls_uses_separate_image_preview_budget_and_labels_pa
     ]
     assert "reason" in capped_payload["images"][2]
 
-    # Verify tool_loop sends labeled text parts alongside image bytes to Gemini.
+    # Verify tool_loop nests labeled image bytes inside FunctionResponse.parts.
     captured_contents: list[Any] = []
     call_count = 0
 
@@ -467,6 +467,7 @@ def test_execute_function_calls_uses_separate_image_preview_budget_and_labels_pa
         captured_contents.append(list(kwargs["contents"]))
         if call_count == 1:
             fc = SimpleNamespace(
+                id="call-doc-img-1",
                 name="get_document_images",
                 args={"id": page.urlsafe_key, "images": ["doc-image:image_p0"]},
             )
@@ -508,12 +509,17 @@ def test_execute_function_calls_uses_separate_image_preview_budget_and_labels_pa
     assert len(captured_contents) == 2
     media_turn = captured_contents[1][-1]
     assert media_turn.role == "user"
-    assert len(media_turn.parts) == 3
-    assert media_turn.parts[0].function_response is not None
-    assert media_turn.parts[0].function_response.name == "get_document_images"
-    assert "doc-image:image_p0" in (media_turn.parts[1].text or "")
-    assert media_turn.parts[2].inline_data is not None
-    assert media_turn.parts[2].inline_data.mime_type == "image/jpeg"
+    assert len(media_turn.parts) == 1
+    function_response = media_turn.parts[0].function_response
+    assert function_response is not None
+    assert function_response.name == "get_document_images"
+    assert function_response.id == "call-doc-img-1"
+    assert function_response.parts is not None
+    assert len(function_response.parts) == 1
+    inline = function_response.parts[0].inline_data
+    assert inline is not None
+    assert inline.mime_type == "image/jpeg"
+    assert "doc-image:image_p0" in (inline.display_name or "")
 
     # Verify planner enables get_document_images and sets preview budget.
     assert "get_document_images" in planner.REPORT_READ_TOOLS
