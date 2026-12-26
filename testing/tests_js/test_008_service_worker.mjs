@@ -2620,3 +2620,223 @@ test("test_304_invalidation_reload_upstream_503_does_not_return_stale_cache", as
 	assert.equal(clientMessages[0]?.state?.stale, false);
 	assert.equal(fetchCalls.length, 2);
 });
+
+test("test_share_target_post_stages_text_and_files_and_redirects_to_home", async () => {
+	const { fetchCalls, listeners, shareTargetCache } =
+		createServiceWorkerContext();
+	const formData = new FormData();
+	formData.append("title", "  Quarterly Receipt  ");
+	formData.append("text", "Log this under office supplies");
+	formData.append("url", "https://receipts.example/42");
+	formData.append(
+		"files",
+		new File(["pdf-bytes"], "receipt.pdf", {
+			type: "application/pdf",
+			lastModified: 1700000000000,
+		}),
+	);
+	const request = new Request("https://example.test/tools/share-target", {
+		method: "POST",
+		body: formData,
+	});
+
+	let responded = null;
+	const waitUntil = [];
+	listeners.get("fetch")({
+		request,
+		respondWith: (promise) => {
+			responded = promise;
+		},
+		waitUntil: (promise) => waitUntil.push(Promise.resolve(promise)),
+	});
+	assert.ok(responded, "fetch listener did not intercept share target POST");
+	const response = await responded;
+	await Promise.all(waitUntil);
+
+	assert.equal(fetchCalls.length, 0);
+	assert.equal(response.status, 303);
+	const location = new URL(response.headers.get("Location"));
+	assert.equal(location.origin, "https://example.test");
+	assert.equal(location.pathname, "/");
+	const shareId = location.searchParams.get("share");
+	assert.ok(shareId && shareId !== "error");
+
+	const metaResponse = shareTargetCache.entries.get(
+		`https://example.test/__lp-share-target/${shareId}/meta`,
+	);
+	assert.ok(metaResponse, "share metadata was not staged");
+	const meta = await metaResponse.json();
+	assert.equal(meta.title, "Quarterly Receipt");
+	assert.equal(meta.text, "Log this under office supplies");
+	assert.equal(meta.url, "https://receipts.example/42");
+	assert.equal(meta.truncatedFileCount, 0);
+	assert.equal(meta.skippedEmptyCount, 0);
+	assert.equal(meta.files.length, 1);
+	assert.equal(meta.files[0].name, "receipt.pdf");
+	assert.equal(meta.files[0].type, "application/pdf");
+
+	const fileResponse = shareTargetCache.entries.get(
+		`https://example.test/__lp-share-target/${shareId}/file/0`,
+	);
+	assert.ok(fileResponse, "shared file was not staged");
+	assert.equal(await fileResponse.text(), "pdf-bytes");
+});
+
+test("test_share_target_post_bounds_files_skips_empty_and_prunes_stale_entries", async () => {
+	const { listeners, shareTargetCache } = createServiceWorkerContext();
+	const now = Date.now();
+	// Seed one expired entry and five active entries to test pruning.
+	shareTargetCache.entries.set(
+		"https://example.test/__lp-share-target/expired-1/meta",
+		new Response(
+			JSON.stringify({ id: "expired-1", createdAt: now - 3_600_000 }),
+		),
+	);
+	shareTargetCache.entries.set(
+		"https://example.test/__lp-share-target/expired-1/file/0",
+		new Response("old"),
+	);
+	for (let i = 1; i <= 5; i += 1) {
+		shareTargetCache.entries.set(
+			`https://example.test/__lp-share-target/active-${i}/meta`,
+			new Response(
+				JSON.stringify({ id: `active-${i}`, createdAt: now - (6 - i) * 1000 }),
+			),
+		);
+	}
+
+	const formData = new FormData();
+	formData.append("files", new File([], "empty.txt", { type: "text/plain" }));
+	for (let i = 0; i < 14; i += 1) {
+		formData.append(
+			"files",
+			new File([`file-${i}`], `doc-${i}.txt`, { type: "text/plain" }),
+		);
+	}
+	const request = new Request("https://example.test/tools/share-target", {
+		method: "POST",
+		body: formData,
+	});
+
+	let responded = null;
+	listeners.get("fetch")({
+		request,
+		respondWith: (promise) => {
+			responded = promise;
+		},
+		waitUntil: () => {},
+	});
+	const response = await responded;
+	const shareId = new URL(response.headers.get("Location")).searchParams.get(
+		"share",
+	);
+	const meta = await shareTargetCache.entries
+		.get(`https://example.test/__lp-share-target/${shareId}/meta`)
+		.json();
+
+	assert.equal(meta.files.length, 12);
+	assert.equal(meta.truncatedFileCount, 2);
+	assert.equal(meta.skippedEmptyCount, 1);
+	assert.equal(
+		shareTargetCache.entries.has(
+			"https://example.test/__lp-share-target/expired-1/meta",
+		),
+		false,
+	);
+	assert.equal(
+		shareTargetCache.entries.has(
+			"https://example.test/__lp-share-target/expired-1/file/0",
+		),
+		false,
+	);
+	assert.equal(
+		shareTargetCache.entries.has(
+			"https://example.test/__lp-share-target/active-1/meta",
+		),
+		false,
+		"oldest active entry should be evicted when over max entries",
+	);
+	assert.equal(
+		shareTargetCache.entries.has(
+			"https://example.test/__lp-share-target/active-5/meta",
+		),
+		true,
+	);
+});
+
+test("test_share_target_post_error_redirects_to_error_flag", async () => {
+	const { listeners } = createServiceWorkerContext();
+	const request = {
+		url: "https://example.test/tools/share-target",
+		method: "POST",
+		headers: new Headers(),
+		async formData() {
+			throw new Error("corrupt multipart body");
+		},
+	};
+
+	let responded = null;
+	listeners.get("fetch")({
+		request,
+		respondWith: (promise) => {
+			responded = promise;
+		},
+		waitUntil: () => {},
+	});
+	const response = await responded;
+	assert.equal(response.status, 303);
+	assert.equal(
+		response.headers.get("Location"),
+		"https://example.test/?share=error",
+	);
+});
+
+test("test_share_home_navigation_does_not_clobber_root_cache_and_falls_back_offline", async () => {
+	const { context, fetchCalls, responseCache } = createServiceWorkerContext();
+	responseCache.entries.set(
+		"https://example.test/",
+		new Response("<html>cached home</html>", {
+			headers: { ETag: '"home-etag"', "Content-Type": "text/html" },
+		}),
+	);
+	context.fetch = async (request) => {
+		fetchCalls.push(request);
+		return new Response("<html>fresh home</html>", {
+			headers: { ETag: '"home-share-etag"', "Content-Type": "text/html" },
+		});
+	};
+
+	const onlineRequest = new Request("https://example.test/?share=abc-123");
+	Object.defineProperty(onlineRequest, "mode", { value: "navigate" });
+	const waitUntil = [];
+	const onlineResponse = await context.handleCacheable(
+		{
+			request: onlineRequest,
+			waitUntil: (promise) => waitUntil.push(Promise.resolve(promise)),
+		},
+		"/",
+	);
+	await Promise.all(waitUntil);
+
+	assert.equal(await onlineResponse.text(), "<html>fresh home</html>");
+	assert.equal(fetchCalls[0].headers.has("If-None-Match"), false);
+	assert.equal(responseCache.puts, 0);
+	assert.equal(responseCache.entries.has("https://example.test/"), true);
+	assert.equal(
+		responseCache.entries.has("https://example.test/?share=abc-123"),
+		false,
+	);
+
+	// When offline, /?share=<id> falls back to the cached root Home document.
+	context.fetch = async () => {
+		throw new TypeError("offline");
+	};
+	const offlineResponse = await context.handleCacheable(
+		{
+			request: onlineRequest,
+			waitUntil: () => {},
+		},
+		"/",
+	);
+	assert.equal(await offlineResponse.text(), "<html>cached home</html>");
+});

@@ -12,6 +12,7 @@ import {
 import { posix as path } from "node:path";
 import * as yaml from "js-yaml";
 import MagicString from "magic-string";
+import postcss from "postcss";
 import { renderServiceWorker } from "./serviceWorker.mjs";
 import { viewPreloadMap } from "./startupBudget.mjs";
 
@@ -869,6 +870,70 @@ const fontUrls = Object.fromEntries(
 );
 
 /**
+ * Process imported CSS files directly with PostCSS and emit one extracted
+ * stylesheet asset without legacy rollup-plugin-postcss wrapper dependencies.
+ *
+ */
+const processStyles = ({ extract, plugins = [] }) => {
+	const extracted = new Map();
+	return {
+		name: "postcss",
+		buildStart() {
+			extracted.clear();
+		},
+		async transform(code, id) {
+			const cleanId = id.split("?", 1)[0];
+			if (!cleanId.endsWith(".css")) return null;
+			const result = await postcss(plugins).process(code, {
+				from: cleanId,
+				to: cleanId,
+				map: false,
+			});
+			for (const message of result.messages) {
+				if (message.type === "dependency" && message.file) {
+					this.addWatchFile(message.file);
+				}
+			}
+			for (const warning of result.warnings()) {
+				this.warn(warning.toString());
+			}
+			extracted.set(cleanId, result.css);
+			return {
+				code: "export default undefined;",
+				map: { mappings: "" },
+			};
+		},
+		generateBundle(_outputOptions, bundle) {
+			if (extracted.size === 0) return;
+			const entries = [...extracted.entries()];
+			if (entries.length > 1 && typeof this.getModuleInfo === "function") {
+				const order = new Map();
+				const visit = (moduleId) => {
+					if (!moduleId || order.has(moduleId)) return;
+					order.set(moduleId, order.size);
+					const info = this.getModuleInfo(moduleId);
+					if (!info) return;
+					for (const imported of info.importedIds ?? []) visit(imported);
+				};
+				for (const item of Object.values(bundle ?? {})) {
+					if (item.type === "chunk" && item.isEntry) visit(item.facadeModuleId);
+				}
+				entries.sort(([left], [right]) => {
+					const leftRank = order.get(left) ?? Number.MAX_SAFE_INTEGER;
+					const rightRank = order.get(right) ?? Number.MAX_SAFE_INTEGER;
+					return leftRank - rightRank;
+				});
+			}
+			this.emitFile({
+				type: "asset",
+				fileName: extract,
+				source: entries.map(([, css]) => css).join("\n"),
+			});
+		},
+	};
+};
+
+/**
  * Resolve every authored font URL through the same content-addressed inventory
  * used by font emission and server-side preload links.
  *
@@ -944,6 +1009,7 @@ export {
 	normalizeStyleRegistry,
 	PRECACHE_CORE_CHUNKS,
 	precacheUrls,
+	processStyles,
 	pythonStyleModuleSource,
 	resolveFonts,
 	STYLE_PIPELINE,

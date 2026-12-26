@@ -143,6 +143,7 @@ VIEW_PRELOADS = {
 		"/chunks/forms.js",
 		"/chunks/foundation.js",
 		"/chunks/index-foundation.js",
+		"/chunks/index.js",
 		"/chunks/inlineRename.js",
 		"/chunks/modalShell.js",
 		"/chunks/protocol.js",

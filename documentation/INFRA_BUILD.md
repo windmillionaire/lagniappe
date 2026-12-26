@@ -223,6 +223,8 @@ The custom plugins in `build/utility.mjs` enforce one artifact contract:
   completion marker last.
 - `emitFonts()` emits vendored text and icon WOFF2 files under filenames
   derived from their digests and removes obsolete published fonts.
+- `processStyles({ extract, plugins })` processes imported CSS entries directly
+  through PostCSS and emits the extracted stylesheet asset.
 - `resolveFonts()` rewrites stable authored font URLs to those generated
   assets. Registry generation emits their matching Jinja preload URL map.
 - `generateStyleModules()` validates and writes matching JavaScript and Python

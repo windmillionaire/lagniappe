@@ -3,6 +3,7 @@ from runner.presentation import output as print
 
 import ast
 from collections.abc import Mapping
+import copy
 import fnmatch
 import json
 import os
@@ -371,6 +372,7 @@ def update_manifest(
     manifest["name"] = app_name
     manifest["short_name"] = app_name
     manifest["theme_color"] = constants.THEME_COLOR
+    manifest["share_target"] = copy.deepcopy(constants.MANIFEST["share_target"])
 
     icons = manifest.get("icons")
     if isinstance(icons, list):

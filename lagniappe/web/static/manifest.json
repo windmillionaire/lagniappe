@@ -24,6 +24,54 @@
   ],
   "name": "lagniappe-experiments",
   "scope": "/",
+  "share_target": {
+    "action": "/tools/share-target",
+    "enctype": "multipart/form-data",
+    "method": "POST",
+    "params": {
+      "files": [
+        {
+          "accept": [
+            "image/*",
+            "text/*",
+            "audio/*",
+            "video/*",
+            "application/pdf",
+            ".pdf",
+            ".txt",
+            ".md",
+            ".csv",
+            "application/json",
+            ".json",
+            "application/xml",
+            ".xml",
+            "application/rtf",
+            ".rtf",
+            "application/msword",
+            ".doc",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ".docx",
+            "application/vnd.ms-excel",
+            ".xls",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ".xlsx",
+            "application/vnd.ms-powerpoint",
+            ".ppt",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            ".pptx",
+            "application/vnd.oasis.opendocument.text",
+            ".odt",
+            "application/vnd.oasis.opendocument.spreadsheet",
+            ".ods"
+          ],
+          "name": "files"
+        }
+      ],
+      "text": "text",
+      "title": "title",
+      "url": "url"
+    }
+  },
   "short_name": "lagniappe-experiments",
   "start_url": "/",
   "theme_color": "#000000"

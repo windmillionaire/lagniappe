@@ -55,6 +55,7 @@ export function createServiceWorkerContext() {
 	const responseCache = new CacheMock();
 	const assetCache = new CacheMock();
 	const staticCache = new CacheMock();
+	const shareTargetCache = new CacheMock();
 	const fetchCalls = [];
 	const clientMessages = [];
 	const deletedCaches = [];
@@ -66,10 +67,14 @@ export function createServiceWorkerContext() {
 		"third-party-cache",
 	]);
 	const context = {
+		Blob,
 		clearTimeout,
 		console,
+		crypto: globalThis.crypto,
 		deletedCaches,
 		fetchCalls,
+		File,
+		FormData,
 		clientMessages,
 		Headers,
 		navigator: { onLine: true },
@@ -87,6 +92,7 @@ export function createServiceWorkerContext() {
 						? { postMessage: (message) => clientMessages.push(message) }
 						: undefined,
 			},
+			crypto: globalThis.crypto,
 			location: new URL("https://example.test/"),
 			navigator: {},
 			Sentry: null,
@@ -110,6 +116,7 @@ export function createServiceWorkerContext() {
 			cacheNames.add(name);
 			if (name === "response-cache") return responseCache;
 			if (name === "asset-cache") return assetCache;
+			if (name === "share-target-cache") return shareTargetCache;
 			return staticCache;
 		},
 	};
@@ -132,6 +139,7 @@ checkForCacheInvalidation = async () => {};`,
 		fetchCalls,
 		listeners,
 		responseCache,
+		shareTargetCache,
 		staticCache,
 		vm,
 	};

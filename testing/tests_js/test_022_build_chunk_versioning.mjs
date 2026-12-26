@@ -18,6 +18,7 @@ import {
 	emitFonts,
 	emitThirdPartyLicenses,
 	precacheUrls,
+	processStyles,
 	resolveFonts,
 	updateServiceWorker,
 	versionChunkImports,
@@ -515,4 +516,90 @@ test("test_third_party_notices_are_emitted_with_browser_assets", () => {
 		assert.ok(emitted[0].source.includes(`===== ${fileName} =====`));
 		assert.ok(emitted[0].source.includes(expected));
 	}
+});
+
+test("test_process_styles_transforms_extracts_and_forwards_postcss_hooks", async () => {
+	const watched = [];
+	const warnings = [];
+	const emitted = [];
+	const plugin = processStyles({
+		extract: "style.css",
+		plugins: [
+			{
+				postcssPlugin: "test-transform",
+				Once(root, { result }) {
+					result.messages.push({
+						type: "dependency",
+						file: "/virtual/imported.css",
+					});
+					result.warn("sample warning");
+					root.walkDecls("color", (decl) => {
+						if (decl.value === "brand") decl.value = "rebeccapurple";
+					});
+				},
+			},
+		],
+	});
+	assert.equal(plugin.name, "postcss");
+	plugin.buildStart();
+
+	const context = {
+		addWatchFile: (file) => watched.push(file),
+		warn: (message) => warnings.push(message),
+		emitFile: (asset) => emitted.push(asset),
+		getModuleInfo: (id) =>
+			({
+				"/virtual/entry.ts": {
+					importedIds: ["/virtual/first.css", "/virtual/second.css"],
+				},
+			})[id],
+	};
+
+	assert.equal(
+		await plugin.transform.call(
+			context,
+			"export const x = 1;",
+			"/virtual/a.ts",
+		),
+		null,
+	);
+	const second = await plugin.transform.call(
+		context,
+		".second { color: brand; }",
+		"/virtual/second.css?v=1",
+	);
+	const first = await plugin.transform.call(
+		context,
+		".first { color: black; }",
+		"/virtual/first.css",
+	);
+	assert.equal(first.code, "export default undefined;");
+	assert.equal(second.code, "export default undefined;");
+	assert.deepEqual(watched, ["/virtual/imported.css", "/virtual/imported.css"]);
+	assert.equal(warnings.length, 2);
+	assert.match(warnings[0], /sample warning/);
+
+	plugin.generateBundle.call(
+		context,
+		{},
+		{
+			"script.js": {
+				type: "chunk",
+				isEntry: true,
+				facadeModuleId: "/virtual/entry.ts",
+			},
+		},
+	);
+	assert.deepEqual(emitted, [
+		{
+			type: "asset",
+			fileName: "style.css",
+			source: ".first { color: black; }\n.second { color: rebeccapurple; }",
+		},
+	]);
+
+	emitted.length = 0;
+	plugin.buildStart();
+	plugin.generateBundle.call(context, {}, {});
+	assert.deepEqual(emitted, []);
 });

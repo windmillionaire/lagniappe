@@ -7,13 +7,14 @@ writing it to `lagniappe/web/static/sw.js`.
 
 ## Caching Strategy
 
-The service worker owns three Cache API stores:
+The service worker owns four Cache API stores:
 
 | Store | Name | Purpose |
 |---|---|---|
 | Cache | `static-cache` | Static assets (current JS chunks, CSS, fonts, static images) |
 | Cache | `response-cache` | Cacheable dynamic API/page responses (HTML, JSON) |
 | Cache | `asset-cache` | Cacheable private binary assets (`/assets/<key>/<name>` images) |
+| Cache | `share-target-cache` | Short-lived staged Web Share Target payloads (`/__lp-share-target/<id>/*`) handed off to Home's AI composer |
 
 The response itself is the single source of truth for its validator. Cached
 responses retain their server-provided `ETag`, so there is no parallel
@@ -232,6 +233,15 @@ perform normal network validation while its own health check is pending.
 Routes requests through the classification logic above. Extension URLs (`extension://`) are ignored entirely.
 Cross-origin URLs are also ignored and proceed through the browser's normal
 network path.
+
+### Web Share Target
+
+The web app manifest (`config/constants.py`, synced by `runner/deploy.py` and `installer/config_builders.py`) registers `POST /tools/share-target` (`multipart/form-data`) as a PWA share target for shared text, links, and files (valid MIME categories/extensions only—Chromium rejects `*/*`).
+
+1. The service worker intercepts `POST /tools/share-target`, parses the shared `title`, `text`, `url`, and up to 12 non-empty `files`, prunes expired (>15 min) or overflow (>5) entries in `share-target-cache`, stages the payload under `/__lp-share-target/<id>/`, and returns a `303 See Other` redirect to `/?share=<id>`.
+2. `GET /?share=<id>` bypasses `response-cache` writes and root ETag validation while still falling back to cached `/` offline. Unauthenticated visits to `/?share=<id>` redirect to `/users/login?next=/?share=<id>` so the staged share survives sign-in.
+3. On Home load (`src/script/views/home.ts`, `src/script/shared/shareTarget.ts`), the view strips `?share=` from the URL, consumes and deletes the single-use cache entry, opens `tools:CreateToolReport`, and pre-fills instructions and files for review without auto-submitting. Logout (`src/script/shared/logout.ts`) clears `share-target-cache`.
+4. Direct `GET /tools/share-target` visits fall back to a `no-store` redirect to Home (or sign-in when unauthenticated).
 
 ## Connectivity Messages
 

@@ -2312,3 +2312,36 @@ def test_manifest_theme_color_and_split_maskable_icons():
         ("any", "/images/logo-512x512.png?v=42"),
         ("maskable", "/images/logo-512x512.png?v=42"),
     ]
+    assert legacy_manifest["share_target"] == constants.MANIFEST["share_target"]
+    assert legacy_manifest["share_target"] is not constants.MANIFEST["share_target"]
+
+
+def test_manifest_share_target_contract_is_valid_for_chromium():
+    import json
+    from pathlib import Path
+    import re
+    from config import constants
+
+    share_target = constants.MANIFEST["share_target"]
+    assert share_target["action"] == "/tools/share-target"
+    assert share_target["method"] == "POST"
+    assert share_target["enctype"] == "multipart/form-data"
+    params = share_target["params"]
+    assert params["title"] == "title"
+    assert params["text"] == "text"
+    assert params["url"] == "url"
+    files = params["files"]
+    assert len(files) == 1
+    assert files[0]["name"] == "files"
+    accept = files[0]["accept"]
+    assert accept
+    assert "*/*" not in accept
+    mime_re = re.compile(r"^[a-z0-9.+-]+/(\*|[a-z0-9.+-]+)$")
+    ext_re = re.compile(r"^\.[a-z0-9]+$")
+    for token in accept:
+        assert mime_re.fullmatch(token) or ext_re.fullmatch(token), token
+
+    tracked = json.loads(
+        Path("lagniappe/web/static/manifest.json").read_text(encoding="utf-8")
+    )
+    assert tracked["share_target"] == share_target

@@ -4,7 +4,6 @@ import { sentryRollupPlugin } from "@sentry/rollup-plugin";
 import tailwindcss from "@tailwindcss/postcss";
 import cssnano from "cssnano";
 import { minify } from "rollup-plugin-esbuild";
-import postcss from "rollup-plugin-postcss";
 import { visualizer } from "rollup-plugin-visualizer";
 import { createRollupConfig } from "./rollup.shared.mjs";
 import { readBuildSettings, resolveSentryBuild } from "./sentry.mjs";
@@ -15,6 +14,7 @@ import {
 	emitPdfWorker,
 	emitThirdPartyLicenses,
 	generateBuildId,
+	processStyles,
 	resolveFonts,
 	STYLE_PIPELINE,
 	updateServiceWorker,
@@ -58,13 +58,9 @@ export default createRollupConfig({
 	],
 	mainPlugins: [
 		minify({ legalComments: "eof" }),
-		postcss({
+		processStyles({
 			extract: STYLE_PIPELINE.css.output,
 			plugins: [tailwindcss(), resolveFonts(), cssnano()],
-			sourceMap: false,
-			extensions: [".scss", ".css"],
-			modules: false,
-			inject: false,
 		}),
 		replace({
 			preventAssignment: true,

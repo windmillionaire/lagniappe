@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
 
-from flask import abort, redirect, request, url_for
+from flask import abort, g, redirect, request, url_for
 from flask_login import current_user
 
 from lagniappe import CONFIG
@@ -40,6 +40,15 @@ from lagniappe.web import deferred_autofill
 from lagniappe.web.auth import authenticated_user, ai_access, logged_in, require_ai_access
 
 from . import tools
+
+
+@tools.route("/share-target", methods=["GET"])
+def share_target_fallback() -> ResponseReturnValue:
+    """Fallback for direct GET visits to the PWA share-target path."""
+    g.NO_CACHE = True
+    if getattr(current_user, "is_authenticated", False):
+        return redirect(url_for("home.home_page"))
+    return redirect(url_for("users.login", next=url_for("home.home_page")))
 
 
 @tools.route("/operations/<job_key>/cancel", methods=["POST"])

@@ -1,7 +1,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import replace from "@rollup/plugin-replace";
 import tailwindcss from "@tailwindcss/postcss";
-import postcss from "rollup-plugin-postcss";
 import { visualizer } from "rollup-plugin-visualizer";
 import { createRollupConfig } from "./rollup.shared.mjs";
 import {
@@ -10,6 +9,7 @@ import {
 	emitPdfWorker,
 	emitThirdPartyLicenses,
 	generateBuildId,
+	processStyles,
 	resolveFonts,
 	STYLE_PIPELINE,
 	updateServiceWorker,
@@ -43,12 +43,9 @@ export default createRollupConfig({
 				__VERSION__: JSON.stringify(devVersion),
 			},
 		}),
-		postcss({
+		processStyles({
 			extract: STYLE_PIPELINE.css.output,
 			plugins: [tailwindcss(), resolveFonts()],
-			extensions: [".scss", ".css"],
-			modules: false,
-			inject: false,
 		}),
 		buildStyles(),
 		emitFonts(),

@@ -692,6 +692,57 @@ REQUIRED_GOOGLE_CLOUD_APIS = {
 
 THEME_COLOR = "#000000"
 
+SHARE_TARGET_PATH = "/tools/share-target"
+
+SHARE_TARGET = {
+    "action": SHARE_TARGET_PATH,
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+        "title": "title",
+        "text": "text",
+        "url": "url",
+        "files": [
+            {
+                "name": "files",
+                "accept": [
+                    "image/*",
+                    "text/*",
+                    "audio/*",
+                    "video/*",
+                    "application/pdf",
+                    ".pdf",
+                    ".txt",
+                    ".md",
+                    ".csv",
+                    "application/json",
+                    ".json",
+                    "application/xml",
+                    ".xml",
+                    "application/rtf",
+                    ".rtf",
+                    "application/msword",
+                    ".doc",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    ".docx",
+                    "application/vnd.ms-excel",
+                    ".xls",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    ".xlsx",
+                    "application/vnd.ms-powerpoint",
+                    ".ppt",
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    ".pptx",
+                    "application/vnd.oasis.opendocument.text",
+                    ".odt",
+                    "application/vnd.oasis.opendocument.spreadsheet",
+                    ".ods",
+                ],
+            }
+        ],
+    },
+}
+
 MANIFEST = {
     "background_color": "#FFFFFF",
     "theme_color": THEME_COLOR,
@@ -701,6 +752,7 @@ MANIFEST = {
     "name": "Lagniappe",
     "short_name": "Lagniappe",
     "description": "a Lagniappe instance",
+    "share_target": SHARE_TARGET,
     "icons": [
         {
             "src": "/images/logo-192x192.png",
