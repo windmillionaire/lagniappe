@@ -439,6 +439,7 @@ class ToolsList(HomeProperty):
         user: User,
         cursor: str | None = None,
         filters: Iterable[str] | None = None,
+        include_connectors: bool = False,
         **kwargs: object,
     ) -> None:
         super().__init__(*args, user=user, cursor=cursor, **kwargs)
@@ -451,12 +452,24 @@ class ToolsList(HomeProperty):
                 if str(item).strip().casefold() in REPORT_FILTER_NAMES
             )
         )
+        self._include_connectors = bool(include_connectors)
+        self._hidden_connector_count = 0
         self._server_filtered = False
         self._counts: dict[str, int] | None = None
         self._deletable_counts: dict[str, int] | None = None
         self._total_count: int | None = None
         self._has_more_reports = False
         self._snapshot_at: str | None = None
+
+    @property
+    def include_connectors(self) -> bool:
+        return self._include_connectors
+
+    @property
+    def hidden_connector_count(self) -> int:
+        if super().list is UNSET:
+            _ = self.list
+        return self._hidden_connector_count
 
     @property
     def server_filtered(self) -> bool:
@@ -561,11 +574,28 @@ class ToolsList(HomeProperty):
         loaded = _merge_reports_by_created(
             loaded, _needs_review_automation_reports(self._user)
         )
-        from ..tools.ai.report_history import is_report_deletable_in_tab
+        from ..tools.ai.report_history import (
+            is_report_deletable_in_tab,
+            is_routine_quiet_connector_report,
+        )
+
+        hidden_connector_count = sum(
+            1 for report in loaded if is_routine_quiet_connector_report(report)
+        )
+        self._hidden_connector_count = hidden_connector_count
+        visible_loaded = (
+            loaded
+            if self._include_connectors
+            else [
+                report
+                for report in loaded
+                if not is_routine_quiet_connector_report(report)
+            ]
+        )
 
         counts = {"active": 0, "executed": 0, "answers": 0}
         deletable_counts = {"active": 0, "executed": 0, "answers": 0}
-        for report in loaded:
+        for report in visible_loaded:
             category = _report_category(report)
             counts[category] += 1
             if isinstance(report, Entities.REPORT) and is_report_deletable_in_tab(
@@ -574,7 +604,7 @@ class ToolsList(HomeProperty):
                 deletable_counts[category] += 1
         self._counts = counts
         self._deletable_counts = deletable_counts
-        self._total_count = len(loaded)
+        self._total_count = len(visible_loaded)
         self._has_more_reports = has_more_scan
         self._snapshot_at = datetime.now(UTC).isoformat()
 
@@ -587,7 +617,9 @@ class ToolsList(HomeProperty):
 
         self._server_filtered = True
         matching = [
-            report for report in loaded if _report_category(report) in self._filters
+            report
+            for report in visible_loaded
+            if _report_category(report) in self._filters
         ]
         if offset >= len(matching):
             offset = 0

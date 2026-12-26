@@ -104,6 +104,8 @@ def can_execute_external_plan(
     user: object,
     *,
     remote_mcp: bool = False,
+    credential: Mapping[str, object] | None = None,
+    credential_id: str | None = None,
     config: object = CONFIG,
 ) -> bool:
     """Return True when an authenticated API or remote-MCP caller may trigger plan execution."""
@@ -113,7 +115,35 @@ def can_execute_external_plan(
         return False
     if experiments_execution_allowed(user, remote_mcp=remote_mcp, config=config):
         return True
-    return user_auto_execute_enabled(user, config=config)
+    if not (
+        user
+        and getattr(user, "is_authenticated", False)
+        and getattr(user, "is_active", True)
+        and not getattr(user, "is_public", False)
+        and site_auto_execute_enabled(config=config)
+    ):
+        return False
+    if not remote_mcp:
+        from lagniappe.core.tools.auth import agent_api as agent_auth
+
+        if isinstance(credential_id, str) and credential_id.strip():
+            loaded = agent_auth.get_active_credential_for_user(
+                credential_id, user
+            )
+            if loaded is None:
+                return False
+            if loaded.get("legacy") is False:
+                return (
+                    loaded.get("execution_policy")
+                    == agent_auth.EXECUTION_POLICY_SAFE_AUTO_EXECUTE
+                )
+            return bool(getattr(user, "allow_auto_execute", False))
+        if isinstance(credential, Mapping) and credential.get("legacy") is False:
+            return (
+                credential.get("execution_policy")
+                == agent_auth.EXECUTION_POLICY_SAFE_AUTO_EXECUTE
+            )
+    return bool(getattr(user, "allow_auto_execute", False))
 
 
 def can_auto_execute_onsite_plan(user: object, *, config: object = CONFIG) -> bool:

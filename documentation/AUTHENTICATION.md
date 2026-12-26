@@ -207,12 +207,15 @@ whose permissions remain group-managed in the owner interface.
 ## External-agent API keys
 
 External-agent API authentication is independent of browser sessions. An
-authenticated non-public user can generate one 30-day bearer key from their own
-Settings panel, regardless of the site-funded AI-access level. Only a digest is
-persisted, rotation invalidates the previous key, and `/api/v1` never falls back
-to a login cookie. Both site AI policy flags must permit external access;
-normal entity permissions remain authoritative. See [External Agent
-API](AI_EXTERNAL_API.md).
+authenticated non-public user can manage up to **10 named active bearer keys**
+from their own Settings panel, regardless of the site-funded AI-access level,
+with configurable expiration (`30d`, `90d`, `1y`, or `never`) and an independent
+per-key `review_only` / `safe_auto_execute` execution policy (legacy single-key
+rows remain supported until expired or revoked). Only a SHA-256 digest is
+persisted, individual keys can be renamed, toggled, or revoked without affecting
+other integrations, and `/api/v1` never falls back to a login cookie. Both site
+AI policy flags must permit external access; normal entity permissions remain
+authoritative. See [External Agent API](AI_EXTERNAL_API.md).
 
 ## Remote MCP
 

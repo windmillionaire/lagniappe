@@ -18,7 +18,8 @@ from lagniappe.core.report_contracts import UPLOAD_BATCH_ID_PATTERN
 from . import get as database_get
 from . import notifications as database_notifications
 from . import utility as database_utility
-from .core import DATA
+from .core import DATA, KINDS
+from .filter import Filter, Query
 from .transactions import retry_aborted
 from .utility import create_named_key
 
@@ -50,6 +51,15 @@ def credential_key(identifier: str) -> Key:
 
 def get_credential(identifier: str) -> DatastoreEntity | None:
     return DATA.datastore.get(credential_key(identifier))
+
+
+def list_credentials(user_key: Key) -> list[DatastoreEntity]:
+    """Return every agent API credential record owned by ``user_key``."""
+    return list(
+        Query(KINDS.agent_api_credentials)
+        .filter(Filter().eq("user", user_key))
+        .fetch_all()
+    )
 
 
 def plan_operation_claim_key(report_key: Key) -> Key:
@@ -647,3 +657,104 @@ def revoke_credential(
         current.pop("token_digest", None)
         transaction.put(current)
     return current
+
+
+@retry_aborted
+def create_credential(
+    identifier: str,
+    user_key: Key,
+    *,
+    token_digest: str,
+    display_prefix: str,
+    name: str,
+    execution_policy: str,
+    expiry_preset: str,
+    issued_at: datetime,
+    expires_at: datetime | None,
+) -> DatastoreEntity:
+    """Create one named API credential with a fresh random identifier."""
+    key = credential_key(identifier)
+    with DATA.datastore.transaction() as transaction:
+        if DATA.datastore.get(key, transaction=transaction) is not None:
+            raise ValueError("API credential identifier collision.")
+        row = DatastoreEntity(key=key, exclude_from_indexes=EXCLUDED_FIELDS)
+        row.update(
+            {
+                "user": user_key,
+                "credential_id": identifier,
+                "generation": 1,
+                "token_digest": token_digest,
+                "display_prefix": display_prefix,
+                "name": name,
+                "execution_policy": execution_policy,
+                "expiry_preset": expiry_preset,
+                "issued_at": issued_at,
+                "expires_at": expires_at,
+                "last_used_at": None,
+                "active": True,
+                "legacy": False,
+            }
+        )
+        transaction.put(row)
+    return row
+
+
+@retry_aborted
+def update_credential(
+    identifier: str,
+    user_key: Key,
+    *,
+    name: str | None = None,
+    execution_policy: str | None = None,
+) -> DatastoreEntity | None:
+    """Update mutable settings on an active named credential owned by ``user_key``."""
+    key = credential_key(identifier)
+    with DATA.datastore.transaction() as transaction:
+        current = DATA.datastore.get(key, transaction=transaction)
+        if (
+            current is None
+            or current.get("user") != user_key
+            or current.get("active") is not True
+            or current.get("legacy") is not False
+        ):
+            return None
+        if name is not None:
+            current["name"] = name
+        if execution_policy is not None:
+            current["execution_policy"] = execution_policy
+        current["generation"] = int(current.get("generation") or 0) + 1
+        transaction.put(current)
+    return current
+
+
+@retry_aborted
+def touch_credential_last_used(
+    identifier: str,
+    user_key: Key,
+    *,
+    used_at: datetime,
+    min_interval: timedelta,
+) -> bool:
+    """Record coarse last-used time at most once per ``min_interval``."""
+    key = credential_key(identifier)
+    with DATA.datastore.transaction() as transaction:
+        current = DATA.datastore.get(key, transaction=transaction)
+        if (
+            current is None
+            or current.get("user") != user_key
+            or current.get("active") is not True
+            or current.get("legacy") is not False
+        ):
+            return False
+        previous = current.get("last_used_at")
+        if isinstance(previous, datetime):
+            prev_utc = (
+                previous.replace(tzinfo=UTC)
+                if previous.tzinfo is None
+                else previous.astimezone(UTC)
+            )
+            if used_at - prev_utc < min_interval:
+                return False
+        current["last_used_at"] = used_at
+        transaction.put(current)
+    return True

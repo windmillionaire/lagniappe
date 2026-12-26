@@ -1119,6 +1119,13 @@
       "operation_id": {
         "type": "string",
         "pattern": "^[A-Za-z0-9._-]{1,128}$"
+      },
+      "notify": {
+        "type": "string",
+        "enum": [
+          "always",
+          "on_failure"
+        ]
       }
     }
   },
@@ -1172,6 +1179,13 @@
       "operation_id": {
         "type": "string",
         "pattern": "^[A-Za-z0-9._-]{1,128}$"
+      },
+      "notify": {
+        "type": "string",
+        "enum": [
+          "always",
+          "on_failure"
+        ]
       }
     }
   },
@@ -1230,6 +1244,13 @@
       "operation_id": {
         "type": "string",
         "pattern": "^[A-Za-z0-9._-]{1,128}$"
+      },
+      "notify": {
+        "type": "string",
+        "enum": [
+          "always",
+          "on_failure"
+        ]
       }
     },
     "oneOf": [
@@ -1298,6 +1319,13 @@
       "operation_id": {
         "type": "string",
         "pattern": "^[A-Za-z0-9._-]{1,128}$"
+      },
+      "notify": {
+        "type": "string",
+        "enum": [
+          "always",
+          "on_failure"
+        ]
       }
     }
   }

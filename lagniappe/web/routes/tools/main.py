@@ -822,11 +822,24 @@ def delete_reports_bulk() -> ResponseReturnValue:
     ):
         return responses.error("Invalid visible report keys.")
 
-    return responses.json_response(
-        report_history.delete_reports_for_tab(
+    has_include_connectors = "include_connectors" in data
+    raw_include_connectors = data.get("include_connectors", True)
+    if not isinstance(raw_include_connectors, bool):
+        return responses.error("Invalid connector filter.")
+
+    if has_include_connectors:
+        result = report_history.delete_reports_for_tab(
+            authenticated_user(),
+            category,
+            before=before,
+            visible_keys=raw_visible,
+            include_connectors=raw_include_connectors,
+        )
+    else:
+        result = report_history.delete_reports_for_tab(
             authenticated_user(),
             category,
             before=before,
             visible_keys=raw_visible,
         )
-    )
+    return responses.json_response(result)

@@ -222,7 +222,12 @@ def authenticate_request() -> ResponseReturnValue | None:
             403,
         )
     g.agent_api_user = actor
-    g.agent_api_credential = credential
+    g.agent_api_key = credential
+    g.agent_api_credential = (
+        credential
+        if getattr(g, "remote_mcp_authenticated", False)
+        else agent_auth.public_credential_metadata(credential)
+    )
     try:
         rate_limit(
             "agent-api-general",

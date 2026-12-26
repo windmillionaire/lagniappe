@@ -36,8 +36,8 @@ def test_topics_are_canonical_and_portable():
     assert 'form_creation' not in corpus
     assert {'navigation', 'search', 'filters', 'documents', 'offline', 'html_artifacts',
             'messages_notifications', 'task_scheduling', 'task_history',
-            'ai_email', 'automations', 'external_ai', 'account_security', 'analytics',
-            'backups_archives', 'notes', 'tables'} <= corpus.keys()
+            'ai_email', 'automations', 'external_ai', 'external_connectors',
+            'account_security', 'analytics', 'backups_archives', 'notes', 'tables'} <= corpus.keys()
     for topic in corpus.values():
         assert topic.id not in topic.related
         assert all(related in corpus for related in topic.related)
@@ -213,18 +213,29 @@ def test_context_is_separate_and_requires_authenticated_user(monkeypatch):
     assert reference.topic_context('ai_email', demo_guest) == {}
     assert reference.topic_context('external_ai', public_user) == {}
     assert reference.topic_context('external_ai', demo_guest) == {}
+    assert reference.topic_context('external_connectors', guest) == {}
+    assert reference.topic_context('external_connectors', public_user) == {}
+    assert reference.topic_context('external_connectors', demo_guest) == {}
     assert reference.topic_context('ai_email', member) == {'email_address': 'ai@private.example'}
     assert reference.topic_context('external_ai', member)['mcp_url'] == 'https://private.example/mcp'
     assert reference.topic_context('external_ai', member)['skill_url'].endswith('/api/v1/client-skill.md')
+    assert reference.topic_context('external_ai', member)['connector_skill_url'].endswith('/api/v1/connector-skill.md')
+    assert reference.topic_context('external_connectors', member) == {
+        'connector_skill_url': 'https://private.example/api/v1/connector-skill.md',
+        'mcp_url': 'https://private.example/mcp',
+        'connection_name': 'private-site',
+    }
     assert all('private.example' not in topic.markdown + topic.text for topic in reference.topics().values())
     monkeypatch.setattr(CONFIG, 'AI_ENABLED', False)
     assert reference.topic_context('ai_email', member) == {}
     assert reference.topic_context('external_ai', member) == {}
+    assert reference.topic_context('external_connectors', member) == {}
     monkeypatch.setattr(CONFIG, 'AI_ENABLED', True)
     monkeypatch.setattr(CONFIG, 'AI_EMAIL_PUBLIC', {'enabled': False})
     monkeypatch.setattr(CONFIG, 'EXTERNAL_AI_ENABLED', False)
     assert reference.topic_context('ai_email', member) == {}
     assert reference.topic_context('external_ai', member) == {}
+    assert reference.topic_context('external_connectors', member) == {}
 
 
 class MemoryRedis:

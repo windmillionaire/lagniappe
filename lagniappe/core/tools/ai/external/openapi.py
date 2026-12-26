@@ -42,7 +42,9 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                 "summary": "Discover the external-agent API",
                 "description": (
                     "Start here when given only the versioned API base URL. Returns "
-                    "the authenticated OpenAPI, actor, tool-catalog, and plan URLs."
+                    "the current contract_version alongside authenticated OpenAPI, "
+                    "actor, tool-catalog, skill, and plan URLs. Discover contract_version "
+                    "dynamically from this endpoint or POST /api/v1/plans rather than hardcoding it."
                 ),
                 "tags": ["Discovery"],
                 "responses": {
@@ -68,6 +70,26 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                 "responses": {
                     "200": {
                         "description": "Canonical minimal client skill.",
+                        "content": {"text/markdown": {"schema": {"type": "string"}}},
+                    },
+                    "default": error_response,
+                },
+            }
+        },
+        "/api/v1/connector-skill.md": {
+            "get": {
+                "operationId": "downloadConnectorSkill",
+                "summary": "Download the deterministic connector builder skill",
+                "description": (
+                    "Returns a copyable runbook for AI-bootstrapped, deterministic-runtime "
+                    "external API connectors: MCP setup, primitive selection (including "
+                    "immutable TaskHistory patterns), dynamic contract_version discovery, "
+                    "quiet notify='on_failure' execution, and HTTP 422 draft cleanup."
+                ),
+                "tags": ["Discovery"],
+                "responses": {
+                    "200": {
+                        "description": "Canonical Connector Builder skill.",
                         "content": {"text/markdown": {"schema": {"type": "string"}}},
                     },
                     "default": error_response,

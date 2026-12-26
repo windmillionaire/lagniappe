@@ -36,8 +36,98 @@ if TYPE_CHECKING:
 
 REPORT_TABS = frozenset({"active", "executed", "answers"})
 IN_PROGRESS_STATUSES = frozenset({"pending", "running", "revising", "undoing"})
+CONNECTOR_QUIET_RETENTION_LIMIT = 20
+_CONNECTOR_PRUNE_MAX_SCAN = 250
 _REPORT_SCAN_BATCH_SIZE = 100
 _INLINE_CLEANUP_WORKERS = 6
+
+
+def is_quiet_connector_report(report: object) -> bool:
+    """Return True when ``report`` is an API plan submitted with notify='on_failure'."""
+    if getattr(report, "origin", None) != "api":
+        return False
+    manifest = getattr(report, "agent_manifest", None)
+    return isinstance(manifest, Mapping) and manifest.get("notify") == "on_failure"
+
+
+def is_routine_quiet_connector_report(report: object) -> bool:
+    """Return True for a cleanly executed quiet connector report (hidden by default in Executed)."""
+    return (
+        is_quiet_connector_report(report)
+        and getattr(report, "output_kind", None) == "proposal"
+        and getattr(report, "status", None) == "complete"
+    )
+
+
+def report_connector_name(report: object) -> str | None:
+    """Return the API key display label recorded on an API-origin report, if any."""
+    if getattr(report, "origin", None) != "api":
+        return None
+    manifest = getattr(report, "agent_manifest", None)
+    if not isinstance(manifest, Mapping):
+        return None
+    raw = manifest.get("credential_name")
+    return raw.strip() if isinstance(raw, str) and raw.strip() else None
+
+
+def prune_quiet_connector_reports(
+    user: User,
+    credential_id: str,
+    *,
+    keep: int = CONNECTOR_QUIET_RETENTION_LIMIT,
+) -> int:
+    """Keep the newest ``keep`` succeeded quiet reports per connector key; never prune failed or paused runs."""
+    clean_cred_id = str(credential_id or "").strip()
+    if not clean_cred_id or keep < 0:
+        return 0
+    raw_rows = []
+    cursor: str | None = None
+    while len(raw_rows) < _CONNECTOR_PRUNE_MAX_SCAN:
+        batch_limit = min(_REPORT_SCAN_BATCH_SIZE, _CONNECTOR_PRUNE_MAX_SCAN - len(raw_rows))
+        page = database_get.ai_reports(user, start_cursor=cursor, limit=batch_limit)
+        if not page.results:
+            break
+        raw_rows.extend(page.results)
+        cursor = page.next_cursor
+        if not cursor or len(page.results) < batch_limit:
+            break
+    if not raw_rows:
+        return 0
+
+    loaded = [
+        entity
+        for entity in Entities.fetch(*raw_rows, user, request=Fetch.direct())
+        if isinstance(entity, Entities.REPORT)
+    ]
+    matching = [
+        rep
+        for rep in loaded
+        if is_routine_quiet_connector_report(rep)
+        and not rep.pending
+        and isinstance(rep.agent_manifest, Mapping)
+        and rep.agent_manifest.get("credential_id") == clean_cred_id
+    ]
+    if len(matching) <= keep:
+        return 0
+
+    deleted = 0
+    for stale in matching[keep:]:
+        try:
+            outcome = delete_report_record(stale)
+            if outcome == agent_api_store.PLAN_OPERATION_COMMITTED:
+                deleted += 1
+        except Exception as error:
+            exceptions.capture(
+                error,
+                context={
+                    "operation": "connector-report-prune",
+                    "credential_id": clean_cred_id,
+                    "report_key": stale.urlsafe_key,
+                },
+            )
+    if deleted:
+        Entities.touch(user)
+    return deleted
 
 
 def report_tab(report: AIReport) -> str:
@@ -612,6 +702,7 @@ def delete_reports_for_tab(
     *,
     before: datetime | None = None,
     visible_keys: Iterable[str] = (),
+    include_connectors: bool = True,
 ) -> dict[str, object]:
     """Delete all eligible reports across all pages of one Plans & Reports tab."""
     if tab not in REPORT_TABS:
@@ -631,6 +722,12 @@ def delete_reports_for_tab(
         if not _is_owned_report(report, user):
             continue
         if report_tab(report) != tab:
+            continue
+        if (
+            tab == "executed"
+            and not include_connectors
+            and is_routine_quiet_connector_report(report)
+        ):
             continue
         if not _within_snapshot(
             report, before=normalized_before, visible_keys=visible_set

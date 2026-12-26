@@ -7,6 +7,7 @@ composing services or replacing their collaborators in tests.
 from .external.contracts import (
     answer_context as answer_context,
     client_skill_markdown as client_skill_markdown,
+    connector_skill_markdown as connector_skill_markdown,
     plan_contract as plan_contract,
     report_file_inventory as report_file_inventory,
     report_file_references as report_file_references,
@@ -76,6 +77,7 @@ __all__ = [
     "answer_context",
     "bind_upload_file_identities",
     "client_skill_markdown",
+    "connector_skill_markdown",
     "create_plan",
     "create_upload_sessions",
     "current_upload_batch_id",

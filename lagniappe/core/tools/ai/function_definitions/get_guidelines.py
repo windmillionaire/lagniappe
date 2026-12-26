@@ -9,6 +9,9 @@ if TYPE_CHECKING:
 from google.genai import types
 
 from lagniappe.core.tools.ai.debug import ai_debug
+from lagniappe.core.tools.ai.external.connector_guidance import (
+    EXTERNAL_CONNECTOR_GUIDELINES,
+)
 from lagniappe.core.tools.ai.guidelines import (
     CATEGORY_GENERATION_GUIDELINES,
     FORM_ENTITY_BOUNDARIES,
@@ -190,6 +193,13 @@ GUIDELINE_BUNDLES = {
             IMPORT_MIGRATION_GUIDELINES,
         ),
     },
+    "external_connector": {
+        "description": "Runbook for building deterministic, zero-AI external API connectors via MCP setup and /api/v1 runtime sync scripts.",
+        "sections": (
+            LAGNIAPPE_WORKSPACE_CONCEPTS,
+            EXTERNAL_CONNECTOR_GUIDELINES,
+        ),
+    },
 }
 
 
@@ -248,6 +258,7 @@ GET_GUIDELINES = types.FunctionDeclaration(
         "evidence-only questions do not need filing guidance. "
         "Include workspace_design when designing a new tracking setup from scratch. "
         "Include import_migration when migrating data from another tool or export folder. "
+        "Include external_connector when building a deterministic external API connector script. "
         "Use the other bundles for detailed rules about generated structure, form "
         "schemas, form submissions, page documents, file summaries, or action data."
     ),

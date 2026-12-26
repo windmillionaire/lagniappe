@@ -1,3 +1,5 @@
+{% import 'badge.html' as badges %}
+{% import 'common.html' as common %}
 {% import 'controls.html' as controls %}
 
 {% macro create_report() %}
@@ -73,11 +75,16 @@
   {% set report_has_more = reports.has_more_reports if reports.has_more_reports is defined else false %}
   {% set report_snapshot_at = reports.snapshot_at if reports.snapshot_at is defined else none %}
   {% set server_filtered = reports.server_filtered if reports.server_filtered is defined else false %}
+  {% set include_connectors = reports.include_connectors if reports.include_connectors is defined else false %}
+  {% set hidden_connector_count = reports.hidden_connector_count if reports.hidden_connector_count is defined else 0 %}
+  {% set connectors_param = "1" if include_connectors else none %}
   <div data-widget="ToolReportList"
        data-route='{{ url_for("internal.get", kind="tools") }}'
        data-visible="false"
        data-server-filtered="{{ server_filtered|yesno }}"
        data-has-more-reports="{{ report_has_more|yesno }}"
+       data-include-connectors="{{ include_connectors|yesno }}"
+       data-hidden-connector-count="{{ hidden_connector_count }}"
        {% if report_snapshot_at %}data-snapshot-at="{{ report_snapshot_at }}"{% endif %}
        {% if report_total is not none %}data-total-reports="{{ report_total }}"{% endif %}
        class="flex flex-col gap-3">
@@ -100,6 +107,11 @@
         </label>
       {% endfor %}
     </fieldset>
+    <div data-role="connector-reports-toggle"
+         class="flex items-center px-1"
+         hidden>
+      {{ common.checkbox("Show connector runs", checked=include_connectors, kind="default", role="show-connector-runs", text_class="text-xs text-base-medium") }}
+    </div>
     <p data-role="report-delete-result" role="status" class="text-sm text-base-dark" hidden></p>
     <div class="{{ styles.home.reportList }}">
       {% if not current_user.is_demo_guest %}
@@ -126,7 +138,7 @@
                   lp-control="previous"
                   aria-label="Previous page of reports"
                   title="Previous page of reports"
-                  data-route='{{ url_for("internal.get", kind="tools", cursor=None, filters=report_filters_param) }}'>
+                  data-route='{{ url_for("internal.get", kind="tools", cursor=None, filters=report_filters_param, connectors=connectors_param) }}'>
             {{ render_icon("back") }}
           </button>
         {% endif %}
@@ -136,7 +148,7 @@
                   lp-control="next"
                   aria-label="Next page of reports"
                   title="Next page of reports"
-                  data-route='{{ url_for("internal.get", kind="tools", cursor=reports.cursor, filters=report_filters_param) }}'>
+                  data-route='{{ url_for("internal.get", kind="tools", cursor=reports.cursor, filters=report_filters_param, connectors=connectors_param) }}'>
             {{ render_icon("next") }}
           </button>
         {% endif %}
@@ -210,6 +222,9 @@
   {% set stage_label = report_stage_label(report)|trim %}
   {% set operation_key = report.deferred_job.key if report.deferred_job else none %}
   {% set operation_status = report._operation_status|default(none) %}
+  {% set agent_manifest = report.agent_manifest if report.agent_manifest is defined and report.agent_manifest else {} %}
+  {% set connector_name = agent_manifest.get("credential_name") if report.origin == "api" else none %}
+  {% set is_quiet_connector = report.origin == "api" and agent_manifest.get("notify") == "on_failure" %}
   <li lp-entity
       lp-link
       data-key="{{ report.urlsafe_key }}"
@@ -219,6 +234,7 @@
       data-output-kind="{{ report.output_kind or '' }}"
       data-status="{{ report.status }}"
       data-pending="{{ report.pending|yesno }}"
+      data-quiet-connector="{{ is_quiet_connector|yesno }}"
       {% if operation_key %}
         data-operation="{{ operation_key }}"
         data-operation-revision="{{ operation_status.revision if operation_status else report.deferred_job.revision|default(0, true) }}"
@@ -243,7 +259,7 @@
           <div class="{{ styles.home.card.actions }}">{{ controls.delete(label='Delete ' ~ report.name) }}</div>
         {% endif %}
       </div>
-      {% if stage_label or report.origin == "automation" %}
+      {% if stage_label or report.origin == "automation" or connector_name %}
         <div class="flex flex-wrap items-center gap-1.5">
           {% if stage_label %}
             <span data-role="report-stage"
@@ -252,6 +268,8 @@
           {% if report.origin == "automation" %}
             <span data-role="report-origin-badge"
                   class="inline-flex w-fit items-center rounded-md border border-base-light/60 bg-base-bg px-2 py-0.5 text-xs font-medium text-base-medium">Automation</span>
+          {% elif connector_name %}
+            {{ badges.pill(connector_name, variant="neutral", role="report-origin-badge") }}
           {% endif %}
         </div>
       {% endif %}

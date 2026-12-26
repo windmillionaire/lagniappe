@@ -651,3 +651,40 @@ def test_import_migration_guideline_bundle_available_onsite_and_externally():
     assert ai_core._function_calls_require_thinking_escalation(
         [SimpleNamespace(name="get_guidelines", args={"task": "import_migration"})]
     )
+
+
+@pytest.mark.unit
+def test_external_connector_guideline_bundle_available_onsite_and_externally():
+    actor = SimpleNamespace()
+    assert "external_connector" in get_guidelines.GUIDELINE_BUNDLES
+    params = get_guidelines.GET_GUIDELINES.parameters.model_dump()
+    assert "external_connector" in params["properties"]["task"]["enum"]
+    assert "external_connector" in params["properties"]["tasks"]["items"]["enum"]
+
+    onsite, _ = functions.execute_registered_tool(
+        "get_guidelines", {"task": "external_connector"}, actor, external=False
+    )
+    external, _ = functions.execute_registered_tool(
+        "get_guidelines", {"task": "external_connector"}, actor, external=True
+    )
+    assert onsite == external
+    assert onsite["task"] == "external_connector"
+    text = onsite["guidelines"]
+    assert "Building a Deterministic External API Connector" in text
+    assert "TaskHistory" in text
+    assert "get_task_history" in text
+    assert 'notify: "on_failure"' in text
+    assert "DELETE /api/v1/plans/{id}" in text
+    assert "contract_version" in text
+    assert "24–48 hours" in text
+
+    combined, _ = functions.execute_registered_tool(
+        "get_guidelines",
+        {"tasks": ["external_connector", "report_actions"], "actions": ["create_task"]},
+        actor,
+        external=True,
+    )
+    assert combined["tasks"] == ["external_connector", "report_actions"]
+    assert "Building a Deterministic External API Connector" in combined["guidelines"]
+    assert "action_schema" in combined
+

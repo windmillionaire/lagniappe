@@ -161,16 +161,19 @@
       connections active until you revoke them.
     </p>
     <p>
-      If you generated a personal REST API key, revoke it separately with
-      <strong>Revoke API key</strong>. Regenerating the key immediately
-      invalidates the old one for every script or tool using it.
+      If you created named REST API keys, manage or revoke each key individually
+      under <strong>External agent API</strong> — revoking one key leaves your
+      other scripts and connectors working. You can also rename a key or switch
+      it between <strong>Require browser review</strong> and
+      <strong>Auto-execute safe plans</strong> in place without rotating its
+      secret.
     </p>
   </section>
 
   <section aria-labelledby="rest" class="space-y-4">
     {{ heading("Other HTTP clients", anchor="rest") }}
     {% call disclosure("REST API and client skill", "For scripts or assistants that make authenticated HTTP requests without MCP.", "configuration", "file", role="external-ai-skill-setup") %}
-      <p>In <strong>Account Settings → External agent API</strong>, select <strong>Generate API key</strong>. The full key is shown once — save it in your client’s secret store and keep it out of chats, shared documents, and source control.</p>
+      <p>In <strong>Account Settings → External agent API</strong>, create a named API key (up to 10 active keys per account, with configurable expiry and per-key automatic execution). The full secret is shown once — save it in your client’s secret store and keep it out of chats, shared documents, and source control.</p>
       <p>Have your client fetch the skill URL below using the key as a Bearer token; it documents the available API endpoints and schemas.</p>
       {% if show_connection_details %}
         {% set site_origin = ('https://' ~ CONFIG.CUSTOM_DOMAIN) if CONFIG.CUSTOM_DOMAIN else CONFIG.APP_URL %}
@@ -181,6 +184,21 @@
       {% else %}
         <p>Replace the placeholder host with your site’s web address:</p>
         {{ code('https://YOUR-LAGNIAPPE-SITE/api/v1/client-skill.md') }}
+      {% endif %}
+    {% endcall %}
+
+    {% call disclosure("Deterministic external API connectors", "Build zero-AI scheduled sync scripts using MCP for setup and a dedicated named API key at runtime.", "automations", "form", role="external-ai-connector-setup") %}
+      <p>Use your connected MCP assistant once with <code>get_guidelines(task="external_connector")</code> (or fetch the connector skill below with your Bearer API key) to inspect your workspace, create any needed Categories, Forms, Pages, or recurring Tasks behind normal browser review, and generate a standalone script with a local state database.</p>
+      <p>Dry-run the script first using a <strong>Require browser review</strong> key. Once verified, switch that key to <strong>Auto-execute safe plans</strong> in place and submit with <code>execute: true</code> and <code>notify: "on_failure"</code> so clean runs stay quiet and auto-prune past 20 per key, while pauses, failures, and HTTP <code>422</code> schema-drift errors alert you immediately.</p>
+      {% if show_connection_details %}
+        {% set site_origin = ('https://' ~ CONFIG.CUSTOM_DOMAIN) if CONFIG.CUSTOM_DOMAIN else CONFIG.APP_URL %}
+        <div>
+          <p class="text-sm font-semibold text-base-dark">Connector skill URL</p>
+          {{ code(site_origin.rstrip('/') ~ '/api/v1/connector-skill.md') }}
+        </div>
+      {% else %}
+        <p>Replace the placeholder host with your site’s web address:</p>
+        {{ code('https://YOUR-LAGNIAPPE-SITE/api/v1/connector-skill.md') }}
       {% endif %}
     {% endcall %}
   </section>

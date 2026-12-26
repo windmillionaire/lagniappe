@@ -1,6 +1,7 @@
 """External API plans."""
 
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, TypedDict
 
 if TYPE_CHECKING:
     from ....entities.entity import Entity
@@ -55,6 +56,8 @@ def create_plan(
     remote_mcp: bool = False,
     revises_plan_id: object = None,
     require_review: bool = False,
+    credential_id: str | None = None,
+    credential_name: str | None = None,
 ) -> AIReport:
     """Create a durable draft report without dispatching a provider job."""
     if revises_plan_id is not None and (not isinstance(revises_plan_id, str) or not revises_plan_id):
@@ -63,7 +66,7 @@ def create_plan(
     if _text_bytes(instructions) > MAX_INSTRUCTIONS_BYTES:
         raise exceptions.ValidationError("Instructions are too large.")
 
-    manifest = {
+    manifest: dict[str, object] = {
         "version": 1,
         "source": "remote_mcp" if remote_mcp else "api",
         "contract_version": CONTRACT_VERSION,
@@ -75,6 +78,10 @@ def create_plan(
     }
     if require_review:
         manifest["require_review"] = True
+    if not remote_mcp and isinstance(credential_id, str) and credential_id.strip():
+        manifest["credential_id"] = credential_id.strip()
+    if not remote_mcp and isinstance(credential_name, str) and credential_name.strip():
+        manifest["credential_name"] = credential_name.strip()
 
     report = Entities.REPORT.create(
         {
@@ -111,6 +118,9 @@ def submit_plan(
     name: object = None,
     instructions: object = None,
     require_review: object = None,
+    notify: object = None,
+    credential_id: str | None = None,
+    credential_name: str | None = None,
 ) -> AIReport:
     if getattr(report, "result", None):
         raise exceptions.ValidationError(
@@ -159,12 +169,16 @@ def submit_plan(
         and bool((report.agent_manifest or {}).get("require_review", False))
         != bool(require_review)
     )
+    desired_notify = notify if notify in {"always", "on_failure"} else None
+    current_notify = (report.agent_manifest or {}).get("notify") or "always"
+    notify_changed = desired_notify is not None and desired_notify != current_notify
     if report.status in {"draft", "ready"} or (
         report.output_kind == "answer" and report.status == "complete"
     ):
         if (
             not brief_changed
             and not review_changed
+            and not notify_changed
             and file_usage == (report.file_usage or [])
             and proposal_fingerprint(normalized)
             == proposal_fingerprint(report.proposal)
@@ -205,6 +219,14 @@ def submit_plan(
             manifest["require_review"] = True
         else:
             manifest.pop("require_review", None)
+    if desired_notify == "on_failure":
+        manifest["notify"] = "on_failure"
+    elif desired_notify == "always":
+        manifest.pop("notify", None)
+    if isinstance(credential_id, str) and credential_id.strip():
+        manifest["credential_id"] = credential_id.strip()
+    if isinstance(credential_name, str) and credential_name.strip():
+        manifest["credential_name"] = credential_name.strip()
     report.agent_manifest = manifest
     (save or Entities.save)(report)
     return report
@@ -246,9 +268,23 @@ def require_submission_available(report: AIReport) -> str:
     return reusable_status
 
 
+class _SubmitOptionalKwargs(TypedDict, total=False):
+    name: object
+    instructions: object
+    require_review: object
+    notify: object
+    credential_id: str
+    credential_name: str
+
+
 def submit_plan_request(
-    report: AIReport, user: User, data: dict[str, object], *,
-    request_id: str | None, draft_only: bool = False,
+    report: AIReport,
+    user: User,
+    data: dict[str, object],
+    *,
+    request_id: str | None,
+    draft_only: bool = False,
+    credential: Mapping[str, object] | None = None,
 ) -> AIReport:
     require_plan_access(report, user)
     plan_id = report.urlsafe_key
@@ -290,13 +326,47 @@ def submit_plan_request(
                 "Submission failed validation.",
                 details={"errors": validation_errors},
             )
+        quiet_submit = (
+            data.get("notify") == "on_failure" and data.get("execute") is True
+        )
         save = claimed_plan_save(
             report,
-            user=user, request_id=request_id,
+            user=user,
+            request_id=request_id,
             phase="submit",
             operation_id=operation_id,
             claim_token=claim_token,
+            suppress_publication_notification=quiet_submit,
         )
+        cred_id = (
+            str(credential.get("id"))
+            if isinstance(credential, Mapping)
+            and credential.get("legacy") is False
+            and isinstance(credential.get("id"), str)
+            and credential.get("id")
+            else None
+        )
+        cred_name = (
+            str(credential.get("name"))
+            if isinstance(credential, Mapping)
+            and credential.get("legacy") is False
+            and isinstance(credential.get("name"), str)
+            and credential.get("name")
+            else None
+        )
+        optional_kwargs: _SubmitOptionalKwargs = {}
+        if "name" in data:
+            optional_kwargs["name"] = data["name"]
+        if "instructions" in data:
+            optional_kwargs["instructions"] = data["instructions"]
+        if "require_review" in data:
+            optional_kwargs["require_review"] = data["require_review"]
+        if "notify" in data:
+            optional_kwargs["notify"] = data["notify"]
+        if cred_id is not None:
+            optional_kwargs["credential_id"] = cred_id
+        if cred_name is not None:
+            optional_kwargs["credential_name"] = cred_name
         try:
             submitted = submit_plan(
                 report,
@@ -305,13 +375,10 @@ def submit_plan_request(
                 contract_version=data.get("contract_version"),
                 file_usage=data.get("file_usage"),
                 save=save,
-                **{
-                    field: data[field]
-                    for field in ("name", "instructions", "require_review")
-                    if field in data
-                },
+                **optional_kwargs,
             )
-            notification_service.publish_plan_notification(submitted, user)
+            if not quiet_submit:
+                notification_service.publish_plan_notification(submitted, user)
         except exceptions.ValidationError as error:
             if report.status == reusable_status:
                 raise ExternalPlanError("plan_state_conflict", str(error)) from error

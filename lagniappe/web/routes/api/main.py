@@ -22,10 +22,12 @@ from lagniappe import CONFIG
 from lagniappe.core.definitions import Action, Fetch
 from lagniappe.core.entities import Entities
 from lagniappe.core.properties.ai_report_proposal import summarize_actions
+from lagniappe.core.tools import dates as core_dates
 from lagniappe.core.tools.ai import external_api
 from lagniappe.core.tools.ai.external import definitions
 from lagniappe.core.tools.ai.external.openapi import build_openapi_document
 from lagniappe.core.tools.ai import functions as ai_functions
+from lagniappe.core.tools.notifications import service as notification_service
 from lagniappe.core.tools.ai.function_definitions.get_document_images import (
     DOCUMENT_IMAGE_PATH_NAME_PATTERN,
     load_document_image_preview,
@@ -193,6 +195,7 @@ def _discovery_payload():
     return {
         "name": "Lagniappe External Agent API",
         "version": "v1",
+        "contract_version": external_api.CONTRACT_VERSION,
         "base_url": api_absolute_url(url_for("agent_api.api_index")).rstrip("/"),
         "openapi_url": api_absolute_url(url_for("agent_api.openapi_document")),
         "actor_url": api_absolute_url(url_for("agent_api.me")),
@@ -200,10 +203,12 @@ def _discovery_payload():
         "plans_url": api_absolute_url(url_for("agent_api.create_plan")),
         "answer_context_url": api_absolute_url(url_for("agent_api.answer_context")),
         "client_skill_url": api_absolute_url(url_for("agent_api.client_skill")),
+        "connector_skill_url": api_absolute_url(url_for("agent_api.connector_skill")),
         "authentication": "Authorization: Bearer <user API key>",
         "instructions": (
             "Read openapi_url before using or guessing resource paths, then call "
-            "actor_url to verify the user and capabilities."
+            "actor_url to verify the user and capabilities. Discover contract_version "
+            "dynamically from this endpoint or POST /api/v1/plans rather than hardcoding it."
         ),
     }
 
@@ -238,6 +243,22 @@ def client_skill() -> ResponseReturnValue:
     )
     response.headers["Content-Type"] = "text/markdown; charset=utf-8"
     response.headers["Content-Disposition"] = 'inline; filename="SKILL.md"'
+    return response
+
+
+@api.get("/connector-skill.md")
+@api_route
+def connector_skill() -> ResponseReturnValue:
+    """Return a copyable skill for building zero-AI deterministic external connectors."""
+    response = make_response(
+        external_api.connector_skill_markdown(
+            api_absolute_url(url_for("agent_api.api_index")).rstrip("/")
+        )
+    )
+    response.headers["Content-Type"] = "text/markdown; charset=utf-8"
+    response.headers["Content-Disposition"] = (
+        'inline; filename="CONNECTOR_SKILL.md"'
+    )
     return response
 
 
@@ -538,6 +559,155 @@ def list_plans() -> ResponseReturnValue:
     }
 
 
+def _named_credential_attribution() -> tuple[str | None, str | None]:
+    if getattr(g, "remote_mcp_authenticated", False):
+        return None, None
+    cred = getattr(g, "agent_api_key", None)
+    if not isinstance(cred, dict) or cred.get("legacy") is not False:
+        return None, None
+    cred_id = cred.get("id")
+    cred_name = cred.get("name")
+    return (
+        cred_id if isinstance(cred_id, str) and cred_id else None,
+        cred_name if isinstance(cred_name, str) and cred_name else None,
+    )
+
+
+def _connector_label(report=None, credential=None) -> str:
+    manifest = getattr(report, "agent_manifest", None) if report is not None else None
+    if isinstance(manifest, dict):
+        name = manifest.get("credential_name")
+        if isinstance(name, str) and name.strip():
+            return f"Connector '{name.strip()}'"
+    if isinstance(credential, dict) and credential.get("legacy") is False:
+        name = credential.get("name")
+        if isinstance(name, str) and name.strip():
+            return f"Connector '{name.strip()}'"
+    return "External plan"
+
+
+def _notify_connector_review_pause(actor, report, pause_reason: str) -> None:
+    prefix = _connector_label(report, getattr(g, "agent_api_key", None))
+    reason = " ".join(str(pause_reason or "").split())[:160]
+    body = f"{prefix} needs review: {reason}" if reason else f"{prefix} needs review."
+    try:
+        notification_service.create_ordinary_notification(
+            actor,
+            identifier=f"connector-review-{report.urlsafe_key}",
+            body=body,
+            target=report,
+        )
+    except Exception as error:
+        from lagniappe.core import exceptions
+
+        exceptions.capture(
+            error,
+            context={
+                "operation": "connector-review-pause-notify",
+                "report_key": getattr(report, "urlsafe_key", None),
+            },
+        )
+
+
+def _notify_connector_validation_failure(actor, error_summary: str) -> None:
+    cred_id, cred_name = _named_credential_attribution()
+    key_scope = cred_id or getattr(actor, "urlsafe_key", "actor")
+    label = cred_name or "API key"
+    try:
+        today = core_dates.user_today(actor).date().isoformat()
+    except Exception:
+        from datetime import UTC, datetime
+
+        today = datetime.now(UTC).date().isoformat()
+    detail = " ".join(str(error_summary or "").split())[:140]
+    body = (
+        f"Connector '{label}' failed validation: {detail}"
+        if detail
+        else f"Connector '{label}' failed validation."
+    )
+    try:
+        notification_service.create_ordinary_notification(
+            actor,
+            identifier=f"connector-validation-{key_scope}-{today}",
+            body=body,
+            target=None,
+        )
+    except Exception as error:
+        from lagniappe.core import exceptions
+
+        exceptions.capture(
+            error,
+            context={
+                "operation": "connector-validation-notify",
+                "credential_id": cred_id,
+            },
+        )
+
+
+def _first_validation_message(error: Exception) -> str:
+    details = getattr(error, "details", None)
+    if isinstance(details, dict):
+        errors = details.get("errors")
+        if isinstance(errors, list) and errors:
+            first = errors[0]
+            if isinstance(first, dict) and first.get("message"):
+                return str(first["message"])
+    return str(error)
+
+
+def _submit_with_connector_alerts(report, data: dict[str, object], *, draft_only: bool = False):
+    from lagniappe.core import exceptions
+    from lagniappe.core.tools.ai.external_operations import ExternalPlanError
+
+    is_quiet = data.get("notify") == "on_failure"
+    cred_id, _ = _named_credential_attribution()
+    try:
+        if cred_id is not None:
+            return external_api.submit_plan_request(
+                report,
+                g.agent_api_user,
+                data,
+                request_id=g.agent_api_request_id,
+                draft_only=draft_only,
+                credential=getattr(g, "agent_api_key", None),
+            )
+        return external_api.submit_plan_request(
+            report,
+            g.agent_api_user,
+            data,
+            request_id=g.agent_api_request_id,
+            draft_only=draft_only,
+        )
+    except ExternalPlanError as error:
+        if is_quiet and error.reason == "validation_failed":
+            _notify_connector_validation_failure(
+                g.agent_api_user, _first_validation_message(error)
+            )
+        raise
+    except (exceptions.AIException, exceptions.ValidationError) as error:
+        if is_quiet:
+            _notify_connector_validation_failure(g.agent_api_user, str(error))
+        raise
+
+
+def _validate_shortcut_notify(data: dict[str, object], error_code: str) -> None:
+    if "notify" not in data:
+        return
+    notify = data["notify"]
+    if not isinstance(notify, str) or notify not in definitions.NOTIFY_MODES:
+        raise APIProblem(
+            error_code,
+            "notify must be 'always' or 'on_failure'.",
+            422,
+        )
+    if notify == "on_failure" and data.get("execute") is not True:
+        raise APIProblem(
+            error_code,
+            "notify='on_failure' requires execute to be true.",
+            422,
+        )
+
+
 @api.post("/plans")
 @api_route
 def create_plan() -> ResponseReturnValue:
@@ -586,14 +756,27 @@ def create_plan() -> ResponseReturnValue:
             422,
             details={"path": "$.require_review", "expected": "boolean"},
         )
-    report = external_api.create_plan(
-        actor,
-        instructions=instructions,
-        name=name,
-        remote_mcp=bool(getattr(g, "remote_mcp_authenticated", False)),
-        revises_plan_id=data.get("revises_plan_id"),
-        require_review=require_review,
-    )
+    cred_id, cred_name = _named_credential_attribution()
+    if cred_id is not None or cred_name is not None:
+        report = external_api.create_plan(
+            actor,
+            instructions=instructions,
+            name=name,
+            remote_mcp=bool(getattr(g, "remote_mcp_authenticated", False)),
+            revises_plan_id=data.get("revises_plan_id"),
+            require_review=require_review,
+            credential_id=cred_id,
+            credential_name=cred_name,
+        )
+    else:
+        report = external_api.create_plan(
+            actor,
+            instructions=instructions,
+            name=name,
+            remote_mcp=bool(getattr(g, "remote_mcp_authenticated", False)),
+            revises_plan_id=data.get("revises_plan_id"),
+            require_review=require_review,
+        )
     return _plan_payload(report), 201
 
 
@@ -647,6 +830,7 @@ def _execution_allowed():
     return can_execute_external_plan(
         g.agent_api_user,
         remote_mcp=bool(getattr(g, "remote_mcp_authenticated", False)),
+        credential=getattr(g, "agent_api_key", None),
     )
 
 
@@ -687,6 +871,7 @@ def execute_plan(plan_id: str) -> ResponseReturnValue:
         expected_fingerprint=data["proposal_fingerprint"],
         remote_mcp=remote_mcp,
         external_execution=True,
+        credential=getattr(g, "agent_api_key", None),
     )
     if job is None:
         raise APIProblem("execution_unavailable", "Execution was not started.", 409)
@@ -880,19 +1065,14 @@ def submit_page_image(plan_id: str) -> ResponseReturnValue:
             "actions": [action],
         },
     }
+    _validate_shortcut_notify(data, "invalid_page_image")
     if not str(report.instructions or "").strip():
         submission["instructions"] = default_instructions
-    for field in ("require_review", "execute", "operation_id"):
+    for field in ("require_review", "execute", "operation_id", "notify"):
         if field in data:
             submission[field] = data[field]
 
-    submitted = external_api.submit_plan_request(
-        report,
-        g.agent_api_user,
-        submission,
-        request_id=g.agent_api_request_id,
-        draft_only=True,
-    )
+    submitted = _submit_with_connector_alerts(report, submission, draft_only=True)
     receipt = _submission_receipt(submitted)
     return _maybe_execute_submitted_plan(plan_id, submitted, data, receipt)
 
@@ -929,16 +1109,11 @@ def create_artifact(plan_id: str) -> ResponseReturnValue:
             }],
         },
     }
-    for field in ("require_review", "execute", "operation_id"):
+    _validate_shortcut_notify(data, "invalid_artifact")
+    for field in ("require_review", "execute", "operation_id", "notify"):
         if field in data:
             submission[field] = data[field]
-    submitted = external_api.submit_plan_request(
-        report,
-        g.agent_api_user,
-        submission,
-        request_id=g.agent_api_request_id,
-        draft_only=True,
-    )
+    submitted = _submit_with_connector_alerts(report, submission, draft_only=True)
     receipt = _submission_receipt(submitted)
     return _maybe_execute_submitted_plan(plan_id, submitted, data, receipt)
 
@@ -1014,19 +1189,14 @@ def update_artifact(plan_id: str) -> ResponseReturnValue:
             ],
         },
     }
+    _validate_shortcut_notify(data, "invalid_artifact")
     if not str(report.instructions or "").strip():
         submission["instructions"] = "Update interactive HTML artifact"
-    for field in ("require_review", "execute", "operation_id"):
+    for field in ("require_review", "execute", "operation_id", "notify"):
         if field in data:
             submission[field] = data[field]
 
-    submitted = external_api.submit_plan_request(
-        report,
-        g.agent_api_user,
-        submission,
-        request_id=g.agent_api_request_id,
-        draft_only=True,
-    )
+    submitted = _submit_with_connector_alerts(report, submission, draft_only=True)
     receipt = _submission_receipt(submitted)
     return _maybe_execute_submitted_plan(plan_id, submitted, data, receipt)
 
@@ -1121,7 +1291,9 @@ def execute_tool(plan_id: str, tool_name: str) -> ResponseReturnValue:
 
 
 def _maybe_execute_submitted_plan(plan_id: str, submitted, data: dict[str, object], receipt: dict[str, object]) -> dict[str, object]:
+    is_quiet = data.get("notify") == "on_failure"
     if data.get("execute") is True and submitted.output_kind == "proposal":
+        from lagniappe.core import exceptions
         from lagniappe.core.tools.ai.auto_execute import (
             experiments_execution_allowed,
             plan_requires_review,
@@ -1131,10 +1303,13 @@ def _maybe_execute_submitted_plan(plan_id: str, submitted, data: dict[str, objec
         )
 
         if not _execution_allowed():
+            reason = "Automatic plan execution is not enabled for this connection."
             receipt["execution"] = {
                 "started": False,
-                "reason": "Automatic plan execution is not enabled for this connection.",
+                "reason": reason,
             }
+            if is_quiet:
+                _notify_connector_review_pause(g.agent_api_user, submitted, reason)
         else:
             remote_mcp = bool(getattr(g, "remote_mcp_authenticated", False))
             is_experiments = experiments_execution_allowed(
@@ -1145,15 +1320,27 @@ def _maybe_execute_submitted_plan(plan_id: str, submitted, data: dict[str, objec
             )
             if pause_reason:
                 receipt["execution"] = {"started": False, "reason": pause_reason}
+                if is_quiet:
+                    _notify_connector_review_pause(
+                        g.agent_api_user, submitted, pause_reason
+                    )
             else:
-                job, _notification = request_execution(
-                    submitted,
-                    g.agent_api_user,
-                    operation_id=str(data["operation_id"]),
-                    expected_fingerprint=str(receipt["proposal_fingerprint"] or ""),
-                    remote_mcp=remote_mcp,
-                    external_execution=True,
-                )
+                try:
+                    job, _notification = request_execution(
+                        submitted,
+                        g.agent_api_user,
+                        operation_id=str(data["operation_id"]),
+                        expected_fingerprint=str(receipt["proposal_fingerprint"] or ""),
+                        remote_mcp=remote_mcp,
+                        external_execution=True,
+                        credential=getattr(g, "agent_api_key", None),
+                    )
+                except exceptions.ValidationError as error:
+                    if is_quiet:
+                        _notify_connector_review_pause(
+                            g.agent_api_user, submitted, str(error)
+                        )
+                    raise
                 if job is None:
                     raise APIProblem("execution_unavailable", "Execution was not started.", 409)
                 refreshed = _load_plan(plan_id)
@@ -1172,8 +1359,6 @@ def submit_plan(plan_id: str) -> ResponseReturnValue:
     report = _load_plan(plan_id)
     external_api.require_submission_available(report)
     data = json_body()
-    submitted = external_api.submit_plan_request(
-        report, g.agent_api_user, data, request_id=g.agent_api_request_id,
-    )
+    submitted = _submit_with_connector_alerts(report, data)
     receipt = _submission_receipt(submitted)
     return _maybe_execute_submitted_plan(plan_id, submitted, data, receipt)

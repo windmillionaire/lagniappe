@@ -3240,3 +3240,168 @@ def _real_normalize_with_details(value, hash_details_fn, resolved_details):
     if not replacements:
         return value
     return ai_refs._replace_hash_references(value, replacements)
+
+
+@pytest.mark.unit
+def test_named_multi_key_credentials_cap_expiry_updates_and_daily_last_used(monkeypatch):
+    now = datetime(2026, 12, 26, 12, tzinfo=UTC)
+    user = _test_user("multi-key-owner")
+    rows = {}
+    touches = []
+
+    def create_row(identifier, user_key, **values):
+        assert identifier not in rows
+        row = {
+            **values,
+            "credential_id": identifier,
+            "user": user_key,
+            "generation": 1,
+            "last_used_at": None,
+            "active": True,
+            "legacy": False,
+        }
+        rows[identifier] = row
+        return row
+
+    def update_row(identifier, user_key, *, name=None, execution_policy=None):
+        row = rows.get(identifier)
+        if not row or row["user"] != user_key or not row["active"] or row.get("legacy") is not False:
+            return None
+        if name is not None:
+            row["name"] = name
+        if execution_policy is not None:
+            row["execution_policy"] = execution_policy
+        row["generation"] += 1
+        return row
+
+    def revoke_row(identifier, user_key, *, revoked_at):
+        row = rows.get(identifier)
+        if not row or row["user"] != user_key:
+            return None
+        row["active"] = False
+        row["revoked_at"] = revoked_at
+        row["generation"] += 1
+        row.pop("token_digest", None)
+        return row
+
+    def touch_row(identifier, user_key, *, used_at, min_interval):
+        row = rows.get(identifier)
+        if not row or row["user"] != user_key or not row["active"] or row.get("legacy") is not False:
+            return False
+        prev = row.get("last_used_at")
+        if prev is not None and used_at - prev < min_interval:
+            return False
+        row["last_used_at"] = used_at
+        touches.append((identifier, used_at))
+        return True
+
+    monkeypatch.setattr(credential_store, "create_credential", create_row)
+    monkeypatch.setattr(credential_store, "update_credential", update_row)
+    monkeypatch.setattr(credential_store, "revoke_credential", revoke_row)
+    monkeypatch.setattr(credential_store, "touch_credential_last_used", touch_row)
+    monkeypatch.setattr(credential_store, "get_credential", lambda ident: rows.get(ident))
+    monkeypatch.setattr(
+        credential_store,
+        "list_credentials",
+        lambda ukey: [row for row in rows.values() if row["user"] == ukey],
+    )
+    monkeypatch.setattr(agent_auth.Entities, "fetch_one", lambda ident, request: user)
+    monkeypatch.setattr(CONFIG, "SECRET_KEY", "multi-key-secret")
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+
+    token_a, meta_a = agent_auth.create_credential(
+        user, name="Toolbox sync", expiry_preset="never", execution_policy="safe_auto_execute", now=now
+    )
+    token_b, meta_b = agent_auth.create_credential(
+        user, name="Manual CLI", expiry_preset="30d", execution_policy="review_only", now=now + timedelta(seconds=1)
+    )
+    assert meta_a["id"] != meta_b["id"]
+    assert meta_a["expires_at"] is None
+    assert meta_a["execution_policy"] == "safe_auto_execute"
+    assert meta_b["execution_policy"] == "review_only"
+    assert len(agent_auth.list_credentials(user, now=now)) == 2
+
+    # Never-expiring key remains valid years later; 30d key expires after 30 days.
+    far_future = now + timedelta(days=400)
+    authed_user, authed_meta = agent_auth.authenticate_credential(token_a, now=far_future)
+    assert authed_user is user
+    assert authed_meta["last_used_at"] == far_future.isoformat()
+    assert len(touches) == 1
+
+    # Second auth within 24h does not rewrite last_used_at; auth after 24h does.
+    agent_auth.authenticate_credential(token_a, now=far_future + timedelta(hours=2))
+    assert len(touches) == 1
+    agent_auth.authenticate_credential(token_a, now=far_future + timedelta(hours=25))
+    assert len(touches) == 2
+
+    with pytest.raises(agent_auth.AgentAPICredentialError, match="expired"):
+        agent_auth.authenticate_credential(token_b, now=now + timedelta(days=31))
+
+    # In-place rename and policy toggle keep the same token working.
+    updated = agent_auth.update_credential(
+        user, meta_a["id"], name="Toolbox daily", execution_policy="review_only", now=now
+    )
+    assert updated["name"] == "Toolbox daily"
+    assert updated["execution_policy"] == "review_only"
+    assert agent_auth.authenticate_credential(token_a, now=now)[1]["execution_policy"] == "review_only"
+
+    # Individual revocation isolates keys.
+    agent_auth.revoke_credential_by_id(user, meta_b["id"], now=now)
+    with pytest.raises(agent_auth.AgentAPICredentialError):
+        agent_auth.authenticate_credential(token_b, now=now)
+    assert agent_auth.authenticate_credential(token_a, now=now)[0] is user
+
+    # Cap at 10 active keys.
+    for idx in range(9):
+        agent_auth.create_credential(user, name=f"Key {idx}", expiry_preset="90d", now=now)
+    assert len(agent_auth.list_credentials(user, now=now)) == 10
+    with pytest.raises(agent_auth.AgentAPICredentialError, match="at most 10"):
+        agent_auth.create_credential(user, name="Key overflow", now=now)
+
+    # Legacy single-key record is visible in list_credentials, rejects edit, and can be revoked by id.
+    legacy_id = agent_auth.credential_id(user)
+    rows[legacy_id] = {
+        "credential_id": legacy_id,
+        "user": user.key,
+        "generation": 1,
+        "token_digest": "legacy-digest",
+        "display_prefix": f"lgn_{legacy_id[:8]}…",
+        "issued_at": now,
+        "expires_at": now + timedelta(days=10),
+        "active": True,
+    }
+    with pytest.raises(agent_auth.AgentAPICredentialError, match="Legacy"):
+        agent_auth.update_credential(user, legacy_id, name="Nope", now=now)
+    revoked_legacy = agent_auth.revoke_credential_by_id(user, legacy_id, now=now)
+    assert revoked_legacy["active"] is False
+
+
+@pytest.mark.unit
+def test_connector_skill_markdown_covers_two_phase_workflow_and_invariants():
+    from lagniappe.core.tools.ai.external.connector_guidance import (
+        EXTERNAL_CONNECTOR_GUIDELINES,
+        connector_skill_markdown,
+    )
+
+    skill = connector_skill_markdown("https://workspace.example.test/api/v1")
+    assert "name: lagniappe-connector" in skill
+    assert "https://workspace.example.test/api/v1" in skill
+    assert "$LAGNIAPPE_API_KEY" in skill
+    assert EXTERNAL_CONNECTOR_GUIDELINES in skill
+    for marker in (
+        "Phase 1",
+        "Phase 2",
+        "TaskHistory",
+        "readonly = True",
+        "24–48 hours",
+        "get_task_history",
+        "contract_version",
+        'notify: "on_failure"',
+        "DELETE /api/v1/plans/{id}",
+        "safe_auto_execute",
+        "review_only",
+    ):
+        assert marker in skill
+
+

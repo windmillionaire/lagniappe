@@ -22,6 +22,7 @@ class ObjectSchema(TypedDict):
 
 
 CONTRACT_VERSION = 12
+NOTIFY_MODES = ("always", "on_failure")
 MAX_INSTRUCTIONS_BYTES = 65536
 MAX_PROPOSAL_BYTES = 1024 * 1024
 MAX_PLAN_TOOL_CALLS = 100
@@ -85,6 +86,15 @@ def _plan_execution_properties() -> dict[str, dict[str, object]]:
             "type": "string",
             "pattern": r"^[A-Za-z0-9._-]{1,128}$",
             "description": "Stable client operation ID (1–128 ASCII letters, digits, dots, underscores, or hyphens) when execute is true.",
+        },
+        "notify": {
+            "type": "string",
+            "enum": list(NOTIFY_MODES),
+            "description": (
+                "Notification mode when execute is true: 'always' (default) or "
+                "'on_failure' to suppress notifications on clean auto-execution while "
+                "alerting on browser-review pauses, async failures, and validation drift."
+            ),
         },
     }
 

@@ -45,6 +45,7 @@ from .definitions import (
     MAX_PLAN_NAME_CHARACTERS,
     MAX_PROPOSAL_BYTES,
     MAX_VALIDATION_ERRORS,
+    NOTIFY_MODES,
     REFERENCE_FIELDS,
     _text_bytes,
     submission_request_schema,
@@ -142,6 +143,25 @@ def submission_validation_errors(data: object, report: AIReport, user: User) -> 
                     "code": "invalid_execution",
                     "path": "$.execute",
                     "message": "execute cannot be true when require_review is true.",
+                }
+            )
+    if "notify" in data:
+        notify = data["notify"]
+        if not isinstance(notify, str) or notify not in NOTIFY_MODES:
+            errors.append(
+                {
+                    "code": "enum",
+                    "path": "$.notify",
+                    "message": "notify must be 'always' or 'on_failure'.",
+                    "expected": list(NOTIFY_MODES),
+                }
+            )
+        elif notify == "on_failure" and data.get("execute") is not True:
+            errors.append(
+                {
+                    "code": "invalid_notify",
+                    "path": "$.notify",
+                    "message": "notify='on_failure' requires execute to be true.",
                 }
             )
 

@@ -618,7 +618,7 @@ def test_site_policy_closes_oauth_discovery_and_external_routes(pilot, monkeypat
     monkeypatch.setattr(CONFIG, flag, False)
     assert _open(pilot, "GET", "/.well-known/oauth-authorization-server").status_code == 404
     assert _open(pilot, "GET", "/oauth/connection").status_code == 404
-    for path in ("/api/v1/", "/api/v1/client-skill.md", "/api/v1/actor"):
+    for path in ("/api/v1/", "/api/v1/client-skill.md", "/api/v1/connector-skill.md", "/api/v1/actor"):
         response = _open(pilot, "GET", path, headers={"Authorization": "Bearer previously-issued"})
         assert response.status_code == 403
         assert response.json["error"]["code"] == "external_ai_disabled"
@@ -636,6 +636,7 @@ def test_external_ai_manual_shows_connection_details_only_to_eligible_readers(pi
     assert 'data-role="external-ai-account-details"' in text
     assert "https://pilot.run.app/mcp" in text
     assert "https://workspace.example.test/api/v1/client-skill.md" in text
+    assert "https://workspace.example.test/api/v1/connector-skill.md" in text
     assert (
         "codex mcp add cwright-mcp --url https://pilot.run.app/mcp "
         "--oauth-client-id lagniappe-codex"
@@ -677,6 +678,7 @@ def test_external_ai_manual_shows_connection_details_only_to_eligible_readers(pi
         assert "https://workspace.example.test" not in response.text
         assert "another-mcp" not in response.text
         assert "/api/v1/client-skill.md" in response.text
+        assert "/api/v1/connector-skill.md" in response.text
         assert (
             "codex mcp add lagniappe-remote --url https://MCP-ENDPOINT/mcp "
             "--oauth-client-id lagniappe-codex"

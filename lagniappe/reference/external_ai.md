@@ -19,6 +19,7 @@ keywords:
   - artifact
   - answer question
 related:
+  - external_connectors
   - ai_tools
   - html_artifacts
   - permissions
@@ -37,16 +38,16 @@ Both `AI_ENABLED` and `EXTERNAL_AI_ENABLED` must be enabled on the installation,
 - Supports **6** separately revocable OAuth clients: **ChatGPT**, **Codex**, **Antigravity**, **Claude**, **Claude Code**, and **Pi**. Dynamic Client Registration (DCR) is **not** supported — use the REST API with a personal API key for other clients.
 - Access tokens last **8 hours** and refresh tokens last **30 days**. Signing out of Lagniappe in the browser does **not** disconnect OAuth clients — review or disconnect anytime under **Navigation menu → Account Settings → Manage AI connections** (**Revoke ... access**).
 
-### REST API (API key)
+### REST API (Named API keys)
 
-- Open **Navigation menu → Account Settings → External agent API** and click **Generate API key** (**Regenerate API key** / **Revoke API key** once active). Each user has **1 active key** (`lgn_` prefix, shown once, expires after **30 days**, up to **5 generate/revoke changes per hour**, Bearer authentication only).
-- Point HTTP-capable tools to `/api/v1/client-skill.md` (requires your Bearer API key). Store API keys in secret configuration, never in shared prompts or repository files.
+- Open **Navigation menu → Account Settings → External agent API** to create up to **10 named active keys** (`lgn_` prefix, shown once, configurable expiry of **30 days**, **90 days**, **1 year**, or **No expiry**, up to **20 key changes per hour**, Bearer authentication only). You can rename keys, toggle per-key automatic execution, or revoke individual keys without rotating other integrations.
+- Point HTTP-capable assistants to `/api/v1/client-skill.md` (requires your Bearer API key) or read `contract_version` from `GET /api/v1`. For standalone zero-AI sync scripts, see [External API Connectors](/help/external_connectors) and `/api/v1/connector-skill.md`. Store API keys in secret configuration, never in shared prompts or repository files.
 
 ## Read-only tools vs. Plans and automatic execution
 
 - **Plan-free read-only queries**: Ordinary questions and lookups run directly without creating a saved Plan across **23 read-only tools** on Remote MCP (**24** on REST, including `get_entity`) — covering `search_entities`, `get_entities`, `get_file`, `get_document_images`, `get_page_details`, `get_page_tasks`, `get_task_history`, `get_my_tasks`, `get_notes`, `query_workspace_filter`, `list_saved_filters`, `run_saved_filter`, `get_schema`, `get_guidelines`, `preview_form_schema_update`, and `get_help` — plus `answer_question` and `get_actor`.
 - **Plans, artifacts, and revisions**: Workspace changes (including Project documents, Note edits/deletes, and `reopen_task`), saved answers, page images, file uploads, and [Interactive HTML Artifacts](/help/html_artifacts) use Plan tools (`start_plan`, `get_plan`, `list_plans`, `delete_plan`, `submit_plan`, `create_artifact` and `update_artifact` — both supporting `require_review`, `execute`, and `operation_id`, `page_image`, `upload_files` / `prepare_file_uploads` + `finalize_file_uploads`, and `execute_plan`). Ready API-origin plans can be revised either through your assistant via `submit_plan` or directly in the Lagniappe browser UI via **Revise Plan** (when you hold **Create** AI access); use `revises_plan_id` for post-execution corrective plans.
-- **Automatic execution**: When both site-wide **Allow automatic plan execution** and your [User Settings](/help/user_settings) preference are enabled, safe plans can run automatically — while form schema updates, record deletions, removing or replacing an existing Page Image, updating a published public HTML artifact, review items, flagged issues, and plans marked `require_review: true` still pause for browser review.
+- **Automatic execution and quiet connector runs**: When site-wide **Allow automatic plan execution** is enabled, your [User Settings](/help/user_settings) default governs on-site plans and Remote MCP, while each named REST API key has its own independent **Require browser review** / **Auto-execute safe plans** policy (automated scripts can also pass `notify: "on_failure"` with `execute: true` to stay silent on clean runs and alert only on pauses, failures, or `422` validation errors). Form schema updates, record deletions, removing or replacing an existing Page Image, updating a published public HTML artifact, review items, flagged issues, and plans marked `require_review: true` always pause for browser review.
 
 ## Permissions, rate limits, and plan caps
 
