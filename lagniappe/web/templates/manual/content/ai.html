@@ -127,7 +127,7 @@
     <dl class="space-y-4">
       {{ fact("home", "page", "On Home", "With Create access, check Run safe changes automatically for that request (Account Settings sets your default). Clear the box whenever you want to review a plan first.") }}
       {{ fact("automations", "project", "In an automation", "Each automation has its own run mode: Answer only, Review plan first, or Auto-run safe changes when available.") }}
-      {{ fact("integration", "form", "In a connected assistant", "Your account preference lets MCP and API clients execute eligible plans directly, though a client can still request browser review.") }}
+      {{ fact("integration", "form", "In a connected assistant", "Your account preference lets Remote MCP clients execute eligible plans directly, while each named REST API key carries its own review or auto-execute setting; any client can still request browser review.") }}
       {{ fact("email", "user", "By email", "Proposals submitted by email always wait for you to sign in, review the plan, and execute it.") }}
     </dl>
     {% call callout("tip") %}

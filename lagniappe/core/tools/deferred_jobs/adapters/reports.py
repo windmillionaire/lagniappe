@@ -332,6 +332,36 @@ class AIReportAdapter(DeferredJobAdapter):
             )
 
             automation_completion.on_report_failed(report, str(error))
+        elif (
+            getattr(report, "origin", "web") == "api"
+            and isinstance(manifest := getattr(report, "agent_manifest", None), dict)
+            and manifest.get("notify") == "on_failure"
+        ):
+            from lagniappe.core.tools.notifications import service as notification_service
+
+            cred_name = manifest.get("credential_name")
+            prefix = (
+                f"Connector '{cred_name}'"
+                if isinstance(cred_name, str) and cred_name.strip()
+                else "External plan"
+            )
+            detail = " ".join(str(error or "").split())[:140]
+            body = f"{prefix} execution failed: {detail}" if detail else f"{prefix} execution failed."
+            try:
+                notification_service.create_ordinary_notification(
+                    context.actor,
+                    identifier=f"connector-fail-{report.urlsafe_key}",
+                    body=body,
+                    target=report,
+                )
+            except Exception as notify_error:
+                exceptions.capture(
+                    notify_error,
+                    context={
+                        "operation": "connector-fail-notify",
+                        "report_key": report.urlsafe_key,
+                    },
+                )
 
     def terminal_message(self, context: DeferredJobContext, *, succeeded: bool, error: BaseException | str | None = None) -> str:
         if context.job.status in {"cancelled", "superseded"}:
@@ -591,9 +621,11 @@ class ReportExecutionAdapter(DeferredJobAdapter):
                 if reload_actor
                 else context.actor
             )
+            raw_cred_id = context.parameters.get("credential_id")
             if not can_execute_external_plan(
                 actor,
                 remote_mcp=bool(context.parameters.get("remote_mcp")),
+                credential_id=raw_cred_id if isinstance(raw_cred_id, str) else None,
             ):
                 raise exceptions.ValidationError(
                     "Automatic plan execution is no longer allowed for this actor."
@@ -649,6 +681,36 @@ class ReportExecutionAdapter(DeferredJobAdapter):
             )
 
             automation_completion.on_report_failed(report, str(error))
+        elif (
+            getattr(report, "origin", "web") == "api"
+            and isinstance(manifest := getattr(report, "agent_manifest", None), dict)
+            and manifest.get("notify") == "on_failure"
+        ):
+            from lagniappe.core.tools.notifications import service as notification_service
+
+            cred_name = manifest.get("credential_name")
+            prefix = (
+                f"Connector '{cred_name}'"
+                if isinstance(cred_name, str) and cred_name.strip()
+                else "External plan"
+            )
+            detail = " ".join(str(error or "").split())[:140]
+            body = f"{prefix} execution failed: {detail}" if detail else f"{prefix} execution failed."
+            try:
+                notification_service.create_ordinary_notification(
+                    context.actor,
+                    identifier=f"connector-fail-{report.urlsafe_key}",
+                    body=body,
+                    target=report,
+                )
+            except Exception as notify_error:
+                exceptions.capture(
+                    notify_error,
+                    context={
+                        "operation": "connector-fail-notify",
+                        "report_key": report.urlsafe_key,
+                    },
+                )
 
     def cleanup(self, context: DeferredJobContext, *, terminal: bool) -> None:
         if not terminal:
@@ -679,6 +741,29 @@ class ReportExecutionAdapter(DeferredJobAdapter):
             )
 
             automation_completion.on_report_settled(report)
+        elif (
+            getattr(report, "origin", "web") == "api"
+            and getattr(context.job, "status", None) == DeferredJobStatus.SUCCEEDED.value
+            and isinstance(manifest := getattr(report, "agent_manifest", None), dict)
+            and manifest.get("notify") == "on_failure"
+            and isinstance(cred_id := manifest.get("credential_id"), str)
+            and cred_id.strip()
+        ):
+            from lagniappe.core.tools.ai.report_history import (
+                prune_quiet_connector_reports,
+            )
+
+            try:
+                prune_quiet_connector_reports(context.actor, cred_id)
+            except Exception as prune_error:
+                exceptions.capture(
+                    prune_error,
+                    context={
+                        "operation": "connector-report-prune",
+                        "report_key": report.urlsafe_key,
+                        "credential_id": cred_id,
+                    },
+                )
 
     def terminal_message(self, context: DeferredJobContext, *, succeeded: bool, error: BaseException | str | None = None) -> str:
         if succeeded:

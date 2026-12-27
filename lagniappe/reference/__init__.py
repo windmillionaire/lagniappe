@@ -324,12 +324,21 @@ def topic_context(topic_id: str, user: object | None = None) -> dict[str, str]:
         public = CONFIG.AI_EMAIL_PUBLIC
         if CONFIG.AI_ENABLED and public.get("enabled"):
             return {"email_address": public["addresses"]["ai"]}
-    if topic_id == "external_ai" and is_managed:
+    if topic_id in ("external_ai", "external_connectors") and is_managed:
         from lagniappe import CONFIG
 
-        if CONFIG.AI_ENABLED and CONFIG.EXTERNAL_AI_ENABLED:
+        if CONFIG.EXTERNAL_AI_ENABLED:
             origin = f"https://{CONFIG.CUSTOM_DOMAIN}" if CONFIG.CUSTOM_DOMAIN else CONFIG.APP_URL
-            context = {"skill_url": f"{origin.rstrip('/')}/api/v1/client-skill.md"}
+            base = origin.rstrip("/")
+            if topic_id == "external_ai":
+                context = {
+                    "skill_url": f"{base}/api/v1/client-skill.md",
+                    "connector_skill_url": f"{base}/api/v1/connector-skill.md",
+                }
+            else:
+                context = {
+                    "connector_skill_url": f"{base}/api/v1/connector-skill.md",
+                }
             if CONFIG.MCP_RESOURCE:
                 context.update(mcp_url=CONFIG.MCP_RESOURCE, connection_name=CONFIG.MCP_NAME)
             return context

@@ -26,11 +26,21 @@ Use the sibling guides for transport specifics and client examples:
 - **Review and execution boundary:** By default, submitted proposals pause in
   `ready` state for authenticated browser review and execution.
 - **Opt-in auto-execution:** When an Administrator enables **Allow automatic
-  plan execution** (`AI_AUTO_EXECUTE`) and a non-public user opts in
-  (`User.allow_auto_execute`), REST API keys and remote MCP connections receive
-  `capabilities.execute_plan: true` and may execute safe submitted proposals via
-  `POST /api/v1/plans/{plan_id}/execute` (or one-step `submit_plan` with
-  `execute: true` and a stable `operation_id`).
+  plan execution** (`AI_AUTO_EXECUTE`), auto-execution eligibility is evaluated
+  per channel:
+  - `User.allow_auto_execute` governs on-site plans, Remote MCP connections, and
+    legacy single-key API rows.
+  - Each named REST API key carries its own independent `execution_policy`
+    (`review_only` default or `safe_auto_execute`), toggleable in place without
+    rotating the secret.
+  - Eligible connections receive `capabilities.execute_plan: true` and may
+    execute safe submitted proposals via `POST /api/v1/plans/{plan_id}/execute`
+    (or one-step `submit_plan` / `create_artifact` / `update_artifact` /
+    `page_image` with `execute: true` and a stable `operation_id`).
+  - For named API keys, `DeferredJobSpec.parameters` records `credential_id` so
+    `ReportExecutionAdapter._authorize_execution_policy` re-verifies that the
+    specific key is still active, unexpired, and `safe_auto_execute` when the
+    deferred worker runs.
 - **Always review-gated on standard auto-execution:** Proposals containing
   `update_form_schema`, any delete action (`delete_page`, `delete_task`,
   `delete_category`, `delete_project`, `delete_model_task`, `delete_file`),
@@ -43,18 +53,20 @@ Use the sibling guides for transport specifics and client examples:
 
 ## Installation policy and access paths
 
-| Installation choice | Available AI entry points |
+| Installation choice | Available AI & external entry points |
 | --- | --- |
-| `AI_ENABLED: false` | No built-in generation, external API/skill, or MCP access. |
+| `AI_ENABLED: false`, `EXTERNAL_AI_ENABLED: false` | No built-in generation, external API/skill, or MCP access. |
+| `AI_ENABLED: false`, `EXTERNAL_AI_ENABLED: true` | Zero-Vertex-AI external mode: named REST API keys, `/api/v1`, skills, Remote MCP, Home **Plans & Reports** (without on-site prompt composer/Automations), and Admin **Allow automatic plan execution** without model pickers. |
 | `AI_ENABLED: true`, `EXTERNAL_AI_ENABLED: false` | Built-in AI under normal per-user entitlements; no external API/skill or MCP access. |
 | Both enabled | Built-in AI plus permission-bounded external access; setup manages the optional Cloud Run MCP service. |
 
-External access does not require a user's site-funded AI entitlement because the
-client supplies its own model and tokens. Disabling external AI blocks existing
-credentials and new connections while retaining cloud resources and records for
-re-enabling; revoke credentials explicitly to invalidate them permanently.
-Saved reports and provider-free browser review/execution remain available within
-normal permissions even when generation is disabled.
+External access is independent of both built-in `AI_ENABLED` and a user's
+site-funded AI entitlement because external clients supply their own model (or
+run deterministic scripts with zero AI tokens). Disabling `EXTERNAL_AI_ENABLED`
+blocks existing credentials and new connections while retaining cloud resources
+and records for re-enabling; revoke credentials explicitly to invalidate them
+permanently. Saved reports and provider-free browser review/execution remain
+available within normal permissions even when generation is disabled.
 
 Direct REST clients authenticate with a per-user bearer API key; remote MCP
 clients authorize via OAuth against the installation's Cloud Run `/mcp` URL
@@ -63,9 +75,16 @@ Claude Code, and Pi).
 
 ## Security model
 
-- **API keys:** One active key per user; generating a new key immediately
-  invalidates the prior key. Keys expire after 30 days, can be revoked in
-  Settings, are shown once at creation, and are stored as SHA-256 digests.
+- **API keys:** Up to **10 active named keys** per managed user, managed inline
+  in Settings (`GET/POST /me/api-keys`, `PATCH/DELETE /me/api-keys/<key_id>`,
+  20/hour rate limit; legacy `/me/api-key` remains supported). Keys support
+  expiry presets (`30d` default, `90d`, `1y`, or `never`), independent
+  `review_only` / `safe_auto_execute` policies, in-place rename and policy
+  toggling without rotating the secret, coarse 24-hour `last_used_at` tracking,
+  one-time secret display, and SHA-256 digest storage. Legacy single-key rows
+  remain valid until expired or revoked. `GET /api/v1/me` projects
+  `actor.credential` strictly to its 5 wire-schema fields (`active`,
+  `display_prefix`, `issued_at`, `expires_at`, `generation`).
 - **Transport auth:** `/api` and `/api/v1` accept `Authorization: Bearer ...`
   only (no cookie fallback; blueprints are CSRF-exempt). The remote MCP envelope
   additionally requires a verified Google workload identity and dedicated
@@ -100,10 +119,13 @@ discovery, OpenAPI, and the tool catalog once per client run and reuse them in
 memory (not as a persistent HTTP cache); always refresh the current Plan
 contract after uploads and immediately before submission.
 
-1. `GET /api` reports the current version; `GET /api/v1` links to OpenAPI,
-   actor, tool catalog, client skill, and plans.
+1. `GET /api` reports the current version and `contract_version`; `GET /api/v1`
+   reports `contract_version` and links to OpenAPI, actor, tool catalog, client
+   skill, connector skill, and plans.
 2. `GET /api/v1/client-skill.md` serves the canonical minimal `SKILL.md`
-   bootstrap for direct-REST skill clients.
+   bootstrap for direct-REST AI clients; `GET /api/v1/connector-skill.md` serves
+   the shared deterministic Connector Builder runbook (also delivered to MCP
+   clients via `get_guidelines(task="external_connector")`).
 3. `GET /api/v1/me` verifies the actor, timezone, personal Page reference, and
    external-plan capabilities (plus a discovery/catalog digest used by MCP
    workers for cache validation).
@@ -193,9 +215,25 @@ never inside prompts or skill files.
   statuses, failure/skip reasons, and viewable resulting entity links.
   `preview_url` (`/tools/api-plan/<12-char-hash>`) requires the creator's
   browser session and grants no unauthenticated access.
-- **Notifications:** First publication atomically creates one creator
-  notification linking to the report; drafts, retries, and revisions do not
-  duplicate alerts.
+- **Notifications and quiet connector hygiene:** Default publication
+  (`notify: "always"`) atomically creates one creator notification linking to
+  the report; drafts, retries, and revisions do not duplicate alerts. When
+  `execute: true` is paired with `notify: "on_failure"` (on `submit_plan`,
+  `create_artifact`, `update_artifact`, or `page_image`):
+  - Clean auto-execution suppresses submit publication alerts, completion
+    alerts, and notification email capture, and auto-prunes clean succeeded
+    quiet connector reports past the latest **20 per key** (never pruning failed
+    or paused `ready` runs).
+  - Browser-review pauses and async worker execution failures emit an immediate
+    ordinary notification linking to the Plan.
+  - HTTP `422` validation failures keep the draft Plan unmutated and emit a
+    date-bucketed deduped daily notification (`connector-validation-{key_scope}-{YYYY-MM-DD}`)
+    with the key name and first validation error; scripts should `DELETE /api/v1/plans/{id}`
+    on `422`.
+  - Named-key plans store `credential_id` and `credential_name` in
+    `agent_manifest`, display a key badge in **Plans & Reports**, and hide
+    routine succeeded quiet connector runs behind the **Executed** tab's
+    **Show connector runs** toggle (off by default).
 - **Database format version:** Claims, publication, and notifications all
   enforce the shared `REPORT_FORMAT_VERSION` (`2`).
 
@@ -224,6 +262,7 @@ never inside prompts or skill files.
 | `definitions.py` | Envelope fields, limits, defaults, and schema factories for runtime checks and OpenAPI. |
 | `openapi.py` | OpenAPI document builder (explicit app name/server URL; no Flask request/global reads). |
 | `contracts.py` | Actor-specific plan contracts and guidance assembly. |
+| `connector_guidance.py` | Shared Connector Builder runbook for `get_guidelines(task="external_connector")` and `/api/v1/connector-skill.md`. |
 | `validation.py` | Bounded JSON Schema subset collector and semantic validation. |
 | `plans.py` | Plan creation, access checks, and submission orchestration. |
 | `uploads.py` | Upload batch identity, Storage session creation, and finalization. |

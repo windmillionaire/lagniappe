@@ -424,3 +424,75 @@ def test_delete_reports_batch_aggregates_refs_blobs_post_commit_and_automation_r
     assert gens == [{"path": "temp/u1.png", "visibility": "private", "generation": 7}]
     # Affected parent Automation summary refreshed once with both deleted keys excluded.
     assert refreshed == [(automation, {rep1.urlsafe_key, rep2.urlsafe_key})]
+
+
+def test_prune_quiet_connector_reports_keeps_latest_n_per_key_and_preserves_failed_or_paused(
+    monkeypatch,
+):
+    _patch_fake_keys(monkeypatch)
+    owner = _test_user("connector-prune-owner")
+
+    def make_report(status, *, cred_id="key-a", notify="on_failure", origin="api"):
+        return Entities.REPORT.create(
+            {
+                "user": owner,
+                "origin": origin,
+                "status": status,
+                "pending": False,
+                "proposal": {
+                    "summary": "Sync",
+                    "actions": [{"id": "a1", "type": "create_task", "data": {}}],
+                },
+                "agent_manifest": {
+                    "credential_id": cred_id,
+                    "credential_name": "Toolbox sync",
+                    "notify": notify,
+                },
+            }
+        )
+
+    # 25 succeeded quiet reports for key-a, plus failed, ready/paused, always-notify, and key-b.
+    key_a_succeeded = [make_report("complete", cred_id="key-a") for _ in range(25)]
+    key_a_failed = make_report("failed", cred_id="key-a")
+    key_a_paused = make_report("ready", cred_id="key-a")
+    key_a_noisy = make_report("complete", cred_id="key-a", notify="always")
+    key_b_succeeded = [make_report("complete", cred_id="key-b") for _ in range(3)]
+    all_reports = [
+        *key_a_succeeded[:5],
+        key_a_failed,
+        key_a_paused,
+        key_a_noisy,
+        *key_b_succeeded,
+        *key_a_succeeded[5:],
+    ]
+
+    monkeypatch.setattr(
+        report_history.database_get,
+        "ai_reports",
+        lambda user, *, start_cursor=None, limit=100: SimpleNamespace(
+            results=all_reports, next_cursor=None
+        ),
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *items, request=None: [item for item in items if isinstance(item, Entities.REPORT)],
+    )
+    deleted = []
+    touched = []
+    monkeypatch.setattr(
+        report_history,
+        "delete_report_record",
+        lambda rep: deleted.append(rep) or report_history.agent_api_store.PLAN_OPERATION_COMMITTED,
+    )
+    monkeypatch.setattr(Entities, "touch", lambda user: touched.append(user))
+
+    pruned = report_history.prune_quiet_connector_reports(owner, "key-a", keep=20)
+    assert pruned == 5
+    assert deleted == key_a_succeeded[20:]
+    assert key_a_failed not in deleted
+    assert key_a_paused not in deleted
+    assert key_a_noisy not in deleted
+    assert all(rep not in deleted for rep in key_b_succeeded)
+    assert touched == [owner]
+

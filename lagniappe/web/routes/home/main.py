@@ -109,9 +109,19 @@ def get(kind: str, *, poll_revisions: dict[str, str]) -> ResponseReturnValue:
         if raw_filters is not None
         else None
     )
+    raw_connectors = (
+        str(request.args.get("connectors") or "").strip().casefold()
+        if kind == "tools"
+        else ""
+    )
+    include_connectors = raw_connectors in {"1", "true", "yes"}
     scope = request.args.get("scope") if kind == "tasks" else None
     section = home.section(
-        kind, cursor=request.args.get("cursor"), filters=filters, scope=scope
+        kind,
+        cursor=request.args.get("cursor"),
+        filters=filters,
+        scope=scope,
+        include_connectors=include_connectors,
     )
     if isinstance(section, ToolsList):
         render_operation_statuses(section.list, authenticated_user())

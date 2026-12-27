@@ -92,9 +92,166 @@ export default class Home extends Core {
 	_initPollingSubscription() {}
 
 	async prefetch() {
+		const shareId = this._shareQueryParam();
+		if (shareId) {
+			this._clearShareQueryParam();
+			if (
+				this._sectionElement("tools")?.querySelector(
+					"button[lp-show='tools:CreateToolReport']",
+				)
+			) {
+				this._interactedSections.add("tools");
+			}
+		}
 		await Promise.all([super.prefetch(), this._restoreOpenSections()]);
 		this.syncNotesIndicator({ markSeen: this._isSectionListOpen("notes") });
 		this._syncHomePollingSubscriptions();
+		if (shareId && !this._destroyed) {
+			await this._handleIncomingShare(shareId);
+		}
+	}
+
+	_shareQueryParam(): string | null {
+		if (typeof this.queryParam === "function") {
+			return this.queryParam("share");
+		}
+		if (typeof window === "undefined" || !window.location?.search) {
+			return null;
+		}
+		return (
+			new URLSearchParams(window.location.search).get("share")?.trim() || null
+		);
+	}
+
+	_clearShareQueryParam() {
+		if (
+			typeof window === "undefined" ||
+			!window.location?.href ||
+			typeof window.history?.replaceState !== "function"
+		) {
+			return;
+		}
+		const url = new URL(window.location.href);
+		if (!url.searchParams.has("share")) return;
+		url.searchParams.delete("share");
+		const next = `${url.pathname}${url.search}${url.hash}`;
+		window.history.replaceState(window.history.state, "", next);
+	}
+
+	async _handleIncomingShare(shareId: string) {
+		const [
+			{ consumePendingShare, formatSharedInstructions },
+			{ showShellToast },
+		] = await Promise.all([
+			import("../shared/shareTarget.ts"),
+			import("../shared/toast.ts"),
+		]);
+		if (this._destroyed) return;
+
+		if (shareId === "error") {
+			showShellToast({
+				id: "share-target-error",
+				tone: "error",
+				message: "Could not import the shared content. Try sharing again.",
+			});
+			return;
+		}
+
+		const result = await consumePendingShare(shareId);
+		if (this._destroyed) return;
+
+		if (result.status === "expired") {
+			showShellToast({
+				id: "share-target-expired",
+				tone: "warning",
+				message:
+					"That shared item expired before it could be opened. Share it again to continue.",
+			});
+			return;
+		}
+		if (result.status === "error") {
+			showShellToast({
+				id: "share-target-error",
+				tone: "error",
+				message: "Could not import the shared content. Try sharing again.",
+			});
+			return;
+		}
+		if (result.status !== "ok") return;
+
+		const toolsElt = this._sectionElement("tools");
+		const createTrigger = toolsElt?.querySelector<HTMLElement>(
+			"button[lp-show='tools:CreateToolReport']",
+		);
+		if (!toolsElt || !createTrigger) {
+			showShellToast({
+				id: "share-target-unavailable",
+				tone: "warning",
+				message:
+					"AI tools are not available for this account, so the shared content could not be opened.",
+			});
+			return;
+		}
+
+		const component = this.getComponent(toolsElt);
+		if (component?.active?.name !== "CreateToolReport") {
+			await this.renderComponent(createTrigger);
+		}
+		if (this._destroyed) return;
+
+		const instructions = formatSharedInstructions(result.payload);
+		const widget = (component?.activeWidget ??
+			component?.widgets?.CreateToolReport) as
+			| (LoadedWidget & {
+					prefillShare?: (options: {
+						instructions?: string;
+						files?: File[];
+					}) => Promise<void> | void;
+					prefillPrompt?: (text: string) => void;
+			  })
+			| undefined;
+
+		if (widget && typeof widget.prefillShare === "function") {
+			await widget.prefillShare({
+				instructions,
+				files: result.payload.files,
+			});
+		} else if (widget && typeof widget.prefillPrompt === "function") {
+			if (instructions) widget.prefillPrompt(instructions);
+		} else {
+			const textarea = toolsElt.querySelector<HTMLTextAreaElement>(
+				"[data-widget='CreateToolReport'] textarea[name='instructions']",
+			);
+			if (textarea) {
+				if (instructions) {
+					textarea.value = instructions;
+					textarea.dispatchEvent(new Event("input", { bubbles: true }));
+				}
+				textarea.focus();
+			}
+		}
+		toolsElt.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+
+		const notices: string[] = [];
+		if (result.payload.truncatedFileCount > 0) {
+			notices.push(
+				`Attached the first ${result.payload.files.length} shared files (${result.payload.truncatedFileCount} more skipped because reports support up to 12 files).`,
+			);
+		}
+		if (result.payload.skippedEmptyCount > 0) {
+			notices.push(
+				result.payload.skippedEmptyCount === 1
+					? "1 empty shared file was skipped."
+					: `${result.payload.skippedEmptyCount} empty shared files were skipped.`,
+			);
+		}
+		if (notices.length > 0) {
+			showShellToast({
+				id: "share-target-truncated",
+				tone: "warning",
+				message: notices.join(" "),
+			});
+		}
 	}
 
 	_savedOpenSections(): HomeSectionId[] | null {

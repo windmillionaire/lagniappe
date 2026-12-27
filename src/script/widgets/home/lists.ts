@@ -281,6 +281,7 @@ export class ToolReportList extends BaseList {
 	declare _baseRoute?: string;
 	declare storageKey: string;
 	declare filter: ReportFilter;
+	declare showConnectorRuns: boolean;
 	declare _deleteMessage: string;
 	declare _deleteModal?: Modal;
 	declare _openingDelete?: boolean;
@@ -294,6 +295,7 @@ export class ToolReportList extends BaseList {
 		this.storageKey = `home-report-filters:${this.component.elt.dataset.reportUser}`;
 		const saved = localStore.getJSON(this.storageKey);
 		this.filter = parseSavedReportFilter(saved);
+		this.showConnectorRuns = this.target?.dataset?.includeConnectors === "true";
 		this._click = this._click.bind(this);
 		this._change = this._change.bind(this);
 		this._deleteMessage = "";
@@ -307,6 +309,11 @@ export class ToolReportList extends BaseList {
 		const [pathname, query = ""] = base.split("?", 2);
 		const params = new URLSearchParams(query);
 		params.set("filters", this.filter || "active");
+		if (this.showConnectorRuns) {
+			params.set("connectors", "1");
+		} else {
+			params.delete("connectors");
+		}
 		return `${pathname}?${params.toString()}`;
 	}
 
@@ -485,6 +492,14 @@ export class ToolReportList extends BaseList {
 
 	_change(event: Event) {
 		if (!(event.target instanceof HTMLInputElement)) return;
+		if (
+			event.target.type === "checkbox" &&
+			event.target.dataset.role === "show-connector-runs" &&
+			this.target.contains(event.target)
+		) {
+			this._toggleConnectorRuns(event.target.checked);
+			return;
+		}
 		if (event.target.type !== "radio" || event.target.name !== "report-filter")
 			return;
 		const filter = event.target.closest<HTMLElement>(
@@ -493,6 +508,20 @@ export class ToolReportList extends BaseList {
 		const value = filter?.dataset.filter ?? event.target.value;
 		if (filter && this.target.contains(filter) && isReportFilter(value)) {
 			this._selectFilter(value);
+		}
+	}
+
+	_toggleConnectorRuns(show: boolean) {
+		if (this.showConnectorRuns === show) return;
+		this.resetPagination();
+		this.showConnectorRuns = show;
+		this.target.dataset.includeConnectors = String(show);
+		if (this.serverFiltered && this.view.online) {
+			void this.view._refreshHomeWidget(this.component, this);
+		} else {
+			void withTransition(() => this._renderFilters(), {
+				label: "reports:connectors",
+			});
 		}
 	}
 
@@ -536,9 +565,19 @@ export class ToolReportList extends BaseList {
 	_renderFilters() {
 		const counts = { active: 0, executed: 0, answers: 0 };
 		const domDeletable = { active: 0, executed: 0, answers: 0 };
+		let domHiddenConnectors = 0;
 		let visible = 0;
 		for (const item of this.reportItems) {
 			const category = reportCategory(item.dataset);
+			const isRoutineQuietConnector =
+				category === "executed" && item.dataset.quietConnector === "true";
+			if (isRoutineQuietConnector) {
+				domHiddenConnectors += 1;
+				if (!this.showConnectorRuns) {
+					item.hidden = true;
+					continue;
+				}
+			}
 			counts[category]++;
 			if (isReportItemDeletable(item.dataset)) {
 				domDeletable[category]++;
@@ -547,6 +586,35 @@ export class ToolReportList extends BaseList {
 			if (!item.hidden) visible++;
 		}
 		this._syncFilterButtons(counts);
+		const rawServerHidden = this.target.dataset.hiddenConnectorCount;
+		const serverHiddenConnectors =
+			rawServerHidden !== undefined && /^\d+$/.test(rawServerHidden)
+				? Number.parseInt(rawServerHidden, 10)
+				: 0;
+		const connectorCount = this.serverFiltered
+			? serverHiddenConnectors
+			: domHiddenConnectors;
+		const connectorToggle = this.target.querySelector<HTMLElement>(
+			"[data-role='connector-reports-toggle']",
+		);
+		if (connectorToggle) {
+			const showToggle =
+				this.filter === "executed" &&
+				(connectorCount > 0 || this.showConnectorRuns);
+			connectorToggle.hidden = !showToggle;
+			const checkbox = connectorToggle.querySelector<HTMLInputElement>(
+				"input[data-role='show-connector-runs']",
+			);
+			if (checkbox) checkbox.checked = this.showConnectorRuns;
+			const labelSpan =
+				connectorToggle.querySelector<HTMLElement>("label > span");
+			if (labelSpan) {
+				labelSpan.textContent =
+					connectorCount > 0
+						? `Show connector runs (${connectorCount})`
+						: "Show connector runs";
+			}
+		}
 		const paginated = this.isPaginated;
 		const empty = this.target.querySelector<HTMLElement>(
 			"[data-role='report-empty']",
@@ -647,9 +715,17 @@ export class ToolReportList extends BaseList {
 			this._renderFilters();
 			return;
 		}
-		const tabItems = this.reportItems.filter(
-			(item) => reportCategory(item.dataset) === category,
-		);
+		const tabItems = this.reportItems.filter((item) => {
+			if (reportCategory(item.dataset) !== category) return false;
+			if (
+				category === "executed" &&
+				!this.showConnectorRuns &&
+				item.dataset.quietConnector === "true"
+			) {
+				return false;
+			}
+			return true;
+		});
 		const visibleKeys = tabItems
 			.filter((item) => isReportItemDeletable(item.dataset))
 			.map((item) => item.dataset.key)
@@ -767,6 +843,9 @@ export class ToolReportList extends BaseList {
 					category,
 					before: snapshotAt,
 					visible_keys: visibleKeys,
+					...(category === "executed"
+						? { include_connectors: this.showConnectorRuns }
+						: {}),
 				},
 				{ replaceErrorPage: false },
 			);

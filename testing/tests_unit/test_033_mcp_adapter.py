@@ -79,6 +79,7 @@ def test_canonical_read_output_schemas_fit_the_adapter_contract():
     context = schemas["get_help"]["properties"]["topics"]["items"]["properties"]["context"]
     for value in ({}, {"email_address": "ai@example.test"}, {
         "skill_url": "https://example.test/api/v1/client-skill.md",
+        "connector_skill_url": "https://example.test/api/v1/connector-skill.md",
         "mcp_url": "https://example.run.app/mcp",
         "connection_name": "example-mcp",
     }):

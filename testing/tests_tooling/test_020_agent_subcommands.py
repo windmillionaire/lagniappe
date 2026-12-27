@@ -674,6 +674,30 @@ def test_agent_platform_commands_doctor_ai_mcp_secrets_jobs_monitoring_dev_auth_
     assert ai_payload["ai_cache_disabled"] is True
     assert cache_called == [True]
 
+    # ai: built-in AI disabled while keeping external API/MCP enabled independently
+    code_ext_only, ext_payload = run_agent_ai(
+        answers_path=_write_json(
+            tmp_path / "ai_ext_only.json",
+            {
+                "ai_enabled": False,
+                "external_ai_enabled": True,
+                "mcp_name": "connectors-only-mcp",
+                "deploy_now": False,
+            },
+        ),
+        draft=draft,
+        prepare_fn=lambda: True,
+    )
+    assert code_ext_only == 0
+    assert ext_payload["ai_enabled"] is False
+    assert ext_payload["external_ai_enabled"] is True
+    assert ext_payload["mcp_name"] == "connectors-only-mcp"
+    assert ext_payload["ai_observability"] is False
+
+    # Restore enabled state before subsequent mcp step
+    draft.APP["AI_ENABLED"] = True
+    draft.APP["EXTERNAL_AI_ENABLED"] = True
+
     # mcp
     mcp_deployed: list[bool] = []
     code_mcp, mcp_payload = run_agent_mcp(

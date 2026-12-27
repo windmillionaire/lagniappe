@@ -239,7 +239,7 @@ def test_owner_settings_hides_group_selector_on_own_page(get_user):
     api_key_settings = settings_panel.locator("[data-role='api-key-settings']")
     expect(api_key_settings).to_be_visible()
     expect(api_key_settings.locator("[data-role='api-key-status']")).to_have_text(
-        "No active API key."
+        "No active API keys."
     )
     expect(
         api_key_settings.locator("[data-role='manual-command-shell']")
@@ -250,11 +250,8 @@ def test_owner_settings_hides_group_selector_on_own_page(get_user):
     api_key_actions = api_key_settings.locator("[data-role='api-key-actions']")
     expect(api_key_actions).to_have_class(re.compile(r"\bflex-col\b"))
     expect(api_key_actions).to_have_class(re.compile(r"\bsm:flex-row\b"))
-    issue_button = api_key_actions.locator("[data-action='issue-api-key']")
-    revoke_button = api_key_actions.locator("[data-action='revoke-api-key']")
-    expect(issue_button).to_have_class(re.compile(r"\baction-button\b"))
-    expect(revoke_button).to_have_class(re.compile(r"\baction-button\b"))
-    expect(revoke_button).to_have_attribute("data-kind", "delete")
+    create_button = api_key_actions.locator("[data-action='create-api-key']")
+    expect(create_button).to_have_class(re.compile(r"\baction-button\b"))
     expected_owner_fields = [
         "name",
         "user-email",
@@ -301,56 +298,48 @@ def test_user_without_provider_access_can_manage_external_agent_api_key(get_admi
     settings_panel = open_user_settings(user, user_page)
 
     expect(settings_panel).to_have_attribute(
-        "data-api-key-route",
-        re.compile(r"/users/me/api-key$"),
+        "data-api-keys-route",
+        re.compile(r"/users/me/api-keys$"),
     )
     api_key_settings = settings_panel.locator("[data-role='api-key-settings']")
     expect(api_key_settings).to_be_visible()
     expect(api_key_settings.locator("[data-role='api-key-status']")).not_to_have_text(
-        "Loading API key status..."
+        "Loading API keys..."
     )
 
-    issue = api_key_settings.locator("[data-action='issue-api-key']")
-    revoke = api_key_settings.locator("[data-action='revoke-api-key']")
+    name_input = api_key_settings.locator("[data-role='api-key-name-input']")
+    create_button = api_key_settings.locator("[data-action='create-api-key']")
     secret = api_key_settings.locator("[data-role='api-key-secret']")
     value = api_key_settings.locator("[data-role='api-key-value']")
 
-    with user.page.expect_response("**/users/me/api-key") as issued_response:
-        issue.click()
+    name_input.fill("CLI key")
+    with user.page.expect_response("**/users/me/api-keys") as issued_response:
+        create_button.click()
     assert issued_response.value.ok
-    expect(issue).to_have_text("Regenerate API key")
     expect(secret).to_be_visible()
     expect(value).not_to_be_empty()
     first_token = value.text_content()
+    expect(api_key_settings.locator("[data-role='api-key-item']")).to_have_count(1)
 
-    modal = Modal(user.page).open(issue)
-    expect(
-        modal.element.get_by_role("heading", name="Regenerate API key")
-    ).to_be_visible()
-    expect(modal.element).to_contain_text("The current key will stop working immediately.")
-    modal.click("Cancel")
-    expect(issue).to_have_text("Regenerate API key")
-
-    modal.open(issue)
-    with user.page.expect_response("**/users/me/api-key") as rotated_response:
-        modal.click("Regenerate API key")
-    assert rotated_response.value.ok
+    name_input.fill("Second key")
+    with user.page.expect_response("**/users/me/api-keys") as second_response:
+        create_button.click()
+    assert second_response.value.ok
     expect(value).not_to_have_text(first_token)
+    expect(api_key_settings.locator("[data-role='api-key-item']")).to_have_count(2)
 
-    modal.open(revoke)
+    revoke = api_key_settings.locator("[data-action='revoke-api-key']").first
+    modal = Modal(user.page).open(revoke)
     expect(modal.element.get_by_role("heading", name="Revoke API key")).to_be_visible()
-    expect(modal.element).to_contain_text("This key will stop working immediately.")
+    expect(modal.element).to_contain_text("will stop working immediately.")
     modal.click("Cancel")
-    expect(revoke).to_be_visible()
+    expect(api_key_settings.locator("[data-role='api-key-item']")).to_have_count(2)
 
     modal.open(revoke)
-    with user.page.expect_response("**/users/me/api-key") as revoked_response:
+    with user.page.expect_response("**/users/me/api-keys/**") as revoked_response:
         modal.click("Revoke API key")
     assert revoked_response.value.ok
-    expect(api_key_settings.locator("[data-role='api-key-status']")).to_have_text(
-        "No active API key."
-    )
-    expect(revoke).to_be_hidden()
+    expect(api_key_settings.locator("[data-role='api-key-item']")).to_have_count(1)
 
 
 # @template pages/info.html::user_settings
@@ -806,21 +795,22 @@ def test_user_settings_self_service_display_name_auto_execute_and_api_key_copy(
     api_key_settings = settings_panel.locator("[data-role='api-key-settings']")
     expect(api_key_settings).to_be_visible()
     expect(api_key_settings.locator("[data-role='api-key-status']")).to_have_text(
-        "No active API key."
+        "No active API keys."
     )
 
-    issue = api_key_settings.locator("[data-action='issue-api-key']")
-    revoke = api_key_settings.locator("[data-action='revoke-api-key']")
+    name_input = api_key_settings.locator("[data-role='api-key-name-input']")
+    create_button = api_key_settings.locator("[data-action='create-api-key']")
     secret = api_key_settings.locator("[data-role='api-key-secret']")
     value = api_key_settings.locator("[data-role='api-key-value']")
     copy_button = api_key_settings.locator("[data-role='manual-command-copy']")
 
+    name_input.fill("Primary key")
     with expect_successful_response(
         user.page,
         method="POST",
-        path="/users/me/api-key",
+        path="/users/me/api-keys",
     ):
-        issue.click()
+        create_button.click()
 
     expect(secret).to_be_visible()
     expect(value).not_to_be_empty()
@@ -835,14 +825,12 @@ def test_user_settings_self_service_display_name_auto_execute_and_api_key_copy(
         user.page.evaluate("() => navigator.clipboard.readText()") == issued_token
     )
 
+    revoke = api_key_settings.locator("[data-action='revoke-api-key']").first
     modal = Modal(user.page).open(revoke)
-    with expect_successful_response(
-        user.page,
-        method="DELETE",
-        path="/users/me/api-key",
-    ):
+    with user.page.expect_response("**/users/me/api-keys/**") as revoked_response:
         modal.click("Revoke API key")
+    assert revoked_response.value.ok
     expect(api_key_settings.locator("[data-role='api-key-status']")).to_have_text(
-        "No active API key."
+        "No active API keys."
     )
-    expect(revoke).to_be_hidden()
+    expect(api_key_settings.locator("[data-role='api-key-item']")).to_have_count(0)

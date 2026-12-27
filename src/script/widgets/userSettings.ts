@@ -1,10 +1,13 @@
+import { initSelectBoxes } from "../elements/combobox/index.ts";
 import { InputElement } from "../elements/input.ts";
+import { primitives } from "../elements/primitives.ts";
 import { RadioElement } from "../elements/radio.ts";
 import { SectionToggle } from "../elements/sectionToggle.ts";
 import {
 	extractNativeControls,
 	extractPreloadIds,
 } from "../forms/stateSnapshot.ts";
+import { STYLES } from "../generated/styles.mjs";
 import { captureError, Modal, request } from "../shared/index.ts";
 import {
 	FormWidget,
@@ -14,13 +17,24 @@ import {
 } from "./base/formWidget.ts";
 
 interface ApiKeyCredential {
+	id?: string;
+	name?: string;
 	active?: boolean;
-	expires_at?: string;
-	display_prefix?: string;
+	expires_at?: string | null;
+	expiry_preset?: string;
+	issued_at?: string | null;
+	last_used_at?: string | null;
+	display_prefix?: string | null;
+	execution_policy?: "review_only" | "safe_auto_execute" | null;
+	legacy?: boolean;
 }
-interface ApiKeyResponse {
-	credential: ApiKeyCredential | null;
-	token: string | null;
+interface ApiKeysResponse {
+	credentials?: ApiKeyCredential[];
+	credential?: ApiKeyCredential | null;
+	max_keys?: number;
+	site_auto_execute?: boolean;
+	token?: string | null;
+	error?: string;
 }
 interface ApiKeyConfirmation {
 	title: string;
@@ -28,6 +42,17 @@ interface ApiKeyConfirmation {
 	label: string;
 }
 type SettingsFacet = ReturnType<typeof SectionToggle.facet>;
+
+function formatApiKeyTimestamp(
+	value: string | null | undefined,
+	fallback: string,
+): string {
+	if (!value) return fallback;
+	const parsed = new Date(value);
+	return Number.isNaN(parsed.getTime())
+		? fallback
+		: parsed.toLocaleDateString();
+}
 
 export class UserSettings extends FormWidget {
 	declare private _fallbackGroupSelect?: SettingsFacet | null;
@@ -126,69 +151,351 @@ export class UserSettings extends FormWidget {
 	_initApiKey(mount: MountedFormState | undefined = this._mount) {
 		const target = mount?.target ?? this.target;
 		const section = target.querySelector("[data-role='api-key-settings']");
-		const route = target.dataset.apiKeyRoute;
+		const route = target.dataset.apiKeysRoute;
 		if (!section || !route) return;
 
 		const controller = new AbortController();
 		const signal = controller.signal;
-		section
-			.querySelector<HTMLButtonElement>("[data-action='issue-api-key']")
-			?.addEventListener(
-				"click",
-				() => void this._issueApiKey(section, route),
-				{ signal },
-			);
-		section
-			.querySelector<HTMLButtonElement>("[data-action='revoke-api-key']")
-			?.addEventListener(
-				"click",
-				() => void this._revokeApiKey(section, route),
-				{ signal },
-			);
+		const selectBoxes = initSelectBoxes(section);
+		const createButton = section.querySelector<HTMLButtonElement>(
+			"[data-action='create-api-key']",
+		);
+		const nameInput = section.querySelector<HTMLInputElement>(
+			"[data-role='api-key-name-input']",
+		);
+		createButton?.addEventListener(
+			"click",
+			() => void this._createApiKey(section, route),
+			{ signal },
+		);
+		nameInput?.addEventListener(
+			"keydown",
+			(event) => {
+				if (event.key === "Enter" && !event.isComposing) {
+					event.preventDefault();
+					void this._createApiKey(section, route);
+				}
+			},
+			{ signal },
+		);
 		const destroyables = mount?.destroyables ?? this.destroyables;
 		destroyables.push({
-			destroy: () => controller.abort(),
+			destroy: () => {
+				controller.abort();
+				for (const box of selectBoxes) box.destroy?.();
+			},
 		});
+		const siteAutoExecute = target.dataset.siteAutoExecute === "true";
 		void request
-			.get<ApiKeyResponse>(route, null, { signal, replaceErrorPage: false })
+			.get<ApiKeysResponse>(route, null, { signal, replaceErrorPage: false })
 			.then((response) => {
 				if (signal.aborted) return;
-				if (response?.ok) this._renderApiKey(section, response.credential);
-				else this._apiKeyError(section, response?.error);
+				if (response?.ok) {
+					this._renderApiKeys(section, route, {
+						credentials: response.credentials ?? [],
+						maxKeys: response.max_keys ?? 10,
+						siteAutoExecute: response.site_auto_execute ?? siteAutoExecute,
+					});
+				} else {
+					this._apiKeyError(section, response?.error);
+				}
 			});
 	}
 
-	_renderApiKey(
+	_renderApiKeys(
 		section: Element,
-		credential: ApiKeyCredential | null = {},
-		token: string | null = null,
+		route: string,
+		state: {
+			credentials: ApiKeyCredential[];
+			maxKeys?: number;
+			siteAutoExecute?: boolean;
+			token?: string | null;
+		},
 	) {
-		const active = credential?.active === true;
+		const credentials = state.credentials ?? [];
+		const maxKeys = state.maxKeys ?? 10;
+		const siteAutoExecute = Boolean(state.siteAutoExecute);
+		const token = state.token ?? null;
+
 		const status = section.querySelector("[data-role='api-key-status']");
-		const issue = section.querySelector<HTMLButtonElement>(
-			"[data-action='issue-api-key']",
+		const list = section.querySelector<HTMLElement>(
+			"[data-role='api-key-list']",
 		);
-		const revoke = section.querySelector<HTMLButtonElement>(
-			"[data-action='revoke-api-key']",
+		const createPanel = section.querySelector<HTMLElement>(
+			"[data-role='api-key-create']",
+		);
+		const createButton = section.querySelector<HTMLButtonElement>(
+			"[data-action='create-api-key']",
 		);
 		const secret = section.querySelector<HTMLElement>(
 			"[data-role='api-key-secret']",
 		);
 		const value = section.querySelector("[data-role='api-key-value']");
+
 		if (status) {
-			const expires = credential?.expires_at
-				? new Date(credential.expires_at).toLocaleString()
-				: null;
-			status.textContent = active
-				? `${credential.display_prefix || "API key"} — expires ${expires}`
-				: "No active API key.";
+			status.textContent = credentials.length
+				? `${credentials.length} of ${maxKeys} active API keys.`
+				: "No active API keys.";
 		}
-		if (issue)
-			issue.textContent = active ? "Regenerate API key" : "Generate API key";
-		if (revoke) revoke.dataset.visible = active.toString();
+		if (createButton) {
+			createButton.disabled = credentials.length >= maxKeys;
+		}
+		if (createPanel) {
+			createPanel.dataset.atLimit = String(credentials.length >= maxKeys);
+		}
 		if (secret) secret.dataset.visible = Boolean(token).toString();
 		if (value) value.textContent = token || "";
+
+		if (list) {
+			list.hidden = credentials.length === 0;
+			list.replaceChildren(
+				...credentials.map((credential) =>
+					this._buildApiKeyRow(
+						section,
+						route,
+						credential,
+						maxKeys,
+						siteAutoExecute,
+					),
+				),
+			);
+		}
 		this._apiKeyError(section, null);
+	}
+
+	_buildApiKeyRow(
+		section: Element,
+		route: string,
+		credential: ApiKeyCredential,
+		maxKeys: number,
+		siteAutoExecute: boolean,
+	): HTMLLIElement {
+		const keyId = credential.id || "";
+		const keyName = credential.name || "API key";
+		const isLegacy = credential.legacy === true;
+		const isAutoExecute = credential.execution_policy === "safe_auto_execute";
+
+		const item = document.createElement("li");
+		item.dataset.role = "api-key-item";
+		item.dataset.keyId = keyId;
+		item.className =
+			"flex flex-col gap-2 rounded-md border border-base-light/60 bg-surface p-3";
+
+		const header = document.createElement("div");
+		header.className = "flex flex-wrap items-center justify-between gap-2";
+
+		const titleGroup = document.createElement("div");
+		titleGroup.className = "flex min-w-0 flex-wrap items-center gap-1.5";
+		const nameEl = document.createElement("span");
+		nameEl.dataset.role = "api-key-item-name";
+		nameEl.className = "font-semibold text-base-dark break-words";
+		nameEl.textContent = keyName;
+		titleGroup.append(nameEl);
+
+		if (isLegacy) {
+			titleGroup.append(
+				primitives.badge({
+					text: "Legacy",
+					variant: "neutral",
+					role: "api-key-policy-badge",
+				}),
+			);
+		} else {
+			titleGroup.append(
+				primitives.badge({
+					text: isAutoExecute ? "Safe auto-execute" : "Review only",
+					kind: isAutoExecute ? "project" : undefined,
+					variant: isAutoExecute ? "compact" : "neutral",
+					role: "api-key-policy-badge",
+				}),
+			);
+		}
+
+		const actions = document.createElement("div");
+		actions.className = "flex flex-wrap items-center gap-1.5";
+
+		if (!isLegacy && keyId) {
+			const renameBtn = document.createElement("button");
+			renameBtn.type = "button";
+			renameBtn.dataset.action = "rename-api-key";
+			renameBtn.setAttribute("aria-label", `Rename ${keyName}`);
+			renameBtn.className =
+				"inline-flex items-center rounded-md border border-base-light/70 bg-surface px-2 py-1 text-xs font-semibold text-base-dark hover:bg-base-bg";
+			renameBtn.textContent = "Rename";
+			renameBtn.addEventListener("click", () => {
+				this._startInlineKeyRename(
+					item,
+					section,
+					route,
+					credential,
+					maxKeys,
+					siteAutoExecute,
+				);
+			});
+			actions.append(renameBtn);
+		}
+
+		if (keyId) {
+			const revokeBtn = document.createElement("button");
+			revokeBtn.type = "button";
+			revokeBtn.dataset.action = "revoke-api-key";
+			revokeBtn.dataset.kind = "delete";
+			revokeBtn.setAttribute("aria-label", `Revoke ${keyName}`);
+			revokeBtn.className =
+				"inline-flex items-center rounded-md border border-delete-light bg-delete-bg px-2 py-1 text-xs font-semibold text-delete-dark hover:bg-delete-light/30";
+			revokeBtn.textContent = "Revoke";
+			revokeBtn.addEventListener("click", () => {
+				void this._revokeApiKeyById(
+					section,
+					route,
+					keyId,
+					keyName,
+					revokeBtn,
+					maxKeys,
+					siteAutoExecute,
+				);
+			});
+			actions.append(revokeBtn);
+		}
+
+		header.append(titleGroup, actions);
+
+		const meta = document.createElement("p");
+		meta.dataset.role = "api-key-item-meta";
+		meta.className = "text-xs text-base-medium";
+		const prefix = credential.display_prefix || "API key";
+		const expiryText = credential.expires_at
+			? `Expires ${formatApiKeyTimestamp(credential.expires_at, "")}`
+			: "No expiry";
+		const lastUsedText = credential.last_used_at
+			? `Last used ${formatApiKeyTimestamp(credential.last_used_at, "")}`
+			: "Never used";
+		meta.textContent = `${prefix} · ${expiryText} · ${lastUsedText}`;
+
+		item.append(header, meta);
+
+		if (!isLegacy && siteAutoExecute && keyId) {
+			const policyToggle = primitives.checkbox({
+				label: "Allow safe automatic execution",
+				checked: isAutoExecute,
+				kind: "user",
+				data: { role: "api-key-item-policy" },
+			});
+			const policyInput = policyToggle.querySelector<HTMLInputElement>(
+				"input[type='checkbox']",
+			);
+			if (policyInput) {
+				policyInput.setAttribute(
+					"aria-label",
+					`Allow safe automatic execution for ${keyName}`,
+				);
+				policyInput.addEventListener("change", () => {
+					const nextPolicy = policyInput.checked
+						? "safe_auto_execute"
+						: "review_only";
+					void this._updateApiKey(
+						section,
+						route,
+						keyId,
+						{ execution_policy: nextPolicy },
+						maxKeys,
+						siteAutoExecute,
+						() => {
+							policyInput.checked = !policyInput.checked;
+						},
+					);
+				});
+			}
+			item.append(policyToggle);
+		}
+
+		return item;
+	}
+
+	_startInlineKeyRename(
+		item: HTMLLIElement,
+		section: Element,
+		route: string,
+		credential: ApiKeyCredential,
+		maxKeys: number,
+		siteAutoExecute: boolean,
+	) {
+		if (item.querySelector("[data-role='api-key-rename-editor']")) return;
+		const keyId = credential.id || "";
+		const currentName = credential.name || "";
+
+		const editor = document.createElement("div");
+		editor.dataset.role = "api-key-rename-editor";
+		editor.className = "flex flex-wrap items-center gap-2 pt-1";
+
+		const input = document.createElement("input");
+		input.type = "text";
+		input.value = currentName;
+		input.maxLength = 64;
+		input.autocomplete = "off";
+		input.setAttribute("data-1p-ignore", "true");
+		input.setAttribute("data-lpignore", "true");
+		input.setAttribute("data-bwignore", "true");
+		input.setAttribute("data-form-type", "other");
+		input.setAttribute("aria-label", `New name for ${currentName}`);
+		input.dataset.role = "api-key-rename-input";
+		input.className = `${STYLES.input} flex-1 min-w-[10rem]`;
+
+		const saveBtn = document.createElement("button");
+		saveBtn.type = "button";
+		saveBtn.dataset.action = "save-api-key-rename";
+		saveBtn.className =
+			"inline-flex items-center rounded-md border border-base-light/70 bg-surface px-2.5 py-1.5 text-xs font-semibold text-base-dark hover:bg-base-bg";
+		saveBtn.textContent = "Save";
+
+		const cancelBtn = document.createElement("button");
+		cancelBtn.type = "button";
+		cancelBtn.dataset.action = "cancel-api-key-rename";
+		cancelBtn.className =
+			"inline-flex items-center rounded-md border border-base-light/50 bg-base-bg px-2.5 py-1.5 text-xs font-semibold text-base-medium hover:text-base-dark";
+		cancelBtn.textContent = "Cancel";
+
+		const commit = async () => {
+			const nextName = input.value.trim();
+			if (!nextName) {
+				this._apiKeyError(section, "Key name is required.");
+				input.focus();
+				return;
+			}
+			saveBtn.disabled = true;
+			await this._updateApiKey(
+				section,
+				route,
+				keyId,
+				{ name: nextName },
+				maxKeys,
+				siteAutoExecute,
+				() => {
+					saveBtn.disabled = false;
+				},
+			);
+		};
+
+		saveBtn.addEventListener("click", () => void commit());
+		cancelBtn.addEventListener("click", () => {
+			editor.remove();
+			this._apiKeyError(section, null);
+		});
+		input.addEventListener("keydown", (event) => {
+			if (event.key === "Enter" && !event.isComposing) {
+				event.preventDefault();
+				void commit();
+			} else if (event.key === "Escape") {
+				event.preventDefault();
+				editor.remove();
+				this._apiKeyError(section, null);
+			}
+		});
+
+		editor.append(input, saveBtn, cancelBtn);
+		item.append(editor);
+		input.focus();
+		input.select();
 	}
 
 	_apiKeyError(section: Element, message?: string | null) {
@@ -260,48 +567,109 @@ export class UserSettings extends FormWidget {
 		return confirmation;
 	}
 
-	async _issueApiKey(section: Element, route: string) {
-		const issue = section.querySelector<HTMLButtonElement>(
-			"[data-action='issue-api-key']",
+	async _createApiKey(section: Element, route: string) {
+		const nameInput = section.querySelector<HTMLInputElement>(
+			"[data-role='api-key-name-input']",
 		);
-		const isRotation = issue?.textContent?.includes("Regenerate");
-		if (
-			isRotation &&
-			!(await this._confirmApiKeyAction(section, issue, {
-				title: "Regenerate API key",
-				description:
-					"The current key will stop working immediately. Any client using it must be updated with the new key.",
-				label: "Regenerate API key",
-			}))
-		) {
+		const expirySelect = section.querySelector<HTMLSelectElement>(
+			"[data-role='api-key-expiry-input']",
+		);
+		const policyCheckbox = section.querySelector<HTMLInputElement>(
+			"[data-role='api-key-auto-execute-input']",
+		);
+		const button = section.querySelector<HTMLButtonElement>(
+			"[data-action='create-api-key']",
+		);
+		const name = (nameInput?.value || "").trim();
+		if (!name) {
+			this._apiKeyError(section, "Enter a name for this API key.");
+			nameInput?.focus();
 			return;
 		}
-		if (issue) issue.disabled = true;
-		const response = await request.post<ApiKeyResponse>(route, {});
-		if (issue) issue.disabled = false;
+		const payload = {
+			name,
+			expiry: expirySelect?.value || "30d",
+			execution_policy: policyCheckbox?.checked
+				? "safe_auto_execute"
+				: "review_only",
+		};
+		if (button) button.disabled = true;
+		const response = await request.post<ApiKeysResponse>(route, payload, {
+			replaceErrorPage: false,
+		});
+		if (button) button.disabled = false;
 		if (!response?.ok) return this._apiKeyError(section, response?.error);
-		this._renderApiKey(section, response.credential, response.token);
+		if (nameInput) nameInput.value = "";
+		if (policyCheckbox) policyCheckbox.checked = false;
+		this._renderApiKeys(section, route, {
+			credentials: response.credentials ?? [],
+			maxKeys: response.max_keys ?? 10,
+			siteAutoExecute:
+				response.site_auto_execute ??
+				this.target?.dataset?.siteAutoExecute === "true",
+			token: response.token ?? null,
+		});
 	}
 
-	async _revokeApiKey(section: Element, route: string) {
-		const revoke = section.querySelector<HTMLButtonElement>(
-			"[data-action='revoke-api-key']",
+	async _updateApiKey(
+		section: Element,
+		route: string,
+		keyId: string,
+		patch: {
+			name?: string;
+			execution_policy?: "review_only" | "safe_auto_execute";
+		},
+		maxKeys: number,
+		siteAutoExecute: boolean,
+		onError?: () => void,
+	) {
+		const response = await request.patch<ApiKeysResponse>(
+			`${route}/${encodeURIComponent(keyId)}`,
+			patch,
+			{ replaceErrorPage: false },
 		);
+		if (!response?.ok) {
+			onError?.();
+			return this._apiKeyError(section, response?.error);
+		}
+		this._renderApiKeys(section, route, {
+			credentials: response.credentials ?? [],
+			maxKeys: response.max_keys ?? maxKeys,
+			siteAutoExecute: response.site_auto_execute ?? siteAutoExecute,
+		});
+	}
+
+	async _revokeApiKeyById(
+		section: Element,
+		route: string,
+		keyId: string,
+		keyName: string,
+		trigger: HTMLButtonElement | null,
+		maxKeys: number,
+		siteAutoExecute: boolean,
+	) {
 		if (
-			!(await this._confirmApiKeyAction(section, revoke, {
+			!(await this._confirmApiKeyAction(section, trigger, {
 				title: "Revoke API key",
-				description:
-					"This key will stop working immediately. Any client using it will lose access until a new key is generated.",
+				description: `"${keyName}" will stop working immediately. Any client using it will lose access until updated with another key.`,
 				label: "Revoke API key",
 			}))
 		) {
 			return;
 		}
-		if (revoke) revoke.disabled = true;
-		const response = await request.delete<ApiKeyResponse>(route);
-		if (revoke) revoke.disabled = false;
+		if (trigger) trigger.disabled = true;
+		const response = await request.delete<ApiKeysResponse>(
+			`${route}/${encodeURIComponent(keyId)}`,
+			null,
+			{ replaceErrorPage: false },
+		);
+		if (trigger) trigger.disabled = false;
 		if (!response?.ok) return this._apiKeyError(section, response?.error);
-		this._renderApiKey(section, response.credential);
+		this._renderApiKeys(section, route, {
+			credentials: response.credentials ?? [],
+			maxKeys: response.max_keys ?? maxKeys,
+			siteAutoExecute: response.site_auto_execute ?? siteAutoExecute,
+		});
 	}
 
 	_initGroups(mount: MountedFormState | undefined = this._mount) {

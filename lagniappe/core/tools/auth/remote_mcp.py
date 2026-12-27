@@ -107,7 +107,7 @@ class OAuthError(ValueError):
 
 def settings() -> dict[str, str]:
     if (
-        not CONFIG.AI_ENABLED or not CONFIG.EXTERNAL_AI_ENABLED
+        not CONFIG.EXTERNAL_AI_ENABLED
         or not CONFIG.MCP_RESOURCE or not CONFIG.MCP_SERVICE_ACCOUNT
     ):
         raise OAuthError("temporarily_unavailable", 503)

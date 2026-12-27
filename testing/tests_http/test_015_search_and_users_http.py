@@ -738,6 +738,7 @@ def test_help_index_filters_admin_and_ai_categories_by_role_and_config(
     admin = _make_user(11, name="Admin", email="admin@example.com", is_admin=True)
 
     monkeypatch.setattr(CONFIG, "AI_ENABLED", False, raising=False)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", False, raising=False)
     monkeypatch.setattr(
         web_auth, "_load_request_context", lambda *_a, **_kw: (member, None)
     )
@@ -748,6 +749,18 @@ def test_help_index_filters_admin_and_ai_categories_by_role_and_config(
     assert 'id="help-site_administration"' not in html
     assert 'id="help-ai_and_automation"' not in html
     assert 'id="help-getting_started"' in html
+
+    # External-only mode keeps external/plan help topics visible without built-in AI topics.
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True, raising=False)
+    ext_resp = client.get("/help/")
+    assert ext_resp.status_code == 200
+    ext_html = ext_resp.get_data(as_text=True)
+    assert 'id="help-ai_and_automation"' in ext_html
+    assert "/help/external_connectors" in ext_html
+    assert "/help/external_ai" in ext_html
+    assert "/help/ai_tools" in ext_html
+    assert "/help/automations" not in ext_html
+    assert "/help/ai_email" not in ext_html
 
     # Direct topic URLs remain readable for signed-in users as documented.
     direct = client.get("/help/site_settings")
@@ -763,6 +776,7 @@ def test_help_index_filters_admin_and_ai_categories_by_role_and_config(
     admin_html = admin_resp.get_data(as_text=True)
     assert 'id="help-site_administration"' in admin_html
     assert 'id="help-ai_and_automation"' in admin_html
+    assert "/help/automations" in admin_html
 
 
 @pytest.mark.http

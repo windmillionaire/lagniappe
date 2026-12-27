@@ -11,7 +11,7 @@ from lagniappe.core.tools.database import site
 
 
 def home_ai_context_keys() -> tuple[Key, ...]:
-    if not CONFIG.AI_ENABLED or request.if_none_match:
+    if not (CONFIG.AI_ENABLED or CONFIG.EXTERNAL_AI_ENABLED) or request.if_none_match:
         return ()
     g.home_ai_key = site.key("ai")
     return (g.home_ai_key,)
@@ -21,6 +21,9 @@ def auto_execute_site_enabled() -> bool:
     if not has_request_context():
         return site_auto_execute_enabled()
     if "_auto_execute_site_enabled" not in g:
+        if not (CONFIG.AI_ENABLED or CONFIG.EXTERNAL_AI_ENABLED):
+            g._auto_execute_site_enabled = False
+            return False
         home_ai_key = g.get("home_ai_key")
         records = g.get("request_context_records")
         context_keys = g.get("request_context_keys")
@@ -42,8 +45,7 @@ def auto_execute_site_enabled() -> bool:
 
 def oauth_connection_available() -> bool:
     if (
-        not CONFIG.AI_ENABLED
-        or not CONFIG.EXTERNAL_AI_ENABLED
+        not CONFIG.EXTERNAL_AI_ENABLED
         or not CONFIG.MCP_RESOURCE
         or not CONFIG.MCP_SERVICE_ACCOUNT
         or not has_request_context()

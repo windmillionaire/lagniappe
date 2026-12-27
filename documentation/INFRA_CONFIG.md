@@ -336,20 +336,27 @@ permissions also apply; external access does not invoke the site’s AI provider
 
 ## AI policy and remote MCP
 
-`AI_ENABLED` and `EXTERNAL_AI_ENABLED` are strict booleans in application
-settings. Disabling AI makes external access effectively false as well. The
-first controls built-in provider calls and AI controls throughout the UI,
-including Admin model selection and per-user AI settings. The second controls
-both MCP OAuth and direct API/skill access, including existing credentials.
-These are installer policy, separate from per-user AI entitlement and the
-live model selections in Admin → Site Settings → AI Models.
+`AI_ENABLED` and `EXTERNAL_AI_ENABLED` are independent strict booleans in
+application settings. `AI_ENABLED` controls owner-billed built-in provider calls
+and on-site AI controls throughout the UI, including Admin model selection,
+Automations, AI Email, and per-user AI tiers. `EXTERNAL_AI_ENABLED` controls
+both Remote MCP OAuth and direct REST API/skill/connector access (including
+existing credentials) without requiring built-in Vertex AI. When
+`EXTERNAL_AI_ENABLED` is enabled with `AI_ENABLED: false`, Home keeps **Plans &
+Reports** visible without the on-site AI composer, and Admin Site Settings shows
+only the **Allow automatic plan execution** control without Vertex AI model
+pickers. These are installer policy, separate from per-user AI entitlement and
+live settings in Admin → Site Settings.
 
-Normal installation asks for AI first, then offers external AI/MCP (default
-no), and prints one informational line with the three default models. Existing
-choices are preserved by update/recovery. Source upgrade asks for AI choices
-when `EXTERNAL_AI_ENABLED` has not yet been recorded; selecting external AI
-provisions MCP during that upgrade's deployment. Later upgrades preserve the
-saved choice. `./setup.sh ai` changes these choices and offers to deploy them.
+Normal installation asks for built-in AI and external API/MCP independently,
+printing the three default models only when built-in AI is enabled. Legacy
+configurations with `AI_ENABLED: false` and no saved `EXTERNAL_AI_ENABLED`
+default external access to `false` so upgrades do not enable it implicitly.
+Existing choices are preserved by update/recovery. Source upgrade asks for AI
+choices when `EXTERNAL_AI_ENABLED` has not yet been recorded; selecting external
+API/MCP provisions Remote MCP during that upgrade's deployment. Later upgrades
+preserve the saved choice. `./setup.sh ai` changes either switch independently
+and offers to deploy them.
 When external AI is selected, setup also asks for an MCP connection name and
 saves it as `MCP_NAME`. The default is the installation's saved `GCLOUD_CONFIG`
 name plus `-mcp`; an existing choice is offered unchanged. Source upgrade asks

@@ -636,3 +636,55 @@ test("test_watched_pending_report_follows_completion_to_answers", async (t) => {
 	assert.equal(f2.widget.filter, "answers");
 	assert.equal(refreshedRoute, "/l/get/tools?filters=answers");
 });
+
+test("test_quiet_connector_runs_are_hidden_by_default_in_executed_and_revealed_by_toggle", async (t) => {
+	createBrowser(t, { url: "https://example.test/home" });
+	const state = await loadToolReportList();
+	const f = fixture(state.ToolReportList);
+	f.widget.route = "/l/get/tools";
+
+	const toggleCheckbox = { checked: false };
+	const toggleLabel = { textContent: "Show connector runs" };
+	const toggleContainer = {
+		hidden: true,
+		querySelector(selector) {
+			if (selector === "input[data-role='show-connector-runs']")
+				return toggleCheckbox;
+			if (selector === "label > span") return toggleLabel;
+			return null;
+		},
+	};
+	const baseQuery = f.target.querySelector.bind(f.target);
+	f.target.querySelector = (selector) =>
+		selector === "[data-role='connector-reports-toggle']"
+			? toggleContainer
+			: baseQuery(selector);
+
+	const regularExec = f.add("exec-1", "proposal", "complete");
+	const quietExec = f.add("conn-1", "proposal", "complete");
+	quietExec.dataset.quietConnector = "true";
+	const failedQuiet = f.add("conn-fail", "proposal", "failed");
+	failedQuiet.dataset.quietConnector = "true";
+
+	// Active tab: failed quiet connector run is always visible; toggle stays hidden.
+	f.widget.filter = "active";
+	f.widget._renderFilters();
+	assert.equal(failedQuiet.hidden, false);
+	assert.equal(toggleContainer.hidden, true);
+	assert.equal(f.buttons[1].count.textContent, "1");
+
+	// Executed tab: routine quiet connector run is hidden by default, toggle is shown with count.
+	f.widget.filter = "executed";
+	f.widget._renderFilters();
+	assert.equal(regularExec.hidden, false);
+	assert.equal(quietExec.hidden, true);
+	assert.equal(toggleContainer.hidden, false);
+	assert.equal(toggleLabel.textContent, "Show connector runs (1)");
+	assert.equal(f.widget.route, "/l/get/tools?filters=executed");
+
+	// Checking the toggle reveals quiet connector runs and updates count & route.
+	f.widget._toggleConnectorRuns(true);
+	assert.equal(quietExec.hidden, false);
+	assert.equal(f.buttons[1].count.textContent, "2");
+	assert.equal(f.widget.route, "/l/get/tools?filters=executed&connectors=1");
+});

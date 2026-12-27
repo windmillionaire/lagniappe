@@ -2523,3 +2523,113 @@ def test_delete_reports_bulk_validates_payload_enforces_guest_guard_and_forwards
         ).status_code
         == 403
     )
+
+
+def test_web_share_target_redirects_preserve_share_across_login(
+    http_client,
+    authenticated_http_client,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from urllib.parse import parse_qs, urlsplit
+
+    _patch_entity_keys(monkeypatch)
+
+    anon_share = http_client.get("/?share=abc-123_XYZ", follow_redirects=False)
+    assert anon_share.status_code == 302
+    parsed_share = urlsplit(anon_share.headers["Location"])
+    assert parsed_share.path == "/users/login"
+    assert parse_qs(parsed_share.query)["next"] == ["/?share=abc-123_XYZ"]
+    with app.test_request_context("/users/login"):
+        assert (
+            login_routes._safe_redirect_target(parse_qs(parsed_share.query)["next"][0])
+            == "/?share=abc-123_XYZ"
+        )
+
+    bad_share = http_client.get("/?share=bad/value", follow_redirects=False)
+    assert bad_share.status_code == 302
+    assert urlsplit(bad_share.headers["Location"]).path == "/public/"
+
+    anon_fallback = http_client.get("/tools/share-target", follow_redirects=False)
+    assert anon_fallback.status_code == 302
+    parsed_fallback = urlsplit(anon_fallback.headers["Location"])
+    assert parsed_fallback.path == "/users/login"
+    assert parse_qs(parsed_fallback.query)["next"] == ["/"]
+    assert "no-store" in (anon_fallback.headers.get("Cache-Control") or "")
+
+    user = _make_user(is_admin=False, is_owner=False, ai_access=AI.ASK)
+    auth_client = authenticated_http_client(user)
+    auth_fallback = auth_client.get("/tools/share-target", follow_redirects=False)
+    assert auth_fallback.status_code == 302
+    assert urlsplit(auth_fallback.headers["Location"]).path == "/"
+    assert "no-store" in (auth_fallback.headers.get("Cache-Control") or "")
+
+
+def test_external_only_site_settings_and_home_work_without_builtin_ai(
+    authenticated_http_client,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from lagniappe.web.routes.home import site as site_routes
+
+    _patch_entity_keys(monkeypatch)
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", False)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+
+    saved_ai: list[dict[str, object]] = []
+    bumped: list[str] = []
+    monkeypatch.setattr(
+        site_routes,
+        "load_ai_settings_payload",
+        lambda *args, **kwargs: pytest.fail(
+            "Vertex AI model discovery must not run when AI_ENABLED is False"
+        ),
+    )
+    monkeypatch.setattr(
+        site_routes,
+        "runtime_ai_settings",
+        lambda config=CONFIG: {
+            "AI_MODEL": "gemini-4-neon",
+            "AI_UTILITY_MODEL": "gemini-helium",
+            "AI_IMAGE_MODEL": "gemini-nano-banana-3",
+            "AI_LOCATION": "global",
+            "AI_AUTO_EXECUTE": False,
+        },
+    )
+    monkeypatch.setattr(
+        site_routes.site_database,
+        "save_ai",
+        lambda payload: saved_ai.append(dict(payload)),
+    )
+    monkeypatch.setattr(
+        site_routes.site_database,
+        "bump_fingerprint",
+        lambda name: bumped.append(name),
+    )
+
+    owner = _make_user(is_admin=True, is_owner=True, ai_access=AI.NONE)
+    client = authenticated_http_client(owner)
+    token = _csrf_token(client)
+    headers = {"X-CSRFToken": token, "X-Lagniappe-Request": "true"}
+
+    # External-only mode allows saving AI_AUTO_EXECUTE without calling Vertex discovery.
+    resp = client.post(
+        "/l/set-ai-settings",
+        json={"AI_AUTO_EXECUTE": True},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    assert resp.get_json() == {
+        "ai_settings": {"AI_AUTO_EXECUTE": True},
+        "ai_model_options": {},
+    }
+    assert saved_ai and saved_ai[-1]["AI_AUTO_EXECUTE"] is True
+    assert bumped == ["home"]
+
+    # Disabling both built-in AI and External API rejects /l/set-ai-settings.
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", False)
+    blocked = client.post(
+        "/l/set-ai-settings",
+        json={"AI_AUTO_EXECUTE": False},
+        headers=headers,
+    )
+    assert blocked.status_code == 403
+

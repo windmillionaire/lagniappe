@@ -43,6 +43,7 @@ export class SiteAiModels extends SiteSetting<AiEndpoints> {
 	declare _aiSettings: AiSettings | null | undefined;
 	declare _aiModelOptions: AiModelOptions | null | undefined;
 	declare _aiSelectsInitialized: boolean;
+	declare _hasModelFields: boolean;
 	declare aiForm: HTMLFormElement | null;
 	declare aiButton?: SiteActiveButton;
 
@@ -51,6 +52,7 @@ export class SiteAiModels extends SiteSetting<AiEndpoints> {
 		this._aiSettings = null;
 		this._aiModelOptions = null;
 		this._aiSelectsInitialized = false;
+		this._hasModelFields = false;
 		this._saveAiSettings = this._saveAiSettings.bind(this);
 	}
 
@@ -60,11 +62,21 @@ export class SiteAiModels extends SiteSetting<AiEndpoints> {
 		);
 		if (!this.aiForm) return;
 
+		this._hasModelFields = Boolean(
+			this.aiForm.querySelector("[data-role='ai-select']"),
+		);
+		const saveLabel = this._hasModelFields
+			? "Save AI Model Settings"
+			: "Save Plan Execution Settings";
 		this.aiButton = buttons.active({
 			existingButton: this.aiForm.querySelector("button[type='submit']"),
-			text: "Save AI Model Settings",
-			processingText: "Saving AI Model Settings",
-			completedText: "AI Model Settings Saved",
+			text: saveLabel,
+			processingText: this._hasModelFields
+				? "Saving AI Model Settings"
+				: "Saving Plan Execution Settings",
+			completedText: this._hasModelFields
+				? "AI Model Settings Saved"
+				: "Plan Execution Settings Saved",
 			processingIcon: "spinner",
 			completedIcon: "check",
 		});
@@ -89,15 +101,23 @@ export class SiteAiModels extends SiteSetting<AiEndpoints> {
 	) {
 		if (!this.aiForm || !settings) return;
 
-		this._initAiSelectBoxes();
-		this._populateAiModelSelect("AI_MODEL", modelOptions?.text || []);
-		this._populateAiModelSelect("AI_UTILITY_MODEL", modelOptions?.text || []);
-		this._populateAiModelSelect("AI_IMAGE_MODEL", modelOptions?.image || []);
+		const hasModels = Boolean(
+			this._hasModelFields ||
+				settings.AI_MODEL ||
+				settings.AI_UTILITY_MODEL ||
+				settings.AI_IMAGE_MODEL,
+		);
+		if (hasModels) {
+			this._initAiSelectBoxes();
+			this._populateAiModelSelect("AI_MODEL", modelOptions?.text || []);
+			this._populateAiModelSelect("AI_UTILITY_MODEL", modelOptions?.text || []);
+			this._populateAiModelSelect("AI_IMAGE_MODEL", modelOptions?.image || []);
 
-		this._setAiField("AI_MODEL", settings.AI_MODEL);
-		this._setAiField("AI_UTILITY_MODEL", settings.AI_UTILITY_MODEL);
-		this._setAiField("AI_IMAGE_MODEL", settings.AI_IMAGE_MODEL);
-		this._setAiField("AI_LOCATION", settings.AI_LOCATION || "global");
+			this._setAiField("AI_MODEL", settings.AI_MODEL);
+			this._setAiField("AI_UTILITY_MODEL", settings.AI_UTILITY_MODEL);
+			this._setAiField("AI_IMAGE_MODEL", settings.AI_IMAGE_MODEL);
+			this._setAiField("AI_LOCATION", settings.AI_LOCATION || "global");
+		}
 		const autoExecute = this.aiForm.querySelector<HTMLInputElement>(
 			"[name='AI_AUTO_EXECUTE']",
 		);
@@ -112,11 +132,19 @@ export class SiteAiModels extends SiteSetting<AiEndpoints> {
 			pricing.href = modelOptions.pricing_url;
 		}
 
-		const autoSuffix =
-			settings.AI_AUTO_EXECUTE === true ? " · auto-execute on" : "";
-		this.updateSummary(
-			`${settings.AI_MODEL} · utility ${settings.AI_UTILITY_MODEL} · image ${settings.AI_IMAGE_MODEL}${autoSuffix}`,
-		);
+		if (hasModels) {
+			const autoSuffix =
+				settings.AI_AUTO_EXECUTE === true ? " · auto-execute on" : "";
+			this.updateSummary(
+				`${settings.AI_MODEL} · utility ${settings.AI_UTILITY_MODEL} · image ${settings.AI_IMAGE_MODEL}${autoSuffix}`,
+			);
+		} else {
+			this.updateSummary(
+				settings.AI_AUTO_EXECUTE === true
+					? "Safe auto-execute enabled"
+					: "Browser review required",
+			);
+		}
 	}
 
 	_populateAiModelSelect(name: AiModelField, options: AiModel[]) {
@@ -230,8 +258,17 @@ export class SiteAiModels extends SiteSetting<AiEndpoints> {
 			this._aiSettingsFormData(),
 		);
 		if (!response?.ok) {
-			this._showAiError(response?.error || "Unable to save AI model settings.");
-			button.deactivate("Save AI Model Settings");
+			this._showAiError(
+				response?.error ||
+					(this._hasModelFields
+						? "Unable to save AI model settings."
+						: "Unable to save plan execution settings."),
+			);
+			button.deactivate(
+				this._hasModelFields
+					? "Save AI Model Settings"
+					: "Save Plan Execution Settings",
+			);
 			return;
 		}
 

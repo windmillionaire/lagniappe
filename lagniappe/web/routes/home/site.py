@@ -338,9 +338,17 @@ def site_settings() -> ResponseReturnValue:
     entity = site_database.image()
     site_image_response = _site_image_response(dict(entity)) if entity else None
 
-    ai_settings, ai_model_options = (
-        load_ai_settings_payload(config=CONFIG) if CONFIG.AI_ENABLED else ({}, {})
-    )
+    if CONFIG.AI_ENABLED:
+        ai_settings, ai_model_options = load_ai_settings_payload(config=CONFIG)
+    elif CONFIG.EXTERNAL_AI_ENABLED:
+        ai_settings = {
+            "AI_AUTO_EXECUTE": bool(
+                runtime_ai_settings(config=CONFIG).get("AI_AUTO_EXECUTE", False)
+            )
+        }
+        ai_model_options = {}
+    else:
+        ai_settings, ai_model_options = {}, {}
 
     from lagniappe.core.tools.site import health as site_health
 
@@ -428,10 +436,31 @@ def set_deployment_settings() -> ResponseReturnValue:
 @internal.route("/set-ai-settings", methods=["POST"])
 @permission(Resource.SITE)
 def set_ai_settings() -> ResponseReturnValue:
-    if not CONFIG.AI_ENABLED:
+    if not CONFIG.AI_ENABLED and not CONFIG.EXTERNAL_AI_ENABLED:
         abort(403)
     data = request.form if request.form else request.get_json(silent=True) or {}
     current = runtime_ai_settings(config=CONFIG)
+    if not CONFIG.AI_ENABLED:
+        from config.ai_settings import normalize_auto_execute_setting
+
+        try:
+            allow_auto_execute = normalize_auto_execute_setting(
+                data,
+                current_settings=current,
+            )
+        except AISettingsError as e:
+            return responses.error(str(e))
+        ai_settings = {**current, "AI_AUTO_EXECUTE": allow_auto_execute}
+        site_database.save_ai(ai_settings)
+        if allow_auto_execute != bool(current.get("AI_AUTO_EXECUTE", False)):
+            site_database.bump_fingerprint("home")
+        return responses.json_response(
+            {
+                "ai_settings": {"AI_AUTO_EXECUTE": allow_auto_execute},
+                "ai_model_options": {},
+            }
+        )
+
     _, model_options = load_ai_settings_payload(current, config=CONFIG)
 
     try:

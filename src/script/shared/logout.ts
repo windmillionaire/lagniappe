@@ -1,12 +1,24 @@
 import { request } from "./request.ts";
 
 const LOGOUT_BUTTON_SELECTOR = "[data-action='logout'][data-route]";
+const SHARE_TARGET_CACHE = "share-target-cache";
 
 let initialized = false;
 
 type LogoutOptions = {
 	submitter?: HTMLElement | null;
 	state?: HTMLElement | null;
+};
+
+const clearStagedShareCache = async () => {
+	if (typeof caches === "undefined" || typeof caches.delete !== "function") {
+		return;
+	}
+	try {
+		await caches.delete(SHARE_TARGET_CACHE);
+	} catch {
+		// Best-effort cleanup during logout.
+	}
 };
 
 const submitLogout = async (
@@ -22,8 +34,10 @@ const submitLogout = async (
 
 	const response = await request.post(route);
 	if (response?.redirect) {
+		await clearStagedShareCache();
 		window.location.href = response.redirect;
 	} else if (response?.ok) {
+		await clearStagedShareCache();
 		window.location.href = "/users/login";
 	} else {
 		if (state?.dataset) state.dataset.submitting = "false";

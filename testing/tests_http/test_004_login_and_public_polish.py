@@ -609,11 +609,28 @@ def test_help_index_and_article_navigation(
     index_html = index_response.get_data(as_text=True)
     assert "<h1" in index_html
     assert "Help Topics" in index_html
+    external_topics = {"ai_tools", "external_ai", "external_connectors", "html_artifacts"}
     for topic in reference.topics().values():
-        if topic.category == "site_administration" or topic.category == "ai_and_automation" and not CONFIG.AI_ENABLED:
+        hide_ai_group = (
+            topic.category == "ai_and_automation"
+            and not CONFIG.AI_ENABLED
+            and (not CONFIG.EXTERNAL_AI_ENABLED or topic.id not in external_topics)
+        )
+        if topic.category == "site_administration" or hide_ai_group:
             assert f'href="{topic.url}"' not in index_html
         else:
             assert f'href="{topic.url}"' in index_html
+
+    # External-only mode shows external connector/plan help topics without built-in AI Email/Automations.
+    with monkeypatch.context() as ext_only:
+        ext_only.setattr(CONFIG, "AI_ENABLED", False)
+        ext_only.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+        ext_index = http_client.get("/help/").get_data(as_text=True)
+        assert 'href="/help/external_connectors"' in ext_index
+        assert 'href="/help/external_ai"' in ext_index
+        assert 'href="/help/ai_tools"' in ext_index
+        assert 'href="/help/ai_email"' not in ext_index
+        assert 'href="/help/automations"' not in ext_index
 
     article_response = http_client.get("/help/backups_archives")
     assert article_response.status_code == 200

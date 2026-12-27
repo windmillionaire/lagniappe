@@ -1,4 +1,5 @@
 {% from 'common.html' import autofill %}
+{% import 'common.html' as common %}
 {% from 'pages/photo.html' import image_controls %}
 {% import 'badge.html' as badges %}
 {% import 'controls.html' as controls %}
@@ -45,9 +46,11 @@
         data-notification-email-categories='{{ page.user.notification_email_categories|tojson }}'
         {% if is_own_page and not page.user.is_public %}
           data-api-key-route="{{ url_for('users.api_key') }}"
+          data-api-keys-route="{{ url_for('users.api_keys') }}"
+          data-site-auto-execute="{{ auto_execute_site_enabled()|yesno }}"
         {% endif %}
         data-can-edit-notification-email="{{ (is_own_page and not page.user.is_public)|yesno }}"
-        data-can-edit-auto-execute="{{ (CONFIG.AI_ENABLED and is_own_page and not page.user.is_public and auto_execute_site_enabled())|yesno }}"
+        data-can-edit-auto-execute="{{ ((CONFIG.AI_ENABLED or CONFIG.EXTERNAL_AI_ENABLED) and is_own_page and not page.user.is_public and auto_execute_site_enabled())|yesno }}"
         data-can-edit-public-email="{{ (is_own_page and page.user.is_public)|yesno }}"
         data-is-public="{{ page.user.is_public|yesno }}"
         data-can-edit-owner-inbound="{{ (is_own_page and page.user.is_admin)|yesno }}"
@@ -107,7 +110,7 @@
                 </div>
                 <span>Task assignments &amp; completions</span>
               </label>
-              {% if CONFIG.AI_ENABLED %}
+              {% if CONFIG.AI_ENABLED or CONFIG.EXTERNAL_AI_ENABLED %}
                 <label class="{{ styles.checkbox.label }}">
                   <div class="{{ styles.checkbox.container }}">
                     <input type="checkbox"
@@ -117,12 +120,12 @@
                            class="{{ styles.checkbox.default }}">
                     {{ render_icon("check", (styles.checkbox.icon)) }}
                   </div>
-                  <span>AI &amp; Automations</span>
+                  <span>{{ "AI & Automations" if CONFIG.AI_ENABLED else "Plans & Connectors" }}</span>
                 </label>
               {% endif %}
             </div>
           {% endif %}
-          {% if CONFIG.AI_ENABLED and is_own_page and not page.user.is_public and auto_execute_site_enabled() %}
+          {% if (CONFIG.AI_ENABLED or CONFIG.EXTERNAL_AI_ENABLED) and is_own_page and not page.user.is_public and auto_execute_site_enabled() %}
             <fieldset data-role="auto-execute-settings"
                       data-kind="user"
                       class="rounded-md border border-base-light/60 p-3">
@@ -136,14 +139,14 @@
                          class="{{ styles.checkbox.default }}">
                   {{ render_icon("check", (styles.checkbox.icon)) }}
                 </div>
-                <span>Run safe AI plans automatically by default (on-site, API, and MCP)</span>
+                <span>{{ "Run safe AI plans automatically by default (on-site and Remote MCP)" if CONFIG.AI_ENABLED else "Run safe plans automatically by default (Remote MCP)" }}</span>
               </label>
               <p class="mt-2 text-xs text-base-medium">
-                You can still turn this off on any request. Plans with form schema changes, review items, or flagged issues always pause for browser review.
+                You can still turn this off on any request. Named API keys configure automatic execution per key below. Plans with form schema changes, deletes, review items, or flagged issues always pause for browser review.
               </p>
             </fieldset>
           {% endif %}
-          {% if CONFIG.AI_ENABLED and CONFIG.EXTERNAL_AI_ENABLED and is_own_page and not page.user.is_public %}
+          {% if CONFIG.EXTERNAL_AI_ENABLED and is_own_page and not page.user.is_public %}
             <fieldset data-role="api-key-settings"
                       data-kind="user"
                       class="rounded-md border border-base-light/60 p-3">
@@ -156,11 +159,15 @@
                   </p>
                 {% endif %}
                 <p class="text-sm text-base-medium">
-                  Use another AI client to Ask questions or prepare Create and Organize plans within your workspace permissions. API plans require browser review unless automatic plan execution is enabled for the site and your account.
+                  Create up to 10 named API keys for scripts, connectors, or external clients within your workspace permissions. Each named key can stay review-only or allow safe automatic execution independently of your Remote MCP setting.
                 </p>
-                <p data-role="api-key-status" class="text-sm font-semibold text-base-dark">
-                  Loading API key status...
+                <p data-role="api-key-status"
+                   role="status"
+                   aria-live="polite"
+                   class="text-sm font-semibold text-base-dark">
+                  Loading API keys...
                 </p>
+                <ul data-role="api-key-list" class="space-y-2" hidden></ul>
                 <div data-role="api-key-secret" data-visible="false" class="space-y-2">
                   <p class="{{ styles.label.sectionHeading }}">Copy this key now</p>
                   <div data-role="manual-command-shell" class="{{ styles.manual.codeShell }}">
@@ -181,16 +188,40 @@
                 </div>
                 <p data-role="api-key-message"
                    data-visible="false"
+                   role="alert"
                    class="text-sm text-delete-default"></p>
-                <div data-role="api-key-actions" class="{{ styles.button.group }}">
-                  <button type="button"
-                          data-action="issue-api-key"
-                          class="{{ styles.button.secondary }} sm:basis-1/2">Generate API key</button>
-                  <button type="button"
-                          data-action="revoke-api-key"
-                          data-kind="delete"
-                          data-visible="false"
-                          class="{{ styles.button.secondary }} sm:basis-1/2">Revoke API key</button>
+                <div data-role="api-key-create"
+                     class="space-y-3 rounded-md border border-base-light/50 bg-base-bg/40 p-3">
+                  <p class="{{ styles.label.sectionHeading }}">Create API key</p>
+                  <div class="space-y-1">
+                    <label for="api-key-new-name"
+                           class="block text-xs font-semibold text-base-dark">Key name</label>
+                    <input id="api-key-new-name"
+                           type="text"
+                           data-role="api-key-name-input"
+                           maxlength="64"
+                           placeholder="e.g., Health sync or Manual CLI"
+                           autocomplete="off"
+                           data-1p-ignore="true"
+                           data-lpignore="true"
+                           data-bwignore="true"
+                           data-form-type="other"
+                           class="{{ styles.input }}">
+                  </div>
+                  <div class="space-y-1">
+                    <span class="block text-xs font-semibold text-base-dark">Expiration</span>
+                    {{ common.select(options=[("30d", "30 days"), ("90d", "90 days"), ("1y", "1 year"), ("never", "No expiry")], selected="30d", kind="user", role="api-key-expiry-input", wrapper_role="api-key-expiry-wrapper", aria_label="API key expiration") }}
+                  </div>
+                  {% if auto_execute_site_enabled() %}
+                    <div data-role="api-key-policy-control">
+                      {{ common.checkbox("Allow safe automatic execution for this key", kind="user", role="api-key-auto-execute-input", text_class="text-sm font-normal text-base-dark") }}
+                    </div>
+                  {% endif %}
+                  <div data-role="api-key-actions" class="{{ styles.button.group }}">
+                    <button type="button"
+                            data-action="create-api-key"
+                            class="{{ styles.button.secondary }}">Create API key</button>
+                  </div>
                 </div>
                 <template data-role="api-key-confirmation-template">
                   <dialog id="modal"

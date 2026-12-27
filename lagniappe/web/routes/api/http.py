@@ -167,8 +167,8 @@ def authenticate_request() -> ResponseReturnValue | None:
     """Authenticate only a bearer token; browser sessions are never a fallback."""
     g.NO_CACHE = True
     g.agent_api_request_id = _request_id()
-    if not CONFIG.AI_ENABLED or not CONFIG.EXTERNAL_AI_ENABLED:
-        return _error("external_ai_disabled", "External AI access is disabled.", 403)
+    if not CONFIG.EXTERNAL_AI_ENABLED:
+        return _error("external_ai_disabled", "External API access is disabled.", 403)
     # ``Content-Length`` is not guaranteed (for example with chunked transfer).
     # Werkzeug's limited request stream enforces this cap while JSON is read as
     # well as rejecting an oversized declared length up front.
@@ -222,7 +222,12 @@ def authenticate_request() -> ResponseReturnValue | None:
             403,
         )
     g.agent_api_user = actor
-    g.agent_api_credential = credential
+    g.agent_api_key = credential
+    g.agent_api_credential = (
+        credential
+        if getattr(g, "remote_mcp_authenticated", False)
+        else agent_auth.public_credential_metadata(credential)
+    )
     try:
         rate_limit(
             "agent-api-general",
@@ -272,8 +277,8 @@ def handle_api_http_error(error: HTTPException) -> Response:
     g.NO_CACHE = True
     if not getattr(g, "agent_api_request_id", None):
         g.agent_api_request_id = _request_id()
-    if not CONFIG.AI_ENABLED or not CONFIG.EXTERNAL_AI_ENABLED:
-        return _error("external_ai_disabled", "External AI access is disabled.", 403)
+    if not CONFIG.EXTERNAL_AI_ENABLED:
+        return _error("external_ai_disabled", "External API access is disabled.", 403)
 
     status = (error.code or 500) if isinstance(error, HTTPException) else 500
     code, message = {

@@ -173,7 +173,16 @@ def release_plan_operation_claim(
         )
 
 
-def claimed_plan_save(report: AIReport, *, phase: str, operation_id: str, claim_token: str, user: User, request_id: str | None) -> PlanWriter:
+def claimed_plan_save(
+    report: AIReport,
+    *,
+    phase: str,
+    operation_id: str,
+    claim_token: str,
+    user: User,
+    request_id: str | None,
+    suppress_publication_notification: bool = False,
+) -> PlanWriter:
     """Return a mutation writer fenced by one exact Plan-operation claim."""
     expected_report = deepcopy(dict(report.db))
 
@@ -195,7 +204,11 @@ def claimed_plan_save(report: AIReport, *, phase: str, operation_id: str, claim_
                 claim_token=claim_token,
                 expected_report=expected_report,
                 writes=[(effect.entity, effect.property_mask) for effect in writes],
-                notification_user=user if phase == "submit" else None,
+                notification_user=(
+                    None
+                    if suppress_publication_notification
+                    else (user if phase == "submit" else None)
+                ),
             )
         except BaseException as error:
             vars(error)["checkpoint_disposition"] = CHECKPOINT_AMBIGUOUS

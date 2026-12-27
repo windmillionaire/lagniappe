@@ -633,3 +633,234 @@ def test_reopen_task_is_allowed_for_auto_execute_and_delete_note_is_blocked():
         {"actions": [{"type": "delete_note", "data": {"note": "n1"}}]}
     )
     assert delete_note_pause is not None
+
+
+def test_per_key_execution_policy_is_independent_of_user_flag_and_rechecked_async(monkeypatch):
+    from lagniappe.core.tools.ai.reporting import corrections, schema_updates
+    from lagniappe.core.tools.auth import agent_api as agent_auth
+
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXPERIMENTS_ENABLED", False)
+    monkeypatch.setattr(
+        auto_execute,
+        "runtime_ai_settings",
+        lambda config=CONFIG: {"AI_AUTO_EXECUTE": True},
+    )
+
+    user_mcp_off = _make_user(allow_auto_execute=False)
+    user_mcp_on = _make_user(allow_auto_execute=True)
+
+    auto_key = {
+        "id": "abcdefghijklmnopqrstuvwx",
+        "name": "Toolbox sync",
+        "execution_policy": "safe_auto_execute",
+        "legacy": False,
+        "active": True,
+    }
+    review_key = {
+        "id": "zyxwvutsrqponmlkjihgfedc",
+        "name": "Manual CLI",
+        "execution_policy": "review_only",
+        "legacy": False,
+        "active": True,
+    }
+    legacy_key = {"active": True, "generation": 1}
+
+    # Named safe_auto_execute key runs even when User.allow_auto_execute is False.
+    assert auto_execute.can_execute_external_plan(
+        user_mcp_off, remote_mcp=False, credential=auto_key
+    )
+    # Remote MCP still follows User.allow_auto_execute (stays review-gated).
+    assert not auto_execute.can_execute_external_plan(
+        user_mcp_off, remote_mcp=True, credential=auto_key
+    )
+    # Named review_only key stays blocked even when User.allow_auto_execute is True.
+    assert not auto_execute.can_execute_external_plan(
+        user_mcp_on, remote_mcp=False, credential=review_key
+    )
+    # Legacy single key falls back to User.allow_auto_execute.
+    assert not auto_execute.can_execute_external_plan(
+        user_mcp_off, remote_mcp=False, credential=legacy_key
+    )
+    assert auto_execute.can_execute_external_plan(
+        user_mcp_on, remote_mcp=False, credential=legacy_key
+    )
+
+    # request_execution records credential_id in DeferredJobSpec.parameters for named keys.
+    started = []
+    monkeypatch.setattr(execution.database_utility, "create_named_key", lambda *args: "job-key")
+    monkeypatch.setattr(execution.Entities, "fetch_one", lambda *args, **kwargs: None)
+    monkeypatch.setattr(schema_updates, "prepare_schema_updates", lambda *args, **kwargs: None)
+    monkeypatch.setattr(corrections, "approve_correction", lambda *args: None)
+    monkeypatch.setattr(
+        execution.DeferredJobs,
+        "start",
+        lambda spec: started.append(spec) or (SimpleNamespace(idempotency_key=spec.idempotency_key, status="queued"), None),
+    )
+
+    report = _make_report(user_mcp_off, origin="api")
+    fp = report.agent_manifest["proposal_fingerprint"]
+    execution.request_execution(
+        report,
+        user_mcp_off,
+        operation_id="named-key-op-1",
+        expected_fingerprint=fp,
+        remote_mcp=False,
+        external_execution=True,
+        credential=auto_key,
+    )
+    assert started[0].parameters == {
+        "external_execution": True,
+        "remote_mcp": False,
+        "credential_id": auto_key["id"],
+    }
+
+    # ReportExecutionAdapter re-verifies credential_id on live worker checks.
+    live_state = {"cred": dict(auto_key)}
+    monkeypatch.setattr(
+        agent_auth,
+        "get_active_credential_for_user",
+        lambda ident, u: live_state["cred"] if ident == auto_key["id"] else None,
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.tools.deferred_jobs.adapters.reports.Entities.fetch_one",
+        lambda *args, **kwargs: user_mcp_off,
+    )
+    adapter = ReportExecutionAdapter()
+    ctx = SimpleNamespace(
+        actor=user_mcp_off,
+        parameters=started[0].parameters,
+        ensure_active=lambda: None,
+    )
+    adapter._ensure_execution_active(ctx)
+
+    # Downgrading key to review_only immediately blocks in-flight execution.
+    live_state["cred"] = {**auto_key, "execution_policy": "review_only"}
+    with pytest.raises(exceptions.ValidationError, match="no longer allowed"):
+        adapter._ensure_execution_active(ctx)
+
+    # Revoking key immediately blocks in-flight execution.
+    live_state["cred"] = None
+    with pytest.raises(exceptions.ValidationError, match="no longer allowed"):
+        adapter._ensure_execution_active(ctx)
+
+
+def test_notify_validation_and_async_failure_notification(monkeypatch):
+    from lagniappe.core.tools.ai.external.definitions import CONTRACT_VERSION
+    from lagniappe.core.tools.notifications import service as notification_service
+
+    actor = _make_user(allow_auto_execute=True)
+    report = _make_report(actor, origin="api")
+    base_proposal = {
+        "summary": "Sync health row",
+        "confidence": 1,
+        "actions": [],
+    }
+
+    # notify="on_failure" without execute=true is rejected.
+    errors = submission_validation_errors(
+        {
+            "contract_version": CONTRACT_VERSION,
+            "proposal": base_proposal,
+            "file_usage": [],
+            "notify": "on_failure",
+        },
+        report,
+        actor,
+    )
+    assert any(err["code"] == "invalid_notify" for err in errors)
+
+    # notify="on_failure" with execute=true + operation_id passes envelope validation.
+    valid_errors = submission_validation_errors(
+        {
+            "contract_version": CONTRACT_VERSION,
+            "proposal": base_proposal,
+            "file_usage": [],
+            "execute": True,
+            "operation_id": "sync-2026-12-26",
+            "notify": "on_failure",
+        },
+        report,
+        actor,
+    )
+    assert valid_errors == []
+
+    # ReportExecutionAdapter.failure emits an ordinary notification for notify='on_failure' API runs.
+    report.agent_manifest = {
+        "credential_id": "abcdefghijklmnopqrstuvwx",
+        "credential_name": "Toolbox sync",
+        "notify": "on_failure",
+    }
+    report.deferred_job = {"key": "job-1", "previous_status": "ready"}
+    report.properties = SimpleNamespace(
+        process=SimpleNamespace(restore_after_execution_failure=lambda *a, **kw: None)
+    )
+    notified = []
+    monkeypatch.setattr(
+        "lagniappe.core.tools.deferred_jobs.adapters.reports._reload_owned_report",
+        lambda ctx, ignore_superseded=False: report,
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.tools.deferred_jobs.adapters.reports._external_snapshot",
+        lambda rep: None,
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.tools.deferred_jobs.adapters.reports._save_report",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        notification_service,
+        "create_ordinary_notification",
+        lambda user, *, identifier, body, target=None, **kw: notified.append(
+            (user, identifier, body, target)
+        )
+        or (None, True),
+    )
+
+    adapter = ReportExecutionAdapter()
+    ctx = SimpleNamespace(
+        actor=actor,
+        job=SimpleNamespace(urlsafe_key="job-1"),
+        parameters={},
+    )
+    adapter.failure(ctx, RuntimeError("Target page missing"))
+    assert len(notified) == 1
+    assert notified[0][1] == f"connector-fail-{report.urlsafe_key}"
+    assert "Toolbox sync" in notified[0][2]
+    assert "Target page missing" in notified[0][2]
+    assert notified[0][3] is report
+
+
+def test_decoupled_external_api_auto_execute_works_without_builtin_ai(monkeypatch):
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", False)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXPERIMENTS_ENABLED", False)
+    monkeypatch.setattr(
+        auto_execute,
+        "runtime_ai_settings",
+        lambda config=CONFIG: {"AI_AUTO_EXECUTE": True},
+    )
+    user = _make_user(allow_auto_execute=True)
+    auto_key = {
+        "id": "abcdefghijklmnopqrstuvwx",
+        "name": "Health sync",
+        "execution_policy": "safe_auto_execute",
+        "legacy": False,
+        "active": True,
+    }
+    assert auto_execute.site_auto_execute_enabled() is True
+    assert auto_execute.can_execute_external_plan(
+        user, remote_mcp=False, credential=auto_key
+    )
+    assert auto_execute.can_execute_external_plan(user, remote_mcp=True)
+    assert auto_execute.can_auto_execute_onsite_plan(user) is False
+
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", False)
+    assert auto_execute.site_auto_execute_enabled() is False
+    assert not auto_execute.can_execute_external_plan(
+        user, remote_mcp=False, credential=auto_key
+    )
+
+
+

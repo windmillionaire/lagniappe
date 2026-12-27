@@ -334,7 +334,7 @@ def configure_mcp_name() -> str:
 
 
 def configure_ai_features() -> bool:
-    """Choose the installation's built-in and external AI access policy."""
+    """Choose the installation's built-in AI and independent external API/MCP policy."""
     from config import SETTINGS
 
     f = FORMATTER.initialize()
@@ -352,9 +352,8 @@ def configure_ai_features() -> bool:
     enabled = answer in {"y", "yes"} if answer else bool(previous)
     SETTINGS.APP["AI_ENABLED"] = enabled
     if not enabled:
-        SETTINGS.APP["EXTERNAL_AI_ENABLED"] = False
         SETTINGS.APP["AI_OBSERVABILITY"] = False
-        print(ui.info("AI features and external AI access are disabled."))
+        print(ui.info("Built-in AI features are disabled."))
     else:
         print(ui.heading("\nAI models"))
         for label, key, default in (
@@ -365,30 +364,36 @@ def configure_ai_features() -> bool:
             print(ui.value(label, SETTINGS.APP.get(key, default), column=11))
         print(
             wrap_text(
-
-                    "You can change these in "
-                    f"{ui.literal('Admin → Site Settings → AI Models')}."
-
+                "You can change these in "
+                f"{ui.literal('Admin → Site Settings → AI Models')}."
             )
         )
-        print(wrap_text(
-            "External AI access lets users connect their own agents through MCP "
-            "or the API/skill. Those agents use their own model providers. "
-            "Leave this disabled to keep AI access within the site's configured provider."
-        ))
-        previous = SETTINGS.APP.get("EXTERNAL_AI_ENABLED", bool(SETTINGS.APP.get("MCP_RESOURCE")))
-        answer = (
-            input(
-                format_prompt(
-                    f"Enable external AI access and the MCP server? {'[Y/n]' if previous else '[y/N]'}: "
-                )
-            )
-            .strip()
-            .casefold()
+
+    print(
+        wrap_text(
+            "External API and MCP access lets users create named API keys for "
+            "scripts and connectors or connect their own assistants via Remote MCP "
+            "using their own model providers (no Vertex AI charges on this site)."
         )
-        SETTINGS.APP["EXTERNAL_AI_ENABLED"] = answer in {"y", "yes"} if answer else previous
-        if SETTINGS.APP["EXTERNAL_AI_ENABLED"]:
-            configure_mcp_name()
+    )
+    previous_external = SETTINGS.APP.get(
+        "EXTERNAL_AI_ENABLED", bool(SETTINGS.APP.get("MCP_RESOURCE"))
+    )
+    answer = (
+        input(
+            format_prompt(
+                f"Enable external API and MCP access? {'[Y/n]' if previous_external else '[y/N]'}: "
+            )
+        )
+        .strip()
+        .casefold()
+    )
+    SETTINGS.APP["EXTERNAL_AI_ENABLED"] = (
+        answer in {"y", "yes"} if answer else bool(previous_external)
+    )
+    if SETTINGS.APP["EXTERNAL_AI_ENABLED"]:
+        configure_mcp_name()
+    if enabled:
         configure_ai_observability()
     SETTINGS.save()
     print(f.success("AI settings saved"))

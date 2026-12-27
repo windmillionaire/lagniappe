@@ -422,62 +422,64 @@
           <button type="submit" data-kind="page" class="{{ styles.button.submit }}">Save Deployment Settings</button>
         </form>
       {% endcall %}
-      {% if CONFIG.AI_ENABLED %}
-      {% call site_settings_section('ai-models', 'SiteAiModels', 'AI Models', 'site_ai_models', 'Primary, utility, and image models') %}
+      {% if CONFIG.AI_ENABLED or CONFIG.EXTERNAL_AI_ENABLED %}
+      {% call site_settings_section('ai-models', 'SiteAiModels', 'AI Models' if CONFIG.AI_ENABLED else 'External API & Plan Execution', 'site_ai_models' if CONFIG.AI_ENABLED else 'external_connectors', 'Primary, utility, and image models' if CONFIG.AI_ENABLED else 'Automatic execution for external API and MCP plans') %}
         <form data-role="ai-settings" class="flex flex-col gap-4">
-          <div class="grid grid-cols-1 gap-3 text-sm text-base-dark lg:grid-cols-2">
-            <div class="rounded-md border border-form-light/70 bg-form-bg p-3 text-form-dark">
-              <strong class="block text-sm">Primary model</strong>
-              Use this for reports, workspace changes, page and form-schema generation, document text, autofill, and any tool-backed request.
-            </div>
-            <div class="rounded-md border border-base-light/70 bg-surface/90 p-3 text-base-medium">
-              Utility handles short parsing, aspect ratio choice, and file summaries. Image is used for generated page visuals.
-            </div>
-          </div>
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <label class="{{ styles.label.column }}">
-              <span>Primary Model</span>
-              <div class="{{ styles.select.wrapper }}" data-role="ai-select" lp-select>
-                <select name="AI_MODEL"
-                        data-option-kind="text"
-                        data-placeholder="Choose primary model"
-                        class="{{ styles.select.default }}"></select>
-                {{ render_icon("dropdown", styles.select.icon) }}
+          {% if CONFIG.AI_ENABLED %}
+            <div class="grid grid-cols-1 gap-3 text-sm text-base-dark lg:grid-cols-2">
+              <div class="rounded-md border border-form-light/70 bg-form-bg p-3 text-form-dark">
+                <strong class="block text-sm">Primary model</strong>
+                Use this for reports, workspace changes, page and form-schema generation, document text, autofill, and any tool-backed request.
               </div>
-              <span class="text-xs font-normal text-base-medium">Best model for Create, Organize, Ask, page and form-schema generation, autofill, and rich document work.</span>
-            </label>
-            <label class="{{ styles.label.column }}">
-              <span>Utility Model</span>
-              <div class="{{ styles.select.wrapper }}" data-role="ai-select" lp-select>
-                <select name="AI_UTILITY_MODEL"
-                        data-option-kind="text"
-                        data-placeholder="Choose utility model"
-                        class="{{ styles.select.default }}"></select>
-                {{ render_icon("dropdown", styles.select.icon) }}
+              <div class="rounded-md border border-base-light/70 bg-surface/90 p-3 text-base-medium">
+                Utility handles short parsing, aspect ratio choice, and file summaries. Image is used for generated page visuals.
               </div>
-              <span class="text-xs font-normal text-base-medium">Cheaper model for short structured tasks where deep reasoning should not matter.</span>
-            </label>
-            <label class="{{ styles.label.column }}">
-              <span>Image Model</span>
-              <div class="{{ styles.select.wrapper }}" data-role="ai-select" lp-select>
-                <select name="AI_IMAGE_MODEL"
-                        data-option-kind="image"
-                        data-placeholder="Choose image model"
-                        class="{{ styles.select.default }}"></select>
-                {{ render_icon("dropdown", styles.select.icon) }}
-              </div>
-              <span class="text-xs font-normal text-base-medium">Used when generating page photos and other visual assets.</span>
-            </label>
-            <div class="{{ styles.label.column }}">
-              <span>Endpoint</span>
-              <input name="AI_LOCATION"
-                     type="text"
-                     readonly
-                     value="global"
-                     class="{{ styles.input }}">
-              <span class="text-xs font-normal text-base-medium">Global endpoint is kept on to reduce pay-as-you-go 429 pressure.</span>
             </div>
-          </div>
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <label class="{{ styles.label.column }}">
+                <span>Primary Model</span>
+                <div class="{{ styles.select.wrapper }}" data-role="ai-select" lp-select>
+                  <select name="AI_MODEL"
+                          data-option-kind="text"
+                          data-placeholder="Choose primary model"
+                          class="{{ styles.select.default }}"></select>
+                  {{ render_icon("dropdown", styles.select.icon) }}
+                </div>
+                <span class="text-xs font-normal text-base-medium">Best model for Create, Organize, Ask, page and form-schema generation, autofill, and rich document work.</span>
+              </label>
+              <label class="{{ styles.label.column }}">
+                <span>Utility Model</span>
+                <div class="{{ styles.select.wrapper }}" data-role="ai-select" lp-select>
+                  <select name="AI_UTILITY_MODEL"
+                          data-option-kind="text"
+                          data-placeholder="Choose utility model"
+                          class="{{ styles.select.default }}"></select>
+                  {{ render_icon("dropdown", styles.select.icon) }}
+                </div>
+                <span class="text-xs font-normal text-base-medium">Cheaper model for short structured tasks where deep reasoning should not matter.</span>
+              </label>
+              <label class="{{ styles.label.column }}">
+                <span>Image Model</span>
+                <div class="{{ styles.select.wrapper }}" data-role="ai-select" lp-select>
+                  <select name="AI_IMAGE_MODEL"
+                          data-option-kind="image"
+                          data-placeholder="Choose image model"
+                          class="{{ styles.select.default }}"></select>
+                  {{ render_icon("dropdown", styles.select.icon) }}
+                </div>
+                <span class="text-xs font-normal text-base-medium">Used when generating page photos and other visual assets.</span>
+              </label>
+              <div class="{{ styles.label.column }}">
+                <span>Endpoint</span>
+                <input name="AI_LOCATION"
+                       type="text"
+                       readonly
+                       value="global"
+                       class="{{ styles.input }}">
+                <span class="text-xs font-normal text-base-medium">Global endpoint is kept on to reduce pay-as-you-go 429 pressure.</span>
+              </div>
+            </div>
+          {% endif %}
           <label class="flex items-start gap-3 rounded-md border border-base-light/70 bg-surface p-3 text-sm text-base-dark">
             <input type="checkbox"
                    name="AI_AUTO_EXECUTE"
@@ -485,38 +487,48 @@
                    class="mt-1 size-4 shrink-0 accent-page-default">
             <span>
               <strong class="block">Allow automatic plan execution</strong>
-              <span class="text-base-medium">Lets users opt in to automatically running safe on-site, API, and MCP plans without manual approval. Plans with form schema changes, review items, or flagged issues still pause for review. Inbound email always requires review.</span>
+              <span class="text-base-medium">
+                {% if CONFIG.AI_ENABLED %}
+                  Lets users opt in to automatically running safe on-site, API, and MCP plans without manual approval. Plans with form schema changes, review items, or flagged issues still pause for review. Inbound email always requires review.
+                {% else %}
+                  Lets users opt in to automatically running safe external API and MCP plans without manual approval. Plans with form schema changes, deletions, review items, or flagged issues still pause for review.
+                {% endif %}
+              </span>
             </span>
           </label>
           <div class="flex flex-wrap items-center gap-2 text-xs">
             {% set ext_ai_on = CONFIG.EXTERNAL_AI_ENABLED %}
             {% set ai_email_on = CONFIG.AI_EMAIL_PUBLIC is defined and CONFIG.AI_EMAIL_PUBLIC and CONFIG.AI_EMAIL_PUBLIC.get('enabled') %}
             <span class="inline-flex items-center rounded-md border px-2.5 py-1 font-semibold leading-4 {{ 'border-project-light bg-project-bg text-project-dark' if ext_ai_on else 'border-base-light/70 bg-base-bg text-base-medium' }}">
-              External AI: {{ 'Enabled' if ext_ai_on else 'Off' }}
+              External API &amp; MCP: {{ 'Enabled' if ext_ai_on else 'Off' }}
             </span>
-            <span class="inline-flex items-center rounded-md border px-2.5 py-1 font-semibold leading-4 {{ 'border-project-light bg-project-bg text-project-dark' if ai_email_on else 'border-base-light/70 bg-base-bg text-base-medium' }}">
-              AI Email: {{ 'Enabled' if ai_email_on else 'Off' }}
-            </span>
-          </div>
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-            <a data-role="ai-pricing-link"
-               href="https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing"
-               target="_blank"
-               rel="noopener noreferrer"
-               class="inline-flex w-fit grow-0 flex-row items-center justify-center gap-2 rounded-md border border-base-light/50 bg-surface px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm hover:bg-kind-bg hover:text-kind-default">
-              {{ render_icon("link") }}
-              <span>Pricing</span>
-            </a>
-            {% if CONFIG.AI_OBSERVABILITY %}
-              <a class="{{ styles.link.default }} underline underline-offset-2" data-kind="page" href="{{ url_for('analytics.index') }}?tab=ai">AI Usage Analytics</a>
+            {% if CONFIG.AI_ENABLED %}
+              <span class="inline-flex items-center rounded-md border px-2.5 py-1 font-semibold leading-4 {{ 'border-project-light bg-project-bg text-project-dark' if ai_email_on else 'border-base-light/70 bg-base-bg text-base-medium' }}">
+                AI Email: {{ 'Enabled' if ai_email_on else 'Off' }}
+              </span>
             {% endif %}
-            <a class="{{ styles.link.default }} underline underline-offset-2" data-kind="page" href="{{ url_for('home.home_page') }}#automations">Automations</a>
-            <a class="{{ styles.link.default }} underline underline-offset-2" data-kind="user" href="{{ url_for('users.user_index') }}">Manage User AI Access</a>
           </div>
+          {% if CONFIG.AI_ENABLED %}
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+              <a data-role="ai-pricing-link"
+                 href="https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing"
+                 target="_blank"
+                 rel="noopener noreferrer"
+                 class="inline-flex w-fit grow-0 flex-row items-center justify-center gap-2 rounded-md border border-base-light/50 bg-surface px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm hover:bg-kind-bg hover:text-kind-default">
+                {{ render_icon("link") }}
+                <span>Pricing</span>
+              </a>
+              {% if CONFIG.AI_OBSERVABILITY %}
+                <a class="{{ styles.link.default }} underline underline-offset-2" data-kind="page" href="{{ url_for('analytics.index') }}?tab=ai">AI Usage Analytics</a>
+              {% endif %}
+              <a class="{{ styles.link.default }} underline underline-offset-2" data-kind="page" href="{{ url_for('home.home_page') }}#automations">Automations</a>
+              <a class="{{ styles.link.default }} underline underline-offset-2" data-kind="user" href="{{ url_for('users.user_index') }}">Manage User AI Access</a>
+            </div>
+          {% endif %}
           <p data-role="ai-error"
              data-visible="false"
              class="text-sm font-semibold text-delete-default"></p>
-          <button type="submit" data-kind="page" class="{{ styles.button.submit }}">Save AI Model Settings</button>
+          <button type="submit" data-kind="page" class="{{ styles.button.submit }}">{{ 'Save AI Model Settings' if CONFIG.AI_ENABLED else 'Save Plan Execution Settings' }}</button>
         </form>
       {% endcall %}
       {% endif %}

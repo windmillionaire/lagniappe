@@ -545,13 +545,9 @@ def _apply_non_secret_answers(
 
     ai_enabled = _as_bool(answers.get("ai_enabled"), bool(app.get("AI_ENABLED", True)))
     app["AI_ENABLED"] = ai_enabled
-    app["EXTERNAL_AI_ENABLED"] = (
-        _as_bool(
-            answers.get("external_ai_enabled"),
-            bool(app.get("EXTERNAL_AI_ENABLED", True)),
-        )
-        if ai_enabled
-        else False
+    app["EXTERNAL_AI_ENABLED"] = _as_bool(
+        answers.get("external_ai_enabled"),
+        bool(app.get("EXTERNAL_AI_ENABLED", ai_enabled)),
     )
     app["AI_OBSERVABILITY"] = (
         _as_bool(

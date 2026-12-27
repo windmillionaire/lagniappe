@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, TypedDict, cast
 
 if TYPE_CHECKING:
@@ -42,6 +43,7 @@ def request_execution(
     remote_mcp: bool = False,
     external_execution: bool = False,
     auto_execute: bool = False,
+    credential: Mapping[str, object] | None = None,
 ) -> tuple[models.DeferredJob | None, models.Notification | None]:
     """Validate current state, then use the ordinary idempotent deferred runner."""
     if not report.available or not report.allowed(Action.EDIT, user=actor):
@@ -54,9 +56,11 @@ def request_execution(
         )
     is_external = bool(external_execution or remote_mcp)
     is_experiments = False
-    parameters: dict[str, bool] = {}
+    parameters: dict[str, object] = {}
     if is_external:
-        if not can_execute_external_plan(actor, remote_mcp=remote_mcp):
+        if not can_execute_external_plan(
+            actor, remote_mcp=remote_mcp, credential=credential
+        ):
             raise exceptions.ValidationError(
                 "Automatic plan execution is unavailable for this actor."
             )
@@ -81,6 +85,14 @@ def request_execution(
                 "external_execution": True,
                 "remote_mcp": bool(remote_mcp),
             }
+            if (
+                not remote_mcp
+                and isinstance(credential, Mapping)
+                and credential.get("legacy") is False
+                and isinstance(cred_id := credential.get("id"), str)
+                and cred_id
+            ):
+                parameters["credential_id"] = cred_id
     elif auto_execute:
         if not can_auto_execute_onsite_plan(actor):
             raise exceptions.ValidationError(

@@ -737,6 +737,7 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
         discovery_response = _request("GET", "/api/v1", token=owner_token)
         discovery = _json_response(discovery_response, 200)
         assert discovery["version"] == "v1"
+        assert isinstance(discovery["contract_version"], int)
         expected_api_origin = _origin(CONFIG.BASE_URL)
         for field, path in {
             "base_url": "/api/v1",
@@ -745,6 +746,7 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
             "tools_url": "/api/v1/tools",
             "plans_url": "/api/v1/plans",
             "client_skill_url": "/api/v1/client-skill.md",
+            "connector_skill_url": "/api/v1/connector-skill.md",
         }.items():
             assert discovery[field] == f"{expected_api_origin}{path}"
 
@@ -758,6 +760,7 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
             "/api/v1/tools/{tool_name}": {"post"},
             "/api/v1": {"get"},
             "/api/v1/client-skill.md": {"get"},
+            "/api/v1/connector-skill.md": {"get"},
             "/api/v1/me": {"get"},
             "/api/v1/plans": {"get", "post"},
             "/api/v1/plans/{plan_id}": {"get", "delete"},

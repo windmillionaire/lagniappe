@@ -262,10 +262,16 @@ def test_mcp_version_tracks_only_build_inputs_and_rejects_symlinks(tmp_path, mon
 def test_mcp_policy_preserves_legacy_api_without_implicitly_installing_service():
     from config.ai_settings import normalize_ai_features
     assert normalize_ai_features({})["EXTERNAL_AI_ENABLED"]
+    assert not normalize_ai_features({"AI_ENABLED": False})["EXTERNAL_AI_ENABLED"]
+    assert normalize_ai_features({"AI_ENABLED": False, "EXTERNAL_AI_ENABLED": True}) == {
+        "AI_ENABLED": False,
+        "EXTERNAL_AI_ENABLED": True,
+    }
     assert not mcp.requested({})
+    assert not mcp.requested({"AI_ENABLED": False})
     assert mcp.requested({"MCP_RESOURCE": "https://mcp.example.test/mcp"})
     assert mcp.requested({"EXTERNAL_AI_ENABLED": True})
-    assert not mcp.requested({"AI_ENABLED": False, "EXTERNAL_AI_ENABLED": True})
+    assert mcp.requested({"AI_ENABLED": False, "EXTERNAL_AI_ENABLED": True})
     assert not mcp.requested({"EXTERNAL_AI_ENABLED": False, "MCP_RESOURCE": "https://mcp.example.test/mcp"})
 
 
@@ -547,7 +553,7 @@ def test_mcp_prepare_bootstraps_disabled_and_saves_exact_resource_before_app(clo
     assert mcp._matches(cloud.service, prepared, config["MCP_RESOURCE"])
     assert capsys.readouterr().out == ""
     mcp.finish_deployment(prepared, config, announce_progress=False)
-    config["AI_ENABLED"] = False
+    config["EXTERNAL_AI_ENABLED"] = False
     mcp.finish_deployment(None, config, announce_progress=False)
     assert capsys.readouterr().out == ""
 
@@ -720,7 +726,7 @@ def test_app_failure_never_activates_mcp(monkeypatch):
     ]
 
 
-def test_disabling_ai_skips_model_and_external_prompts(monkeypatch, capsys):
+def test_disabling_ai_skips_model_prompts_but_asks_external_independently(monkeypatch, capsys):
     import config
     from installer import optional
     saves, prompts = [], []
@@ -728,14 +734,27 @@ def test_disabling_ai_skips_model_and_external_prompts(monkeypatch, capsys):
     monkeypatch.setattr(config, "SETTINGS", saved)
     formatter = SimpleNamespace(info=lambda value: value, success=lambda value: value)
     monkeypatch.setattr(optional, "FORMATTER", SimpleNamespace(initialize=lambda: formatter))
-    monkeypatch.setattr("builtins.input", lambda prompt: prompts.append(prompt) or "n")
+    answers = iter(["n", "n"])
+    monkeypatch.setattr("builtins.input", lambda prompt: prompts.append(prompt) or next(answers))
     assert optional.configure_ai_features() is False
     assert saved.APP["AI_ENABLED"] is False
     assert saved.APP["EXTERNAL_AI_ENABLED"] is False
     assert saved.APP["AI_OBSERVABILITY"] is False
     assert saved.APP["AI_MODEL"] == "custom-model"
-    assert len(prompts) == len(saves) == 1
+    assert len(prompts) == 2 and len(saves) == 1
     assert "AI models:" not in capsys.readouterr().out
+
+    # Built-in AI can remain disabled while enabling External API & MCP independently.
+    prompts.clear()
+    saves.clear()
+    ext_answers = iter(["n", "y", "connectors-mcp"])
+    monkeypatch.setattr("builtins.input", lambda prompt: prompts.append(prompt) or next(ext_answers))
+    assert optional.configure_ai_features() is False
+    assert saved.APP["AI_ENABLED"] is False
+    assert saved.APP["EXTERNAL_AI_ENABLED"] is True
+    assert saved.APP["MCP_NAME"] == "connectors-mcp"
+    assert saved.APP["AI_OBSERVABILITY"] is False
+    assert len(prompts) == 3 and len(saves) == 1
 
 
 def test_cloud_operator_requires_preprovisioned_mcp_and_oauth_controls(cloud, monkeypatch):

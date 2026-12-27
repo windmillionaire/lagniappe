@@ -51,12 +51,17 @@ class Home(Site):
         cursor: str | None = None,
         filters: Iterable[str] | None = None,
         scope: str | None = None,
+        include_connectors: bool = False,
     ) -> home.HomeProperty:
         """Create a HomeProperty section (projects, categories, tasks, etc.) by name."""
-        if name == "tools" and filters is not None:
+        if name == "tools" and (filters is not None or include_connectors):
             return cast(
                 home.HomeProperty,
-                self._properties[name](cursor=cursor, filters=filters),
+                self._properties[name](
+                    cursor=cursor,
+                    filters=filters,
+                    include_connectors=include_connectors,
+                ),
             )
         if name == "tasks" and scope is not None:
             return cast(

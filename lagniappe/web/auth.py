@@ -29,6 +29,7 @@ from typing import Protocol, TypedDict, cast, overload
 
 import hashlib
 import os
+import re
 from functools import wraps
 
 from flask import abort, current_app, g, redirect, request, session, url_for
@@ -510,6 +511,18 @@ def permission[T](
 
     return decorator
 
+_SHARE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def _anonymous_home_redirect(anonymous_endpoint: str) -> ResponseReturnValue:
+    share_id = (request.args.get("share") or "").strip()
+    if request.path == "/" and _SHARE_ID_PATTERN.fullmatch(share_id):
+        return redirect(
+            url_for("users.login", next=url_for("home.home_page", share=share_id))
+        )
+    return redirect(url_for(anonymous_endpoint))
+
+
 def home_permission(
     *,
     anonymous_endpoint: str | None = None,
@@ -530,7 +543,7 @@ def home_permission(
                 and not session.get("_user_id")
                 and not request.cookies.get(remember_cookie)
             ):
-                return redirect(url_for(anonymous_endpoint))
+                return _anonymous_home_redirect(anonymous_endpoint)
 
             kind = kwargs.get("kind")
             channels = poll_channels(kind) if poll_channels else ()
@@ -547,7 +560,7 @@ def home_permission(
             user, _entity = _load_request_context(context_keys=tuple(lookup_keys))
             if not user.is_authenticated:
                 if anonymous_endpoint:
-                    return redirect(url_for(anonymous_endpoint))
+                    return _anonymous_home_redirect(anonymous_endpoint)
                 abort(401)
 
             # Both the ETag and polling revisions describe the same pre-render snapshot.

@@ -100,6 +100,34 @@ export class CreateToolReport extends BaseUpload {
 		input.setSelectionRange?.(end, end);
 	}
 
+	async prefillShare({
+		instructions = "",
+		files = [],
+	}: {
+		instructions?: string;
+		files?: File[];
+	} = {}) {
+		const input = this.context?.description;
+		if (input && instructions) {
+			input.value = instructions;
+			this._showStartButton();
+		}
+		if (files.length > 0) {
+			await this._processNewFiles(files, {
+				source: "share-target",
+				preserveExisting: false,
+			});
+		}
+		if (input) {
+			input.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+			input.focus();
+			const end = input.value.length;
+			input.setSelectionRange?.(end, end);
+		} else {
+			this.target.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+		}
+	}
+
 	applyDefaultAttachUI(
 		_file: File,
 		_context: Parameters<BaseUpload["applyDefaultAttachUI"]>[1],

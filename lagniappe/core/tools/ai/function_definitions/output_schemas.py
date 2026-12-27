@@ -88,6 +88,7 @@ OUTPUT_SCHEMAS = {
                     "properties": {
                         "email_address": {"type": "string"},
                         "skill_url": {"type": "string"},
+                        "connector_skill_url": {"type": "string"},
                         "mcp_url": {"type": "string"},
                         "connection_name": {"type": "string"},
                     },

@@ -30,6 +30,15 @@ const STATIC_CACHE_PREFIX = "static-cache";
 const CACHE = `${STATIC_CACHE_PREFIX}-${SW_VERSION}`;
 const RESPONSE_CACHE = "response-cache";
 const ASSET_CACHE = "asset-cache";
+const SHARE_TARGET_CACHE = "share-target-cache";
+const SHARE_TARGET_PATH = "/tools/share-target";
+const SHARE_TARGET_PREFIX = "/__lp-share-target/";
+const SHARE_TARGET_MAX_FILES = 12;
+const SHARE_TARGET_MAX_ENTRIES = 5;
+const SHARE_TARGET_TTL_MS = 15 * 60 * 1000;
+const SHARE_TARGET_MAX_TITLE_LENGTH = 1_000;
+const SHARE_TARGET_MAX_TEXT_LENGTH = 50_000;
+const SHARE_TARGET_MAX_URL_LENGTH = 4_096;
 const ASSET_MEDIA_PATH = /^\/assets\/[^/]+\/[^/]+$/;
 const PRECACHE_URLS = __PRECACHE_URLS__;
 const PRECACHE_CONCURRENCY = 4;
@@ -679,6 +688,241 @@ function isStatic(pathname: string) {
 	);
 }
 
+function isShareHomeNavigation(request: Request, pathname: string) {
+	if (request.mode !== "navigate" || pathname !== "/") return false;
+	return new URL(request.url).searchParams.has("share");
+}
+
+function generateShareId() {
+	if (
+		typeof self.crypto !== "undefined" &&
+		typeof self.crypto.randomUUID === "function"
+	) {
+		return self.crypto.randomUUID();
+	}
+	if (
+		typeof crypto !== "undefined" &&
+		typeof crypto.randomUUID === "function"
+	) {
+		return crypto.randomUUID();
+	}
+	return `share-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function readShareTextField(
+	value: FormDataEntryValue | null,
+	maxLength: number,
+) {
+	if (typeof value !== "string") return "";
+	return value.trim().slice(0, maxLength);
+}
+
+function shareTargetUrl(shareId: string, suffix: string) {
+	return new URL(
+		`${SHARE_TARGET_PREFIX}${encodeURIComponent(shareId)}/${suffix}`,
+		self.location.origin,
+	).href;
+}
+
+function shareFileExtension(mimeType: string) {
+	if (!mimeType) return "bin";
+	const map: Record<string, string | undefined> = {
+		"image/png": "png",
+		"image/jpeg": "jpg",
+		"image/jpg": "jpg",
+		"image/webp": "webp",
+		"image/gif": "gif",
+		"application/pdf": "pdf",
+		"text/plain": "txt",
+		"text/markdown": "md",
+		"text/csv": "csv",
+		"application/json": "json",
+	};
+	if (map[mimeType]) return map[mimeType];
+	const [, sub] = mimeType.split("/");
+	if (!sub) return "bin";
+	const base = sub.split("+")[0];
+	return base.replace(/[^a-z0-9]/gi, "") || "bin";
+}
+
+async function deleteShareTargetGroup(
+	cache: Cache,
+	requests: readonly Request[],
+) {
+	if (requests.length === 0) return;
+	await Promise.all(requests.map((req) => cache.delete(req)));
+}
+
+async function pruneShareTargetCache(cache: Cache, now: number) {
+	const keys = await cache.keys();
+	const groups = new Map<string, Request[]>();
+	for (const req of keys) {
+		try {
+			const pathname = new URL(req.url).pathname;
+			if (!pathname.startsWith(SHARE_TARGET_PREFIX)) continue;
+			const id = pathname.slice(SHARE_TARGET_PREFIX.length).split("/")[0];
+			if (!id) continue;
+			const bucket = groups.get(id);
+			if (bucket) {
+				bucket.push(req);
+			} else {
+				groups.set(id, [req]);
+			}
+		} catch {
+			// Ignore malformed cache keys.
+		}
+	}
+
+	const active: Array<{ id: string; createdAt: number; requests: Request[] }> =
+		[];
+	for (const [id, requests] of groups) {
+		const metaRes = await cache.match(shareTargetUrl(id, "meta"));
+		if (!metaRes) {
+			await deleteShareTargetGroup(cache, requests);
+			continue;
+		}
+		try {
+			const meta = (await metaRes.json()) as { createdAt?: unknown };
+			if (
+				typeof meta.createdAt !== "number" ||
+				now - meta.createdAt > SHARE_TARGET_TTL_MS
+			) {
+				await deleteShareTargetGroup(cache, requests);
+				continue;
+			}
+			active.push({ id, createdAt: meta.createdAt, requests });
+		} catch {
+			await deleteShareTargetGroup(cache, requests);
+		}
+	}
+
+	if (active.length >= SHARE_TARGET_MAX_ENTRIES) {
+		active.sort((a, b) => a.createdAt - b.createdAt);
+		const overflow = active.slice(
+			0,
+			active.length - SHARE_TARGET_MAX_ENTRIES + 1,
+		);
+		for (const item of overflow) {
+			await deleteShareTargetGroup(cache, item.requests);
+		}
+	}
+}
+
+async function handleShareTarget(event: FetchEvent) {
+	try {
+		const formData = await event.request.formData();
+		const title = readShareTextField(
+			formData.get("title"),
+			SHARE_TARGET_MAX_TITLE_LENGTH,
+		);
+		const text = readShareTextField(
+			formData.get("text"),
+			SHARE_TARGET_MAX_TEXT_LENGTH,
+		);
+		const url = readShareTextField(
+			formData.get("url"),
+			SHARE_TARGET_MAX_URL_LENGTH,
+		);
+
+		const now = Date.now();
+		let skippedEmptyCount = 0;
+		const validFiles: Array<{
+			blob: Blob;
+			name: string;
+			type: string;
+			lastModified: number;
+			size: number;
+		}> = [];
+		for (const entry of formData.getAll("files")) {
+			if (typeof entry === "string" || !entry || typeof entry !== "object") {
+				continue;
+			}
+			const size = typeof entry.size === "number" ? entry.size : 0;
+			if (size === 0) {
+				skippedEmptyCount += 1;
+				continue;
+			}
+			const type = typeof entry.type === "string" ? entry.type : "";
+			const rawName =
+				"name" in entry && typeof entry.name === "string"
+					? entry.name.trim()
+					: "";
+			const name =
+				rawName ||
+				`shared-${validFiles.length + 1}.${shareFileExtension(type)}`;
+			const lastModified =
+				"lastModified" in entry && typeof entry.lastModified === "number"
+					? entry.lastModified
+					: now;
+			validFiles.push({ blob: entry, name, type, lastModified, size });
+		}
+
+		const keptFiles = validFiles.slice(0, SHARE_TARGET_MAX_FILES);
+		const truncatedFileCount = Math.max(
+			0,
+			validFiles.length - SHARE_TARGET_MAX_FILES,
+		);
+
+		const cache = await caches.open(SHARE_TARGET_CACHE);
+		await pruneShareTargetCache(cache, now);
+
+		const shareId = generateShareId();
+		const storedFiles: Array<{
+			index: number;
+			name: string;
+			type: string;
+			lastModified: number;
+			size: number;
+		}> = [];
+
+		for (const [index, file] of keptFiles.entries()) {
+			const fileUrl = shareTargetUrl(shareId, `file/${index}`);
+			await cache.put(
+				new Request(fileUrl),
+				new Response(file.blob, {
+					headers: {
+						"Content-Type": file.type || "application/octet-stream",
+					},
+				}),
+			);
+			storedFiles.push({
+				index,
+				name: file.name,
+				type: file.type,
+				lastModified: file.lastModified,
+				size: file.size,
+			});
+		}
+
+		const meta = {
+			id: shareId,
+			title,
+			text,
+			url,
+			createdAt: now,
+			files: storedFiles,
+			truncatedFileCount,
+			skippedEmptyCount,
+		};
+		await cache.put(
+			new Request(shareTargetUrl(shareId, "meta")),
+			new Response(JSON.stringify(meta), {
+				headers: { "Content-Type": "application/json" },
+			}),
+		);
+
+		const redirectUrl = new URL(
+			`/?share=${encodeURIComponent(shareId)}`,
+			self.location.origin,
+		).href;
+		return Response.redirect(redirectUrl, 303);
+	} catch (error) {
+		captureError(error, { context: "share_target_failed" });
+		const fallbackUrl = new URL("/?share=error", self.location.origin).href;
+		return Response.redirect(fallbackUrl, 303);
+	}
+}
+
 self.addEventListener("fetch", (event) => {
 	const requestUrl = event.request.url;
 	const url = new URL(requestUrl);
@@ -687,6 +931,10 @@ self.addEventListener("fetch", (event) => {
 	if (requestUrl.includes("extension://")) return;
 	if (url.origin !== self.location.origin) return;
 	if (pathname === "/l/ping") return;
+	if (pathname === SHARE_TARGET_PATH && event.request.method === "POST") {
+		respondWithPreloadGuard(event, () => handleShareTarget(event));
+		return;
+	}
 	// Auth navigations commonly 302 with Set-Cookie; letting the browser handle
 	// them natively avoids replaying Navigation Preload redirects.
 	if (
@@ -835,6 +1083,13 @@ async function matchCachedNavigation(
 ): Promise<Response | null | undefined> {
 	const direct = await cache.match(request, { ignoreVary: true });
 	if (direct) return direct;
+	if (request.mode === "navigate" && pathname === "/") {
+		const parsed = new URL(request.url);
+		if (parsed.searchParams.has("share")) {
+			parsed.searchParams.delete("share");
+			return cache.match(new Request(parsed.href), { ignoreVary: true });
+		}
+	}
 	if (
 		request.mode !== "navigate" ||
 		!(pathname.startsWith("/pages/") || pathname.startsWith("/projects/"))
@@ -854,6 +1109,7 @@ async function handleCacheable(
 ) {
 	const { request } = event;
 	const url = request.url;
+	const shareHomeNavigation = isShareHomeNavigation(request, pathname);
 	const requestCacheGeneration = _cacheGeneration;
 	const cacheName = isAssetMedia(pathname) ? ASSET_CACHE : RESPONSE_CACHE;
 	const cache = await caches.open(cacheName);
@@ -885,7 +1141,9 @@ async function handleCacheable(
 
 	if (!online && cachedResponse) return cachedResponse;
 
-	const storedETag = cachedResponse?.headers.get("ETag");
+	const storedETag = shareHomeNavigation
+		? null
+		: cachedResponse?.headers.get("ETag");
 
 	const fetchRequest = networkRequest(request, {
 		etag: storedETag,
@@ -958,7 +1216,7 @@ async function handleCacheable(
 			}
 
 			if (response.ok) {
-				if (uncacheableResponse) return response;
+				if (uncacheableResponse || shareHomeNavigation) return response;
 				if (requestCacheGeneration !== _cacheGeneration) {
 					return response;
 				}

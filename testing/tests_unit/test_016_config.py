@@ -65,7 +65,10 @@ def test_config_owns_values_from_an_explicit_runtime_snapshot(monkeypatch):
     assert snapshot.as_dict() == app_settings
 
 
-@pytest.mark.parametrize("ai_enabled, external_enabled", [(True, True), (True, False), (False, True)])
+@pytest.mark.parametrize(
+    "ai_enabled, external_enabled",
+    [(True, True), (True, False), (False, True), (False, False)],
+)
 def test_config_loads_flat_mcp_settings_and_ai_switches(monkeypatch, ai_enabled, external_enabled):
     app_settings = {
         "CONFIG_KIND": "lagniappe-settings", "CONFIG_SCHEMA_VERSION": 3,
@@ -96,7 +99,7 @@ def test_config_loads_flat_mcp_settings_and_ai_switches(monkeypatch, ai_enabled,
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.CONFIG.AI_ENABLED is ai_enabled
-    assert module.CONFIG.EXTERNAL_AI_ENABLED is (ai_enabled and external_enabled)
+    assert module.CONFIG.EXTERNAL_AI_ENABLED is external_enabled
     assert app_settings["MCP_RESOURCE"] == module.CONFIG.MCP_RESOURCE
     assert app_settings["MCP_SERVICE_ACCOUNT"] == module.CONFIG.MCP_SERVICE_ACCOUNT
     assert not hasattr(module.CONFIG, "REMOTE_MCP")

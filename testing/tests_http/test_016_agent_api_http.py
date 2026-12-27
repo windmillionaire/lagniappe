@@ -350,6 +350,7 @@ def test_external_api_uses_only_a_configured_request_origin(monkeypatch):
         "tools_url",
         "plans_url",
         "client_skill_url",
+        "connector_skill_url",
     ):
         assert index.json[field].startswith(f"{allowed_origin}/")
 
@@ -360,6 +361,23 @@ def test_external_api_uses_only_a_configured_request_origin(monkeypatch):
     )
     assert skill.status_code == 200
     assert allowed_origin in skill.get_data(as_text=True)
+
+    connector_skill = client.get(
+        "/api/v1/connector-skill.md",
+        headers={"Authorization": "Bearer valid-key"},
+    )
+    assert connector_skill.status_code == 200
+    assert connector_skill.mimetype == "text/markdown"
+    assert (
+        connector_skill.headers["Content-Disposition"]
+        == 'inline; filename="CONNECTOR_SKILL.md"'
+    )
+    assert connector_skill.headers["Cache-Control"] == "no-store"
+    connector_text = connector_skill.get_data(as_text=True)
+    assert "name: lagniappe-connector" in connector_text
+    assert "$LAGNIAPPE_API_KEY" in connector_text
+    assert "get_task_history" in connector_text
+    assert 'notify: "on_failure"' in connector_text
 
     openapi = client.get(
         "/api/v1/openapi.json",
@@ -408,6 +426,7 @@ def test_external_api_uses_only_a_configured_request_origin(monkeypatch):
             "tools_url",
             "plans_url",
             "client_skill_url",
+            "connector_skill_url",
         )
     )
 
@@ -514,9 +533,12 @@ def test_external_agent_api_requires_bearer_and_dispatches_as_bound_user(monkeyp
     )
     assert index.status_code == 200
     assert index.json["version"] == "v1"
+    assert index.json["contract_version"] == external_api.CONTRACT_VERSION
+    assert family.json["versions"][0]["contract_version"] == external_api.CONTRACT_VERSION
     assert index.json["openapi_url"].endswith("/api/v1/openapi.json")
     assert index.json["actor_url"].endswith("/api/v1/me")
     assert index.json["client_skill_url"].endswith("/api/v1/client-skill.md")
+    assert index.json["connector_skill_url"].endswith("/api/v1/connector-skill.md")
     assert "before using or guessing resource paths" in index.json["instructions"]
     hostile_host_index = client.get(
         "/api/v1",
@@ -546,6 +568,23 @@ def test_external_agent_api_requires_bearer_and_dispatches_as_bound_user(monkeyp
     assert "$LAGNIAPPE_API_KEY" in client_skill.get_data(as_text=True)
     assert "follow its returned `contract_url`" in client_skill.get_data(as_text=True)
 
+    connector_skill = client.get(
+        "/api/v1/connector-skill.md",
+        headers={"Authorization": "Bearer valid-key"},
+    )
+    assert connector_skill.status_code == 200
+    assert connector_skill.mimetype == "text/markdown"
+    assert (
+        connector_skill.headers["Content-Disposition"]
+        == 'inline; filename="CONNECTOR_SKILL.md"'
+    )
+    assert connector_skill.headers["Cache-Control"] == "no-store"
+    connector_text = connector_skill.get_data(as_text=True)
+    assert "name: lagniappe-connector" in connector_text
+    assert "$LAGNIAPPE_API_KEY" in connector_text
+    assert "get_task_history" in connector_text
+    assert 'notify: "on_failure"' in connector_text
+
     openapi = client.get(
         "/api/v1/openapi.json",
         headers={"Authorization": "Bearer valid-key"},
@@ -566,6 +605,7 @@ def test_external_agent_api_requires_bearer_and_dispatches_as_bound_user(monkeyp
     )
     assert "/api/v1" in openapi.json["paths"]
     assert "/api/v1/client-skill.md" in openapi.json["paths"]
+    assert "/api/v1/connector-skill.md" in openapi.json["paths"]
     assert "/api/v1/plans/{plan_id}/submit" in openapi.json["paths"]
     assert set(openapi.json["paths"]["/api/v1/plans/{plan_id}/execute"]) == {"post"}
     assert (
@@ -3096,6 +3136,23 @@ def test_document_images_tool_and_preview_route_enforce_auth_and_origin(monkeypa
     client = app.test_client()
     headers = {"Authorization": "Bearer valid-key"}
 
+    connector_skill = client.get(
+        "/api/v1/connector-skill.md",
+        headers={"Authorization": "Bearer valid-key"},
+    )
+    assert connector_skill.status_code == 200
+    assert connector_skill.mimetype == "text/markdown"
+    assert (
+        connector_skill.headers["Content-Disposition"]
+        == 'inline; filename="CONNECTOR_SKILL.md"'
+    )
+    assert connector_skill.headers["Cache-Control"] == "no-store"
+    connector_text = connector_skill.get_data(as_text=True)
+    assert "name: lagniappe-connector" in connector_text
+    assert "$LAGNIAPPE_API_KEY" in connector_text
+    assert "get_task_history" in connector_text
+    assert 'notify: "on_failure"' in connector_text
+
     openapi = client.get("/api/v1/openapi.json", headers=headers)
     assert openapi.status_code == 200
     assert "/api/v1/document-images/{entity_id}/{image_name}" in openapi.json["paths"]
@@ -3342,3 +3399,320 @@ def test_rest_api_list_plans_and_delete_plan(monkeypatch):
     assert del_busy.status_code == 409
 
     assert callable(external_operations.save_plan_if_idle)
+
+
+def test_browser_multi_key_routes_and_wire_safe_actor_credential(monkeypatch):
+    from lagniappe.core.tools.ai import auto_execute as ai_auto_execute
+    from lagniappe.web.routes.users import api_key as api_key_routes
+
+    actor = Actor()
+    actor.allow_auto_execute = False
+    actor.is_active = True
+    monkeypatch.setitem(app.config, "WTF_CSRF_ENABLED", False)
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    monkeypatch.setattr(api_key_routes, "site_auto_execute_enabled", lambda: True)
+    monkeypatch.setattr(ai_auto_execute, "site_auto_execute_enabled", lambda config=CONFIG: True)
+
+    stored = []
+
+    def fake_list(_actor):
+        return list(stored)
+
+    def fake_create(_actor, *, name, expiry_preset, execution_policy):
+        item = {
+            "id": "abcdefghijklmnopqrstuvwx",
+            "name": str(name).strip(),
+            "active": True,
+            "display_prefix": "lgn_abcdefgh…",
+            "issued_at": "2026-12-26T12:00:00+00:00",
+            "expires_at": None if expiry_preset == "never" else "2027-01-25T12:00:00+00:00",
+            "expiry_preset": expiry_preset,
+            "last_used_at": None,
+            "execution_policy": execution_policy,
+            "legacy": False,
+            "generation": 1,
+        }
+        stored.append(item)
+        return "lgn_abcdefghijklmnopqrstuvwx.secretsecretsecretsecretsecretsecret1234", item
+
+    def fake_update(_actor, key_id, *, name=None, execution_policy=None):
+        for item in stored:
+            if item["id"] == key_id:
+                if name is not None:
+                    item["name"] = str(name).strip()
+                if execution_policy is not None:
+                    item["execution_policy"] = execution_policy
+                item["generation"] += 1
+                return dict(item)
+        raise agent_auth.AgentAPICredentialError("API key not found.")
+
+    def fake_revoke(_actor, key_id):
+        for idx, item in enumerate(stored):
+            if item["id"] == key_id:
+                removed = stored.pop(idx)
+                return {**removed, "active": False}
+        raise agent_auth.AgentAPICredentialError("API key not found.")
+
+    monkeypatch.setattr(agent_auth, "list_credentials", fake_list)
+    monkeypatch.setattr(agent_auth, "create_credential", fake_create)
+    monkeypatch.setattr(agent_auth, "update_credential", fake_update)
+    monkeypatch.setattr(agent_auth, "revoke_credential_by_id", fake_revoke)
+
+    client = _authenticated_client(monkeypatch, actor)
+    listed = client.get("/users/me/api-keys")
+    assert listed.status_code == 200
+    assert listed.json == {"credentials": [], "max_keys": 10, "site_auto_execute": True}
+
+    created = client.post(
+        "/users/me/api-keys",
+        json={"name": "Toolbox sync", "expiry": "never", "execution_policy": "safe_auto_execute"},
+    )
+    assert created.status_code == 201
+    assert created.json["shown_once"] is True
+    assert created.json["token"].startswith("lgn_")
+    assert created.json["credential"]["execution_policy"] == "safe_auto_execute"
+    assert created.json["credential"]["expires_at"] is None
+
+    # /api/v1/me projects only the 5 wire-safe Actor.credential fields while
+    # capabilities.execute_plan reflects the named key's safe_auto_execute policy.
+    named_cred = created.json["credential"]
+    monkeypatch.setattr(Entities, "REPORT", Plan)
+    monkeypatch.setattr(
+        agent_auth, "authenticate_credential", lambda _token: (actor, dict(named_cred))
+    )
+    me_resp = app.test_client().get(
+        "/api/v1/me", headers={"Authorization": "Bearer lgn_named_test"}
+    )
+    assert me_resp.status_code == 200
+    assert set(me_resp.json["credential"]) == {
+        "active",
+        "display_prefix",
+        "issued_at",
+        "expires_at",
+        "generation",
+    }
+    assert me_resp.json["capabilities"]["execute_plan"] is True
+
+    patched = client.patch(
+        f"/users/me/api-keys/{named_cred['id']}",
+        json={"name": "Toolbox daily", "execution_policy": "review_only"},
+    )
+    assert patched.status_code == 200
+    assert patched.json["credential"]["name"] == "Toolbox daily"
+    assert patched.json["credential"]["execution_policy"] == "review_only"
+
+    deleted = client.delete(f"/users/me/api-keys/{named_cred['id']}")
+    assert deleted.status_code == 200
+    assert deleted.json["revoked"] is True
+    assert deleted.json["credentials"] == []
+
+    # Creating safe_auto_execute when site auto-execute is disabled is rejected.
+    monkeypatch.setattr(api_key_routes, "site_auto_execute_enabled", lambda: False)
+    blocked = client.post(
+        "/users/me/api-keys",
+        json={"name": "Blocked key", "execution_policy": "safe_auto_execute"},
+    )
+    assert blocked.status_code == 422
+
+
+def test_notify_on_failure_suppresses_clean_runs_and_alerts_on_pause_or_422(monkeypatch):
+    from lagniappe.core.tools.ai import auto_execute as ai_auto_execute
+    from lagniappe.core.tools.ai.reporting.execution import request as exec_request
+    from lagniappe.core.tools.notifications import service as notification_service
+    from lagniappe.web.routes.api import main as api_main
+
+    actor = Actor()
+    actor.allow_auto_execute = False
+    actor.is_active = True
+    named_cred = {
+        "id": "abcdefghijklmnopqrstuvwx",
+        "name": "Toolbox sync",
+        "active": True,
+        "display_prefix": "lgn_abcdefgh…",
+        "issued_at": "2026-12-26T12:00:00+00:00",
+        "expires_at": None,
+        "execution_policy": "safe_auto_execute",
+        "legacy": False,
+        "generation": 1,
+    }
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXPERIMENTS_ENABLED", False)
+    monkeypatch.setattr(ai_auto_execute, "site_auto_execute_enabled", lambda config=CONFIG: True)
+    monkeypatch.setattr(Entities, "REPORT", Plan)
+    monkeypatch.setattr(
+        agent_auth, "authenticate_credential", lambda _token: (actor, dict(named_cred))
+    )
+
+    ordinary_alerts = []
+    published_alerts = []
+    commit_notification_users = []
+
+    monkeypatch.setattr(
+        notification_service,
+        "create_ordinary_notification",
+        lambda user, *, identifier, body, target=None, **kw: ordinary_alerts.append(
+            (identifier, body, target)
+        )
+        or (None, True),
+    )
+    monkeypatch.setattr(
+        notification_service,
+        "publish_plan_notification",
+        lambda rep, user: published_alerts.append(rep),
+    )
+    monkeypatch.setattr(
+        agent_api_store,
+        "claim_plan_operation",
+        lambda *_a, **_kw: agent_api_store.PLAN_OPERATION_CLAIMED,
+    )
+    monkeypatch.setattr(
+        agent_api_store,
+        "release_plan_operation",
+        lambda *_a, **_kw: True,
+    )
+    monkeypatch.setattr(
+        agent_api_store,
+        "commit_plan_operation",
+        lambda _k, **kw: commit_notification_users.append(kw.get("notification_user"))
+        or agent_api_store.PLAN_OPERATION_COMMITTED,
+    )
+    monkeypatch.setattr(cache_store, "update", lambda *_a, **_kw: None)
+    monkeypatch.setattr(cache_store, "update_owner_projection", lambda *_a, **_kw: None)
+
+    client = app.test_client()
+    headers = {"Authorization": "Bearer lgn_named_test"}
+
+    # 1) Clean quiet auto-execution suppresses publication notification and creates no alerts.
+    clean_report = _report(actor)
+    clean_report.status = "draft"
+    clean_report.properties = FakeProperties(
+        user=SimpleNamespace(key=actor.key),
+        parent=SimpleNamespace(key=actor.key),
+        process=SimpleNamespace(
+            set_proposal=lambda prop: setattr(clean_report, "proposal", prop)
+            or setattr(clean_report, "status", "ready")
+        ),
+    )
+    monkeypatch.setattr(external_api, "load_plan", lambda _id, _u: clean_report)
+    monkeypatch.setattr(external_plans, "load_plan", lambda _id, _u: clean_report)
+    monkeypatch.setattr(
+        external_plans,
+        "validate_external_proposal",
+        lambda prop, *_a, **_kw: prop,
+    )
+    monkeypatch.setattr(
+        external_plans,
+        "submission_validation_errors",
+        lambda *_a, **_kw: [],
+    )
+    monkeypatch.setattr(
+        exec_request,
+        "request_execution",
+        lambda rep, user, **_kw: (
+            SimpleNamespace(idempotency_key="op-clean-1", status="queued"),
+            None,
+        ),
+    )
+
+    resp_clean = client.post(
+        f"/api/v1/plans/{clean_report.urlsafe_key}/submit",
+        headers=headers,
+        json={
+            "contract_version": external_api.CONTRACT_VERSION,
+            "file_usage": [],
+            "proposal": {
+                "summary": "Sync row",
+                "confidence": 1,
+                "actions": [{"id": "a1", "type": "create_task", "data": {"name": "Log"}}],
+            },
+            "execute": True,
+            "operation_id": "op-clean-1",
+            "notify": "on_failure",
+        },
+    )
+    assert resp_clean.status_code == 200
+    assert resp_clean.json["execution"] == {"started": True}
+    assert commit_notification_users == [None]
+    assert published_alerts == []
+    assert ordinary_alerts == []
+    assert clean_report.agent_manifest["credential_name"] == "Toolbox sync"
+    assert clean_report.agent_manifest["notify"] == "on_failure"
+
+    # 2) Review pause under notify='on_failure' fires an immediate alert targeting the Plan.
+    paused_report = _report(actor)
+    paused_report.status = "draft"
+    paused_report.properties = FakeProperties(
+        user=SimpleNamespace(key=actor.key),
+        parent=SimpleNamespace(key=actor.key),
+        process=SimpleNamespace(
+            set_proposal=lambda prop: setattr(paused_report, "proposal", prop)
+            or setattr(paused_report, "status", "ready")
+        ),
+    )
+    monkeypatch.setattr(external_api, "load_plan", lambda _id, _u: paused_report)
+    monkeypatch.setattr(external_plans, "load_plan", lambda _id, _u: paused_report)
+
+    resp_paused = client.post(
+        f"/api/v1/plans/{paused_report.urlsafe_key}/submit",
+        headers=headers,
+        json={
+            "contract_version": external_api.CONTRACT_VERSION,
+            "file_usage": [],
+            "proposal": {
+                "summary": "Delete something",
+                "confidence": 1,
+                "actions": [{"id": "d1", "type": "delete_task", "data": {"entity": "hash:0123456789ab"}}],
+            },
+            "execute": True,
+            "operation_id": "op-pause-1",
+            "notify": "on_failure",
+        },
+    )
+    assert resp_paused.status_code == 200
+    assert resp_paused.json["execution"]["started"] is False
+    assert len(ordinary_alerts) == 1
+    assert ordinary_alerts[0][0] == f"connector-review-{paused_report.urlsafe_key}"
+    assert "Toolbox sync" in ordinary_alerts[0][1]
+    assert ordinary_alerts[0][2] is paused_report
+
+    # 3) HTTP 422 validation_failed under notify='on_failure' leaves draft unmutated and fires date-bucketed alert.
+    ordinary_alerts.clear()
+    draft_report = _report(actor)
+    draft_report.status = "draft"
+    monkeypatch.setattr(external_api, "load_plan", lambda _id, _u: draft_report)
+    monkeypatch.setattr(external_plans, "load_plan", lambda _id, _u: draft_report)
+    monkeypatch.setattr(
+        external_plans,
+        "submission_validation_errors",
+        lambda *_a, **_kw: [{"code": "enum", "path": "$.proposal", "message": "Unknown field_id"}],
+    )
+    monkeypatch.setattr(
+        api_main.core_dates,
+        "user_today",
+        lambda _u: SimpleNamespace(date=lambda: SimpleNamespace(isoformat=lambda: "2026-12-26")),
+    )
+
+    resp_422 = client.post(
+        f"/api/v1/plans/{draft_report.urlsafe_key}/submit",
+        headers=headers,
+        json={
+            "contract_version": external_api.CONTRACT_VERSION,
+            "file_usage": [],
+            "proposal": {"summary": "Bad", "confidence": 1, "actions": []},
+            "execute": True,
+            "operation_id": "op-422-1",
+            "notify": "on_failure",
+        },
+    )
+    assert resp_422.status_code == 422
+    assert draft_report.status == "draft"
+    assert draft_report.proposal is None
+    assert len(ordinary_alerts) == 1
+    assert ordinary_alerts[0][0] == "connector-validation-abcdefghijklmnopqrstuvwx-2026-12-26"
+    assert "Toolbox sync" in ordinary_alerts[0][1]
+    assert "Unknown field_id" in ordinary_alerts[0][1]
+    assert ordinary_alerts[0][2] is None
+
+
