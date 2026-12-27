@@ -160,10 +160,39 @@ def apply_ai_settings(
     return target
 
 
+def normalize_auto_execute_setting(
+    incoming: Mapping[str, object] | None,
+    *,
+    current_settings: Mapping[str, object] | None = None,
+) -> bool:
+    """Validate and return the live AI_AUTO_EXECUTE flag without touching model discovery."""
+    default_auto_execute = bool((current_settings or {}).get("AI_AUTO_EXECUTE", False))
+    if not incoming or "AI_AUTO_EXECUTE" not in incoming:
+        return default_auto_execute
+    return _parse_auto_execute(
+        incoming.get("AI_AUTO_EXECUTE"),
+        default=default_auto_execute,
+    )
+
+
 def normalize_ai_features(settings: Mapping[str, object]) -> dict[str, bool]:
-    """Preserve existing installations while enforcing explicit site switches."""
+    """Preserve existing installations while keeping built-in and external switches independent."""
     enabled = settings.get("AI_ENABLED", True)
-    external = settings.get("EXTERNAL_AI_ENABLED", True)
+    default_external = bool(settings.get("MCP_RESOURCE")) if enabled is False else True
+    external = settings.get("EXTERNAL_AI_ENABLED", default_external)
     if not isinstance(enabled, bool) or not isinstance(external, bool):
         raise ConfigAISettingsError("AI feature switches must be booleans.")
-    return {"AI_ENABLED": enabled, "EXTERNAL_AI_ENABLED": enabled and external}
+    return {"AI_ENABLED": enabled, "EXTERNAL_AI_ENABLED": external}
+
+
+def external_api_enabled(config: object) -> bool:
+    """Return True when external API keys, /api/v1, and Remote MCP are enabled."""
+    return bool(getattr(config, "EXTERNAL_AI_ENABLED", False))
+
+
+def plan_execution_surface_enabled(config: object) -> bool:
+    """Return True when either built-in AI or External API/MCP plans are enabled."""
+    return bool(
+        getattr(config, "AI_ENABLED", False)
+        or getattr(config, "EXTERNAL_AI_ENABLED", False)
+    )

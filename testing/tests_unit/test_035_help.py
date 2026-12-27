@@ -228,8 +228,8 @@ def test_context_is_separate_and_requires_authenticated_user(monkeypatch):
     assert all('private.example' not in topic.markdown + topic.text for topic in reference.topics().values())
     monkeypatch.setattr(CONFIG, 'AI_ENABLED', False)
     assert reference.topic_context('ai_email', member) == {}
-    assert reference.topic_context('external_ai', member) == {}
-    assert reference.topic_context('external_connectors', member) == {}
+    assert reference.topic_context('external_ai', member)['skill_url'].endswith('/api/v1/client-skill.md')
+    assert reference.topic_context('external_connectors', member)['connector_skill_url'].endswith('/api/v1/connector-skill.md')
     monkeypatch.setattr(CONFIG, 'AI_ENABLED', True)
     monkeypatch.setattr(CONFIG, 'AI_EMAIL_PUBLIC', {'enabled': False})
     monkeypatch.setattr(CONFIG, 'EXTERNAL_AI_ENABLED', False)

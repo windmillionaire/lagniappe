@@ -45,13 +45,15 @@ def test_execution_requires_designated_admin_and_current_policy(monkeypatch):
         ("EXPERIMENTS_ENABLED", False),
         ("EXPERIMENTS_EXECUTION_ENABLED", False),
         ("EXPERIMENTS_PROJECT", "other-project"),
-        ("AI_ENABLED", False),
         ("EXTERNAL_AI_ENABLED", False),
         ("AGENT_ACCESS_ENABLED", False),
     ):
         with monkeypatch.context() as patch:
             patch.setattr(CONFIG, setting, value)
             assert not experiments.can_execute(actor, remote_mcp=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(CONFIG, "AI_ENABLED", False)
+        assert experiments.can_execute(actor, remote_mcp=True)
     for field, value in (
         ("email", "owner@example.test"),
         ("is_admin", False),

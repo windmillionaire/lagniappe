@@ -213,16 +213,17 @@ with configurable expiration (`30d`, `90d`, `1y`, or `never`) and an independent
 per-key `review_only` / `safe_auto_execute` execution policy (legacy single-key
 rows remain supported until expired or revoked). Only a SHA-256 digest is
 persisted, individual keys can be renamed, toggled, or revoked without affecting
-other integrations, and `/api/v1` never falls back to a login cookie. Both site
-AI policy flags must permit external access; normal entity permissions remain
-authoritative. See [External Agent API](AI_EXTERNAL_API.md).
+other integrations, and `/api/v1` never falls back to a login cookie. `EXTERNAL_AI_ENABLED` gates
+external API access independently of built-in `AI_ENABLED`; normal entity
+permissions remain authoritative. See [External Agent API](AI_EXTERNAL_API.md).
 
 ## Remote MCP
 
 The optional Cloud Run service uses existing browser login to authorize the
 supported ChatGPT, Antigravity, Claude, Claude Code, and Pi CIMD clients and
 the pre-registered public Codex client.
-Both site AI policy flags gate authorization and existing grants. Eligible
+`EXTERNAL_AI_ENABLED` gates authorization and existing grants independently of
+built-in `AI_ENABLED`. Eligible
 active non-public Lagniappe users may connect. There is no actor allowlist in
 installation configuration. The login email need not
 match the agent account's email. See
@@ -297,8 +298,8 @@ are still verified on every request. Ordinary user permissions still apply.
 An OAuth token sent directly as a public API bearer key is rejected; API-key
 and OAuth grant revocation are independent.
 
-Disabling `EXTERNAL_AI_ENABLED` or `AI_ENABLED` stops the OAuth routes and
-envelope authentication. The saved `MCP_RESOURCE` and `MCP_SERVICE_ACCOUNT`
+Disabling `EXTERNAL_AI_ENABLED` stops the OAuth routes and
+envelope authentication (independently of built-in `AI_ENABLED`). The saved `MCP_RESOURCE` and `MCP_SERVICE_ACCOUNT`
 remain available for re-enabling; the issuer derives from the canonical app URL. Expiry and revocation are enforced during reads, independently
 of eventual expired-record cleanup. Application error reporting redacts opaque
 secrets and OAuth context. Platform request logs require separate deployment

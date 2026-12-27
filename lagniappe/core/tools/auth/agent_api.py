@@ -219,8 +219,8 @@ def public_credential_metadata(
 
 
 def _require_enabled_saved_user(user: User) -> None:
-    if not CONFIG.AI_ENABLED or not CONFIG.EXTERNAL_AI_ENABLED:
-        raise AgentAPICredentialError("External AI access is disabled.")
+    if not CONFIG.EXTERNAL_AI_ENABLED:
+        raise AgentAPICredentialError("External API access is disabled.")
     if user.key is None:
         raise AgentAPICredentialError("External AI access requires a saved user.")
 
@@ -450,8 +450,8 @@ def authenticate_credential(
     token: str, *, now: datetime | None = None
 ) -> tuple[User, dict[str, object]]:
     """Return the current User for a valid external-agent bearer token."""
-    if not CONFIG.AI_ENABLED or not CONFIG.EXTERNAL_AI_ENABLED:
-        raise AgentAPICredentialError("External AI access is disabled.")
+    if not CONFIG.EXTERNAL_AI_ENABLED:
+        raise AgentAPICredentialError("External API access is disabled.")
     cleaned = str(token or "").strip()
     match = TOKEN_PATTERN.fullmatch(cleaned)
     if not match:

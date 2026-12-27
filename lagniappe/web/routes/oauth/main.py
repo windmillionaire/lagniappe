@@ -55,7 +55,7 @@ def guard() -> ResponseReturnValue | None:
     g.NO_CACHE = True
     request.max_content_length = 16 * 1024
     if (
-        not CONFIG.AI_ENABLED or not CONFIG.EXTERNAL_AI_ENABLED
+        not CONFIG.EXTERNAL_AI_ENABLED
         or not CONFIG.MCP_RESOURCE or not CONFIG.MCP_SERVICE_ACCOUNT
         or request.host_url.rstrip("/") != mcp_issuer(vars(CONFIG))
     ):
@@ -92,7 +92,7 @@ def _parameters(values):
 def metadata() -> ResponseReturnValue:
     g.NO_CACHE = True
     if (
-        not CONFIG.AI_ENABLED or not CONFIG.EXTERNAL_AI_ENABLED
+        not CONFIG.EXTERNAL_AI_ENABLED
         or not CONFIG.MCP_RESOURCE or not CONFIG.MCP_SERVICE_ACCOUNT
     ):
         abort(404)

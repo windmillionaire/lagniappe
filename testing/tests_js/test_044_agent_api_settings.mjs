@@ -177,7 +177,7 @@ test("test_agent_api_multi_key_controls_create_edit_revoke_and_keep_secret_ephem
 
 	assert.equal(value.textContent, "lgn_abcdefghijklmnopqrstuvwx.secret");
 	assert.equal(secret.dataset.visible, "true");
-	assert.equal(status.textContent, "1 of 10 active API key.");
+	assert.equal(status.textContent, "1 of 10 active API keys.");
 	assert.equal(list.hidden, false);
 	assert.equal(nameInput.value, "");
 	assert.equal(policyCheckbox.checked, false);

@@ -199,26 +199,27 @@ def run_agent_ai(
     ai_enabled = as_bool(answers.get("ai_enabled"), bool(app.get("AI_ENABLED", True)))
     app["AI_ENABLED"] = ai_enabled
 
+    external_default = (
+        bool(app.get("EXTERNAL_AI_ENABLED", bool(app.get("MCP_RESOURCE"))))
+        if ai_enabled
+        else bool(app.get("EXTERNAL_AI_ENABLED", False))
+    )
+    external_enabled = as_bool(answers.get("external_ai_enabled"), external_default)
+    app["EXTERNAL_AI_ENABLED"] = external_enabled
+    if external_enabled:
+        if answers.get("mcp_name"):
+            app["MCP_NAME"] = mcp_connection_name(answers["mcp_name"])
+        elif not app.get("MCP_NAME"):
+            default_name = f"{app.get('GCLOUD_CONFIG') or active_draft.GCLOUD_CONFIG.get('NAME') or 'lagniappe'}-mcp"
+            try:
+                app["MCP_NAME"] = mcp_connection_name(default_name)
+            except ValueError:
+                app["MCP_NAME"] = "lagniappe-mcp"
+
     if not ai_enabled:
-        app["EXTERNAL_AI_ENABLED"] = False
         app["AI_OBSERVABILITY"] = False
-    else:
-        external_enabled = as_bool(
-            answers.get("external_ai_enabled"),
-            bool(app.get("EXTERNAL_AI_ENABLED", bool(app.get("MCP_RESOURCE")))),
-        )
-        app["EXTERNAL_AI_ENABLED"] = external_enabled
-        if external_enabled:
-            if answers.get("mcp_name"):
-                app["MCP_NAME"] = mcp_connection_name(answers["mcp_name"])
-            elif not app.get("MCP_NAME"):
-                default_name = f"{app.get('GCLOUD_CONFIG') or active_draft.GCLOUD_CONFIG.get('NAME') or 'lagniappe'}-mcp"
-                try:
-                    app["MCP_NAME"] = mcp_connection_name(default_name)
-                except ValueError:
-                    app["MCP_NAME"] = "lagniappe-mcp"
-        if "ai_observability" in answers:
-            app["AI_OBSERVABILITY"] = as_bool(answers.get("ai_observability"), False)
+    elif "ai_observability" in answers:
+        app["AI_OBSERVABILITY"] = as_bool(answers.get("ai_observability"), False)
 
     cache_disabled = False
     if ai_enabled and as_bool(answers.get("disable_ai_cache"), False):
@@ -719,10 +720,8 @@ def run_agent_upgrade(
         active_draft.APP["AI_ENABLED"] = as_bool(answers["ai_enabled"], True)
         ai_changed = True
     if "external_ai_enabled" in answers:
-        active_draft.APP["EXTERNAL_AI_ENABLED"] = (
-            as_bool(answers["external_ai_enabled"], False)
-            if bool(active_draft.APP.get("AI_ENABLED", True))
-            else False
+        active_draft.APP["EXTERNAL_AI_ENABLED"] = as_bool(
+            answers["external_ai_enabled"], False
         )
         ai_changed = True
     if answers.get("mcp_name"):

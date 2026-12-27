@@ -113,9 +113,10 @@ registration.
 MCP is an optional component of the installation, managed by `installer/mcp.py`
 through the ordinary `runner.deploy.deploy` path. Select it in the AI section
 of setup, during source upgrade when no external-AI choice has been saved, or
-later with `./setup.sh ai`. Selecting external AI enables both
-MCP and the direct API/skill; disabling external AI closes both. Disabling AI
-closes built-in generation and external access together.
+later with `./setup.sh ai`. `EXTERNAL_AI_ENABLED` enables both Remote MCP and
+the direct REST API/skill independently of built-in `AI_ENABLED`; disabling
+`EXTERNAL_AI_ENABLED` closes both while disabling `AI_ENABLED` closes only
+built-in provider generation.
 
 ### Installation and update order
 
@@ -232,10 +233,11 @@ another Cloud Run hostname also works.
 
 ### Disabling and clients
 
-After the app is deployed with `AI_ENABLED: false` or
-`EXTERNAL_AI_ENABLED: false`, its API, API-key issuance, OAuth metadata and
-OAuth requests reject access, including previously issued credentials. The
-normal deploy then disables an existing Cloud Run endpoint. Resources and
+After the app is deployed with `EXTERNAL_AI_ENABLED: false`, its API,
+API-key issuance, OAuth metadata and OAuth requests reject access, including
+previously issued credentials. The normal deploy then disables an existing Cloud
+Run endpoint. Disabling only `AI_ENABLED` leaves external API and MCP active
+when `EXTERNAL_AI_ENABLED: true`. Resources and
 credentials are retained, so re-enabling can reuse them; use account-level
 revocation when credentials must remain revoked. Saved reports and ordinary
 workspace editing remain available within normal permissions.

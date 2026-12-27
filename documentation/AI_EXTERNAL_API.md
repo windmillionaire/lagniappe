@@ -53,18 +53,20 @@ Use the sibling guides for transport specifics and client examples:
 
 ## Installation policy and access paths
 
-| Installation choice | Available AI entry points |
+| Installation choice | Available AI & external entry points |
 | --- | --- |
-| `AI_ENABLED: false` | No built-in generation, external API/skill, or MCP access. |
+| `AI_ENABLED: false`, `EXTERNAL_AI_ENABLED: false` | No built-in generation, external API/skill, or MCP access. |
+| `AI_ENABLED: false`, `EXTERNAL_AI_ENABLED: true` | Zero-Vertex-AI external mode: named REST API keys, `/api/v1`, skills, Remote MCP, Home **Plans & Reports** (without on-site prompt composer/Automations), and Admin **Allow automatic plan execution** without model pickers. |
 | `AI_ENABLED: true`, `EXTERNAL_AI_ENABLED: false` | Built-in AI under normal per-user entitlements; no external API/skill or MCP access. |
 | Both enabled | Built-in AI plus permission-bounded external access; setup manages the optional Cloud Run MCP service. |
 
-External access does not require a user's site-funded AI entitlement because the
-client supplies its own model and tokens. Disabling external AI blocks existing
-credentials and new connections while retaining cloud resources and records for
-re-enabling; revoke credentials explicitly to invalidate them permanently.
-Saved reports and provider-free browser review/execution remain available within
-normal permissions even when generation is disabled.
+External access is independent of both built-in `AI_ENABLED` and a user's
+site-funded AI entitlement because external clients supply their own model (or
+run deterministic scripts with zero AI tokens). Disabling `EXTERNAL_AI_ENABLED`
+blocks existing credentials and new connections while retaining cloud resources
+and records for re-enabling; revoke credentials explicitly to invalidate them
+permanently. Saved reports and provider-free browser review/execution remain
+available within normal permissions even when generation is disabled.
 
 Direct REST clients authenticate with a per-user bearer API key; remote MCP
 clients authorize via OAuth against the installation's Cloud Run `/mcp` URL

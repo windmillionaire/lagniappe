@@ -327,7 +327,7 @@ def topic_context(topic_id: str, user: object | None = None) -> dict[str, str]:
     if topic_id in ("external_ai", "external_connectors") and is_managed:
         from lagniappe import CONFIG
 
-        if CONFIG.AI_ENABLED and CONFIG.EXTERNAL_AI_ENABLED:
+        if CONFIG.EXTERNAL_AI_ENABLED:
             origin = f"https://{CONFIG.CUSTOM_DOMAIN}" if CONFIG.CUSTOM_DOMAIN else CONFIG.APP_URL
             base = origin.rstrip("/")
             if topic_id == "external_ai":

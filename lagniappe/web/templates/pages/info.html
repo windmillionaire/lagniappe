@@ -50,7 +50,7 @@
           data-site-auto-execute="{{ auto_execute_site_enabled()|yesno }}"
         {% endif %}
         data-can-edit-notification-email="{{ (is_own_page and not page.user.is_public)|yesno }}"
-        data-can-edit-auto-execute="{{ (CONFIG.AI_ENABLED and is_own_page and not page.user.is_public and auto_execute_site_enabled())|yesno }}"
+        data-can-edit-auto-execute="{{ ((CONFIG.AI_ENABLED or CONFIG.EXTERNAL_AI_ENABLED) and is_own_page and not page.user.is_public and auto_execute_site_enabled())|yesno }}"
         data-can-edit-public-email="{{ (is_own_page and page.user.is_public)|yesno }}"
         data-is-public="{{ page.user.is_public|yesno }}"
         data-can-edit-owner-inbound="{{ (is_own_page and page.user.is_admin)|yesno }}"
@@ -110,7 +110,7 @@
                 </div>
                 <span>Task assignments &amp; completions</span>
               </label>
-              {% if CONFIG.AI_ENABLED %}
+              {% if CONFIG.AI_ENABLED or CONFIG.EXTERNAL_AI_ENABLED %}
                 <label class="{{ styles.checkbox.label }}">
                   <div class="{{ styles.checkbox.container }}">
                     <input type="checkbox"
@@ -120,12 +120,12 @@
                            class="{{ styles.checkbox.default }}">
                     {{ render_icon("check", (styles.checkbox.icon)) }}
                   </div>
-                  <span>AI &amp; Automations</span>
+                  <span>{{ "AI & Automations" if CONFIG.AI_ENABLED else "Plans & Connectors" }}</span>
                 </label>
               {% endif %}
             </div>
           {% endif %}
-          {% if CONFIG.AI_ENABLED and is_own_page and not page.user.is_public and auto_execute_site_enabled() %}
+          {% if (CONFIG.AI_ENABLED or CONFIG.EXTERNAL_AI_ENABLED) and is_own_page and not page.user.is_public and auto_execute_site_enabled() %}
             <fieldset data-role="auto-execute-settings"
                       data-kind="user"
                       class="rounded-md border border-base-light/60 p-3">
@@ -139,14 +139,14 @@
                          class="{{ styles.checkbox.default }}">
                   {{ render_icon("check", (styles.checkbox.icon)) }}
                 </div>
-                <span>Run safe AI plans automatically by default (on-site and Remote MCP)</span>
+                <span>{{ "Run safe AI plans automatically by default (on-site and Remote MCP)" if CONFIG.AI_ENABLED else "Run safe plans automatically by default (Remote MCP)" }}</span>
               </label>
               <p class="mt-2 text-xs text-base-medium">
                 You can still turn this off on any request. Named API keys configure automatic execution per key below. Plans with form schema changes, deletes, review items, or flagged issues always pause for browser review.
               </p>
             </fieldset>
           {% endif %}
-          {% if CONFIG.AI_ENABLED and CONFIG.EXTERNAL_AI_ENABLED and is_own_page and not page.user.is_public %}
+          {% if CONFIG.EXTERNAL_AI_ENABLED and is_own_page and not page.user.is_public %}
             <fieldset data-role="api-key-settings"
                       data-kind="user"
                       class="rounded-md border border-base-light/60 p-3">

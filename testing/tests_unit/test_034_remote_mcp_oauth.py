@@ -988,13 +988,16 @@ def test_claude_claude_code_and_pi_cimd_grants_coexist_and_verify_published_redi
 
 def test_site_policy_blocks_existing_oauth_grants_and_public_users(oauth, monkeypatch):
     tokens = auth.exchange_token(_code(oauth))
-    for flag in ("AI_ENABLED", "EXTERNAL_AI_ENABLED"):
-        with monkeypatch.context() as policy:
-            policy.setattr(auth.CONFIG, flag, False)
-            with pytest.raises(auth.OAuthError):
-                auth.authenticate_access(tokens["access_token"])
-            with pytest.raises(auth.OAuthError):
-                auth.begin_authorization(oauth.request)
+    with monkeypatch.context() as policy:
+        policy.setattr(auth.CONFIG, "AI_ENABLED", False)
+        assert auth.authenticate_access(tokens["access_token"])[0] is oauth.actor
+        assert auth.begin_authorization(oauth.request)
+    with monkeypatch.context() as policy:
+        policy.setattr(auth.CONFIG, "EXTERNAL_AI_ENABLED", False)
+        with pytest.raises(auth.OAuthError):
+            auth.authenticate_access(tokens["access_token"])
+        with pytest.raises(auth.OAuthError):
+            auth.begin_authorization(oauth.request)
     assert auth.authenticate_access(tokens["access_token"])[0] is oauth.actor
     oauth.actor.email = "new-user@example.test"
     assert auth.eligible_user(oauth.actor)

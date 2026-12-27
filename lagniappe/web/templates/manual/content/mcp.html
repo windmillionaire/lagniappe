@@ -1,7 +1,7 @@
 {% from "manual/macros.html" import chapter_header, heading, code, disclosure, link, nav_buttons %}
 {% from "manual/examples.html" import fact %}
 {% set managed_reader = current_user.is_authenticated and not current_user.is_public and not current_user.is_demo_guest %}
-{% set show_connection_details = managed_reader and CONFIG.AI_ENABLED and CONFIG.EXTERNAL_AI_ENABLED %}
+{% set show_connection_details = managed_reader and CONFIG.EXTERNAL_AI_ENABLED %}
 {% set show_remote = not show_connection_details or CONFIG.MCP_RESOURCE %}
 <div class="space-y-8 leading-relaxed">
   <header class="space-y-3">
@@ -54,7 +54,7 @@
     {% else %}
       <div data-role="external-ai-generic-details" class="space-y-2 rounded-lg bg-base-bg/60 p-4">
         {% if managed_reader %}
-          <p><strong>External AI is off on this site.</strong> The Owner can enable it from the installation folder. The guides below show placeholder values.</p>
+          <p><strong>External API &amp; MCP access is off on this site.</strong> The Owner can enable it from the installation folder. The guides below show placeholder values.</p>
         {% else %}
           <p><strong>Viewing a sample.</strong> Sign in to your own site with a managed account and return here for its real connection details. Public accounts and demo guests see placeholders.</p>
         {% endif %}
@@ -163,10 +163,9 @@
     <p>
       If you created named REST API keys, manage or revoke each key individually
       under <strong>External agent API</strong> — revoking one key leaves your
-      other scripts and connectors working. You can also rename a key or switch
-      it between <strong>Require browser review</strong> and
-      <strong>Auto-execute safe plans</strong> in place without rotating its
-      secret.
+      other scripts and connectors working. You can also <strong>Rename</strong>
+      a key or toggle <strong>Allow safe automatic execution</strong> in place
+      without rotating its secret.
     </p>
   </section>
 
@@ -187,9 +186,12 @@
       {% endif %}
     {% endcall %}
 
-    {% call disclosure("Deterministic external API connectors", "Build zero-AI scheduled sync scripts using MCP for setup and a dedicated named API key at runtime.", "automations", "form", role="external-ai-connector-setup") %}
-      <p>Use your connected MCP assistant once with <code>get_guidelines(task="external_connector")</code> (or fetch the connector skill below with your Bearer API key) to inspect your workspace, create any needed Categories, Forms, Pages, or recurring Tasks behind normal browser review, and generate a standalone script with a local state database.</p>
-      <p>Dry-run the script first using a <strong>Require browser review</strong> key. Once verified, switch that key to <strong>Auto-execute safe plans</strong> in place and submit with <code>execute: true</code> and <code>notify: "on_failure"</code> so clean runs stay quiet and auto-prune past 20 per key, while pauses, failures, and HTTP <code>422</code> schema-drift errors alert you immediately.</p>
+    {% call disclosure("External API connectors (scheduled sync scripts)", "Sync external data on a schedule with zero AI tokens at runtime.", "automations", "form", role="external-ai-connector-setup") %}
+      <p>To set up a connector without writing the API plumbing by hand, ask your connected MCP assistant to load Lagniappe’s <code>external_connector</code> guidelines (or point an HTTP assistant at the connector skill URL below):</p>
+      <blockquote class="rounded-e-lg border-s-4 border-page-light bg-page-bg/60 p-4 text-base-dark">
+        “Load Lagniappe’s <code>external_connector</code> guidelines, inspect my workspace, propose any needed Categories, Forms, or recurring Tasks for my approval, and write a standalone script to sync my data source.”
+      </blockquote>
+      <p>Create a dedicated named API key under <strong>Account Settings → External agent API</strong> and test the script first while the key is <strong>Review only</strong> so you can inspect a draft in <strong>Plans &amp; Reports</strong>. Once verified, check <strong>Allow safe automatic execution</strong> on that key in place so clean scheduled runs stay quiet (and tucked behind the <strong>Executed</strong> tab’s <strong>Show connector runs</strong> toggle), while pauses, failures, or form mismatches alert you immediately.</p>
       {% if show_connection_details %}
         {% set site_origin = ('https://' ~ CONFIG.CUSTOM_DOMAIN) if CONFIG.CUSTOM_DOMAIN else CONFIG.APP_URL %}
         <div>

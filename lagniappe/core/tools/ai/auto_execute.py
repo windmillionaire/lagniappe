@@ -3,6 +3,10 @@
 from collections.abc import Callable, Mapping
 import re
 
+from config.ai_settings import (
+    external_api_enabled,
+    plan_execution_surface_enabled,
+)
 from lagniappe import CONFIG
 from lagniappe.core.definitions import AI
 
@@ -57,8 +61,8 @@ _REVIEW_ACTION_RULES: tuple[tuple[Callable[[Mapping[str, object]], bool], str], 
 
 
 def site_auto_execute_enabled(config: object = CONFIG) -> bool:
-    """Return True only when AI is enabled and the live site setting allows auto-execution."""
-    if not getattr(config, "AI_ENABLED", False):
+    """Return True when built-in AI or external API is enabled and the site setting allows auto-execution."""
+    if not plan_execution_surface_enabled(config):
         return False
     return bool(runtime_ai_settings(config=config).get("AI_AUTO_EXECUTE", False))
 
@@ -76,8 +80,7 @@ def experiments_execution_allowed(
         and getattr(config, "EXPERIMENTS_EXECUTION_ENABLED", False)
         and getattr(config, "EXPERIMENTS_PROJECT", None)
         == getattr(config, "GOOGLE_CLOUD_PROJECT", None)
-        and getattr(config, "AI_ENABLED", False)
-        and getattr(config, "EXTERNAL_AI_ENABLED", False)
+        and external_api_enabled(config)
         and getattr(config, "AGENT_ACCESS_ENABLED", False)
         and user
         and getattr(user, "is_authenticated", False)
@@ -109,9 +112,7 @@ def can_execute_external_plan(
     config: object = CONFIG,
 ) -> bool:
     """Return True when an authenticated API or remote-MCP caller may trigger plan execution."""
-    if not getattr(config, "AI_ENABLED", False) or not getattr(
-        config, "EXTERNAL_AI_ENABLED", False
-    ):
+    if not external_api_enabled(config):
         return False
     if experiments_execution_allowed(user, remote_mcp=remote_mcp, config=config):
         return True
@@ -154,7 +155,8 @@ def can_auto_execute_onsite_plan(user: object, *, config: object = CONFIG) -> bo
     selection is honored whenever site auto-execution and ``AI.CREATE`` are active.
     """
     if not (
-        user
+        getattr(config, "AI_ENABLED", False)
+        and user
         and getattr(user, "is_authenticated", False)
         and getattr(user, "is_active", True)
         and not getattr(user, "is_public", False)

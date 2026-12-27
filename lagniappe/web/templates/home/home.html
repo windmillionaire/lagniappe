@@ -67,7 +67,7 @@
       </span>
       {{ render_icon("right", styles.home.linkIndicator) }}
     </a>
-    {% if CONFIG.AI_ENABLED and not current_user.is_public %}
+    {% if (CONFIG.AI_ENABLED or CONFIG.EXTERNAL_AI_ENABLED) and not current_user.is_public %}
       <div id="tools"
            lp-component
            data-report-user="{{ current_user.hash }}"
@@ -94,7 +94,7 @@
             </span>
             {{ render_icon("down", styles.home.expandIndicator) }}
           </button>
-          {% if current_user.access(AI.ASK) %}
+          {% if CONFIG.AI_ENABLED and current_user.access(AI.ASK) %}
             {% set ai_create_label = "Create a Plan" if current_user.access(AI.CREATE) else "Ask AI" %}
             <button type="button"
                     lp-show="tools:CreateToolReport"
@@ -104,7 +104,7 @@
                     class="{{ styles.home.create }}">{{ render_icon("plus", styles.icon.default) }}</button>
           {% endif %}
         </div>
-        {% if current_user.access(AI.ASK) %}
+        {% if CONFIG.AI_ENABLED and current_user.access(AI.ASK) %}
           {{ tools.create_report() }}
         {% endif %}
         <div lp-load
@@ -113,7 +113,7 @@
             data-visible="false">
         </div>
       </div>
-      {% if current_user.access(AI.ASK) %}
+      {% if CONFIG.AI_ENABLED and current_user.access(AI.ASK) %}
         <div id="automations"
              lp-component
              data-open="false"

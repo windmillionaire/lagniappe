@@ -2290,13 +2290,25 @@ def test_verify_application_config_reports_missing_areas(monkeypatch, capsys):
     [
         (True, {}, ["y", "y", "cwright-mcp", "n"], {"AI_ENABLED": True, "EXTERNAL_AI_ENABLED": True}, True),
         (True, {}, ["y", "n", "n"], {"AI_ENABLED": True, "EXTERNAL_AI_ENABLED": False}, False),
-        (True, {}, ["n"], {"AI_ENABLED": False, "EXTERNAL_AI_ENABLED": False}, False),
+        (True, {}, ["n", "n"], {"AI_ENABLED": False, "EXTERNAL_AI_ENABLED": False}, False),
+        (True, {}, ["n", "y", "cwright-mcp"], {"AI_ENABLED": False, "EXTERNAL_AI_ENABLED": True}, True),
         (True, {"AI_ENABLED": True, "EXTERNAL_AI_ENABLED": False}, [], {"AI_ENABLED": True, "EXTERNAL_AI_ENABLED": False}, False),
         (True, {"AI_ENABLED": True, "EXTERNAL_AI_ENABLED": True, "MCP_NAME": "saved-mcp"}, [], {"AI_ENABLED": True, "EXTERNAL_AI_ENABLED": True}, True),
+        (True, {"AI_ENABLED": False, "EXTERNAL_AI_ENABLED": True, "MCP_NAME": "saved-mcp"}, [], {"AI_ENABLED": False, "EXTERNAL_AI_ENABLED": True}, True),
         (True, {"AI_ENABLED": True, "EXTERNAL_AI_ENABLED": True}, ["cwright-mcp"], {"AI_ENABLED": True, "EXTERNAL_AI_ENABLED": True}, True),
         (False, {}, [], {}, False),
     ],
-    ids=["enable-mcp", "decline-mcp", "disable-ai", "saved-disabled", "saved-enabled", "missing-name", "ordinary-update"],
+    ids=[
+        "enable-mcp",
+        "decline-mcp",
+        "disable-both",
+        "external-only",
+        "saved-disabled",
+        "saved-enabled",
+        "saved-external-only",
+        "missing-name",
+        "ordinary-update",
+    ],
 )
 def test_upgrade_collects_missing_ai_choices(
     monkeypatch, upgrade, policy, answers, expected_policy, expect_mcp,
@@ -2336,8 +2348,7 @@ def test_upgrade_collects_missing_ai_choices(
     if answers:
         if "EXTERNAL_AI_ENABLED" not in policy:
             assert prompts[0] == "? Enable AI features [Y/n]"
-            if expected_policy["AI_ENABLED"]:
-                assert prompts[1] == "? Enable external AI access and the MCP server [y/N]"
+            assert prompts[1] == "? Enable external API and MCP access [y/N]"
         else:
             assert prompts[0] == "? MCP connection name (lagniappe-mcp)"
         assert saved[-1] == settings.APP

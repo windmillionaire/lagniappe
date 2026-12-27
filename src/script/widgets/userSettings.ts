@@ -234,7 +234,7 @@ export class UserSettings extends FormWidget {
 
 		if (status) {
 			status.textContent = credentials.length
-				? `${credentials.length} of ${maxKeys} active API ${credentials.length === 1 ? "key" : "keys"}.`
+				? `${credentials.length} of ${maxKeys} active API keys.`
 				: "No active API keys.";
 		}
 		if (createButton) {

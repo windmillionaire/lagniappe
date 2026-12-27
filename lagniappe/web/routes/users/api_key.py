@@ -26,8 +26,7 @@ MULTI_KEY_CHANGE_LIMIT = (20, 60 * 60)
 
 def _enabled_actor():
     if (
-        not CONFIG.AI_ENABLED
-        or not CONFIG.EXTERNAL_AI_ENABLED
+        not CONFIG.EXTERNAL_AI_ENABLED
         or getattr(current_user, "is_public", False)
     ):
         abort(403)

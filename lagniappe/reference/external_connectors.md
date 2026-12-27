@@ -5,12 +5,13 @@ keywords:
   - external connectors
   - api connectors
   - external api
-  - deterministic sync
+  - scheduled sync
+  - sync script
   - connector skill
   - external_connector
   - named api key
   - safe auto execute
-  - notify on failure
+  - failure alerts
   - schema drift
   - task history
   - automated sync
@@ -21,38 +22,37 @@ related:
   - task_history
   - html_artifacts
 ---
-Build standalone, zero-AI deterministic scripts that sync external data (health logs, finances, calendars, tools, or scheduled exports) into Lagniappe through the versioned REST API (`/api/v1`).
+Sync data from outside apps, exports, or personal scripts — such as health trackers, finances, calendars, or home sensors — into Lagniappe automatically on a schedule, without spending AI tokens on every run.
 
-Both `AI_ENABLED` and `EXTERNAL_AI_ENABLED` must be enabled on the installation, and you must sign in with an active managed (non-public) account (demo guests are read-only). When enabled for your account, your **Connector skill URL (requires your API key)** — and, when Remote MCP is configured, your **Connection name** and **MCP server** URL — appear automatically below this article.
+External API connectors require `EXTERNAL_AI_ENABLED` on the installation (built-in site AI does not need to be turned on) and an active managed (non-public) account (demo guests are read-only). When enabled for your account, your **Connector skill URL (requires your API key)** — and, when Remote MCP is configured, your **Connection name** and **MCP server** URL — appear automatically below this article.
 
-## Two-phase connector workflow
+## How connectors work
 
-External API connectors separate AI-assisted workspace setup from daily deterministic syncing so ongoing runs use zero AI tokens:
+Instead of asking an AI assistant to import your data every day, you use an assistant **once** to help build a small, repeatable script that syncs directly to Lagniappe:
 
-1. **AI-assisted setup (run once over Remote MCP or REST):** Tell your coding assistant to load Lagniappe's connector runbook with `get_guidelines(task="external_connector")` (or fetch `/api/v1/connector-skill.md`). The assistant inspects your existing Categories, Forms, Pages, and recurring Tasks, proposes any missing workspace structure for your approval in the browser, pins live `hash:` entity IDs and Form `field_id`s, and writes a lightweight local script backed by a local state database.
-2. **Dry-run with browser review:** Run the new script once with a `review_only` API key (or `require_review: true`) so you can inspect a real proposal in **Plans & Reports** before enabling unattended execution.
-3. **Zero-AI runtime sync:** Schedule the script locally (cron, systemd timer, launchd, or CI). When nothing changed in the source data, the script exits without making any HTTP request. When new or changed rows exist, it reads `contract_version` dynamically from `GET /api/v1` and submits deterministic plans (`POST /api/v1/plans` → `POST /api/v1/plans/{id}/submit`) with `execute: true`, `notify: "on_failure"`, and a deterministic `operation_id`.
+1. **Set up your workspace and script with an assistant:** Connect a coding assistant via [External AI Connections](/help/external_ai) (Remote MCP is easiest) and ask it to build a Lagniappe connector for your data source using Lagniappe's `external_connector` guidelines (or point an HTTP client at your **Connector skill URL** below). The assistant checks what you already have, proposes any new Categories, Forms, Pages, or recurring Tasks for your approval in the browser, and writes a lightweight sync script you run on your own machine or schedule.
+2. **Test safely with browser review first:** Create a dedicated **Review only** API key for the new connector and run a test sync. The script submits a normal draft proposal to **Plans & Reports** so you can inspect the exact records before anything runs automatically.
+3. **Turn on quiet scheduled syncing:** Once the test run looks right, check **Allow safe automatic execution** on that key in **Account Settings** and put the script on your own schedule (cron, systemd timer, launchd, or CI). Ongoing runs talk straight to Lagniappe with zero AI usage and stay silent whenever nothing changed or a sync succeeds cleanly.
 
-## Named API keys and per-key execution policy
+## Creating and managing API keys
 
-- Open **Navigation menu → Account Settings → External agent API** to create up to **10 named active API keys** (`lgn_` prefix, shown once, Bearer authentication only).
-- Give each connector its own named key (for example, `Health sync` or `Bank import`), choose an expiration (**30 days**, **90 days**, **1 year**, or **No expiry**), and set its execution policy independently:
-    - **Require browser review (`review_only`)**: Default for new keys. Submitted proposals wait in **Plans & Reports** for manual approval.
-    - **Auto-execute safe plans (`safe_auto_execute`)**: Available when the site enables **Allow automatic plan execution**. Applies only to that key, independently of your general **on-site and Remote MCP** auto-execute default.
-- Rename keys, flip a key between **Require browser review** and **Auto-execute safe plans**, or revoke an individual key at any time without rotating secrets or disrupting other connectors.
-- Even on a `safe_auto_execute` key, Lagniappe always pauses proposals for browser review if they change a Form schema, delete records, remove or replace a Page Image, update a published public HTML artifact, flag issues, or set `require_review: true`.
+- Open **Navigation menu → Account Settings → External agent API** to create up to **10 named active API keys** (for example, `Health Sync` or `Bank Import`). The full key is shown once — save it in your script's environment or secret store and keep it out of shared files or chats.
+- Choose an expiration (**30 days**, **90 days**, **1 year**, or **No expiry**) and give each connector its own key so you can see when it was last used and disconnect one script without breaking the others.
+- **Per-key automatic execution:** New keys start as **Review only**. When your site enables **Allow automatic plan execution**, you can enable **Allow safe automatic execution** individually on any named key (shown with a **Safe auto-execute** badge). This setting is independent of your general **on-site and Remote MCP** auto-execute default.
+- Use **Rename**, the **Allow safe automatic execution** checkbox, or **Revoke** on any active key at any time without having to rotate secrets on other keys.
+- **Safety guardrails still apply:** Even on a **Safe auto-execute** key, Lagniappe always pauses a sync for browser review if it edits a Form's fields, deletes records, removes or replaces a Page Image, updates a published public HTML artifact, flags issues, or explicitly requests review.
 
-## Choosing Lagniappe primitives and `TaskHistory` immutability
+## What connectors can sync
 
-- **Time-series and daily logs → Recurring Task `TaskHistory`:** Target one recurring Task with `create_task` (`task`, `page`, `completed: true`, `completed_on: "YYYY-MM-DD"`, and `submission`). Because `TaskHistory` entries are immutable and submitting an earlier date appends a new entry rather than overwriting an existing row, apply a client-side finalization lag (typically 24–48 hours), never re-submit an already-logged date, and bootstrap a fresh local state database with `get_task_history` before backfilling.
-- **Mutable records → Pages in a Category:** Use `create_page` and idempotent `update_page` (`changes.submission` updates only the specified Form field IDs while preserving omitted fields).
-- **Action items → Tasks:** Use `create_task`, `update_task`, `complete_task`, and `reopen_task`, reconciling state with `get_page_tasks` when needed.
-- **Summaries and dashboards → Page Documents or HTML Artifacts:** Push deterministic Markdown with `replace_page_document` or standalone HTML with `create_artifact` / `update_artifact` (which also support `execute: true` and `notify: "on_failure"`).
+- **Daily logs and measurements:** Recurring [Task History](/help/task_history) records daily entries (such as sleep, weight, workouts, or readings). Because completed task history entries cannot be edited retroactively, connectors typically wait 1–2 days before logging recent dates so late updates settle first.
+- **Records that change over time:** Pages in a Category can be created and updated in place as fields change.
+- **To-dos and action items:** Tasks on a Page or Project can be created, updated, completed, or reopened.
+- **Summaries and dashboards:** Page Documents and [Interactive HTML Artifacts](/help/html_artifacts) can be refreshed on a schedule.
 
-## Quiet execution, failure alerts, and report history
+## Quiet syncing, failure alerts, and Plans & Reports
 
-- **Quiet on success:** Submitting with `execute: true` and `notify: "on_failure"` suppresses routine publication notifications, completion alerts, and notification emails when a sync completes cleanly.
-- **Loud on problems:** Lagniappe sends an immediate in-app notification if a quiet connector run pauses for browser review, fails during execution, or fails HTTP `422` validation (such as Form schema drift — deduped to at most one alert per day per key; scripts should call `DELETE /api/v1/plans/{id}` on `422` so stale drafts do not accumulate).
-- **Automatic cleanup and Executed-tab toggle:** Plans created by named keys display their key name in **Plans & Reports**. Clean succeeded quiet connector runs are automatically pruned past the latest **20 per key** (failed and paused plans are never pruned), and routine succeeded quiet connector runs stay hidden behind the **Show connector runs** toggle in the **Executed** tab so they do not crowd out interactive plans.
+- **Quiet when everything works:** Connectors that opt into failure-only alerts run silently on clean syncs — no routine in-app notifications or notification emails.
+- **Immediate alerts when attention is needed:** Lagniappe notifies you right away if a sync pauses for browser review, fails during execution, or hits a validation mismatch (for example, after you rename or edit a Form field, capped at one alert per day per key).
+- **Clean history in Plans & Reports:** Plans submitted with a named key show that key's name as a badge. Lagniappe automatically keeps the **20 most recent** clean quiet runs per key (failed runs and plans waiting for review are never auto-deleted), and routine succeeded connector runs stay hidden behind the **Show connector runs** toggle in the **Executed** tab so they don't crowd out your interactive plans.
 
-See [External AI Connections](/help/external_ai) for API rate limits and plan caps, or [External AI & MCP](/manual/mcp#rest) for step-by-step client setup.
+See [External AI Connections](/help/external_ai) for API rate limits and plan caps, or [External AI & MCP](/manual/mcp#rest) for client setup.

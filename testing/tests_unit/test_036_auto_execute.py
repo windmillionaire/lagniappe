@@ -832,3 +832,35 @@ def test_notify_validation_and_async_failure_notification(monkeypatch):
     assert notified[0][3] is report
 
 
+def test_decoupled_external_api_auto_execute_works_without_builtin_ai(monkeypatch):
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", False)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXPERIMENTS_ENABLED", False)
+    monkeypatch.setattr(
+        auto_execute,
+        "runtime_ai_settings",
+        lambda config=CONFIG: {"AI_AUTO_EXECUTE": True},
+    )
+    user = _make_user(allow_auto_execute=True)
+    auto_key = {
+        "id": "abcdefghijklmnopqrstuvwx",
+        "name": "Health sync",
+        "execution_policy": "safe_auto_execute",
+        "legacy": False,
+        "active": True,
+    }
+    assert auto_execute.site_auto_execute_enabled() is True
+    assert auto_execute.can_execute_external_plan(
+        user, remote_mcp=False, credential=auto_key
+    )
+    assert auto_execute.can_execute_external_plan(user, remote_mcp=True)
+    assert auto_execute.can_auto_execute_onsite_plan(user) is False
+
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", False)
+    assert auto_execute.site_auto_execute_enabled() is False
+    assert not auto_execute.can_execute_external_plan(
+        user, remote_mcp=False, credential=auto_key
+    )
+
+
+

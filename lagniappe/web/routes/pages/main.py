@@ -104,7 +104,7 @@ def _page_view_context_keys() -> tuple[Key, ...]:
             lock_key = deferred_job_lock_key(key, scope)
             if lock_key is not None:
                 keys.append(lock_key)
-    if CONFIG.AI_ENABLED:
+    if CONFIG.AI_ENABLED or CONFIG.EXTERNAL_AI_ENABLED:
         keys.append(site_database.key("ai"))
     return tuple(dict.fromkeys(keys))
 
@@ -119,7 +119,7 @@ def _page_info_context_keys() -> tuple[Key, ...]:
 
 
 def _user_settings_context_keys() -> tuple[Key, ...]:
-    if CONFIG.AI_ENABLED:
+    if CONFIG.AI_ENABLED or CONFIG.EXTERNAL_AI_ENABLED:
         return (site_database.key("ai"),)
     return ()
 

@@ -285,7 +285,7 @@ def add_lagniappe_headers(response: Response) -> Response:
         # Flask-WTF verifies the HTTPS same-origin Referer on consent POSTs.
         # Cross-origin redirects to ChatGPT must not receive one.
         headers["Referrer-Policy"] = "same-origin"
-        if CONFIG.AI_ENABLED and CONFIG.EXTERNAL_AI_ENABLED and CONFIG.MCP_RESOURCE:
+        if CONFIG.EXTERNAL_AI_ENABLED and CONFIG.MCP_RESOURCE:
             # Browsers enforce form-action on the POST's redirect chain,
             # including the native client's ephemeral loopback listener.
             destinations = (

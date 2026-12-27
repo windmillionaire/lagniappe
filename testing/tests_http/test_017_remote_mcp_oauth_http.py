@@ -613,9 +613,24 @@ def test_codex_browser_consent_names_client_and_revokes_only_its_connection(pilo
     assert auth.authenticate_access(chatgpt.json["access_token"])[0] is pilot.actor
 
 
-@pytest.mark.parametrize("flag", ["AI_ENABLED", "EXTERNAL_AI_ENABLED"])
-def test_site_policy_closes_oauth_discovery_and_external_routes(pilot, monkeypatch, flag):
-    monkeypatch.setattr(CONFIG, flag, False)
+def test_site_policy_closes_oauth_discovery_and_external_routes(pilot, monkeypatch):
+    # Disabling only built-in AI_ENABLED keeps External API & Remote MCP open.
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", False)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    assert _open(pilot, "GET", "/.well-known/oauth-authorization-server").status_code == 200
+    assert (
+        _open(
+            pilot,
+            "GET",
+            "/api/v1/",
+            headers={"Authorization": "Bearer invalid-key"},
+        ).status_code
+        == 401
+    )
+
+    # Disabling EXTERNAL_AI_ENABLED closes OAuth discovery, connection UI, and /api/v1.
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", False)
     assert _open(pilot, "GET", "/.well-known/oauth-authorization-server").status_code == 404
     assert _open(pilot, "GET", "/oauth/connection").status_code == 404
     for path in ("/api/v1/", "/api/v1/client-skill.md", "/api/v1/connector-skill.md", "/api/v1/actor"):
@@ -745,6 +760,17 @@ def test_disabled_ai_removes_provider_controls_from_rendered_views(monkeypatch):
         assert 'data-role="ai-settings"' in enabled
         assert 'data-role="generate"' in enabled
         monkeypatch.setattr(CONFIG, "AI_ENABLED", False)
+        monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+        external_only = render_template_string(template, page=SimpleNamespace(image=None))
+        assert 'data-ai-create="false"' in external_only
+        assert 'data-role="ai-settings"' in external_only
+        assert 'name="AI_AUTO_EXECUTE"' in external_only
+        assert 'data-role="ai-select"' not in external_only
+        assert 'data-role="ai-pricing-link"' not in external_only
+        assert 'data-role="generate"' not in external_only
+        assert 'data-widget="CreateCategory"' in external_only
+
+        monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", False)
         disabled = render_template_string(template, page=SimpleNamespace(image=None))
         assert 'data-ai-create="false"' in disabled
         assert 'data-role="ai-settings"' not in disabled

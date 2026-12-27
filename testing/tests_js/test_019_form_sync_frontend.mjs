@@ -558,6 +558,33 @@ test("test_site_settings_ai_submission_uses_visible_combobox_values", async (t) 
 	);
 });
 
+test("test_site_settings_external_only_mode_renders_auto_execute_without_models", async () => {
+	const { SiteAiModels } = await loadAiModels();
+	const summaries = [];
+	const autoExecuteInput = { checked: false };
+	const settings = Object.create(SiteAiModels.prototype);
+	settings._hasModelFields = false;
+	settings.aiForm = {
+		querySelector: (selector) =>
+			selector === "[name='AI_AUTO_EXECUTE']" ? autoExecuteInput : null,
+	};
+	settings._initAiSelectBoxes = () => {
+		throw new Error(
+			"should not initialize model selects in external-only mode",
+		);
+	};
+	settings.updateSummary = (text) => summaries.push(text);
+	settings._renderAiSettings({ AI_AUTO_EXECUTE: true }, {});
+	assert.equal(autoExecuteInput.checked, true);
+	assert.deepEqual(summaries, ["Safe auto-execute enabled"]);
+	settings._renderAiSettings({ AI_AUTO_EXECUTE: false }, {});
+	assert.equal(autoExecuteInput.checked, false);
+	assert.deepEqual(summaries, [
+		"Safe auto-execute enabled",
+		"Browser review required",
+	]);
+});
+
 test("test_renderer_visibility_requires_canonical_condition_lists", async () => {
 	const { FormRenderer } = await esmock.strict(
 		"../../src/script/forms/renderer.ts",
