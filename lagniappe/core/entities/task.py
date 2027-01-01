@@ -482,6 +482,7 @@ class Task(AssetMixin, SubmitterMixin, Entity):
         history_key: Key | None = None,
         source: Task | TaskHistory | None = None,
         submission_source: str = "original",
+        copy_assets: bool | None = None,
     ) -> TaskHistory:
         overrides: TaskHistoryOverrides = {}
         if history_key is not None:
@@ -498,8 +499,10 @@ class Task(AssetMixin, SubmitterMixin, Entity):
             overrides["description"] = description
         if form is not None:
             overrides["form"] = form
-        if not snapshot and not overrides:
+        if not snapshot:
             overrides["copy_assets"] = False
+        elif copy_assets is not None:
+            overrides["copy_assets"] = copy_assets
 
         history = Entities.TASK_HISTORY.create(
             self, overrides or None, source=source,
@@ -544,7 +547,9 @@ class Task(AssetMixin, SubmitterMixin, Entity):
         self._clear_scheduled_uncomplete()
         if completed_cycle:
             self.create_history_entry(
-                history_key=history_key, submission_source=submission_source,
+                history_key=history_key,
+                submission_source=submission_source,
+                copy_assets=True,
             )
             self._completion_transition = {
                 "action": "reopen",

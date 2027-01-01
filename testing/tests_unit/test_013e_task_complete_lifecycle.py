@@ -838,7 +838,9 @@ def test_task_complete_with_near_term_schedule_uncompletes_immediately():
         task.complete()
 
     create_task.assert_not_called()
-    create_history_entry.assert_called_once_with(history_key=None, submission_source="original")
+    create_history_entry.assert_called_once_with(
+        history_key=None, submission_source="original", copy_assets=True,
+    )
     assert task.completed is False
     assert task.completed_on is None
     assert task.properties.completed_by.value is None
@@ -963,3 +965,101 @@ def test_form_history_create_copies_explicit_saved_definition_without_asset_copy
     source.schema = [{"id": "note", "type": "input", "title": "Later label"}]
     assert history.schema[1]["title"] == "Saved label"
     copy_file.assert_not_called()
+
+
+@pytest.mark.unit
+def test_task_uncomplete_with_history_key_preserves_submission_assets():
+    """Deterministic history_key must not skip archiving live submission assets."""
+    task = TestEntities.get(
+        "TASK",
+        {
+            "name": "Signed task",
+            "hash": "tskkeyasset",
+            "page": {"name": "Parent Page", "hash": "pgkeyasset"},
+        },
+    )
+    completer = TestEntities.get(
+        "USER",
+        {
+            "name": "Completer",
+            "hash": "cmpkeyasset",
+            "page": {"name": "Completer Page", "hash": "cpgkeyasset"},
+        },
+    )
+    signature_asset = SimpleNamespace(
+        name="task-signature-field",
+        type="image",
+        path="live-signature.png",
+        visibility=AssetVisibility.private,
+        content_type="image/png",
+        extension="png",
+        fingerprint="sig-md5",
+        size=64,
+    )
+    task.test_spec["assets"] = {"task-signature-field": signature_asset}
+
+    with (
+        patch(_USER_TZ, return_value=ZoneInfo("UTC")),
+        patch("lagniappe.core.entities.task.current_user", completer),
+    ):
+        task.complete()
+
+    copied_events: list[tuple[object, bool, dict[str, object]]] = []
+
+    def fake_copy_asset(self, asset, *, isolated=False):
+        copied_events.append((asset, isolated, dict(task.assets)))
+        return SimpleNamespace(definition={"type": "image", "path": "archived-signature.png"})
+
+    history_key = "deterministic-history-key"
+    with patch.object(TaskHistory, "copy_asset", new=fake_copy_asset):
+        task.uncomplete(history_key=history_key)
+
+    assert len(copied_events) == 1
+    assert copied_events[0][0] is signature_asset
+    assert copied_events[0][1] is True
+    assert "task-signature-field" in copied_events[0][2]
+    assert len(task.new_history_created) == 1
+    assert task.new_history_created[0].key == history_key
+    assert task.assets == {}
+    cleanup = [intent for intent in task.mutation_intents if intent.intent is MutationIntentType.BLOB_DELETE]
+    assert [(intent.path, intent.visibility) for intent in cleanup] == [("live-signature.png", "private")]
+
+
+@pytest.mark.unit
+def test_task_history_create_honors_key_only_vs_synthetic_overrides():
+    """Only non-'_key' overrides imply a synthetic event; snapshot=False always skips copies."""
+    task = TestEntities.get(
+        "TASK",
+        {
+            "name": "Asset task",
+            "hash": "tsksynth1",
+            "page": {"name": "Parent Page", "hash": "pgsynth1"},
+        },
+    )
+    signature_asset = SimpleNamespace(
+        name="task-signature-field",
+        type="image",
+        path="synth-signature.png",
+        visibility=AssetVisibility.private,
+        content_type="image/png",
+        extension="png",
+        fingerprint="sig-md5",
+        size=64,
+    )
+    task.test_spec["assets"] = {"task-signature-field": signature_asset}
+
+    with (
+        patch.object(TaskHistory, "copy_asset", return_value=SimpleNamespace(definition={"path": "copy.png"})) as copy_asset,
+        patch("lagniappe.core.entities.history.record_attempt_asset"),
+    ):
+        TaskHistory.create(task, overrides={"_key": "hist-key-only"})
+        assert copy_asset.call_count == 1
+
+        TaskHistory.create(
+            task,
+            overrides={"_key": "hist-synthetic", "files": [], "name": "Synthetic"},
+        )
+        assert copy_asset.call_count == 1
+
+        task.create_history_entry(snapshot=False, history_key="hist-no-snapshot")
+        assert copy_asset.call_count == 1
