@@ -228,6 +228,46 @@ def test_scalar_preview_reports_exact_conversion_and_clearing(scope, before, aft
     assert result["next_cursor"] == compact["next_cursor"]
 
 
+def test_preview_form_schema_update_authorizes_before_lock_or_operation_validation(
+    scope, monkeypatch
+):
+    from lagniappe.core.tools.forms import schema_updates as form_schema_updates
+
+    monkeypatch.setattr(
+        form_schema_updates,
+        "apply_operations",
+        lambda *_a, **_kw: pytest.fail(
+            "apply_operations must not run before Form edit authorization"
+        ),
+    )
+    monkeypatch.setattr(Entities.FORM, "allowed", lambda self, action, user=None: False)
+
+    missing = execute_preview_form_schema_update(
+        {"id": "missing-form", "operations": [{"op": "remove_field", "schema_id": "nope"}]},
+        scope.actor,
+    )
+    denied = execute_preview_form_schema_update(
+        {"id": scope.form.urlsafe_key, "operations": [{"op": "remove_field", "schema_id": "nope"}]},
+        scope.actor,
+    )
+    scope.form.db["pending_form_change"] = json.dumps({"id": "pending"})
+    denied_pending = execute_preview_form_schema_update(
+        {"id": scope.form.urlsafe_key, "operations": [{"op": "remove_field", "schema_id": "nope"}]},
+        scope.actor,
+    )
+    assert denied == denied_pending == missing
+    assert denied == {"error": "Form is unavailable or already being updated."}
+
+    scope.form.db.pop("pending_form_change", None)
+    monkeypatch.setattr(Entities.FORM, "allowed", lambda self, action, user=None: True)
+    scope.form.db["reserved"] = True
+    denied_reserved = execute_preview_form_schema_update(
+        {"id": scope.form.urlsafe_key, "operations": [{"op": "remove_field", "schema_id": "nope"}]},
+        scope.actor,
+    )
+    assert denied_reserved == missing
+
+
 def candidates_for(scope):
     preview = updates.inspect_scope(scope.form, scope.changes, scope.actor)
     return preview, [

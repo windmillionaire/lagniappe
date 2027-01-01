@@ -11,7 +11,7 @@ import json
 
 from google.genai import types
 
-from lagniappe.core.definitions import Fetch
+from lagniappe.core.definitions import Action, Fetch
 from lagniappe.core.entities import Entities
 from lagniappe.core.exceptions import ValidationError
 from lagniappe.core.tools.forms import (
@@ -68,7 +68,12 @@ def execute_preview_form_schema_update(args: Mapping[str, object], user: User) -
     try:
         identifier = args.get("id")
         form = Entities.fetch_one(identifier if isinstance(identifier, str) else None, request=Fetch.direct())
-        if not isinstance(form, Entities.FORM) or form.db.get("pending_form_change"):
+        if (
+            not isinstance(form, Entities.FORM)
+            or not form.allowed(Action.EDIT, user=user)
+            or form.reserved
+            or form.db.get("pending_form_change")
+        ):
             raise ValidationError("Form is unavailable or already being updated.")
         schema = form_schema_updates.apply_operations(
             form.schema, args.get("operations"), form.form_type
