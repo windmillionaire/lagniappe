@@ -2268,6 +2268,79 @@ def test_get_category_pages_reports_effective_limit_and_pagination(monkeypatch):
 
 
 @pytest.mark.unit
+def test_get_category_pages_include_document_false_raises_limit_and_hoists_schemas(monkeypatch):
+    category = TestEntities.get(
+        "CATEGORY",
+        {"name": "Books", "hash": "books-category-ai"},
+    )
+    monkeypatch.setattr(category, "allowed", lambda action, user=None: True)
+    form_schema = [{"id": "author", "type": "input", "title": "Author"}]
+    seen_flags = []
+
+    def fake_to_ai(user, *, include_document=True):
+        seen_flags.append(include_document)
+        return {
+            "hash": "hash:book12345678",
+            "page_name": "Dune",
+            "Form": {"hash": "hash:bookform1234", "form_name": "Book", "schema": form_schema},
+            "author": "Frank Herbert",
+            **({"page_document": "Long body", "document_images": [{"id": "i1"}]} if include_document else {}),
+        }
+
+    page = SimpleNamespace(
+        allowed=lambda action, user=None: True,
+        to_ai=fake_to_ai,
+        name="Dune",
+        hash="book12345678",
+        entity_kind="page",
+        _ai_url=lambda: "/pages/dune-key",
+    )
+    user = SimpleNamespace(
+        properties=SimpleNamespace(
+            restrictions=SimpleNamespace(unrestricted_pages=lambda current: [])
+        )
+    )
+    db_calls = []
+    monkeypatch.setattr(ai_get_pages.Entities, "fetch_one", lambda identifier, request: category)
+    monkeypatch.setattr(ai_get_pages.Entities, "fetch", lambda *identifiers, request: [page])
+    monkeypatch.setattr(
+        ai_get_pages.database_get,
+        "pages",
+        lambda *args, **kwargs: db_calls.append(kwargs) or SimpleNamespace(results=["k1"], next_cursor="c2"),
+    )
+
+    default_fields = ai_get_pages.execute_get_category_pages(
+        {"id": "books-category-ai", "include_document": False},
+        user,
+    )
+    assert default_fields["effective_limit"] == ai_get_pages.FIELDS_ONLY_LIMIT == 50
+    assert db_calls[-1]["limit"] == 50
+    assert default_fields["has_more"] is True
+    assert default_fields["next_cursor"] == "c2"
+    assert default_fields["schemas"] == {"hash:bookform1234": form_schema}
+    assert default_fields["pages"][0]["author"] == "Frank Herbert"
+    assert "page_document" not in default_fields["pages"][0]
+    assert "document_images" not in default_fields["pages"][0]
+
+    max_fields = ai_get_pages.execute_get_category_pages(
+        {"id": "books-category-ai", "include_document": False, "limit": 150, "cursor": "c1"},
+        user,
+    )
+    assert max_fields["effective_limit"] == 100
+    assert db_calls[-1]["limit"] == 100
+    assert db_calls[-1]["start_cursor"] == "c1"
+    assert seen_flags == [False, False]
+
+    default_full = ai_get_pages.execute_get_category_pages(
+        {"id": "books-category-ai", "limit": 50},
+        user,
+    )
+    assert default_full["effective_limit"] == ai_get_pages.SEARCH_LIMIT == 10
+    assert "page_document" in default_full["pages"][0]
+    assert seen_flags == [False, False, True]
+
+
+@pytest.mark.unit
 def test_get_category_details_uses_canonical_id_and_checks_permission(monkeypatch):
     class FakeCategory:
         def __init__(self):

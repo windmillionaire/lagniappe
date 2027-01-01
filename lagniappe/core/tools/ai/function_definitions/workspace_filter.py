@@ -78,7 +78,10 @@ QUERY_WORKSPACE_FILTER = types.FunctionDeclaration(
         "attached Form schemas deduplicated in top-level schemas keyed by form hash. Use "
         "get_filter_schema to discover source_id, field, comparator, and choice "
         "values. All conditions are combined with AND. Values are strings even "
-        "for numbers and dates; use ISO YYYY-MM-DD dates."
+        "for numbers and dates; use ISO YYYY-MM-DD dates. Follow next_cursor "
+        "while has_more is true (restart without a cursor if stale). Set "
+        "include_document=false to omit Page/Project document text and image "
+        "summaries for faster fields-only syncs."
     ),
     parameters=types.Schema.model_validate({
         "type": "object",
@@ -137,6 +140,14 @@ QUERY_WORKSPACE_FILTER = types.FunctionDeclaration(
                 "type": "boolean",
                 "description": "Include inactive records. Defaults to false.",
             },
+            "cursor": {
+                "type": "string",
+                "description": "Opaque next_cursor from a previous response with the same query and sort.",
+            },
+            "include_document": {
+                "type": "boolean",
+                "description": "Include Page/Project document text and image summaries. Defaults to true.",
+            },
         },
         "required": ["id", "conditions"],
     }),
@@ -171,7 +182,9 @@ RUN_SAVED_FILTER = types.FunctionDeclaration(
     description=(
         "Execute an existing saved filter by its hash token from "
         "list_saved_filters (or workspace context) through the shared parent "
-        "cache with live view permission checks and deduplicated form schemas."
+        "cache with live view permission checks and deduplicated form schemas. "
+        "Follow next_cursor while has_more is true; set include_document=false "
+        "to omit document text and image summaries."
     ),
     parameters=types.Schema.model_validate({
         "type": "object",
@@ -192,6 +205,14 @@ RUN_SAVED_FILTER = types.FunctionDeclaration(
             "include_inactive": {
                 "type": "boolean",
                 "description": "Include inactive records. Defaults to false.",
+            },
+            "cursor": {
+                "type": "string",
+                "description": "Opaque next_cursor from a previous response with the same filter and sort.",
+            },
+            "include_document": {
+                "type": "boolean",
+                "description": "Include Page/Project document text and image summaries. Defaults to true.",
             },
         },
         "required": ["id"],
@@ -218,13 +239,29 @@ def execute_query_workspace_filter(args: Mapping[str, object], user: User) -> Ma
         return error
     try:
         assert parent is not None
+        limit = args.get("limit")
+        sort = args.get("sort") or "modified_desc"
+        include_inactive = bool(args.get("include_inactive", False))
+        cursor = args.get("cursor")
+        raw_include_document = args.get("include_document")
+        if cursor is None and raw_include_document is None:
+            return query_workspace_filter(
+                parent,
+                args.get("conditions"),
+                user,
+                limit=limit,
+                sort=sort,
+                include_inactive=include_inactive,
+            )
         return query_workspace_filter(
             parent,
             args.get("conditions"),
             user,
-            limit=args.get("limit"),
-            sort=args.get("sort") or "modified_desc",
-            include_inactive=bool(args.get("include_inactive", False)),
+            limit=limit,
+            sort=sort,
+            include_inactive=include_inactive,
+            cursor=cursor,
+            include_document=_bool_arg(raw_include_document, default=True),
         )
     except exceptions.ValidationError as error:
         return {"error": str(error)}
@@ -256,15 +293,42 @@ def execute_run_saved_filter(args: Mapping[str, object], user: User) -> Mapping[
     if not saved_filter.parent or not saved_filter.allowed(Action.VIEW, user=user):
         return {"error": "Access denied"}
     try:
+        limit = args.get("limit")
+        sort = args.get("sort") or "modified_desc"
+        include_inactive = bool(args.get("include_inactive", False))
+        cursor = args.get("cursor")
+        raw_include_document = args.get("include_document")
+        if cursor is None and raw_include_document is None:
+            return run_saved_filter(
+                saved_filter,
+                user,
+                limit=limit,
+                sort=sort,
+                include_inactive=include_inactive,
+            )
         return run_saved_filter(
             saved_filter,
             user,
-            limit=args.get("limit"),
-            sort=args.get("sort") or "modified_desc",
-            include_inactive=bool(args.get("include_inactive", False)),
+            limit=limit,
+            sort=sort,
+            include_inactive=include_inactive,
+            cursor=cursor,
+            include_document=_bool_arg(raw_include_document, default=True),
         )
     except exceptions.ValidationError as error:
         return {"error": str(error)}
+
+
+def _bool_arg(value: object, *, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in {"1", "true", "yes"}:
+            return True
+        if lowered in {"0", "false", "no"}:
+            return False
+    return bool(value)
 
 
 def _filter_parent(args, user):

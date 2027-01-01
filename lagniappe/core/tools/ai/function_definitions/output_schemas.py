@@ -335,6 +335,7 @@ OUTPUT_SCHEMAS = {
         "matched",
         "returned",
         "truncated",
+        "has_more",
         "results",
         properties={
             "parent": REFERENCE,
@@ -342,6 +343,8 @@ OUTPUT_SCHEMAS = {
             "matched": {"type": "integer"},
             "returned": {"type": "integer"},
             "truncated": {"type": "boolean"},
+            "has_more": {"type": "boolean"},
+            "next_cursor": {"type": ["string", "null"]},
             "results": ENTITY_LIST,
             "schemas": SCHEMAS_MAP,
             "incomplete": {"type": "boolean"},
@@ -367,6 +370,7 @@ OUTPUT_SCHEMAS = {
         "matched",
         "returned",
         "truncated",
+        "has_more",
         "results",
         properties={
             "filter": REFERENCE,
@@ -375,6 +379,8 @@ OUTPUT_SCHEMAS = {
             "matched": {"type": "integer"},
             "returned": {"type": "integer"},
             "truncated": {"type": "boolean"},
+            "has_more": {"type": "boolean"},
+            "next_cursor": {"type": ["string", "null"]},
             "results": ENTITY_LIST,
             "schemas": SCHEMAS_MAP,
             "incomplete": {"type": "boolean"},
@@ -484,6 +490,8 @@ RESULT_PATHS = {
     "query_workspace_filter": {
         "primary_collection": "$.results",
         "pagination": {
+            "has_more": "$.has_more",
+            "next_cursor": "$.next_cursor",
             "truncated": "$.truncated",
             "returned": "$.returned",
             "total": "$.matched",
@@ -496,6 +504,8 @@ RESULT_PATHS = {
     "run_saved_filter": {
         "primary_collection": "$.results",
         "pagination": {
+            "has_more": "$.has_more",
+            "next_cursor": "$.next_cursor",
             "truncated": "$.truncated",
             "returned": "$.returned",
             "total": "$.matched",

@@ -405,13 +405,15 @@ class Entity:
         self._to_cache = cache
         return cache
 
-    def to_ai(self, user: FieldUser = None) -> dict[str, object]:
+    def to_ai(self, user: FieldUser = None, *, include_document: bool = True) -> dict[str, object]:
         user = current_context_user(user)
         if not user or not getattr(user, "is_authenticated", False):
             raise PermissionError("user must be authenticated")
 
         values: dict[str, object] = {}
         for p in self.properties.implementing(mixins.AIMixin):
+            if not include_document and p.id == "document":
+                continue
             p.user = user
             # Every AI field in the entity registry supplies a string key.
             values[cast(str, p.ai_key)] = p.ai_value
