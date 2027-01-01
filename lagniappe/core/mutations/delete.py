@@ -134,6 +134,8 @@ class DeleteCollector:
             self.user_messages(page_user)
             self.delete(page_user)
             self.delete(page)
+            for category in page.categories:
+                self.repair(category, reason="page-delete-category-invalidation")
             self.page_tasks(page)
             self.page_task_references(page)
             self.page_page_references(page)
@@ -205,6 +207,8 @@ class DeleteCollector:
 
         for page in deleting:
             self.delete(page)
+            for category in page.categories:
+                self.repair(category, reason="page-delete-category-invalidation")
 
         if page_keys:
             task_rows = database_get.pages_tasks(page_keys)

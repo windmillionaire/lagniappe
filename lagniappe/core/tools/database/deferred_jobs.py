@@ -796,6 +796,41 @@ def claim_deferred_job_recovery(
 
 
 @retry_aborted
+def begin_deferred_job_dispatch(
+    identifier: Identifier,
+    expected_revision: int,
+    now: datetime,
+) -> bool:
+    """Move a newly created queued job to dispatching without clobbering concurrent state."""
+    key = _deferred_job_key(identifier)
+    if key is None:
+        return False
+    with DATA.datastore.transaction() as transaction:
+        entity = DATA.datastore.get(key, transaction=transaction)
+        if (
+            entity is None
+            or entity.get("status") != "queued"
+            or entity.get("dispatch_state") != "pending"
+            or int(entity.get("status_revision") or 0) != int(expected_revision or 0)
+            or entity.get("lease_token")
+            or entity.get("lease_expires")
+        ):
+            return False
+        _apply_updates(
+            entity,
+            {
+                "start_completed": True,
+                "dispatch_state": "dispatching",
+                "dispatched_at": now,
+            },
+            now,
+            bump_revision=True,
+        )
+        transaction.put(entity)
+        return True
+
+
+@retry_aborted
 def update_deferred_job_recovery_dispatch(
     identifier: Identifier,
     expected_revision: int,

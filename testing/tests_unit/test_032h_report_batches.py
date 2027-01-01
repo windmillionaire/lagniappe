@@ -785,3 +785,147 @@ def test_prior_batch_commit_error_before_delete_does_not_blame_delete_action(mon
     assert [record["status"] for record in retry_run["actions"]] == ["complete", "complete"]
     assert deleted_keys == [task.urlsafe_key]
     assert task.urlsafe_key not in state.rows
+
+
+@pytest.mark.parametrize("action_type,kind_name", [("delete_task", "task"), ("delete_note", "note")])
+def test_delete_checkpoints_before_delete_and_reconciles_after_ambiguous_failure(
+    monkeypatch, action_type, kind_name
+):
+    _patch_fake_keys(monkeypatch)
+
+    def make(kind, name):
+        row = StoredEntity(key=Key("models", name, project="test-project"))
+        row.update(type=kind, name=name, hash=name)
+        return getattr(Entities, kind.upper())(row)
+
+    page = make("page", "target-page")
+    if kind_name == "task":
+        target = make("task", "task-to-delete")
+        target.page = page
+        action = {"id": "del", "type": action_type, "data": {"entity": target.urlsafe_key}}
+    else:
+        target = make("note", "note-to-delete")
+        target.scope = "page"
+        target.parent = page
+        target.user = None
+        target.body = "Temporary note"
+        monkeypatch.setattr(type(target), "can_mutate_by", lambda self, user, action=None: True)
+        action = {"id": "del", "type": action_type, "data": {"note": target.urlsafe_key}}
+
+    state = setup_case(monkeypatch, [action], (page, target))
+    checkpoints = []
+    deleted = []
+
+    def fake_delete(entity, **_kwargs):
+        saved_report = state.rows[state.report.urlsafe_key]
+        rec = saved_report.result["actions"][0]
+        checkpoints.append((rec.get("status"), deepcopy(rec.get("expected"))))
+        deleted.append(entity.urlsafe_key)
+        state.rows.pop(entity.urlsafe_key, None)
+        raise TimeoutError("Lost delete response after commit")
+
+    monkeypatch.setattr(Entities, "delete", fake_delete)
+
+    first = runner.run_report(state.report, state.actor)
+    assert first["status"] == "failed"
+    assert checkpoints == [("applying", {"entity": target.urlsafe_key, "target": None})]
+    assert first["actions"][0]["expected"] == {"entity": target.urlsafe_key, "target": None}
+    assert target.urlsafe_key not in state.rows
+
+    state.report = clone(state.rows[state.report.urlsafe_key])
+    retry = runner.run_report(state.report, state.actor)
+    assert retry["status"] == "complete", state.report.error
+    assert retry["actions"][0]["status"] == "complete"
+    assert retry["actions"][0]["deleted"] is True
+    assert "expected" not in retry["actions"][0]
+    assert deleted == [target.urlsafe_key]
+
+
+def test_delete_page_partial_unlink_checkpoints_remaining_categories_and_reconciles(
+    monkeypatch,
+):
+    _patch_fake_keys(monkeypatch)
+
+    def make(kind, name):
+        row = StoredEntity(key=Key("models", name, project="test-project"))
+        row.update(type=kind, name=name, hash=name)
+        return getattr(Entities, kind.upper())(row)
+
+    editable = make("category", "cat-editable")
+    readonly = make("category", "cat-readonly")
+    page = make("page", "shared-page")
+    page.categories = [editable, readonly]
+    monkeypatch.setattr(
+        type(editable),
+        "allowed",
+        lambda self, action, user=None: self.key != readonly.key,
+    )
+
+    state = setup_case(
+        monkeypatch,
+        [{"id": "del_page", "type": "delete_page", "data": {"entity": page.urlsafe_key}}],
+        (editable, readonly, page),
+    )
+    checkpoints = []
+    captured_intents = []
+
+    def fake_page_save(self):
+        saved_report = state.rows[state.report.urlsafe_key]
+        rec = saved_report.result["actions"][0]
+        checkpoints.append((rec.get("status"), deepcopy(rec.get("expected"))))
+        captured_intents.extend(
+            (intent.reason, intent.entity.key) for intent in self.mutation_intents
+        )
+        state.rows[self.urlsafe_key] = clone(self)
+        raise TimeoutError("Lost unlink response after commit")
+
+    monkeypatch.setattr(Entities.PAGE, "save", fake_page_save)
+
+    first = runner.run_report(state.report, state.actor)
+    assert first["status"] == "failed"
+    assert checkpoints == [
+        (
+            "applying",
+            {
+                "entity": page.urlsafe_key,
+                "target": None,
+                "categories": [readonly.urlsafe_key],
+            },
+        )
+    ]
+    assert captured_intents == [("report-page-category-unlink", editable.key)]
+
+    state.report = clone(state.rows[state.report.urlsafe_key])
+    retry = runner.run_report(state.report, state.actor)
+    assert retry["status"] == "complete", state.report.error
+    assert retry["actions"][0]["status"] == "complete"
+    assert retry["actions"][0]["deleted"] is False
+    assert "expected" not in retry["actions"][0]
+
+
+def test_delete_page_full_delete_repairs_surviving_categories_in_same_plan(monkeypatch):
+    from lagniappe.core.mutations.delete import DeleteCollector
+
+    _patch_fake_keys(monkeypatch)
+    cat_a = TestEntities.get("CATEGORY", {"name": "Cat A", "hash": "cat-a-del"})
+    cat_b = TestEntities.get("CATEGORY", {"name": "Cat B", "hash": "cat-b-del"})
+    page = TestEntities.get("PAGE", {"name": "Page", "hash": "page-full-del"})
+    page.categories = [cat_a, cat_b]
+
+    monkeypatch.setattr(DeleteCollector, "page_tasks", lambda *_: None)
+    monkeypatch.setattr(DeleteCollector, "page_task_references", lambda *_: None)
+    monkeypatch.setattr(DeleteCollector, "page_page_references", lambda *_: None)
+    monkeypatch.setattr(DeleteCollector, "page_linked_targets", lambda *_: None)
+    monkeypatch.setattr(DeleteCollector, "page_files", lambda *_: None)
+    monkeypatch.setattr(DeleteCollector, "page_notes", lambda *_: None)
+    monkeypatch.setattr(DeleteCollector, "document_mentions", lambda *_: None)
+    monkeypatch.setattr(DeleteCollector, "user_messages", lambda *_: None)
+
+    collector = DeleteCollector(Entities)
+    collector.collect(page)
+
+    assert page in collector.to_delete
+    assert {
+        (s.entity.key, "page-delete-category-invalidation" in s.reasons)
+        for s in collector.survivors
+    } == {(cat_a.key, True), (cat_b.key, True)}

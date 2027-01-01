@@ -318,6 +318,28 @@ def fake_start_entities(monkeypatch):
         lambda *_args, **_kwargs: {"created": True, "entity": state.get("job")},
     )
 
+    def begin_dispatch(_key, revision, now):
+        job = state["job"]
+        if (
+            job.status != DeferredJobStatus.QUEUED.value
+            or job.dispatch_state != "pending"
+            or int(job.status_revision or 0) != int(revision or 0)
+            or getattr(job, "lease_token", None)
+            or getattr(job, "lease_expires", None)
+        ):
+            return False
+        job.start_completed = True
+        job.dispatch_state = "dispatching"
+        job.dispatched_at = now
+        job.status_revision = int(revision or 0) + 1
+        return True
+
+    monkeypatch.setattr(
+        database_deferred_jobs,
+        "begin_deferred_job_dispatch",
+        begin_dispatch,
+    )
+
     def update_dispatch(_key, revision, updates, _now):
         job = state["job"]
         if job.status_revision != revision or job.dispatch_state != "dispatching":

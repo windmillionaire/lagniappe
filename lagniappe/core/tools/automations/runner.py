@@ -13,6 +13,8 @@ from lagniappe import CONFIG
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import AI, Action, DeferredJobSpec, DeferredJobType, Fetch
 from lagniappe.core.entities import Entities
+from lagniappe.core.entities.automation import MAX_CONSECUTIVE_FAILURES
+from lagniappe.core.mutations import execute_mutation, plan_root
 from lagniappe.core.tools.ai.auto_execute import can_auto_execute_onsite_plan
 from lagniappe.core.tools.ai import report_history
 from lagniappe.core.tools.ai.report_history import delete_report_record
@@ -501,6 +503,32 @@ def _claim_run(
     return report, started
 
 
+def _save_wakeup_state(
+    automation: Automation,
+    expected_generation: int,
+    property_mask: tuple[str, ...],
+) -> bool:
+    assert automation.key is not None
+    plan = plan_root(
+        automation,
+        property_mask=property_mask,
+        property_updates=("modified",),
+    )
+    try:
+        execute_mutation(
+            plan,
+            guards=[
+                (
+                    automation.key,
+                    {"schedule_generation": expected_generation, "enabled": True},
+                )
+            ],
+        )
+    except exceptions.MutationConflict:
+        return False
+    return True
+
+
 def handle_scheduled_wakeup(
     automation_key: str,
     generation: int,
@@ -517,7 +545,8 @@ def handle_scheduled_wakeup(
     if not automation.enabled or not automation.is_scheduled:
         return {"status": "ignored", "reason": "disabled"}
 
-    if automation.schedule_generation != int(generation):
+    expected_generation = int(generation)
+    if automation.schedule_generation != expected_generation:
         return {"status": "ignored", "reason": "stale-generation"}
 
     last_target = automation.last_scheduled_run_at
@@ -534,12 +563,15 @@ def handle_scheduled_wakeup(
     )
     if not user or not getattr(user, "is_active", True) or getattr(user, "is_public", False):
         automation.enabled = False
+        automation.schedule_generation = expected_generation + 1
         automation.next_run_at = None
         automation.scheduled_task_name = None
-        Entities.save_root(
+        if not _save_wakeup_state(
             automation,
-            property_mask=("enabled", "next_run_at", "scheduled_task_name", "modified"),
-        )
+            expected_generation,
+            ("enabled", "schedule_generation", "next_run_at", "scheduled_task_name", "modified"),
+        ):
+            return {"status": "ignored", "reason": "stale-generation"}
         return {"status": "paused", "reason": "inactive-owner"}
 
     now_utc = (now or datetime.now(UTC)).astimezone(UTC)
@@ -554,10 +586,13 @@ def handle_scheduled_wakeup(
         raise RuntimeError("The next automation wakeup was not queued.")
     automation.next_run_at = next_run
     automation.scheduled_task_name = task_name
-    Entities.save_root(
+    if not _save_wakeup_state(
         automation,
-        property_mask=("next_run_at", "scheduled_task_name", "modified"),
-    )
+        expected_generation,
+        ("next_run_at", "scheduled_task_name", "modified"),
+    ):
+        automation_scheduler.cancel_scheduled_task(task_name)
+        return {"status": "ignored", "reason": "stale-generation"}
 
     if hop_only:
         return {"status": "hopped", "next_run_at": next_run.isoformat()}
@@ -577,18 +612,22 @@ def handle_scheduled_wakeup(
     except (PermissionError, exceptions.ValidationError) as error:
         # Permission or entitlement loss pauses or records failure gracefully.
         failures = automation.consecutive_failures + 1
+        previous_task = automation.scheduled_task_name
+        auto_paused = failures >= MAX_CONSECUTIVE_FAILURES
         automation.last_status = "failed"
         automation.last_summary = str(error)[:240]
         automation.consecutive_failures = failures
-        if failures >= 3:
+        if auto_paused:
             automation.enabled = False
-            automation_scheduler.cancel_scheduled_task(automation.scheduled_task_name)
+            automation.schedule_generation = expected_generation + 1
             automation.scheduled_task_name = None
             automation.next_run_at = None
-        Entities.save_root(
+        if not _save_wakeup_state(
             automation,
-            property_mask=(
+            expected_generation,
+            (
                 "enabled",
+                "schedule_generation",
                 "scheduled_task_name",
                 "next_run_at",
                 "last_status",
@@ -596,7 +635,10 @@ def handle_scheduled_wakeup(
                 "consecutive_failures",
                 "modified",
             ),
-        )
+        ):
+            return {"status": "ignored", "reason": "stale-generation"}
+        if auto_paused:
+            automation_scheduler.cancel_scheduled_task(previous_task)
         return {"status": "blocked", "reason": str(error)}
 
 

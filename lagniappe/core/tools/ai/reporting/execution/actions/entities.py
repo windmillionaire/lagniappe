@@ -278,6 +278,20 @@ def _suggest_page_deletion(action, _report, user, created):
     )
 
 
+def _checkpoint_delete(report, record, entity, *, categories=None):
+    if not isinstance(record, dict) or report is None:
+        return
+    expected = {"entity": entity.urlsafe_key, "target": None}
+    if categories is not None:
+        expected["categories"] = sorted(
+            category.urlsafe_key for category in categories if category.urlsafe_key
+        )
+    record["status"] = "applying"
+    record["entity"] = _entity_result(entity)
+    record["expected"] = expected
+    Entities.save(report)
+
+
 def _delete_entity(action, _report, user, created, context=None):
     action_type = action.get("type")
     kind = DELETE_TARGETS.get(action_type)
@@ -304,6 +318,7 @@ def _delete_entity(action, _report, user, created, context=None):
             "User personal pages cannot be deleted by a plan."
         )
 
+    record = context.get("action_record") if isinstance(context, dict) else None
     batch = context.get("batch") if isinstance(context, dict) else None
     if batch is not None and batch.indices:
         batch.commit()
@@ -316,12 +331,19 @@ def _delete_entity(action, _report, user, created, context=None):
         retained_categories = [
             category for category in categories if category not in editable_categories
         ]
-        for category in editable_categories:
-            entity.properties.categories.remove(category)
         if retained_categories:
+            _checkpoint_delete(_report, record, entity, categories=retained_categories)
+            for category in editable_categories:
+                entity.properties.categories.remove(category)
+            entity.add_mutation_intents(
+                *(
+                    MutationIntent.touch(
+                        category, reason="report-page-category-unlink"
+                    )
+                    for category in editable_categories
+                )
+            )
             entity.save()
-            if editable_categories:
-                Entities.save(*editable_categories)
             return (
                 entity,
                 [],
@@ -330,10 +352,10 @@ def _delete_entity(action, _report, user, created, context=None):
                     "note": "Removed page from editable categories; retained in other categories.",
                 },
             )
+        _checkpoint_delete(_report, record, entity)
         Entities.delete(entity)
-        if categories:
-            Entities.save(*categories)
     else:
+        _checkpoint_delete(_report, record, entity)
         Entities.delete(entity)
     _forget_created(created, entity)
 
@@ -451,11 +473,13 @@ def _delete_note(action, _report, user, created, context=None):
         note.can_mutate_by(user, action=Action.DELETE),
         "You do not have permission to delete this note.",
     )
+    record = context.get("action_record") if isinstance(context, dict) else None
     batch = context.get("batch") if isinstance(context, dict) else None
     if batch is not None and batch.indices:
         batch.commit()
     parent = note.parent if note.scope == "page" else None
     preview = (note.body or "")[:200]
+    _checkpoint_delete(_report, record, note)
     Entities.delete(note)
     _forget_created(created, note)
     metadata: dict[str, object] = {

@@ -131,6 +131,7 @@ def run_report(
         return workspace, context, batch
 
     created, context, batch = begin_batch()
+    saved_expected: dict[int, object] = {}
     index = 0
     while index < len(actions):
         ensure_active()
@@ -154,17 +155,31 @@ def run_report(
         if flushes_before_apply and batch.indices:
             try:
                 batch.commit()
+                saved_expected.clear()
             except (DeferredJobInfrastructureError, DeferredJobDeadlineError):
                 raise
             except Exception as error:
-                return _fail_batch(report, result, batch, error)
+                return _fail_batch(report, result, batch, error, saved_expected=saved_expected)
         try:
             # An existing ambiguous action can still be reconciled. New ordinary
             # writes publish their complete receipts with the whole batch.
             if (record.get("status") == "applying" or (record.get("status") == "failed" and record.get("expected"))) and not record.get("migration_id"):
                 state = adapter.inspect_applied(action, report, user, record)
                 if state == ACTION_APPLIED:
+                    expected = record.get("expected") or {}
                     record["status"] = "complete"
+                    if is_delete_action:
+                        is_partial_unlink = (
+                            action["type"] == "delete_page" and "categories" in expected
+                        )
+                        record.setdefault("deleted", not is_partial_unlink)
+                        record.setdefault(
+                            "note",
+                            "Removed page from editable categories; retained in other categories."
+                            if is_partial_unlink
+                            else f"Deleted {DELETE_TARGETS.get(action['type'], 'note')}.",
+                        )
+                        record.pop("expected", None)
                     _restore_created_action_entity(created, record)
                     index += 1
                     continue
@@ -182,7 +197,9 @@ def run_report(
             if entity is not None and action["type"].startswith("create_") and metadata.get("created") is not False:
                 created.new_keys.add(entity.key)
             record["status"] = "complete"
-            record.pop("expected", None)
+            popped_expected = record.pop("expected", None)
+            if is_delete_action and popped_expected is not None:
+                saved_expected[index] = popped_expected
             batch.stage(index, None if metadata.get("deleted") is True else entity, writes)
         except DeferredJobDependencyPendingError:
             # The migration handler flushes staged work before starting its job.
@@ -208,12 +225,14 @@ def run_report(
                 else:
                     _record_recoverable_action_error(record, error)
                 created, context, batch = begin_batch()
+                saved_expected.clear()
                 index = restart
                 if record.get("batch_skipped"):
                     record["status"] = "skipped"
                 continue
             record.update(status="failed", error=str(error))
-            record.pop("expected", None)
+            if not (is_delete_action and record.get("expected")):
+                record.pop("expected", None)
             result.update(status="failed", failed_at=index + 1)
             report.properties.process.fail(str(error), result=result)
             Entities.save(report)
@@ -226,10 +245,11 @@ def run_report(
         if (batch.full or immediate_mutation) and index < len(actions):
             try:
                 batch.commit()
+                saved_expected.clear()
             except (DeferredJobInfrastructureError, DeferredJobDeadlineError):
                 raise
             except Exception as error:
-                return _fail_batch(report, result, batch, error)
+                return _fail_batch(report, result, batch, error, saved_expected=saved_expected)
             if immediate_mutation:
                 created, context, batch = begin_batch()
 
@@ -244,21 +264,27 @@ def run_report(
         report.properties.process.complete_execution(result)
     try:
         batch.commit()
+        saved_expected.clear()
     except (DeferredJobInfrastructureError, DeferredJobDeadlineError):
         raise
     except Exception as error:
-        return _fail_batch(report, result, batch, error)
+        return _fail_batch(report, result, batch, error, saved_expected=saved_expected)
     return result
 
 
-def _fail_batch(report, result, batch, error):
+def _fail_batch(report, result, batch, error, *, saved_expected=None):
     indices = list(batch.indices)
     batch.discard()
     index = min(indices or [0])
     if result["actions"]:
         record = result["actions"][index]
+        action_type = record.get("type")
+        is_delete_action = action_type in DELETE_TARGETS or action_type == "delete_note"
+        if is_delete_action and saved_expected and index in saved_expected and not record.get("expected"):
+            record["expected"] = saved_expected[index]
         record.update(status="failed", error=str(error), failure=execution_failure(error, scope="batch"))
-        record.pop("expected", None)
+        if not (is_delete_action and record.get("expected")):
+            record.pop("expected", None)
     result.update(status="failed", failed_at=index + 1)
     report.properties.process.fail(str(error), result=result)
     Entities.save(report)

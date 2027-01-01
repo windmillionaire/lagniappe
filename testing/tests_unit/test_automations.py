@@ -152,7 +152,7 @@ def test_wakeup_waits_for_successor_before_saving_or_starting(monkeypatch, is_ho
     save = Mock()
     start = Mock(return_value=(SimpleNamespace(urlsafe_key="report"), True))
     monkeypatch.setattr(runner.Entities, "fetch_one", Mock(side_effect=[item, user] * 3))
-    monkeypatch.setattr(runner.Entities, "save_root", save)
+    monkeypatch.setattr(runner, "execute_mutation", save)
     monkeypatch.setattr(runner, "start_automation_run", start)
     monkeypatch.setattr(automation_scheduler, "user_timezone", lambda _: ZoneInfo("UTC"))
     monkeypatch.setattr(automation_scheduler, "origin", lambda: "https://app.test")
@@ -1074,6 +1074,7 @@ def automation_store(monkeypatch):
     monkeypatch.setattr(Entities, "save", save)
     monkeypatch.setattr(Entities, "touch", Mock())
     monkeypatch.setattr(deferred_jobs, "create_deferred_job_if_absent", create_job)
+    monkeypatch.setattr(deferred_jobs, "begin_deferred_job_dispatch", Mock(return_value=True))
     monkeypatch.setattr(deferred_jobs, "update_deferred_job_recovery_dispatch", Mock(return_value=True))
     monkeypatch.setattr(service, "_publish_operation_projection", Mock())
     monkeypatch.setattr(runner.DeferredJobs, "dispatch", Mock(return_value="task"))
@@ -1451,3 +1452,155 @@ def test_start_automation_run_report_key_reuses_terminal_and_resumes_unstarted(
     assert len(store.jobs) == 2
     saved_process = json.loads(store.rows[resume_key]["process"])
     assert saved_process["report"]["deferred-job"]["key"] == store.jobs[1].urlsafe_key
+
+
+def test_on_report_failed_commits_marker_atomically_and_finishes_tail_on_retry(
+    monkeypatch, automation_store
+):
+    import json
+    from lagniappe.core.entities.automation import MAX_CONSECUTIVE_FAILURES
+
+    store = automation_store
+    store.item.consecutive_failures = MAX_CONSECUTIVE_FAILURES - 1
+    store.item.scheduled_task_name = "task-to-cancel"
+    store.rows[store.item.key] = deepcopy(store.item.db)
+
+    report, _ = store.runner.start_automation_run(
+        store.item, store.user, trigger_source="scheduled"
+    )
+    manifest = dict(report.automation_manifest or {})
+    manifest["trigger_source"] = "scheduled"
+    report.automation_manifest = manifest
+    report.status = "failed"
+    report.pending = False
+    report.db["process"] = json.dumps(report.processes["process"])
+    store.rows[report.key] = deepcopy(report.db)
+
+    monkeypatch.setattr(automation_completion, "prune_automation_history", Mock())
+    notify = Mock()
+    monkeypatch.setattr(
+        automation_completion.notification_service,
+        "create_ordinary_notification",
+        notify,
+    )
+    cancel = Mock()
+    monkeypatch.setattr(
+        automation_completion.automation_scheduler,
+        "cancel_scheduled_task",
+        cancel,
+    )
+
+    # First attempt fails before atomic commit: failure_recorded must not be saved.
+    real_execute = automation_completion.execute_mutation
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            automation_completion,
+            "execute_mutation",
+            Mock(side_effect=TimeoutError("datastore hiccup")),
+        )
+        with pytest.raises(TimeoutError):
+            automation_completion.on_report_failed(store.fetch(report.key), "boom")
+    reloaded = store.fetch(report.key)
+    assert not (reloaded.automation_manifest or {}).get("failure_recorded")
+    assert store.fetch(store.item.key).consecutive_failures == MAX_CONSECUTIVE_FAILURES - 1
+    assert store.fetch(store.item.key).enabled is True
+
+    # Second attempt commits atomically, then crashes during cancel_scheduled_task.
+    cancel.side_effect = RuntimeError("cloud tasks outage")
+    with pytest.raises(RuntimeError, match="cloud tasks outage"):
+        automation_completion.on_report_failed(store.fetch(report.key), "boom")
+    after_commit = store.fetch(store.item.key)
+    assert after_commit.consecutive_failures == MAX_CONSECUTIVE_FAILURES
+    assert after_commit.enabled is False
+    assert after_commit.schedule_generation == 2
+    assert after_commit.active_report_key is None
+    mid_report = store.fetch(report.key)
+    assert mid_report.automation_manifest["failure_recorded"] is True
+    assert not mid_report.automation_manifest.get("failure_settled")
+    notify.assert_not_called()
+
+    # Third attempt skips incrementing again and finishes the tail side effects.
+    cancel.side_effect = None
+    monkeypatch.setattr(automation_completion, "execute_mutation", real_execute)
+    automation_completion.on_report_failed(store.fetch(report.key), "boom")
+    assert store.fetch(store.item.key).consecutive_failures == MAX_CONSECUTIVE_FAILURES
+    assert cancel.call_count == 2
+    assert cancel.call_args_list[-1].args == ("task-to-cancel",)
+    notify.assert_called_once()
+    assert store.fetch(report.key).automation_manifest["failure_settled"] is True
+
+
+def test_handle_scheduled_wakeup_fences_stale_generation_and_cancels_orphan_task(
+    monkeypatch, automation_store
+):
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.entities.automation import MAX_CONSECUTIVE_FAILURES
+
+    store = automation_store
+    now = datetime(2026, 1, 1, 9, tzinfo=UTC)
+    next_run = datetime(2026, 1, 2, 8, tzinfo=UTC)
+    cancel = Mock()
+    monkeypatch.setattr(automation_scheduler, "cancel_scheduled_task", cancel)
+
+    # Site 2: schedule edited while enqueueing next wakeup -> cancel orphan task.
+    def race_schedule(_auto, _user, *, now=None):
+        store.rows[store.item.key]["schedule_generation"] = 2
+        return next_run, "orphan-task"
+
+    monkeypatch.setattr(automation_scheduler, "schedule_next_task", race_schedule)
+    outcome = store.runner.handle_scheduled_wakeup(store.item.urlsafe_key, 1, now=now)
+    assert outcome == {"status": "ignored", "reason": "stale-generation"}
+    cancel.assert_called_once_with("orphan-task")
+    assert store.fetch(store.item.key).scheduled_task_name is None
+
+    # Site 3: blocked wakeup at threshold bumps generation and cancels only after commit.
+    cancel.reset_mock()
+    store.rows[store.item.key]["schedule_generation"] = 2
+    store.rows[store.item.key]["consecutive_failures"] = MAX_CONSECUTIVE_FAILURES - 1
+    monkeypatch.setattr(
+        automation_scheduler, "schedule_next_task", Mock(return_value=(next_run, "next-task"))
+    )
+    monkeypatch.setattr(
+        store.runner,
+        "start_automation_run",
+        Mock(side_effect=PermissionError("lost access")),
+    )
+    blocked = store.runner.handle_scheduled_wakeup(store.item.urlsafe_key, 2, now=now)
+    assert blocked == {"status": "blocked", "reason": "lost access"}
+    paused = store.fetch(store.item.key)
+    assert paused.enabled is False
+    assert paused.schedule_generation == 3
+    assert paused.consecutive_failures == MAX_CONSECUTIVE_FAILURES
+    cancel.assert_called_once_with("next-task")
+
+    # Site 3 stale race: does not cancel newer generation's task.
+    cancel.reset_mock()
+    store.rows[store.item.key]["enabled"] = True
+    store.rows[store.item.key]["schedule_generation"] = 3
+    store.rows[store.item.key]["consecutive_failures"] = MAX_CONSECUTIVE_FAILURES - 1
+
+    def race_block(*_args, **_kwargs):
+        store.rows[store.item.key]["schedule_generation"] = 4
+        raise PermissionError("lost access")
+
+    monkeypatch.setattr(store.runner, "start_automation_run", race_block)
+    stale_blocked = store.runner.handle_scheduled_wakeup(store.item.urlsafe_key, 3, now=now)
+    assert stale_blocked == {"status": "ignored", "reason": "stale-generation"}
+    cancel.assert_not_called()
+    assert store.fetch(store.item.key).enabled is True
+
+    # Site 1: inactive owner pause respects schedule_generation guard.
+    store.rows[store.item.key]["schedule_generation"] = 4
+    inactive_user = Entities.USER(deepcopy(store.user.db))
+    inactive_user.active = False
+
+    def race_fetch(key, **kwargs):
+        if key == store.user.key:
+            store.rows[store.item.key]["schedule_generation"] = 5
+            return inactive_user
+        return Automation(deepcopy(store.rows[store.item.key]))
+
+    monkeypatch.setattr(store.runner.Entities, "fetch_one", race_fetch)
+    stale_pause = store.runner.handle_scheduled_wakeup(store.item.urlsafe_key, 4, now=now)
+    assert stale_pause == {"status": "ignored", "reason": "stale-generation"}
+    assert store.fetch(store.item.key).enabled is True
