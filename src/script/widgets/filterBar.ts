@@ -153,6 +153,7 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 	declare _openPopover: "saved" | "add" | "save" | null;
 	declare _optionSelect: FacetsBox | SelectBox | null;
 	declare _runLifecycle: QueryLifecycle;
+	declare _conditionLifecycle: QueryLifecycle;
 	declare _refreshContract: string | null;
 	declare _cleanupPopover: (() => void) | null;
 	declare _savedToggleGuard: ReturnType<typeof createTriggerToggleGuard>;
@@ -205,6 +206,7 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		this._openPopover = null;
 		this._optionSelect = null;
 		this._runLifecycle = new QueryLifecycle();
+		this._conditionLifecycle = new QueryLifecycle();
 		this._refreshContract = null;
 		this._cleanupPopover = null;
 		this.savedPopover.popover = "auto";
@@ -311,6 +313,7 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 			if (this.savePopover) this.savePopover.dataset.visible = "false";
 			this.saveButton?.setAttribute("aria-expanded", "false");
 		} else {
+			this._conditionLifecycle.invalidate();
 			this._cleanupOptionSelect();
 			this.addPopover.dataset.visible = "false";
 			this.addTrigger.setAttribute("aria-expanded", "false");
@@ -323,6 +326,7 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 	}
 
 	closePopovers() {
+		this._conditionLifecycle.invalidate();
 		this._cleanupPopover?.();
 		this._cleanupPopover = null;
 		this._cleanupOptionSelect();
@@ -885,6 +889,7 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 			backBtn.addEventListener("click", (e) => {
 				e.preventDefault();
 				e.stopPropagation();
+				this._conditionLifecycle.invalidate();
 				this._renderFieldPicker(false);
 				this._clampPopover(this.addPopover);
 			});
@@ -1005,6 +1010,10 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 	}
 
 	async _selectField(option: FilterConditionOption, parentKey: string) {
+		const token = this._conditionLifecycle.begin(
+			`${parentKey}:${option.field}:${option.key ?? ""}`,
+		);
+		if (!token) return;
 		const params = new URLSearchParams();
 		params.append("parent", parentKey);
 		params.append("field", option.field);
@@ -1017,8 +1026,15 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		const response = await request.get<FilterFieldsResponse>(
 			this.endpoints.condition,
 			params,
+			token.signal ? { signal: token.signal } : {},
 		);
-		if (this._openPopover !== "add" || !response) return;
+		if (
+			!this._conditionLifecycle.isCurrent(token) ||
+			this._openPopover !== "add" ||
+			!response
+		) {
+			return;
+		}
 
 		if (response.error) {
 			this._renderFieldPicker();
@@ -1092,6 +1108,7 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		backBtn.addEventListener("click", (e) => {
 			e.preventDefault();
 			e.stopPropagation();
+			this._conditionLifecycle.invalidate();
 			this._renderFieldPicker();
 			this._clampPopover(this.addPopover);
 		});
@@ -1242,6 +1259,10 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 			return;
 		}
 
+		const token = this._conditionLifecycle.begin(
+			`submit:${form.dataset.parent || this.key}:${form.dataset.field || ""}`,
+		);
+		if (!token) return;
 		if (submitBtn) submitBtn.disabled = true;
 
 		const params = new URLSearchParams();
@@ -1255,8 +1276,16 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 			const response = await request.get<FilterFieldsResponse>(
 				this.endpoints.options,
 				params,
+				token.signal ? { signal: token.signal } : {},
 			);
-			if (!response) return;
+			if (
+				!this._conditionLifecycle.isCurrent(token) ||
+				this._openPopover !== "add" ||
+				!form.isConnected ||
+				!response
+			) {
+				return;
+			}
 			if (response.error || !response.ok) {
 				this._showPopoverError(
 					response.error || "Please provide a valid filter value.",
@@ -1281,7 +1310,9 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 				}
 			}
 		} finally {
-			if (submitBtn?.isConnected) submitBtn.disabled = false;
+			if (submitBtn?.isConnected && this._conditionLifecycle.isCurrent(token)) {
+				submitBtn.disabled = false;
+			}
 		}
 	}
 
@@ -1449,16 +1480,21 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		this._syncSaveButton();
 	}
 
-	_syncAskAiButton() {
+	_syncAskAiButton(activeFilter?: SavedFilterItem) {
 		const btn = this.barActions.querySelector<HTMLButtonElement>(
 			"[data-role='ask-ai-filter']",
 		);
 		if (!btn) return;
 		const savedItems = this._savedFilters || [];
 		const byActiveKey = this._activeSavedKey
-			? savedItems.find(
+			? (savedItems.find(
 					(item) => !item.unavailable && item.key === this._activeSavedKey,
-				)
+				) ??
+				(activeFilter &&
+				!activeFilter.unavailable &&
+				activeFilter.key === this._activeSavedKey
+					? activeFilter
+					: undefined))
 			: undefined;
 		const signature = contractSignature(this._currentContract().conditions);
 		const matched =
@@ -1663,11 +1699,17 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 				this.view.elt.dataset.fingerprint = response.fingerprint;
 			}
 			if (response.filter) {
-				this._activeSavedKey = response.filter.key;
-				this._syncUrl();
 				if (this._savedFilters !== null) {
 					this._savedFilters = [response.filter, ...this._savedFilters];
 					this._rebuildSavedContracts();
+				}
+				const currentSignature = contractSignature(
+					this._currentContract().conditions,
+				);
+				if (currentSignature === signature && this._chips.length > 0) {
+					this._activeSavedKey = response.filter.key;
+					this._syncUrl();
+					this._syncAskAiButton(response.filter);
 				}
 			}
 			this._savedContracts.add(signature);
@@ -1698,6 +1740,7 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		this._addToggleGuard.reset();
 		this._saveToggleGuard?.reset();
 		this._runLifecycle.destroy();
+		this._conditionLifecycle.destroy();
 		this.closePopovers();
 		super.destroy();
 	}

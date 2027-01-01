@@ -844,6 +844,7 @@ test("test_filter_bar_loads_with_loader_route_attribute_and_exposes_route_getter
 
 async function setupFilterBar(t, request) {
 	createBrowser(t, {
+		url: "https://lagniappe.test/projects/proj-1",
 		html: `<div id="filter-bar" lp-component data-default="FilterBar">
 			<div data-widget="FilterBar" data-key="proj-1" data-kind="task">
 				<div data-role="saved-anchor">
@@ -857,6 +858,7 @@ async function setupFilterBar(t, request) {
 				<div data-role="chips"></div>
 				<div data-role="bar-actions">
 					<span data-role="match-status"></span>
+					<button type="button" data-role="ask-ai-filter"></button>
 					<button type="button" data-role="save-filter">Save filter</button>
 					<button type="button" data-role="clear-filters"></button>
 				</div>
@@ -901,19 +903,60 @@ test("test_filter_bar_only_marks_the_submitted_conditions_saved", async (t) => {
 			return pending.promise;
 		},
 	});
+	const askAiBtn = widget.barActions.querySelector(
+		"[data-role='ask-ai-filter']",
+	);
 	const original = [openCondition, urgentCondition];
 	await widget.applyConditions(original);
 	const saving = widget.saveCurrentFilter();
 	assert.deepEqual(submitted, [original.map((c) => c.definition)]);
 	widget.chipsContainer.querySelector('[aria-label="Remove filter"]').click();
-	pending.resolve({ ok: true, filter: { conditions: original } });
+	pending.resolve({
+		ok: true,
+		filter: {
+			key: "flt-open-urgent",
+			name: "Open Urgent",
+			conditions: original,
+		},
+	});
 	await saving;
 
+	assert.equal(widget._activeSavedKey, null);
+	assert.equal(new URLSearchParams(window.location.search).get("filter"), null);
+	assert.notEqual(askAiBtn.dataset.askAiScopeKey, "flt-open-urgent");
 	assert.equal(widget.saveButton.textContent, "Save filter");
 	assert.equal(widget.saveButton.disabled, false);
 	await widget.applyConditions(original);
 	assert.match(widget.saveButton.textContent, /Saved/);
 	assert.equal(widget.saveButton.disabled, true);
+
+	// When chips still match on save completion, URL, _activeSavedKey, and Ask AI scope sync together.
+	const matchingPending = Promise.withResolvers();
+	const matchingWidget = await setupFilterBar(t, {
+		post: () => matchingPending.promise,
+	});
+	const matchingAskBtn = matchingWidget.barActions.querySelector(
+		"[data-role='ask-ai-filter']",
+	);
+	await matchingWidget.applyConditions([openCondition]);
+	const matchingSave = matchingWidget.saveCurrentFilter("Open Only");
+	matchingPending.resolve({
+		ok: true,
+		filter: {
+			key: "flt-open",
+			name: "Open Only",
+			conditions: [openCondition],
+		},
+	});
+	await matchingSave;
+	assert.equal(matchingWidget._activeSavedKey, "flt-open");
+	assert.equal(
+		new URLSearchParams(window.location.search).get("filter"),
+		"flt-open",
+	);
+	assert.equal(matchingAskBtn.dataset.askAiScopeKey, "flt-open");
+	assert.equal(matchingAskBtn.dataset.askAiScopeKind, "filter");
+	assert.equal(matchingAskBtn.dataset.askAiScopeName, "Open Only");
 });
 
 test("test_filter_bar_tracks_overlapping_saves_by_condition", async (t) => {
@@ -1112,4 +1155,258 @@ test("test_base_list_paginate_steps_back_one_page_at_a_time", async (t) => {
 		"/l/get/pages?cursor=c1",
 		"/l/get/pages",
 	]);
+});
+
+test("test_filter_bar_serializes_select_field_and_submit_condition_with_abort", async (t) => {
+	const signals = [];
+	const resolvers = [];
+	const widget = await setupFilterBar(t, {
+		get: (_url, _params, options) => {
+			signals.push(options?.signal);
+			const gate = Promise.withResolvers();
+			resolvers.push(gate);
+			return gate.promise;
+		},
+	});
+	widget._openPopover = "add";
+	widget.addPopover.dataset.visible = "true";
+
+	const first = widget._selectField({ label: "Status", field: "status" }, "p1");
+	const second = widget._selectField(
+		{ label: "Priority", field: "priority" },
+		"p1",
+	);
+	assert.equal(signals[0].aborted, true);
+	assert.equal(signals[1].aborted, false);
+
+	const staleDoc = new DOMParser().parseFromString(
+		'<input name="definition" value=\'{"field":"status","value":"stale"}\'><span class="lp-badge">Stale</span>',
+		"text/html",
+	);
+	resolvers[0].resolve({ ok: true, html: staleDoc });
+	await first;
+	assert.equal(widget._chips.length, 0);
+
+	// Closing the popover aborts the in-flight second request too.
+	widget.closePopovers();
+	assert.equal(signals[1].aborted, true);
+	resolvers[1].resolve({ ok: true, html: staleDoc });
+	await second;
+	assert.equal(widget._chips.length, 0);
+
+	// _submitCondition also aborts on popover close without appending chips.
+	widget._openPopover = "add";
+	const form = document.createElement("form");
+	form.dataset.field = "status";
+	form.dataset.parent = "p1";
+	const input = document.createElement("input");
+	input.name = "status_value";
+	input.value = "open";
+	const submitBtn = document.createElement("button");
+	form.append(input, submitBtn);
+	widget.addPopover.append(form);
+
+	const submitting = widget._submitCondition(form, submitBtn);
+	assert.equal(signals[2].aborted, false);
+	widget.closePopovers();
+	assert.equal(signals[2].aborted, true);
+	resolvers[2].resolve({ ok: true, html: staleDoc });
+	await submitting;
+	assert.equal(widget._chips.length, 0);
+	widget.destroy();
+});
+
+test("test_base_list_paginate_drops_stale_response_after_reset", async (t) => {
+	createBrowser(t, {
+		html: `<div id="pages">
+			<ul data-widget="HomePageList" data-route="/l/get/pages?filter=a" data-visible="true">
+				<li data-key="a1">A1</li>
+			</ul>
+		</div>`,
+	});
+	const { BaseList } = await esmock(
+		"../../src/script/elements/base/baseList.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: async (cb) => cb(),
+			},
+		},
+	);
+	const list = new BaseList({
+		target: document.querySelector("[data-widget='HomePageList']"),
+		name: "HomePageList",
+		component: { active: null },
+		view: { addFlash() {} },
+		visible: true,
+	});
+	const gate = Promise.withResolvers();
+	let seenSignal = null;
+	const pending = list.paginate(
+		"next",
+		"/l/get/pages?filter=a&cursor=c1",
+		(_url, options) => {
+			seenSignal = options?.signal;
+			return gate.promise;
+		},
+	);
+	assert.equal(seenSignal.aborted, false);
+	list.resetPagination();
+	assert.equal(seenSignal.aborted, true);
+	const staleHtml = document.createElement("div");
+	staleHtml.innerHTML = `<ul data-widget="HomePageList" data-route="/l/get/pages?filter=a"><li data-key="stale">Stale</li></ul>`;
+	gate.resolve({ ok: true, html: staleHtml });
+	assert.equal(await pending, false);
+	assert.equal(list.target.querySelector("li").dataset.key, "a1");
+	assert.deepEqual(list._paginationStack, []);
+	list.destroy();
+});
+
+test("test_core_load_and_home_lists_drop_aborted_and_mismatched_responses", async (t) => {
+	createBrowser(t, { html: `<div id="home"></div>` });
+	const errorCalls = [];
+	const reqGate = Promise.withResolvers();
+	const { default: Core } = await esmock.strict(
+		"../../src/script/views/base/core.ts",
+		{
+			"../../src/script/shared/request.ts": {
+				request: {
+					get: (_route, _params, options) => {
+						options?.signal?.addEventListener("abort", () => {
+							reqGate.resolve({ ok: false, error: "Aborted" });
+						});
+						return reqGate.promise;
+					},
+				},
+			},
+		},
+	);
+	const controller = new AbortController();
+	const core = Object.create(Core.prototype);
+	core.successfulResponse = () => {
+		errorCalls.push("called");
+		return true;
+	};
+	const loading = core.load({}, "/l/get/tasks", { signal: controller.signal });
+	controller.abort();
+	assert.equal(await loading, null);
+	assert.deepEqual(errorCalls, []);
+
+	// Home._prepareHomeWidgetRefresh shares widget._refreshLifecycle and cancels superseded fetches.
+	const { QueryLifecycle } = await import(
+		"../../src/script/shared/queryLifecycle.ts"
+	);
+	const { default: Home } = await esmock.strict(
+		"../../src/script/views/home.ts",
+		{
+			"../../src/script/shared/request.ts": { request: {} },
+			"../../src/script/shared/storage.ts": {
+				localStore: { getJSON: () => null, setJSON: () => true },
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: async (cb) => cb(),
+			},
+			"../../src/script/views/base/core.ts": {
+				default: class {
+					destroy() {}
+				},
+			},
+		},
+	);
+	const home = new Home(document.getElementById("home"));
+	const homeSignals = [];
+	const homeGates = [];
+	const committed = [];
+	home.load = (_comp, route, options) => {
+		homeSignals.push(options?.signal);
+		const gate = Promise.withResolvers();
+		homeGates.push({ route, gate });
+		return gate.promise;
+	};
+	const widget = {
+		name: "HomeTaskList",
+		loaded: true,
+		route: "/l/get/tasks?scope=overdue",
+		target: document.createElement("div"),
+		_refreshLifecycle: new QueryLifecycle(),
+		refresh(res) {
+			committed.push(res.tag);
+		},
+	};
+	const firstRefresh = home._prepareHomeWidgetRefresh({}, widget);
+	widget.route = "/l/get/tasks?scope=unscheduled";
+	const secondRefresh = home._prepareHomeWidgetRefresh({}, widget);
+	assert.equal(homeSignals[0].aborted, true);
+	homeGates[0].gate.resolve({ ok: true, updated: true, tag: "overdue" });
+	homeGates[1].gate.resolve({ ok: true, updated: true, tag: "unscheduled" });
+	assert.equal(await firstRefresh, null);
+	const commit = await secondRefresh;
+	assert.ok(commit);
+	commit();
+	assert.deepEqual(committed, ["unscheduled"]);
+	home.destroy();
+
+	// HomeTaskList and ToolReportList reject mismatched response datasets as defense-in-depth.
+	const { HomeTaskList } = await esmock.strict(
+		"../../src/script/widgets/home/tasks.ts",
+		{
+			"../../src/script/shared/storage.ts": {
+				localStore: { getJSON: () => null, setJSON: () => true },
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: async (cb) => cb(),
+			},
+		},
+	);
+	const taskWrap = document.createElement("div");
+	taskWrap.innerHTML = `<div data-widget="HomeTaskList" data-scope="unscheduled" data-route="/l/get/tasks"></div>`;
+	const taskWidget = new HomeTaskList({
+		target: taskWrap.firstElementChild,
+		name: "HomeTaskList",
+		component: { elt: taskWrap, active: null },
+		view: { online: true, addFlash() {}, syncHomeSectionState() {} },
+		endpoints: {
+			completeTask: (k) => `/tasks/${k}/complete`,
+			changeDueDate: (k) => `/tasks/${k}/due`,
+		},
+	});
+	const wrongScopeDoc = new DOMParser().parseFromString(
+		`<div data-widget="HomeTaskList" data-scope="overdue"><li lp-entity data-key="ov-1"></li></div>`,
+		"text/html",
+	);
+	assert.equal(taskWidget._prepareTargetSwap({ html: wrongScopeDoc }), null);
+	taskWidget.destroy();
+
+	const { ToolReportList } = await esmock.strict(
+		"../../src/script/widgets/home/lists.ts",
+		{
+			"../../src/script/shared/storage.ts": {
+				localStore: { getJSON: () => null, setJSON: () => true },
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: async (cb) => cb(),
+			},
+		},
+	);
+	const reportWrap = document.createElement("div");
+	reportWrap.innerHTML = `<div data-widget="ToolReportList" data-server-filtered="true" data-include-connectors="false"></div>`;
+	const reportWidget = new ToolReportList({
+		target: reportWrap.firstElementChild,
+		name: "ToolReportList",
+		component: { elt: reportWrap, name: "tools", active: null },
+		view: {
+			online: true,
+			addFlash() {},
+			async _refreshHomeWidget() {
+				return true;
+			},
+		},
+	});
+	reportWidget.filter = "executed";
+	reportWidget.showConnectorRuns = false;
+	const wrongConnDoc = new DOMParser().parseFromString(
+		`<div data-widget="ToolReportList" data-include-connectors="true"></div>`,
+		"text/html",
+	);
+	assert.equal(reportWidget._prepareTargetSwap({ html: wrongConnDoc }), null);
+	reportWidget.destroy();
 });

@@ -59,6 +59,8 @@ export class BaseList extends Widget<
 	declare _activePageRoute: string | null;
 	declare _paginating: boolean;
 	declare _inPaginationCommit: boolean;
+	declare _paginationEpoch: number;
+	declare _paginationController: AbortController | null;
 
 	onAfterSwap?(nextTarget: HTMLElement, prevTarget: HTMLElement): void;
 	onAfterCommitRefresh?(html: ListHtml): void;
@@ -75,9 +77,15 @@ export class BaseList extends Widget<
 		this._activePageRoute = null;
 		this._paginating = false;
 		this._inPaginationCommit = false;
+		this._paginationEpoch = 0;
+		this._paginationController = null;
 	}
 
 	resetPagination() {
+		this._paginationEpoch += 1;
+		this._paginationController?.abort();
+		this._paginationController = null;
+		this._paginating = false;
 		this._paginationStack = [];
 		this._activePageRoute = null;
 	}
@@ -97,7 +105,7 @@ export class BaseList extends Widget<
 	async paginate(
 		direction: "previous" | "next",
 		route: string,
-		load: (url: string) => Promise<unknown>,
+		load: (url: string, options?: { signal?: AbortSignal }) => Promise<unknown>,
 	): Promise<boolean> {
 		if (this._paginating || this._destroyed) return false;
 		const targetRoute =
@@ -106,14 +114,27 @@ export class BaseList extends Widget<
 				: route;
 		if (!targetRoute) return false;
 
+		const epoch = ++this._paginationEpoch;
+		this._paginationController?.abort();
+		const controller =
+			typeof AbortController !== "undefined" ? new AbortController() : null;
+		this._paginationController = controller;
+		const isCurrent = () =>
+			!this._destroyed &&
+			this._paginationEpoch === epoch &&
+			!controller?.signal.aborted;
+
 		this._paginating = true;
 		try {
-			const response = await load(targetRoute);
-			if (this._destroyed || !response) return false;
+			const response = await load(
+				targetRoute,
+				controller ? { signal: controller.signal } : undefined,
+			);
+			if (!isCurrent() || !response) return false;
 			const commit = this.prepareRefresh
 				? await this.prepareRefresh(response)
 				: () => this.refresh?.(response);
-			if (!commit || this._destroyed) return false;
+			if (!commit || !isCurrent()) return false;
 			const currentRoute =
 				this._activePageRoute ??
 				(this as { route?: string }).route ??
@@ -121,7 +142,7 @@ export class BaseList extends Widget<
 				null;
 			await withTransition(
 				() => {
-					if (this._destroyed) return;
+					if (!isCurrent()) return;
 					if (direction === "next") {
 						if (currentRoute) this._paginationStack.push(currentRoute);
 						this._activePageRoute = targetRoute;
@@ -140,9 +161,15 @@ export class BaseList extends Widget<
 				},
 				{ label: `${this.name}:paginate` },
 			);
-			return true;
+			return isCurrent();
+		} catch (error) {
+			if (!isCurrent()) return false;
+			throw error;
 		} finally {
-			this._paginating = false;
+			if (this._paginationEpoch === epoch) {
+				this._paginating = false;
+				this._paginationController = null;
+			}
 		}
 	}
 
@@ -402,6 +429,10 @@ export class BaseList extends Widget<
 	}
 
 	destroy() {
+		this._paginationEpoch += 1;
+		this._paginationController?.abort();
+		this._paginationController = null;
+		this._paginating = false;
 		this.target?.removeEventListener("click", this._offlineClick);
 		super.destroy();
 	}

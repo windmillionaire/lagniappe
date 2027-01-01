@@ -1,3 +1,4 @@
+import { QueryLifecycle } from "../shared/queryLifecycle.ts";
 import { request } from "../shared/request.ts";
 import { localStore } from "../shared/storage.ts";
 import { withTransition } from "../shared/transitions.ts";
@@ -64,6 +65,7 @@ function splitNoteForPromotion(raw: string): {
 
 export default class Home extends Core {
 	declare _homePollUnsubscribers: Map<string, () => void>;
+	declare _widgetRefreshLifecycles: Map<LoadedWidget, QueryLifecycle>;
 	declare _openSections: Set<HomeSectionId>;
 	declare _restoringSections: Set<HomeSectionId>;
 	declare _interactedSections: Set<HomeSectionId>;
@@ -73,6 +75,7 @@ export default class Home extends Core {
 		super(elt);
 		this.hash = "home";
 		this._homePollUnsubscribers = new Map();
+		this._widgetRefreshLifecycles = new Map();
 		this._openSections = new Set();
 		this._restoringSections = new Set();
 		this._interactedSections = new Set();
@@ -812,17 +815,66 @@ export default class Home extends Core {
 		}
 	}
 
+	_widgetRefreshLifecycle(widget: LoadedWidget): QueryLifecycle {
+		const own = (widget as { _refreshLifecycle?: QueryLifecycle })
+			._refreshLifecycle;
+		if (
+			own &&
+			typeof own.begin === "function" &&
+			typeof own.isCurrent === "function"
+		) {
+			return own;
+		}
+		let lifecycle = this._widgetRefreshLifecycles.get(widget);
+		if (!lifecycle) {
+			lifecycle = new QueryLifecycle();
+			this._widgetRefreshLifecycles.set(widget, lifecycle);
+		}
+		return lifecycle;
+	}
+
 	async _prepareHomeWidgetRefresh(
 		component: ViewComponent,
 		widget: LoadedWidget,
 	) {
 		if (!widget?.loaded || !widget.route) return null;
-		const response = await this.load(component, widget.route);
-		if (!response || response.updated === false) return null;
+		const route = widget.route;
+		const lifecycle = this._widgetRefreshLifecycle(widget);
+		const token = lifecycle.begin(route);
+		if (!token) return null;
+		const response = await this.load(
+			component,
+			route,
+			token.signal ? { signal: token.signal } : {},
+		);
+		if (
+			this._destroyed ||
+			token.signal?.aborted ||
+			!lifecycle.isCurrent(token, widget.route) ||
+			!response ||
+			response.updated === false
+		) {
+			return null;
+		}
 		const commit = widget.prepareRefresh
 			? await widget.prepareRefresh(response)
 			: () => widget.refresh?.(response);
+		if (
+			this._destroyed ||
+			token.signal?.aborted ||
+			!lifecycle.isCurrent(token, widget.route) ||
+			!commit
+		) {
+			return null;
+		}
 		return () => {
+			if (
+				this._destroyed ||
+				token.signal?.aborted ||
+				!lifecycle.isCurrent(token, widget.route)
+			) {
+				return;
+			}
 			if (typeof commit === "function") commit();
 			if (response.pollChannel && widget.target) {
 				widget.target.dataset.pollChannel = response.pollChannel;
@@ -952,6 +1004,10 @@ export default class Home extends Core {
 			unsubscribe?.();
 		}
 		this._homePollUnsubscribers.clear();
+		for (const lifecycle of this._widgetRefreshLifecycles.values()) {
+			lifecycle.destroy();
+		}
+		this._widgetRefreshLifecycles.clear();
 		this._openSections.clear();
 		this._restoringSections.clear();
 		this._interactedSections.clear();
