@@ -1090,6 +1090,13 @@ def test_recovery_provider_discovery_targets_only_recovered_project(monkeypatch)
         ]
     ]
     assert "wrong-ambient-project" not in repr(commands)
+    bucket_commands = [
+        command
+        for command in commands
+        if command[:3] == ["storage", "buckets", "describe"]
+    ]
+    assert bucket_commands
+    assert all("--raw" in command for command in bucket_commands)
 
     monkeypatch.setattr(
         recovery,
@@ -1333,6 +1340,136 @@ def test_recovery_provider_mismatch_or_unavailable_stops_before_mutation(
         match="unavailable",
     ):
         recovery.verify_recovery_resources(settings, "recovered-project-1")
+
+
+def test_recovery_bucket_ownership_fails_closed_on_missing_or_mismatched_project_number(
+    monkeypatch,
+):
+    from installer import recovery
+
+    settings = _recovery_provider_settings()
+
+    def available(details=None):
+        return {
+            "state": recovery.AVAILABLE,
+            "details": details if details is not None else {},
+            "error": None,
+        }
+
+    runtime_email = settings["RUNTIME_SERVICE_ACCOUNT_EMAIL"]
+    monkeypatch.setattr(
+        recovery,
+        "_probe_service_account",
+        lambda project, email: available({"email": email}),
+    )
+    monkeypatch.setattr(
+        recovery,
+        "_probe_enabled_api",
+        lambda project, service: available({"state": "ENABLED"}),
+    )
+    monkeypatch.setattr(
+        recovery,
+        "_probe_service_account_policy",
+        lambda project, email: available(
+            {
+                "bindings": [
+                    {
+                        "role": "roles/iam.serviceAccountTokenCreator",
+                        "members": [
+                            f"serviceAccount:{runtime_email}",
+                            "user:deployer@example.com",
+                        ],
+                    }
+                ]
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        recovery,
+        "_probe_app_engine",
+        lambda project: available(
+            {
+                "defaultHostname": "recovered-project-1.appspot.com",
+                "locationId": "us-central",
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        recovery,
+        "_probe_runtime_version",
+        lambda project: available([{"serviceAccount": runtime_email}]),
+    )
+    monkeypatch.setattr(
+        recovery,
+        "_probe_task_queue",
+        lambda project, location, queue: available(
+            {"name": f"projects/{project}/locations/{location}/queues/{queue}"}
+        ),
+    )
+    monkeypatch.setattr(
+        recovery,
+        "_probe_ocr",
+        lambda project, location, name: available(
+            {"name": name, "display_name": settings["OCR_PROCESSOR"]}
+        ),
+    )
+    monkeypatch.setattr(
+        recovery,
+        "_probe_identity_platform",
+        lambda project: available(
+            {
+                "emailPasswordEnabled": True,
+                "subtype": "IDENTITY_PLATFORM",
+                "standalone": True,
+            }
+        ),
+    )
+    monkeypatch.setattr(recovery, "_probe_redis", lambda recovered: available())
+
+    # Default gcloud projection omitting projectNumber must fail closed.
+    monkeypatch.setattr(
+        recovery,
+        "_probe_bucket",
+        lambda project, name: available({"name": name}),
+    )
+    with pytest.raises(
+        recovery.RecoveryResourceError,
+        match="project number missing",
+    ):
+        recovery.verify_recovery_resources(
+            settings,
+            "recovered-project-1",
+            project_details={"projectNumber": "123456"},
+        )
+
+    # A bucket owned by another project must fail closed.
+    monkeypatch.setattr(
+        recovery,
+        "_probe_bucket",
+        lambda project, name: available({"projectNumber": "999999"}),
+    )
+    with pytest.raises(
+        recovery.RecoveryResourceError,
+        match="different project",
+    ):
+        recovery.verify_recovery_resources(
+            settings,
+            "recovered-project-1",
+            project_details={"projectNumber": "123456"},
+        )
+
+    # Snake-case project_number from raw Storage API output is accepted.
+    monkeypatch.setattr(
+        recovery,
+        "_probe_bucket",
+        lambda project, name: available({"project_number": "123456"}),
+    )
+    report = recovery.verify_recovery_resources(
+        settings,
+        "recovered-project-1",
+        project_details={"projectNumber": "123456"},
+    )
+    assert report["recovery-bucket"]["state"] == recovery.AVAILABLE
 
 
 @pytest.mark.parametrize(("arguments", "entry_point"), CLI_MODES)
