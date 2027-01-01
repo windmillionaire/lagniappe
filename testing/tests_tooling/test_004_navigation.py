@@ -1,6 +1,7 @@
 """Setup retries must not turn application or persistent failures into passes."""
 
 from collections import defaultdict
+import gc
 from types import SimpleNamespace
 
 import pytest
@@ -148,3 +149,27 @@ def test_navigation_recovery_does_not_hide_an_unrelated_page_error():
     navigate_with_static_retry(page, URL, initialize=initialize, browser_failures=failures)
     with pytest.raises(AssertionError, match="Broken application"):
         failures.assert_clean()
+
+
+def test_navigation_matches_only_live_page_when_non_weakref_context_is_reused():
+    failures = BrowserFailureCollector()
+    first_page_ids: set[int] = set()
+    first_event = None
+    for _ in range(30):
+        page = Page([503, 200])
+        failures.monitor_context(page.context, label="Transient")
+        first_page_ids.add(id(page))
+        page.load()
+        if first_event is None:
+            first_event = failures.events[-1]
+        del page
+        gc.collect()
+
+    live_page = Page([503, 200])
+    failures.monitor_context(live_page.context, label="Live")
+    live_page.load()
+
+    assert first_event is not None
+    assert len(first_page_ids) < 30
+    assert not failures.matches_page(first_event, live_page)
+    assert failures.matches_page(failures.events[-1], live_page)
