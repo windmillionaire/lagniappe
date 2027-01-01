@@ -424,7 +424,7 @@
             aria-label="Edit schedule {{ label }}"
             title="Edit schedule: {{ label }}">
       {{ render_icon("recurring", (styles.badge.icon), "task") }}
-      <span class="text-base-light">{{ label }}</span>
+      <span class="text-base-medium">{{ label }}</span>
     </button>
   {%- elif task.schedule.scheduled -%}
     {% set scheduled = task.schedule.scheduled %}
@@ -437,7 +437,7 @@
             aria-label="Edit schedule {{ label }}"
             title="Edit schedule: {{ label }}">
       {{ render_icon("recurring", (styles.badge.icon), "task") }}
-      <span class="text-base-light">{{ label }}</span>
+      <span class="text-base-medium">{{ label }}</span>
     </button>
   {%- elif task.schedule.periodic -%}
     {% set periodic = task.schedule.periodic %}
@@ -450,7 +450,7 @@
             aria-label="Edit schedule {{ label }}"
             title="Edit schedule: {{ label }}">
       {{ render_icon("recurring", (styles.badge.icon), "task") }}
-      <span class="text-base-light">{{ label }}</span>
+      <span class="text-base-medium">{{ label }}</span>
     </button>
   {%- endif -%}
 {% endmacro %}
