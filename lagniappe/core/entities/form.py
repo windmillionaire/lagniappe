@@ -52,7 +52,14 @@ class Form(Entity, AssetMixin):
 
     @property
     def exclude_from_index(self) -> frozenset[str]:
-        return frozenset({"schema", "schema_format", "version", "form_draft_receipt", "pending_form_change"})
+        return frozenset({
+            "schema",
+            "schema_format",
+            "version",
+            "form_draft_receipt",
+            "pending_form_change",
+            "pending_filter_cleanup",
+        })
 
     @property
     def required(self) -> list[str]:

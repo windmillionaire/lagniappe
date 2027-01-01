@@ -240,13 +240,23 @@ def _source_identifiers(source):
     }
 
 
+def normalize_source_id(source_id: object) -> str:
+    """Strip the canonical ``hash:`` prefix from a filter condition source_id."""
+    return str(source_id or "").removeprefix("hash:")
+
+
+def source_matches_id(source: object, source_id: object) -> bool:
+    """Return True when ``source_id`` matches ``source`` in any supported form."""
+    normalized = normalize_source_id(source_id)
+    return bool(normalized) and normalized in _source_identifiers(source)
+
+
 def _catalog_source(catalog, source_id):
-    normalized = str(source_id or "").removeprefix("hash:")
     return next(
         (
             entry.source
             for entry in catalog.values()
-            if normalized in _source_identifiers(entry.source)
+            if source_matches_id(entry.source, source_id)
         ),
         None,
     )

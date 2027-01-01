@@ -73,6 +73,7 @@ class PendingFormChange(TypedDict):
 
 
 PENDING = "pending_form_change"
+PENDING_FILTER_CLEANUP = "pending_filter_cleanup"
 NOTICE = "pre_migration"
 RECEIPT = "form_change_receipt"
 ANSWER_FIELDS = (
