@@ -1379,3 +1379,75 @@ def test_delete_automation_cancels_active_jobs_retries_stale_and_clears_history_
     assert commit_attempts[running_report.urlsafe_key] == 2
     assert commit_attempts[done_report.urlsafe_key] == 1
     assert deleted_entities == [automation]
+
+
+def test_start_automation_run_report_key_reuses_terminal_and_resumes_unstarted(
+    monkeypatch, automation_store
+):
+    import json
+    from lagniappe.core.entities import Entities
+
+    store = automation_store
+    ensure_recovery = Mock()
+    monkeypatch.setattr(store.runner.DeferredJobs, "ensure_recovery", ensure_recovery)
+    monkeypatch.setattr(automation_completion, "prune_automation_history", Mock())
+    monkeypatch.setattr(
+        automation_completion.notification_service,
+        "create_ordinary_notification",
+        Mock(),
+    )
+    report_key = Key("activity", "email-auto-digest", parent=store.item.key, project="test-project")
+
+    first, started_first = store.runner.start_automation_run(
+        store.item, store.user, trigger_source="email", report_key=report_key
+    )
+    assert started_first is True
+    assert first.key == report_key
+    assert len(store.jobs) == 1
+
+    # Simulate the run finishing before the webhook retry arrives.
+    finished = store.fetch(report_key)
+    finished.status = "complete"
+    finished.pending = False
+    store.rows[report_key]["process"] = json.dumps(finished.processes["process"])
+    automation_completion.on_report_settled(finished)
+    ensure_recovery.assert_not_called()
+
+    reused, started_retry = store.runner.start_automation_run(
+        store.fetch(store.item.key),
+        store.user,
+        trigger_source="email",
+        report_key=report_key,
+    )
+    assert started_retry is False
+    assert reused.key == report_key
+    assert len(store.jobs) == 1
+    ensure_recovery.assert_not_called()
+
+    # Simulate a crash that persisted a pending deterministic report without a deferred job.
+    resume_key = Key("activity", "email-auto-resume", parent=store.item.key, project="test-project")
+    orphan = Entities.REPORT.create(
+        {
+            "parent": store.item,
+            "user": store.user,
+            "name": store.item.name,
+            "origin": "automation",
+            "status": "pending",
+            "pending": True,
+            "automation_manifest": {"trigger_source": "email"},
+        },
+        key=resume_key,
+    )
+    orphan.db["process"] = json.dumps(orphan.processes["process"])
+    store.rows[resume_key] = deepcopy(orphan.db)
+    resumed, started_resume = store.runner.start_automation_run(
+        store.fetch(store.item.key),
+        store.user,
+        trigger_source="email",
+        report_key=resume_key,
+    )
+    assert started_resume is False
+    assert resumed.key == resume_key
+    assert len(store.jobs) == 2
+    saved_process = json.loads(store.rows[resume_key]["process"])
+    assert saved_process["report"]["deferred-job"]["key"] == store.jobs[1].urlsafe_key

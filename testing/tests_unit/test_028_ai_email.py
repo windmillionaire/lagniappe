@@ -1489,3 +1489,86 @@ def test_inbound_email_plus_addressing_note_and_automation_triggers(monkeypatch)
             loc_msg, user, (), "digest888", config, FakeClient()
         )
     assert err2.value.code == "automation_inputs_unsupported"
+
+
+@pytest.mark.unit
+def test_trigger_email_automation_passes_deterministic_report_key(monkeypatch):
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.definitions import AI
+    from lagniappe.core.entities.automation import Automation
+    from lagniappe.core.properties.automation import normalize_inputs
+    from lagniappe.core.tools.automations import runner as automation_runner
+    from lagniappe.core.tools.automations import targets as automation_targets
+    from lagniappe.core.tools.database import utility as database_utility
+
+    config = _config()
+    row = DatastoreEntity(Key("automations", 44, project="test-project"))
+    row["type"] = "automation"
+    automation = Automation(row)
+    automation.name = "Digest"
+    automation.trigger = "manual"
+    automation.inputs = normalize_inputs([])
+    user = SimpleNamespace(
+        key="u-key",
+        urlsafe_key="u-urlsafe",
+        email="alice@example.test",
+        is_public=False,
+        active=True,
+        access=lambda level: level in {AI.ASK, AI.CREATE},
+    )
+    digest = "ab" * 32
+    expected_key = Key("activity", f"email-auto-{digest}", parent=automation.key)
+    seen_keys = []
+    sent_replies = []
+    report = SimpleNamespace(urlsafe_key="rep-auto-email")
+
+    class FakeClient:
+        def send_email(self, payload, *, idempotency_key):
+            sent_replies.append((payload, idempotency_key))
+            if len(sent_replies) == 1:
+                raise ai_email.AIEmailProviderError("transient reply failure")
+            return {"id": "sent-1"}
+
+    monkeypatch.setattr(
+        automation_targets, "find_user_automation_by_slug", lambda _u, _s: automation
+    )
+    monkeypatch.setattr(
+        database_utility,
+        "create_named_key",
+        lambda kind, name, parent=None: (
+            expected_key
+            if (kind, name, parent) == ("report", f"email-auto-{digest}", automation)
+            else pytest.fail(f"Unexpected key request: {(kind, name, parent)}")
+        ),
+    )
+
+    def fake_start(auto, actor, *, trigger_source, quick_text, input_files, report_key):
+        seen_keys.append(report_key)
+        return report, len(seen_keys) == 1
+
+    monkeypatch.setattr(automation_runner, "start_automation_run", fake_start)
+    monkeypatch.setattr(
+        ai_email, "report_url", lambda rep: f"https://app.test/reports/{rep.urlsafe_key}"
+    )
+
+    message = ai_email.InboundMessage(
+        provider_message_id="msg-auto",
+        sender="alice@example.test",
+        recipients=("ai+digest@inbound.example.com",),
+        subject="Run digest",
+        text_body="Please summarize.",
+        headers={},
+        received_at="2026-12-18T00:00:00Z",
+        attachments=(),
+        tag="digest",
+    )
+    client = FakeClient()
+    with pytest.raises(ai_email.AIEmailProviderError, match="transient reply failure"):
+        ai_email._trigger_email_automation(message, user, (), digest, config, client)
+    returned = ai_email._trigger_email_automation(message, user, (), digest, config, client)
+
+    assert returned is report
+    assert seen_keys == [expected_key, expected_key]
+    assert sent_replies[0][1] == sent_replies[1][1] == f"ai-email/automation/{digest[:40]}"
+    assert sent_replies[1][0]["subject"] == "Automation started: Digest"

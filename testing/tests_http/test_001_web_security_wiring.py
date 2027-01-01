@@ -330,6 +330,176 @@ def test_resend_webhook_retries_only_unfinished_duplicates(monkeypatch, reason, 
     assert response.data == b""
 
 
+def test_resend_email_automation_reply_retry_reuses_completed_report(monkeypatch):
+    from copy import deepcopy
+    from google.cloud.datastore import Entity as DatastoreEntity, Key
+    from svix.webhooks import Webhook
+
+    from lagniappe.core.definitions import AI
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.entities.automation import Automation
+    from lagniappe.core.properties.automation import normalize_inputs
+    from lagniappe.core.tools.automations import runner as automation_runner
+    from lagniappe.core.tools.automations import targets as automation_targets
+    from lagniappe.core.tools.cache import rate_limit
+    from lagniappe.core.tools.database import ai_email as email_database
+    from lagniappe.core.tools.database import get as database_get
+    from lagniappe.core.tools.database import utility as database_utility
+    from lagniappe.core.tools.email import ai as ai_email
+
+    secret = "whsec_dGVzdC1zZWNyZXQ="
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(
+        CONFIG,
+        "AI_EMAIL_CONFIG",
+        {
+            "provider": "resend",
+            "enabled": True,
+            "domain": "inbound.example.com",
+            "resend": {
+                "webhookSecret": secret,
+                "inboundApiKey": "re_test_inbound",
+                "sendingApiKey": "re_test_send",
+                "senderEmail": "noreply@inbound.example.com",
+                "senderName": "Lagniappe",
+                "domainId": "d1",
+                "webhookId": "w1",
+            },
+        },
+    )
+
+    claims = {}
+    reports = {}
+    starts = []
+    replies = []
+
+    class ClaimStore:
+        def key(self, kind, name, parent=None):
+            return kind, name, parent
+
+        def transaction(self):
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def get(self, key, transaction=None):
+            return claims.get(key)
+
+        def put(self, record):
+            claims[record.key] = record
+
+    class ClaimEntity(dict):
+        def __init__(self, key, exclude_from_indexes=()):
+            super().__init__()
+            self.key = key
+            self.exclude_from_indexes = set(exclude_from_indexes)
+
+    monkeypatch.setattr(email_database, "Entity", ClaimEntity)
+    monkeypatch.setattr(email_database.DATA, "_datastore_client", ClaimStore())
+    monkeypatch.setattr(
+        rate_limit, "check_limit", lambda *_args: {"allowed": True, "retry_after": 0}
+    )
+
+    user_row = DatastoreEntity(Key("users", 101, project="test-project"))
+    user_row.update(
+        {"type": "user", "hash": "email-auto-user", "active": True, "email": "alice@example.com"}
+    )
+    user = Entities.USER(user_row)
+    monkeypatch.setattr(type(user), "access", lambda self, level: level in {AI.ASK, AI.CREATE})
+
+    auto_row = DatastoreEntity(Key("automations", 202, project="test-project"))
+    auto_row.update({"type": "automation", "hash": "digest-auto"})
+    automation = Automation(auto_row)
+    automation.name = "Digest"
+    automation.user = user
+    automation.trigger = "manual"
+    automation.inputs = normalize_inputs([])
+    automation.execution_mode = "answer_only"
+    automation.enabled = True
+    monkeypatch.setattr(Automation, "allowed", lambda self, action, user=None: True)
+    monkeypatch.setattr(database_get, "user", lambda _email: user.key)
+    monkeypatch.setattr(
+        automation_targets, "find_user_automation_by_slug", lambda _u, _s: automation
+    )
+    monkeypatch.setattr(
+        database_utility,
+        "create_named_key",
+        lambda kind, name, parent=None: (
+            Key("site", name, project="test-project")
+            if kind == "site"
+            else Key("activity", name, parent=automation.key, project="test-project")
+        ),
+    )
+
+    def fetch_one(identifier, *, request):
+        if identifier == user.key:
+            return user
+        if identifier in reports:
+            return Entities.REPORT(deepcopy(reports[identifier].db))
+        return None
+
+    def claim_run(auto, actor, report, *, auto_execute, target_run_at, resume_existing=False):
+        starts.append(report.key)
+        # Complete the run before the outbound reply fails transiently.
+        report.status = "complete"
+        report.pending = False
+        reports[report.key] = report
+        return report, True
+
+    monkeypatch.setattr(Entities, "fetch_one", fetch_one)
+    monkeypatch.setattr(automation_runner, "_claim_run", claim_run)
+    monkeypatch.setattr(
+        ai_email, "report_url", lambda rep: f"https://app.test/reports/{rep.urlsafe_key}"
+    )
+
+    class FlakyClient:
+        def __init__(self, *_args):
+            pass
+
+        def retrieve_received_email(self, email_id):
+            return {
+                "id": email_id,
+                "from": "alice@example.com",
+                "to": ["ai+digest@inbound.example.com"],
+                "subject": "Run digest",
+                "text": "Summary please.",
+                "headers": {},
+            }
+
+        def list_received_attachments(self, _email_id):
+            return []
+
+        def send_email(self, payload, *, idempotency_key):
+            replies.append((payload, idempotency_key))
+            if len(replies) == 1:
+                raise ai_email.AIEmailProviderError("Resend timeout")
+            return {"id": "sent-ok"}
+
+    monkeypatch.setattr(ai_email, "ResendAIEmailClient", FlakyClient)
+    body = '{"type":"email.received","data":{"email_id":"email-auto-1"}}'
+    now = datetime.now(UTC)
+    headers = {
+        "svix-id": "event-auto-1",
+        "svix-timestamp": str(int(now.timestamp())),
+        "svix-signature": Webhook(secret).sign("event-auto-1", now, body),
+    }
+
+    first = _open_request("POST", "/webhooks/resend/ai-email", data=body, headers=headers)
+    second = _open_request("POST", "/webhooks/resend/ai-email", data=body, headers=headers)
+
+    assert first.status_code == 503
+    assert second.status_code == 204
+    assert len(starts) == 1
+    assert len(reports) == 1
+    assert len(replies) == 2
+    assert replies[0][1] == replies[1][1]
+    assert replies[1][0]["subject"] == "Automation started: Digest"
+
+
 def test_flask_security_configuration_and_session_cookie_attributes():
     flask_app = Flask("security-wiring")
     runtime_config = SimpleNamespace(

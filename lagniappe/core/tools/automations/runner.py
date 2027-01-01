@@ -26,8 +26,8 @@ from lagniappe.core.tools.dates import user_timezone
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
 
 if TYPE_CHECKING:
-    from google.cloud.datastore import Entity as DatastoreRow
-    from lagniappe.core.entities.ai_report import AIReport
+    from google.cloud.datastore import Entity as DatastoreRow, Key
+    from lagniappe.core.entities.ai_report import AIReport, ReportCreation
     from lagniappe.core.entities.automation import Automation
     from lagniappe.core.entities.file import File
     from lagniappe.core.entities.user import User
@@ -267,6 +267,24 @@ def _resolve_auto_execute(
     )
 
 
+def _can_resume_unstarted_report(
+    report: AIReport, automation: Automation, user: User
+) -> bool:
+    return (
+        report.origin == "automation"
+        and report.status == "pending"
+        and report.pending
+        and not report.deferred_job
+        and report.properties.parent.key == automation.key
+        and report.properties.user.key == user.key
+        and automation.active_report_key in (None, report.urlsafe_key)
+    )
+
+
+def _is_active_report(report: AIReport) -> bool:
+    return bool(report.pending or report.status in {"pending", "running", "revising"})
+
+
 def start_automation_run(
     automation: Automation,
     user: User,
@@ -277,6 +295,7 @@ def start_automation_run(
     upload_manifest: list[dict[str, object]] | None = None,
     input_files: list[File] | None = None,
     target_run_at: datetime | None = None,
+    report_key: Key | str | None = None,
 ) -> tuple[AIReport, bool]:
     """Start one REPORT_AI run for an Automation. Returns (report, started_new)."""
     if not getattr(CONFIG, "AI_ENABLED", False):
@@ -313,20 +332,41 @@ def start_automation_run(
             "An image is required to run this automation."
         )
 
+    if report_key is not None:
+        idempotent_report = Entities.fetch_one(report_key, request=Fetch.direct())
+        if isinstance(idempotent_report, Entities.REPORT):
+            if (
+                idempotent_report.properties.parent.key != automation.key
+                or idempotent_report.properties.user.key != user.key
+            ):
+                raise exceptions.ValidationError(
+                    "Report key belongs to a different automation or user."
+                )
+            if _can_resume_unstarted_report(idempotent_report, automation, user):
+                idempotent_report, _ = _claim_run(
+                    automation,
+                    user,
+                    idempotent_report,
+                    auto_execute=False,
+                    target_run_at=target_run_at,
+                    resume_existing=True,
+                )
+            elif idempotent_report.deferred_job and _is_active_report(idempotent_report):
+                DeferredJobs.ensure_recovery()
+            return idempotent_report, False
+
     existing = _active_report_still_running(automation)
     if existing is not None:
         # A pre-transaction start may have stopped after saving just the
         # report and pointer. Resume its saved inputs, never a new submission.
-        if (
-            existing.origin == "automation"
-            and existing.status == "pending"
-            and existing.pending
-            and not existing.deferred_job
-            and existing.properties.parent.key == automation.key
-            and existing.properties.user.key == user.key
-        ):
+        if _can_resume_unstarted_report(existing, automation, user):
             existing, _ = _claim_run(
-                automation, user, existing, auto_execute=False, target_run_at=target_run_at
+                automation,
+                user,
+                existing,
+                auto_execute=False,
+                target_run_at=target_run_at,
+                resume_existing=True,
             )
         elif existing.deferred_job:
             DeferredJobs.ensure_recovery()
@@ -368,20 +408,29 @@ def start_automation_run(
     if downgrade_reason:
         manifest["auto_execute_downgrade_reason"] = downgrade_reason
 
-    report = Entities.REPORT.create(
-        {
-            "parent": automation,
-            "user": user,
-            "name": automation.name,
-            "instructions": instructions,
-            "input_files": attached_files,
-            "upload_manifest": upload_manifest or None,
-            "origin": "automation",
-            "automation_manifest": manifest,
-            "status": "pending",
-            "pending": True,
-        }
-    )
+    report_data: ReportCreation = {
+        "parent": automation,
+        "user": user,
+        "name": automation.name,
+        "instructions": instructions,
+        "input_files": attached_files,
+        "upload_manifest": upload_manifest or None,
+        "origin": "automation",
+        "automation_manifest": manifest,
+        "status": "pending",
+        "pending": True,
+    }
+    if report_key is not None:
+        from lagniappe.core.tools.database import get as database_get
+
+        resolved_key = (
+            database_get.datastore_key(report_key)
+            if isinstance(report_key, str)
+            else report_key
+        )
+        report = Entities.REPORT.create(report_data, key=resolved_key)
+    else:
+        report = Entities.REPORT.create(report_data)
     if attached_files:
         Entities.save(*attached_files)
     if has_voice or has_image:
@@ -400,6 +449,7 @@ def _claim_run(
     *,
     auto_execute: bool,
     target_run_at: datetime | None,
+    resume_existing: bool = False,
 ) -> tuple[AIReport, bool]:
     # Do not expose a speculative active pointer to a caller retrying a failed start.
     claim = Entities.AUTOMATION(deepcopy(cast("DatastoreRow", automation.db)))
@@ -410,6 +460,8 @@ def _claim_run(
     }
     if target_run_at is not None:
         params["target_run_at"] = target_run_at.isoformat()
+    if resume_existing:
+        params["resume_existing"] = True
     spec = DeferredJobSpec(
         job_type=DeferredJobType.REPORT_AI,
         actor=user,
