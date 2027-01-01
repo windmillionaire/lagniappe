@@ -1229,3 +1229,177 @@ test("test_builder_preserves_default_titles_uses_unchecked_icon_and_centers_chec
 	assert.ok(label.classList.contains("items-center"));
 	assert.ok(label.querySelector("[data-role='conditional-badge']"));
 });
+
+test("test_builder_show_condition_guards_errors_selection_races_and_tokens", async () => {
+	const captured = [];
+	const messages = [];
+	let loadBehavior = async () => {
+		throw new Error("chunk failed");
+	};
+	let transitionBehavior = async (callback) => callback();
+	const { default: FormBuilder } = await esmock.strict(
+		"../../src/script/views/builder/builder.ts",
+		{
+			"../../src/script/elements/combobox/search.ts": {
+				SearchBox: emptyClass(),
+			},
+			"../../src/script/elements/entityMenu.ts": { EntityMenu: emptyClass() },
+			"../../src/script/shared/directUpload.ts": { directUpload() {} },
+			"../../src/script/shared/index.ts": {
+				captureError: (error, _target, context) =>
+					captured.push([error.message, context?.condition]),
+				connectivity: { hidden: false, online: true },
+				DeleteModal: emptyClass(),
+				generateElementId: (type) => `${type}-1`,
+				HelpModal: emptyClass(),
+				OfflineModal: emptyClass(),
+				request: {},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (callback) => transitionBehavior(callback),
+			},
+			"../../src/script/views/builder/changeStatus.ts": {
+				FormChangeStatus: emptyClass(),
+			},
+			"../../src/script/views/builder/conditions/loader.ts": {
+				loadCondition: (builder, name) => loadBehavior(builder, name),
+			},
+			"../../src/script/views/builder/draft.ts": { BuilderDraft: emptyClass() },
+			"../../src/script/views/builder/migrations.ts": {
+				fieldKind: () => null,
+				needsMigration: () => false,
+				repairConditions: () => {},
+			},
+			"../../src/script/views/builder/panels/components.ts": {
+				ComponentsPanel: emptyClass(),
+			},
+			"../../src/script/views/builder/panels/condition.ts": {
+				ConditionPanel: emptyClass(),
+			},
+			"../../src/script/views/builder/panels/elementSettings.ts": {
+				ElementSettings: emptyClass(),
+			},
+			"../../src/script/views/builder/panels/formSettings.ts": {
+				FormSettings: emptyClass(),
+			},
+			"../../src/script/views/builder/panels/header.ts": {
+				Header: emptyClass(),
+			},
+			"../../src/script/views/builder/panels/model.ts": {
+				ModelElement: {},
+				ModelPanel: emptyClass(),
+			},
+		},
+	);
+
+	const opened = [];
+	const element = { schema: { id: "el-1", type: "input" } };
+	const otherElement = { schema: { id: "el-2", type: "input" } };
+	const builder = {
+		_destroyed: false,
+		elt: {},
+		selectedElement: element,
+		header: {
+			message: (text, options) => messages.push([text, options?.persistent]),
+		},
+		conditions: {
+			loading: false,
+			_loadToken: null,
+			open(condition) {
+				opened.push(condition);
+				this.loading = false;
+				this._loadToken = null;
+			},
+		},
+	};
+
+	// 1. Rejected loadCondition resets loading and surfaces error cleanly.
+	await FormBuilder.prototype.showCondition.call(builder, "visibility");
+	assert.equal(builder.conditions.loading, false);
+	assert.equal(builder.conditions._loadToken, null);
+	assert.deepEqual(captured.at(-1), ["chunk failed", "visibility"]);
+	assert.equal(messages.at(-1)?.[1], true);
+
+	// 2. Rejected condition.init destroys and drops newly created condition.
+	let destroyed = 0;
+	const brokenCondition = {
+		init: async () => {
+			throw new Error("init failed");
+		},
+		destroy: () => {
+			destroyed += 1;
+		},
+	};
+	loadBehavior = async () => brokenCondition;
+	await FormBuilder.prototype.showCondition.call(builder, "visibility");
+	assert.equal(destroyed, 1);
+	assert.equal(element.conditions.visibility, undefined);
+	assert.equal(builder.conditions.loading, false);
+	assert.deepEqual(captured.at(-1), ["init failed", "visibility"]);
+
+	// 3. Selection change during loadCondition cleans up and does not open or report error.
+	const messageCountBeforeRace = messages.length;
+	let staleDestroyed = 0;
+	loadBehavior = async () => {
+		builder.selectedElement = otherElement;
+		return {
+			init: async () => {
+				assert.fail("stale condition should not initialize");
+			},
+			destroy: () => {
+				staleDestroyed += 1;
+			},
+		};
+	};
+	await FormBuilder.prototype.showCondition.call(builder, "visibility");
+	assert.equal(staleDestroyed, 1);
+	assert.equal(element.conditions.visibility, undefined);
+	assert.equal(builder.conditions.loading, false);
+	assert.equal(opened.length, 0);
+	assert.equal(messages.length, messageCountBeforeRace);
+
+	// 4. Early return inside withTransition cleans up newly created condition and unlocks.
+	builder.selectedElement = element;
+	let transitionDestroyed = 0;
+	loadBehavior = async () => ({
+		init: async () => {},
+		destroy: () => {
+			transitionDestroyed += 1;
+		},
+	});
+	transitionBehavior = async (callback) => {
+		builder.selectedElement = otherElement;
+		callback();
+	};
+	await FormBuilder.prototype.showCondition.call(builder, "status");
+	assert.equal(transitionDestroyed, 1);
+	assert.equal(element.conditions.status, undefined);
+	assert.equal(builder.conditions.loading, false);
+	assert.equal(opened.length, 0);
+
+	// 5. Stale load finally does not clear a newer token's loading flag.
+	builder.selectedElement = element;
+	transitionBehavior = async (callback) => callback();
+	const pendingLoad = Promise.withResolvers();
+	loadBehavior = () => pendingLoad.promise;
+	const firstOpen = FormBuilder.prototype.showCondition.call(
+		builder,
+		"visibility",
+	);
+	const newerToken = Symbol("newer-load");
+	builder.conditions._loadToken = newerToken;
+	builder.conditions.loading = true;
+	pendingLoad.reject(new Error("late failure"));
+	await firstOpen;
+	assert.equal(builder.conditions._loadToken, newerToken);
+	assert.equal(builder.conditions.loading, true);
+
+	// 6. Retry succeeds after clearing loading flag.
+	builder.conditions._loadToken = null;
+	builder.conditions.loading = false;
+	const goodCondition = { init: async () => {}, destroy: () => {} };
+	loadBehavior = async () => goodCondition;
+	await FormBuilder.prototype.showCondition.call(builder, "visibility");
+	assert.deepEqual(opened, [goodCondition]);
+	assert.equal(builder.conditions.loading, false);
+});

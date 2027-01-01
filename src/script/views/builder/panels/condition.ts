@@ -12,12 +12,14 @@ export class ConditionPanel {
 	declare builder: FormBuilder;
 	declare panel: HTMLElement;
 	declare loading: boolean;
+	declare _loadToken?: symbol | null;
 	declare condition: Condition | null;
 
 	constructor(builder: FormBuilder) {
 		this.builder = builder;
 		this.panel = builderControl("condition-panel");
 		this.loading = false;
+		this._loadToken = null;
 		this.condition = null;
 		this._click = this._click.bind(this);
 		this._draftInput = this._draftInput.bind(this);
@@ -97,6 +99,7 @@ export class ConditionPanel {
 		for (const event of ["input", "change", "updated"])
 			this.panel?.removeEventListener(event, this._draftInput);
 		this.loading = false;
+		this._loadToken = null;
 		this.condition = null;
 	}
 
@@ -113,6 +116,7 @@ export class ConditionPanel {
 		this.panel.dataset.visible = "true";
 		this.condition = condition;
 		this.loading = false;
+		this._loadToken = null;
 		requestAnimationFrame(() => {
 			if (
 				this.condition !== condition ||
