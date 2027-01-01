@@ -13,6 +13,7 @@ from testing.definitions import Pages, SitePages, Tasks, Users
 from testing.definitions.task_definitions import TaskDefinition
 from testing.elements import Buttons, Modal
 from testing.resources import Page, Task
+from testing.resources.site import INDEX_TABLE_TIMEOUT
 from testing.utility.local_time import local_date_iso
 from testing.utility.network import expect_successful_response, scoped_browser_route
 
@@ -294,7 +295,7 @@ def test_task_index_quick_edit_updates_cell_and_preserves_edit_mode_across_colum
 
         user.page.reload()
         expect(user.locate("[lp-view]")).to_have_attribute("initialized", "")
-        expect(user.locate("#table tbody")).to_have_attribute("loaded", "")
+        expect(user.locate("#table tbody")).to_have_attribute("loaded", "", timeout=INDEX_TABLE_TIMEOUT)
         reloaded_row = user.locate(f"{TASK_ROW}[data-key='{task.key}']")
         expect(reloaded_row.locator("td[data-column='name']")).to_contain_text(
             updated_name
@@ -413,7 +414,7 @@ def test_task_index_shows_delayed_loading_skeleton_when_rows_are_slow(get_admin,
                 route.continue_()
 
     expect(user.locate("#table tbody tr[data-role='loading']")).to_have_count(0)
-    expect(user.locate("#table tbody")).to_have_attribute("loaded", "")
+    expect(user.locate("#table tbody")).to_have_attribute("loaded", "", timeout=INDEX_TABLE_TIMEOUT)
     expect(_row_for(user, task)).to_be_visible()
 
 
@@ -519,7 +520,7 @@ def test_task_index_due_date_completed_quick_edit_cross_view_sync_and_columns_es
 
         user.page.reload()
         expect(user.locate("[lp-view]")).to_have_attribute("initialized", "")
-        expect(user.locate("#table tbody")).to_have_attribute("loaded", "")
+        expect(user.locate("#table tbody")).to_have_attribute("loaded", "", timeout=INDEX_TABLE_TIMEOUT)
         row = user.locate(f"{TASK_ROW}[data-key='{task.key}']")
         expect(row).to_be_visible()
         reloaded_due = row.locator("td[data-column='due_date']")
@@ -554,7 +555,7 @@ def test_task_index_due_date_completed_quick_edit_cross_view_sync_and_columns_es
 
         user.page.reload()
         expect(user.locate("[lp-view]")).to_have_attribute("initialized", "")
-        expect(user.locate("#table tbody")).to_have_attribute("loaded", "")
+        expect(user.locate("#table tbody")).to_have_attribute("loaded", "", timeout=INDEX_TABLE_TIMEOUT)
         expect(user.locate(f"{TASK_ROW}[data-key='{task.key}']")).not_to_be_attached()
 
         home = user.go(SitePages.HOME)

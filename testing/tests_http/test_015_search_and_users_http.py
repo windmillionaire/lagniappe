@@ -1184,3 +1184,61 @@ def test_users_create_validates_groups_and_page_ownership(
     assert created_resp.get_json() == {"groups": ["privgrp"], "page": "unownedp"}
     assert len(saved_users) == 1
     assert saved_users[0].page is unowned_page
+
+
+def test_delete_file_route_accepts_file_and_ingress_and_rejects_other_kinds(
+    monkeypatch: pytest.MonkeyPatch,
+    authenticated_http_client,
+):
+    admin = _make_user(
+        monkeypatch,
+        entity_id=760,
+        name="File Admin",
+        email="file-admin@example.test",
+        permissions={"admin": "ALL"},
+        groups=[{"name": "Admin", "hash": "admin", "permissions": {"admin": "ALL"}}],
+    )
+    file_entity = TestEntities.get(
+        "FILE",
+        {"name": "Uploaded Doc", "hash": "filedel1", "owner": None},
+    )
+    ingress_entity = TestEntities.get(
+        "INGRESS",
+        {"name": "sample_data.csv", "hash": "ingdel1"},
+    )
+    page_entity = TestEntities.get(
+        "PAGE",
+        {"name": "Not a file", "hash": "pagedel1"},
+    )
+    for entity in (file_entity, ingress_entity, page_entity):
+        monkeypatch.setattr(entity, "allowed", lambda *_a, **_kw: True)
+
+    entities_by_key = {
+        file_entity.urlsafe_key: file_entity,
+        ingress_entity.urlsafe_key: ingress_entity,
+        page_entity.urlsafe_key: page_entity,
+    }
+    deleted = []
+    monkeypatch.setattr(Entities, "delete", lambda entity: deleted.append(entity))
+    monkeypatch.setattr(
+        web_auth,
+        "_load_request_context",
+        lambda key, **_kw: (admin, entities_by_key.get(key)),
+    )
+
+    client = authenticated_http_client(admin)
+    headers = _csrf_headers(client)
+
+    assert (
+        client.delete(f"/files/{file_entity.urlsafe_key}/delete", headers=headers).status_code
+        == 200
+    )
+    assert (
+        client.delete(f"/files/{ingress_entity.urlsafe_key}/delete", headers=headers).status_code
+        == 200
+    )
+    assert (
+        client.delete(f"/files/{page_entity.urlsafe_key}/delete", headers=headers).status_code
+        == 404
+    )
+    assert deleted == [file_entity, ingress_entity]

@@ -381,9 +381,9 @@ def public_download(public_id: str) -> ResponseReturnValue:
 
 
 @files.route("/<key>/delete", methods=["DELETE"])
-@permission(Resource.FILE, Action.DELETE, expected=Entities.FILE)
+@permission(Resource.FILE, Action.DELETE, expected=(Entities.FILE, Entities.INGRESS))
 def delete(
-    key: str, **kwargs: Unpack[EntityContext[models.File]]
+    key: str, **kwargs: Unpack[EntityContext[models.File | models.Ingress]]
 ) -> ResponseReturnValue:
     abort_public_user_action()
 
