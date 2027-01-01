@@ -1593,7 +1593,14 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 
 		if (!this._chips.length) {
 			this._setMatchStatus("");
-			await indexTable.clearFilteredRows();
+			const cleared = await indexTable.clearFilteredRows();
+			if (!this._runLifecycle.isCurrent(token) || indexTable._destroyed) return;
+			if (cleared === false) {
+				this._setMatchStatus(
+					indexTable._continuationError || "Could not reload rows",
+					true,
+				);
+			}
 			return;
 		}
 
