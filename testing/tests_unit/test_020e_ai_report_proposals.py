@@ -1306,3 +1306,212 @@ def test_create_task_rejects_assigned_to_when_completed(monkeypatch):
             },
             allowed_actions={"create_task"},
         )
+
+
+@pytest.mark.unit
+def test_validate_proposal_uses_action_aware_reference_allowlist(monkeypatch):
+    from lagniappe.core.tools.ai.reporting.display.references import (
+        ProposalReferenceResolver,
+    )
+    from testing.utility.ai_report_fakes import _test_user
+    from testing.utility.test_entities import TestEntities
+
+    monkeypatch.setattr(
+        ai_references.cache,
+        "get_details_by_hash",
+        lambda _hashes: {},
+    )
+    proposal = {
+        "summary": "Budget is $1,250.00 (action: confirm).",
+        "confidence": 0.9,
+        "actions": [
+            {
+                "id": "a1",
+                "type": "create_page",
+                "data": {
+                    "name": "$500 Retainer",
+                    "description": "$a1 and action:a1 are plain text",
+                    "document_markdown": "$100 deposit due.\naction: send receipt",
+                    "submission_empty_reason": "$0 owed",
+                },
+            },
+            {
+                "id": "f1",
+                "type": "create_form",
+                "data": {
+                    "name": "Pricing",
+                    "form_type": "page",
+                    "schema": [
+                        {
+                            "id": "select-tier",
+                            "type": "select",
+                            "title": "Tier ($a1)",
+                            "options": [
+                                {"label": "$100", "value": "$a1"},
+                                {"label": "Action", "value": "action:a1"},
+                            ],
+                        }
+                    ],
+                },
+            },
+            {
+                "id": "n1",
+                "type": "create_note",
+                "data": {"body": "$a1 total due; action:a1 pending"},
+            },
+            {
+                "id": "s1",
+                "type": "skip",
+                "data": {"note": "$a1"},
+            },
+            {
+                "id": "r1",
+                "type": "needs_review",
+                "data": {"note": "$a1 needs confirmation", "questions": ["action:a1"]},
+            },
+            {
+                "id": "sum1",
+                "type": "summarize_file",
+                "data": {
+                    "file": "file-1",
+                    "summary": "$a1 invoice summary",
+                    "retrieval_terms": ["$a1", "action:a1"],
+                },
+            },
+            {
+                "id": "u1",
+                "type": "update_page",
+                "data": {
+                    "entity": "page-1",
+                    "changes": {
+                        "name": "$200 Fee",
+                        "description": "$a1 text",
+                    },
+                },
+            },
+        ],
+    }
+
+    validated = proposal_validation.validate_proposal(
+        copy.deepcopy(proposal),
+        preserve_document_markdown=True,
+    )
+    assert len(validated["actions"]) == len(proposal["actions"])
+
+    # Prose matching "$a1" must not couple skip toggling or display grouping.
+    skip_proposal = copy.deepcopy(proposal)
+    assert selection.toggle_proposal_action_skip(skip_proposal, 0) == {
+        "changed": [1],
+        "skipped": [1],
+    }
+    user = _test_user("allowlist-display")
+    report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Allowlist display",
+            "hash": "allowlist001",
+            "parent": user,
+            "user": user,
+            "proposal": copy.deepcopy(proposal),
+        },
+    )
+    resolver = ProposalReferenceResolver(report.properties.proposal)
+    for action in proposal["actions"][1:]:
+        assert resolver.referenced_action_ids(action) == set()
+    assert resolver.referenced_action_ids_from_value("$a1", "note", action_type="skip") == set()
+    assert resolver.referenced_action_ids_from_value(
+        "$a1", "note", action_type="update_note"
+    ) == {"a1"}
+    assert resolver.referenced_action_ids(
+        {"id": "un1", "type": "update_note", "data": {"note": "$a1", "body": "$b1"}}
+    ) == {"a1"}
+    assert resolver.referenced_action_ids(
+        {
+            "id": "up1",
+            "type": "update_project",
+            "data": {
+                "entity": "proj-1",
+                "changes": {"model_tasks": ["$m1"], "name": "$b1"},
+            },
+        }
+    ) == {"m1"}
+
+    # Real action references in entity_updates relation fields are still validated.
+    with pytest.raises(exceptions.AIException, match="unknown or later action missing"):
+        proposal_validation.validate_proposal(
+            {
+                "summary": "Bad relation ref",
+                "confidence": 0.9,
+                "actions": [
+                    {
+                        "id": "u_bad",
+                        "type": "update_project",
+                        "data": {
+                            "entity": "proj-1",
+                            "changes": {"model_tasks": ["$missing"]},
+                        },
+                    }
+                ],
+            }
+        )
+
+    # update_note/delete_note treat note as a reference field, never opaque prose.
+    for note_action_type in ("update_note", "delete_note"):
+        with pytest.raises(exceptions.AIException, match="exact existing data.note"):
+            proposal_validation.validate_proposal(
+                {
+                    "summary": "Bad note ref",
+                    "confidence": 0.9,
+                    "actions": [
+                        {
+                            "id": "bad_note",
+                            "type": note_action_type,
+                            "data": {"note": "$a1", **({"body": "hi"} if note_action_type == "update_note" else {})},
+                        }
+                    ],
+                }
+            )
+
+
+@pytest.mark.unit
+def test_toggle_proposal_action_indexes_mutates_in_place_with_resolvable_hashes(
+    monkeypatch,
+):
+    page_hash = "abc123def456"
+
+    def fail_if_called(_hashes):
+        raise AssertionError("skip toggle must not resolve hash references")
+
+    monkeypatch.setattr(ai_references.cache, "get_details_by_hash", fail_if_called)
+    proposal = {
+        "summary": "Create task with resolvable hash.",
+        "confidence": 0.9,
+        "actions": [
+            {
+                "id": "t1",
+                "type": "create_task",
+                "data": {"name": "Call vendor", "page": f"hash:{page_hash}"},
+            },
+            {
+                "id": "n1",
+                "type": "create_note",
+                "data": {"body": "Follow up", "page": f"hash:{page_hash}"},
+            },
+        ],
+    }
+
+    result = selection.toggle_proposal_action_indexes(proposal, 0, [0])
+
+    assert result == {"changed": [1], "skipped": [1]}
+    assert proposal["actions"][0]["skip"] is True
+    assert proposal["actions"][0]["data"]["page"] == f"hash:{page_hash}"
+    assert "skip" not in proposal["actions"][1]
+
+    restored = selection.toggle_proposal_action_skip(proposal, 0)
+    assert restored == {"changed": [1], "skipped": []}
+    assert "skip" not in proposal["actions"][0]
+
+    with pytest.raises(exceptions.AIException, match="JSON object"):
+        selection.toggle_proposal_action_skip("not-a-dict", 0)
+    with pytest.raises(exceptions.AIException, match="include actions"):
+        selection.toggle_proposal_action_skip({"actions": "bad"}, 0)

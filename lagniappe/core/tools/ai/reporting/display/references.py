@@ -103,11 +103,16 @@ class ProposalReferenceResolver:
         return {reference for reference in _referenced_action_ids(action) if reference}
 
     def referenced_action_ids_from_value(
-        self, value: object, key: str | None = None
+        self,
+        value: object,
+        key: str | None = None,
+        action_type: str | None = None,
     ) -> set[str]:
         return {
             reference
-            for reference in _data_action_references(value, key)
+            for reference in _data_action_references(
+                value, key, action_type=action_type
+            )
             if reference
         }
 

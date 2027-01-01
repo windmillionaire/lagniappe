@@ -247,7 +247,10 @@ def validate_proposal(
             )
         _clean_action_dependencies(action, seen_ids, action_label)
 
-        for dependency in _data_action_references(action.get("data") or {}):
+        for dependency in _data_action_references(
+            action.get("data") or {},
+            action_type=action_type,
+        ):
             if dependency not in seen_ids:
                 raise exceptions.AIException(
                     f"Action {action_label} depends on unknown or later "
