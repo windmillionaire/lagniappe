@@ -36,6 +36,14 @@ Use this two-phase pattern to ingest external data into Lagniappe reliably with 
 - **Chunking & rate limits:** Batch backfills to ≤50–100 actions per Plan (respecting `MAX_PROPOSAL_ACTIONS = 100`, 60 requests/minute, and 100 Plan starts/hour).
 - **Receipt capture:** Poll `status_url` (`GET /api/v1/plans/{id}?include_proposal=false`) with short backoff until terminal (`complete`, `failed`, or `ready`), and store returned `execution.actions[*].entity.hash` values in the local state DB before advancing sync state.
 - **Schema-drift handling (HTTP 422):** On HTTP `422` (`validation_failed`), log the structured `error.details.errors`, call `DELETE /api/v1/plans/{id}` so unused draft Plans do not accumulate (Lagniappe emits a deduped daily in-app alert when `notify: "on_failure"` is set), and surface a clear message to re-run connector reconciliation over MCP.
+
+### Two-Way Category Page Connectors (Upsert & Delta Pull)
+
+- **Duplicate lookup before `create_page`:** Call `POST /api/v1/tools/search_entities` with `kinds: ["page"]`, `parent_id: "hash:<category>"`, and `match_mode: "exact_name"` (or `"keywords"` for fuzzy checks), then confirm candidates via `POST /api/v1/tools/get_entities` (note the `{"results": [{"entity": ...}], "schemas": {...}}` response envelope).
+- **Large-category initial backfill:** Use `POST /api/v1/tools/get_category_pages` with `include_document: false` and `limit: 100` (or `POST /api/v1/tools/query_workspace_filter` with `include_document: false` and `limit: 100`), following `next_cursor` while `has_more` is `true` so full form fields, metadata, and hoisted schemas are fetched without document bodies or 1 MiB response truncation.
+- **Incremental delta pull:** Call `POST /api/v1/tools/query_workspace_filter` filtered on `modified >= last_sync` with `sort: "modified_asc"`, `include_document: false`, and `limit: 100`, following `next_cursor` while `has_more` is `true` (restart without a cursor if a snapshot cursor becomes stale).
+- **Cover/image attachment on new pages:** Stage remote cover art with `POST /api/v1/plans/{id}/uploads/from-url` and pair it with a dependent `set_page_image` action so new-page syncs remain safe-auto-executable.
+- **Per-run schema check:** Call `POST /api/v1/tools/get_schema` once per sync run to catch select-cardinality or field changes before submitting write plans.
 """.strip()
 
 

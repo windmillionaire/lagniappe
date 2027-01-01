@@ -3423,6 +3423,16 @@ def test_connector_skill_markdown_covers_two_phase_workflow_and_invariants():
         "DELETE /api/v1/plans/{id}",
         "safe_auto_execute",
         "review_only",
+        "Two-Way Category Page Connectors (Upsert & Delta Pull)",
+        "POST /api/v1/tools/search_entities",
+        "POST /api/v1/tools/get_entities",
+        '{"results": [{"entity": ...}], "schemas": {...}}',
+        "POST /api/v1/tools/query_workspace_filter",
+        "include_document: false",
+        "next_cursor",
+        "POST /api/v1/plans/{id}/uploads/from-url",
+        "set_page_image",
+        "POST /api/v1/tools/get_schema",
     ):
         assert marker in skill
 
