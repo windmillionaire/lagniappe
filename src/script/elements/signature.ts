@@ -2,7 +2,7 @@ import { STYLES } from "../generated/styles.mjs";
 import { setIcon } from "../shared/icons.ts";
 import { debounce } from "../shared/index.ts";
 import { areEqual } from "../shared/utilities.ts";
-import { BaseElement } from "./base/baseElement.ts";
+import { BaseElement, dispatchFieldChange } from "./base/baseElement.ts";
 import { primitives } from "./primitives.ts";
 
 export class SignatureElement extends BaseElement {
@@ -112,7 +112,10 @@ export class SignatureElement extends BaseElement {
 		reset.addEventListener("click", () => this.clear());
 
 		this._edit.addEventListener("updated", () => {
-			if (this.signatureInput) this.signatureInput.value = signature.inputName;
+			if (!this.signatureInput) return;
+			this.signatureInput.value = signature.inputName;
+			// Always notify on draw: redrawing over an existing signature replaces the blob.
+			dispatchFieldChange(this.signatureInput);
 		});
 
 		signatureContainer.classList.add("group-data-[mode=read]/element:hidden");
@@ -121,12 +124,18 @@ export class SignatureElement extends BaseElement {
 	}
 
 	clear() {
+		const hadValue = Boolean(
+			this.submission ||
+				this.signatureInput?.value ||
+				this.signature?.fileInput?.files?.length,
+		);
 		this.submission = null;
 		if (this.signature) {
 			this.signature.clear();
 		}
 		if (this.signatureInput) {
 			this.signatureInput.value = "";
+			if (hadValue) dispatchFieldChange(this.signatureInput);
 		}
 	}
 }

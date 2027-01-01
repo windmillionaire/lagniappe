@@ -1153,3 +1153,183 @@ test("test_form_controller_ignores_transient_picker_inputs_for_unsaved_state", a
 	controller.markUnsavedState();
 	assert.equal(widget.unsavedState, true);
 });
+
+test("test_signature_and_native_field_clears_emit_change_and_mark_form_unsaved", async (t) => {
+	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
+	class StubObserver {
+		observe() {}
+		disconnect() {}
+	}
+	const prevIO = globalThis.IntersectionObserver;
+	const prevRO = globalThis.ResizeObserver;
+	globalThis.IntersectionObserver = StubObserver;
+	globalThis.ResizeObserver = StubObserver;
+	t.after(() => {
+		globalThis.IntersectionObserver = prevIO;
+		globalThis.ResizeObserver = prevRO;
+	});
+
+	const [
+		{ FormController },
+		{ InputElement },
+		{ TextareaElement },
+		{ RadioElement },
+		{ LinkElement },
+		{ SignatureElement },
+	] = await Promise.all([
+		import("../../src/script/forms/controller.ts"),
+		import("../../src/script/elements/input.ts"),
+		import("../../src/script/elements/textarea.ts"),
+		import("../../src/script/elements/radio.ts"),
+		import("../../src/script/elements/link.ts"),
+		import("../../src/script/elements/signature.ts"),
+	]);
+
+	const form = document.createElement("form");
+	const submitButton = document.createElement("button");
+	submitButton.type = "submit";
+	form.append(submitButton);
+	document.body.append(form);
+
+	const renderer = { id: "dirty-form", readonly: false, kind: "page" };
+	const inputEl = new InputElement(
+		renderer,
+		{ id: "title", type: "input", title: "Title" },
+		"Initial",
+	);
+	const bareInputEl = new InputElement(
+		renderer,
+		{ id: "bare", type: "input" },
+		"Bare value",
+	);
+	const textareaEl = new TextareaElement(
+		renderer,
+		{ id: "notes", type: "textarea", title: "Notes" },
+		"Some notes",
+	);
+	const radioEl = new RadioElement(
+		renderer,
+		{
+			id: "choice",
+			type: "radio",
+			title: "Choice",
+			options: [
+				{ value: "a", label: "A" },
+				{ value: "b", label: "B" },
+			],
+		},
+		"a",
+	);
+	const linkEl = new LinkElement(
+		renderer,
+		{ id: "ext", type: "link", title: "External", location: "out" },
+		{ url: "https://example.com", title: "Example" },
+	);
+	const signatureEl = new SignatureElement(
+		renderer,
+		{ id: "sig", type: "signature", title: "Signature" },
+		null,
+	);
+
+	form.prepend(
+		inputEl.edit,
+		bareInputEl.edit,
+		textareaEl.edit,
+		radioEl.edit,
+		linkEl.edit,
+		signatureEl.edit,
+	);
+
+	const widget = {
+		target: form,
+		submitButton,
+		readonly: false,
+		unsavedState: false,
+		markUnsavedState() {
+			this.unsavedState = true;
+		},
+		clearUnsavedState() {
+			this.unsavedState = false;
+		},
+	};
+	const controller = new FormController(widget);
+	controller._initUnsavedState();
+
+	let inputCount = 0;
+	let changeCount = 0;
+	form.addEventListener("input", () => {
+		inputCount += 1;
+	});
+	form.addEventListener("change", () => {
+		changeCount += 1;
+	});
+
+	const resetCounts = () => {
+		controller.clearUnsavedState();
+		inputCount = 0;
+		changeCount = 0;
+	};
+
+	// Seed a drawn signature first so clear() has a value to remove.
+	const signaturePad = signatureEl.edit.querySelector(
+		"[data-role='signature']",
+	);
+	signaturePad.dispatchEvent(new CustomEvent("updated", { bubbles: true }));
+	assert.equal(widget.unsavedState, true, "signature draw marks form unsaved");
+	assert.equal(inputCount, 1);
+	assert.equal(changeCount, 1);
+
+	for (const [label, el] of [
+		["input", inputEl],
+		["bare input", bareInputEl],
+		["textarea", textareaEl],
+		["link", linkEl],
+		["signature", signatureEl],
+	]) {
+		resetCounts();
+		el.clear();
+		assert.equal(
+			widget.unsavedState,
+			true,
+			`${label} clear marks form unsaved`,
+		);
+		assert.ok(inputCount >= 1, `${label} clear emits bubbling input`);
+		assert.ok(changeCount >= 1, `${label} clear emits bubbling change`);
+
+		resetCounts();
+		el.clear();
+		assert.equal(
+			widget.unsavedState,
+			false,
+			`${label} second clear does not re-dirty form`,
+		);
+		assert.equal(inputCount, 0);
+		assert.equal(changeCount, 0);
+	}
+
+	resetCounts();
+	radioEl.clear();
+	assert.equal(widget.unsavedState, true, "radio clear marks form unsaved");
+	assert.equal(changeCount, 1, "radio clear emits a single bubbling change");
+
+	resetCounts();
+	radioEl.clear();
+	assert.equal(widget.unsavedState, false, "radio second clear is silent");
+	assert.equal(changeCount, 0);
+
+	// Drawing a signature (including redrawing over an existing value) marks unsaved.
+	resetCounts();
+	signaturePad.dispatchEvent(new CustomEvent("updated", { bubbles: true }));
+	assert.equal(widget.unsavedState, true);
+	assert.equal(inputCount, 1);
+	assert.equal(changeCount, 1);
+
+	resetCounts();
+	signaturePad.dispatchEvent(new CustomEvent("updated", { bubbles: true }));
+	assert.equal(widget.unsavedState, true, "redraw still marks form unsaved");
+	assert.equal(inputCount, 1);
+	assert.equal(changeCount, 1);
+
+	controller.destroy();
+	signatureEl.destroy();
+});

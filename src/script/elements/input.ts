@@ -1,5 +1,5 @@
 import { STYLES } from "../generated/styles.mjs";
-import { BaseElement } from "./base/baseElement.ts";
+import { BaseElement, dispatchFieldChange } from "./base/baseElement.ts";
 import { formatting } from "./formatting.ts";
 import { primitives, wrapDateInput } from "./primitives.ts";
 
@@ -21,8 +21,14 @@ export class InputElement extends BaseElement {
 
 	clear() {
 		this.submission = null;
-		const input = this._edit?.querySelector("input");
-		if (input) input.value = "";
+		const input =
+			this._edit instanceof HTMLInputElement
+				? this._edit
+				: this._edit?.querySelector("input");
+		if (input && input.value !== "") {
+			input.value = "";
+			dispatchFieldChange(input);
+		}
 	}
 
 	focus() {
