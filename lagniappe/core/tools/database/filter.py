@@ -47,7 +47,7 @@ Example usage:
 from __future__ import annotations
 
 from enum import Enum, auto
-from typing import SupportsIndex, overload
+from typing import SupportsIndex, cast, overload
 from collections.abc import Iterator
 
 from google.cloud.datastore import Entity, Key, query as datastore_query
@@ -110,6 +110,7 @@ class _FilterState(Enum):
 
 
 _DENY_ALL_FILTER = _FilterState.DENY_ALL
+DATASTORE_MAX_DISJUNCTIONS = 30
 
 
 class Filter:
@@ -206,6 +207,30 @@ class Filter:
 
     # --- Build ---
 
+    def disjunction_count(self) -> int:
+        """Return the DNF disjunction count of this filter for Datastore limit checks."""
+        if self.is_denied:
+            return 0
+        and_product = 1
+        has_and = False
+        for condition in self._conditions:
+            has_and = True
+            if condition.operator == "IN":
+                and_product *= len(cast("list[object]", condition.value))
+        if self._requires is not None:
+            has_and = True
+            and_product *= len(self._requires)
+        or_sum = 0
+        for group in self._or_groups:
+            if not group or group.is_denied:
+                continue
+            group_count = group.disjunction_count()
+            if group_count > 0:
+                or_sum += group_count
+        if or_sum > 0:
+            return or_sum * and_product
+        return and_product if has_and else 0
+
     def build(self) -> datastore_query.BaseFilter | _FilterState | None:
         """
         Build and return the final Datastore filter.
@@ -214,6 +239,13 @@ class Filter:
         """
         if self.is_denied:
             return _DENY_ALL_FILTER
+
+        disjunctions = self.disjunction_count()
+        if disjunctions > DATASTORE_MAX_DISJUNCTIONS:
+            raise ValueError(
+                f"Datastore filter has {disjunctions} disjunctions; "
+                f"limit is {DATASTORE_MAX_DISJUNCTIONS}."
+            )
 
         all_conditions = list(self._conditions)
 

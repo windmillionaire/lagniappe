@@ -975,3 +975,242 @@ def test_guarded_mutations_chunk_within_500_preserving_form_archive_and_leaf_ord
             deletes=[*pages, *leaves, form],
         )
     assert tx_log == []
+
+
+@pytest.mark.unit
+def test_filter_enforces_30_disjunction_dnf_limit():
+    h15 = [f"h-{i}" for i in range(15)]
+    h16 = [f"h-{i}" for i in range(16)]
+    h29 = [f"h-{i}" for i in range(29)]
+    h30 = [f"h-{i}" for i in range(30)]
+    assigned = Key("instances", "user-page", project="unit")
+
+    # 2-branch OR * 15 = 30 (allowed), * 16 = 32 (rejected).
+    page_ok = Filter().any_of(
+        Filter().eq("type", "page").eq("categories", assigned),
+        Filter().eq("type", "page").eq("model", assigned),
+    ).requires(h15)
+    assert page_ok.disjunction_count() == 30
+    assert page_ok.build() is not None
+
+    page_over = Filter().any_of(
+        Filter().eq("type", "page").eq("categories", assigned),
+        Filter().eq("type", "page").eq("model", assigned),
+    ).requires(h16)
+    assert page_over.disjunction_count() == 32
+    with pytest.raises(ValueError, match="limit is 30"):
+        page_over.build()
+
+    # assigned_to OR branch adds 1: 29 + 1 = 30 (allowed), 30 + 1 = 31 (rejected).
+    task_ok = Filter().eq("type", "task").any_of(
+        Filter().requires(h29),
+        Filter().eq("assigned_to", assigned),
+    )
+    assert task_ok.disjunction_count() == 30
+    assert task_ok.build() is not None
+
+    task_over = Filter().eq("type", "task").any_of(
+        Filter().requires(h30),
+        Filter().eq("assigned_to", assigned),
+    )
+    assert task_over.disjunction_count() == 31
+    with pytest.raises(ValueError, match="limit is 30"):
+        task_over.build()
+
+    # Product of two IN lists: 6 * 6 = 36 (rejected).
+    in_product = Filter().contains("a", [1, 2, 3, 4, 5, 6]).contains("b", [1, 2, 3, 4, 5, 6])
+    assert in_product.disjunction_count() == 36
+    with pytest.raises(ValueError, match="limit is 30"):
+        in_product.build()
+
+    # Denied branches do not inflate the count.
+    assert Filter().any_of(Filter().requires([]), Filter().eq("type", "page")).disjunction_count() == 1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("hash_count", [16, 30, 45])
+def test_permission_scoped_queries_respect_30_disjunction_limit(monkeypatch, hash_count):
+    from datetime import UTC, datetime, timedelta
+
+    hashes = [f"grant-{i}" for i in range(hash_count)]
+    cat_key = Key("models", "cat-1", project="unit")
+    assigned_key = Key("instances", "assignee", project="unit")
+    base_time = datetime(2026, 9, 1, 12, tzinfo=UTC)
+
+    def row(kind: str, name: str, minutes_ago: int, **data):
+        item = Entity(Key(kind, name, project="unit"))
+        item.update(modified=base_time - timedelta(minutes=minutes_ago), **data)
+        return item
+
+    # Every row is matched by real Filter.disjunction_count() + local evaluation.
+    store = {
+        get.KINDS.users.value: [
+            row("users", f"u-{i}", i, hash=f"grant-{i}" if i % 2 == 0 else f"other-{i}")
+            for i in range(50)
+        ],
+        get.KINDS.models.value: [
+            row("models", f"g-{i}", i, type="group", active=True, requires=[f"grant-{i % hash_count}"])
+            for i in range(20)
+        ] + [
+            row("models", f"m-{i}", i, type="category", active=True, reserved=(i == 0), requires=[f"grant-{i % hash_count}"])
+            for i in range(20)
+        ],
+        get.KINDS.instances.value: [
+            row(
+                "instances",
+                f"p-{i}",
+                i,
+                type="page",
+                active=True,
+                categories=[cat_key],
+                requires=[f"grant-{i % hash_count}" if i % 2 == 0 else "unmatched"],
+            )
+            for i in range(40)
+        ] + [
+            row(
+                "instances",
+                f"t-{i}",
+                i,
+                type="task",
+                active=True,
+                completed=False,
+                due_date=base_time + timedelta(hours=i),
+                assigned_to=assigned_key if i == 3 else None,
+                requires=[f"grant-{i % hash_count}" if i % 3 == 0 else "unmatched"],
+            )
+            for i in range(40)
+        ],
+    }
+
+    executed_filters: list[tuple[str, int]] = []
+
+    def _matches(item: Entity, filt: Filter) -> bool:
+        if filt.is_denied:
+            return False
+        for cond in filt._conditions:
+            val = item.get(cond.property_name)
+            if cond.operator == "=":
+                if isinstance(val, list):
+                    if cond.value not in val:
+                        return False
+                elif val != cond.value:
+                    return False
+            elif cond.operator == "IN":
+                values = cond.value
+                if isinstance(val, list):
+                    if not any(v in values for v in val):
+                        return False
+                elif val not in values:
+                    return False
+            elif cond.operator == ">=":
+                if val is None or val < cond.value:
+                    return False
+            elif cond.operator == "<":
+                if val is None or val >= cond.value:
+                    return False
+            elif cond.operator == "<=" and (val is None or val > cond.value):
+                return False
+        if filt._requires is not None:
+            req = item.get("requires") or []
+            if not any(r in filt._requires for r in req):
+                return False
+        return not (
+            filt._or_groups
+            and not any(_matches(item, g) for g in filt._or_groups if g and not g.is_denied)
+        )
+
+    class FakeQuery:
+        def __init__(self, kind):
+            self._kind = kind.value if hasattr(kind, "value") else kind
+            self._filter = Filter()
+            self._order = "-modified"
+            self._limit = None
+            self._cursor = None
+
+        def filter(self, f):
+            self._filter = f
+            return self
+
+        def order(self, *props):
+            if props:
+                self._order = props[0]
+            return self
+
+        def limit(self, n):
+            self._limit = n
+            return self
+
+        def cursor(self, c):
+            self._cursor = c
+            return self
+
+        def _execute(self):
+            count = self._filter.disjunction_count()
+            assert count <= 30
+            executed_filters.append((self._kind, count))
+            # Calling build() exercises the hard guard directly too.
+            self._filter.build()
+            rows = [r for r in store[self._kind] if _matches(r, self._filter)]
+            descending = self._order.startswith("-")
+            field = self._order[1:] if descending else self._order
+            rows.sort(key=lambda r: r.get(field) or base_time, reverse=descending)
+            start = int(self._cursor) if self._cursor else 0
+            if self._limit:
+                page = rows[start : start + self._limit]
+                next_c = str(start + self._limit) if start + self._limit < len(rows) else None
+                return Results(page, next_c)
+            return Results(rows[start:], None)
+
+        def fetch(self):
+            return self._execute()
+
+        def fetch_all(self):
+            return self._execute().results
+
+    monkeypatch.setattr(get, "Query", FakeQuery)
+
+    # Unpaginated groups & models deduplicate cleanly across chunks.
+    grp_rows = get.groups(hashes=hashes)
+    assert len(grp_rows) == 20
+    mod_rows = get.models("category", limit=None, hashes=hashes)
+    assert len(mod_rows) == 19  # excludes reserved=True
+
+    # Paginated users returns deterministic, non-overlapping pages.
+    u_page1 = get.users(hashes=hashes, limit=10)
+    expected_u_page1 = 8 if hash_count == 16 else 10
+    assert len(u_page1.results) == expected_u_page1
+    if hash_count == 16:
+        assert u_page1.next_cursor is None
+    else:
+        assert u_page1.next_cursor is not None
+        u_page2 = get.users(start_cursor=u_page1.next_cursor, hashes=hashes, limit=10)
+        assert {r.key for r in u_page1.results}.isdisjoint({r.key for r in u_page2.results})
+
+    # Paginated models & recent_pages never exceed 30 disjunctions.
+    m_page = get.models("category", limit=5, hashes=hashes)
+    assert len(m_page.results) == 5
+    rp_page = get.recent_pages(limit=5, hashes=hashes)
+    assert len(rp_page.results) == 5
+
+    # pages() splits at 16 (2 * 16 = 32 > 30) and paginates deterministically.
+    p_page1 = get.pages(cat_key, limit=7, hashes=hashes)
+    p_page2 = get.pages(cat_key, start_cursor=p_page1.next_cursor, limit=7, hashes=hashes)
+    assert len(p_page1.results) == 7
+    assert {r.key for r in p_page1.results}.isdisjoint({r.key for r in p_page2.results})
+    if hash_count >= 16:
+        assert p_page1.next_cursor is None or p_page1.next_cursor.startswith("scan:")
+    p_all = get.pages(cat_key, limit=None, hashes=hashes)
+    assert len(p_all.results) == 20
+
+    # tasks() with assigned_to splits at 30 (30 + 1 = 31 > 30) and keeps assigned task.
+    t_page = get.tasks(limit=20, hashes=hashes, assigned_to=assigned_key)
+    assert any(r.key.name == "t-3" for r in t_page.results)
+    t_all = get.tasks(limit=None, hashes=hashes, assigned_to=assigned_key)
+    assert any(r.key.name == "t-3" for r in t_all.results)
+    assert len(t_all.results) == len({r.key for r in t_all.results})
+
+    due = get.due_tasks(hashes=hashes, assigned_to=assigned_key, before=base_time + timedelta(days=5))
+    assert any(r.key.name == "t-3" for r in due)
+    open_assigned = get.open_assigned_tasks(hashes=hashes, assigned_to=assigned_key)
+    assert len(open_assigned) == len(t_all.results)
+    assert all(count <= 30 for _kind, count in executed_filters)
