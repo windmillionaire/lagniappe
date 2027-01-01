@@ -133,6 +133,7 @@ class Fingerprint(Enum, metaclass=DefaultEnum):
     # kind name
     category = "categories"
     project = "projects"
+    model = "projects"
     page = "pages"
     ingress = "ingress"
     task = "tasks"

@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from lagniappe.core.entities.page import Page
     from lagniappe.core.entities.task import Task
     from lagniappe.core.entities.user import User
+    from lagniappe.core.tools.cache.core import Cache
 
 
 MY_TASKS_SCOPES = frozenset({"overdue", "due_today", "due_soon", "all_open"})
@@ -141,12 +142,12 @@ def _snapshot_cache_key(user: User, snapshot: str) -> str:
     return Keys.AI_MY_TASKS_SNAPSHOT.value.format(user_cache_key_id(user), snapshot)
 
 
-def _read_channel_revisions() -> tuple[str, ...] | None:
+def read_channel_revisions(channels: tuple[str, ...]) -> tuple[str, ...] | None:
     """Read durable collection revisions in one batch; absent state disables shortcuts."""
     client = getattr(DATA, "_datastore_client", None)
     if client is None:
         return None
-    keys = [client.key("site", channel) for channel in MY_TASKS_CHANNELS]
+    keys = [client.key("site", channel) for channel in channels]
     rows = client.get_multi(keys)
     by_key = {row.key: row for row in rows if row and row.key is not None}
     revisions: list[str] = []
@@ -158,11 +159,14 @@ def _read_channel_revisions() -> tuple[str, ...] | None:
     return tuple(revisions)
 
 
-def _get_cached_snapshot(cache_key: str) -> dict[str, object] | None:
-    if getattr(redis_cache, "_redis", None) is None:
+def read_cached_json(
+    cache_key: str, *, cache_client: Cache
+) -> dict[str, object] | None:
+    """Read a JSON object from Redis, failing open when unavailable or malformed."""
+    if getattr(cache_client, "_redis", None) is None:
         return None
     try:
-        raw = redis_cache.get(cache_key)
+        raw = cache_client.get(cache_key)
     except Exception:
         return None
     if not raw:
@@ -174,17 +178,41 @@ def _get_cached_snapshot(cache_key: str) -> dict[str, object] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def _store_cached_snapshot(cache_key: str, payload: Mapping[str, object]) -> None:
-    if getattr(redis_cache, "_redis", None) is None:
+def write_cached_json(
+    cache_key: str,
+    payload: Mapping[str, object],
+    *,
+    ttl: int,
+    cache_client: Cache,
+) -> None:
+    """Write a JSON object to Redis with TTL, failing open when unavailable."""
+    if getattr(cache_client, "_redis", None) is None:
         return
     try:
-        redis_cache.redis.set(
+        cache_client.redis.set(
             cache_key,
-            json.dumps(payload, separators=(",", ":")),
-            ex=MY_TASKS_SNAPSHOT_TTL,
+            json.dumps(payload, default=str, separators=(",", ":")),
+            ex=ttl,
         )
     except Exception:
         return
+
+
+def _read_channel_revisions() -> tuple[str, ...] | None:
+    return read_channel_revisions(MY_TASKS_CHANNELS)
+
+
+def _get_cached_snapshot(cache_key: str) -> dict[str, object] | None:
+    return read_cached_json(cache_key, cache_client=redis_cache)
+
+
+def _store_cached_snapshot(cache_key: str, payload: Mapping[str, object]) -> None:
+    write_cached_json(
+        cache_key,
+        payload,
+        ttl=MY_TASKS_SNAPSHOT_TTL,
+        cache_client=redis_cache,
+    )
 
 
 def _build_response(
