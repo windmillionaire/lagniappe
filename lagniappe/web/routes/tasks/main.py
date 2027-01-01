@@ -193,6 +193,10 @@ def combine(
             page,
             authenticated_user(),
         )
+    except exceptions.MutationConflict as error:
+        response = responses.error(str(error))
+        response.status_code = 409
+        return response
     except exceptions.ValidationError as error:
         return responses.error(str(error))
 

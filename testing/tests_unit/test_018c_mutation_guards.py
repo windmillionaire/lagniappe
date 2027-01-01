@@ -309,3 +309,58 @@ def test_task_form_save_still_guards_the_whole_row(guard_store):
     with pytest.raises(MutationConflict):
         utility._save_guarded_mutations([(task, None)], [], task._form_additional_guards)
     guard_store.api.commit.assert_not_called()
+
+
+def test_collect_mutation_guards_merges_sources_and_cleans_temp_attrs_on_error(
+    monkeypatch,
+):
+    from lagniappe.core.definitions import MutationEffect, MutationEffectType, MutationPhase
+    from lagniappe.core.exceptions import ValidationError
+    from lagniappe.core.mutations import executor
+    from lagniappe.core.tools.forms import changes as form_changes
+
+    class _Entity:
+        def __init__(self, key):
+            self.key = key
+            self._mutation_persisted_row = {"stale": True}
+            self._completion_persisted_row = {"stale": True}
+            self._completion_persisted_forms = {"f": {"stale": True}}
+            self._form_save_guard = (key, {"v": 1})
+            self._completion_write_guards = [(key, {"c": 1})]
+            self._form_additional_guards = [(key, {"a": 1})]
+
+    write_entity = _Entity("write-key")
+    delete_entity = _Entity("delete-key")
+    writes = [MutationEffect(MutationEffectType.UPSERT, MutationPhase.DURABLE, entity=write_entity)]
+    deletes = [MutationEffect(MutationEffectType.DELETE, MutationPhase.DURABLE, entity=delete_entity)]
+
+    monkeypatch.setattr(form_changes, "mutation_guards", lambda _w, _d: [("form-key", {"generation": 2})])
+    collected = executor.collect_mutation_guards(
+        writes, deletes, guards=[("explicit-key", {"ok": True})]
+    )
+    assert collected == [
+        ("explicit-key", {"ok": True}),
+        ("form-key", {"generation": 2}),
+        ("write-key", {"v": 1}),
+        ("write-key", {"c": 1}),
+        ("write-key", {"a": 1}),
+    ]
+    for entity in (write_entity, delete_entity):
+        assert not hasattr(entity, "_mutation_persisted_row")
+        assert not hasattr(entity, "_completion_persisted_row")
+        assert not hasattr(entity, "_completion_persisted_forms")
+
+    failing_entity = _Entity("fail-key")
+    failing_writes = [
+        MutationEffect(MutationEffectType.UPSERT, MutationPhase.DURABLE, entity=failing_entity)
+    ]
+
+    def _boom(_w, _d):
+        raise ValidationError("migrating")
+
+    monkeypatch.setattr(form_changes, "mutation_guards", _boom)
+    with pytest.raises(ValidationError, match="migrating"):
+        executor.collect_mutation_guards(failing_writes)
+    assert not hasattr(failing_entity, "_mutation_persisted_row")
+    assert not hasattr(failing_entity, "_completion_persisted_row")
+    assert not hasattr(failing_entity, "_completion_persisted_forms")

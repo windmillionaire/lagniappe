@@ -2,17 +2,37 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from google.cloud.datastore import Key
+
+    from lagniappe.core.entities.file import File
+    from lagniappe.core.entities.history import TaskHistory
     from lagniappe.core.entities.page import Page
     from lagniappe.core.entities.task import Task
     from lagniappe.core.entities.user import User
 
 import hashlib
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, UTC
 
-from ...definitions import Action, Fetch, FetchReason
+from ...definitions import (
+    Action,
+    Fetch,
+    FetchReason,
+    MutationEffectType,
+    MutationOperation,
+    MutationPhase,
+)
 from ...entities import Entities
-from ...exceptions import ValidationError
+from ...exceptions import MutationConflict, ValidationError
+from ...mutations import (
+    execute_mutation,
+    planner_for,
+)
+from ...mutations.base import MutationPlanBuilder
+from ...mutations.delete import collect_delete_plan
+from ...mutations.executor import WRITE_EFFECTS
+from lagniappe.core.tools.database import assets as database_assets
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import utility as database_utility
 from .ordering import page_task_roots
@@ -124,6 +144,11 @@ def _source_histories(tasks):
     )
 
 
+def _cleanup_migrated(histories: Iterable[TaskHistory]) -> None:
+    for history in histories:
+        database_assets.cleanup_rejected_attempt(history)
+
+
 def combine_tasks(task: Task, selected_keys: Iterable[str] | None, page: Page, user: User) -> TaskCombineResult:
     """Combine ``task`` with selected compatible peers and return the outcome."""
     selected_keys = tuple(selected_keys or ())
@@ -168,8 +193,22 @@ def combine_tasks(task: Task, selected_keys: Iterable[str] | None, page: Page, u
     main = select_main_task(combined)
     removed = tuple(candidate for candidate in combined if candidate.key != main.key)
     old_histories = _source_histories(removed)
-    migrated = []
+    owned_files: tuple[File, ...] = tuple(
+        file
+        for file in Entities.fetch(
+            *[row for source in removed for row in database_get.task_files(source.key)],
+            request=Fetch.nested(because=FetchReason.TASK_COMBINE_REQUIREMENTS),
+        )
+        if isinstance(file, Entities.FILE)
+    )
+    # Capture exact pre-mutation state before mutating main.history or file.task.
+    guards: list[tuple[Key, database_utility.ExactEntityState]] = [
+        (entity_key, database_utility.ExactEntityState(deepcopy(dict(entity.db))))
+        for entity in (main, *removed, *old_histories, *owned_files)
+        if (entity_key := entity.key) is not None
+    ]
 
+    migrated: list[TaskHistory] = []
     for source in (*removed, *old_histories):
         migrated.append(
             main.create_history_entry(
@@ -178,14 +217,69 @@ def combine_tasks(task: Task, selected_keys: Iterable[str] | None, page: Page, u
             )
         )
 
-    owned_files = Entities.fetch(
-        *[row for source in removed for row in database_get.task_files(source.key)],
-        request=Fetch.nested(because=FetchReason.TASK_COMBINE_REQUIREMENTS),
-    )
     for file in owned_files:
         # These snapshots refer to the surviving Task, without making old
         # attachments current again.
         file.task = main
-    Entities.save(main, *owned_files)
-    Entities.delete(*removed, *old_histories)
+
+    builder = MutationPlanBuilder(
+        MutationOperation.SAVE,
+        (main, *owned_files),
+        registry=Entities,
+        planner_for=planner_for,
+    )
+    builder.plan_standard(main, reason="task-combine-main")
+    for file in owned_files:
+        builder.plan_standard(file, reason="task-combine-file")
+    reparented_file_keys = [
+        file_key for file in owned_files if (file_key := file.key) is not None
+    ]
+    collect_delete_plan(
+        builder,
+        *removed,
+        *old_histories,
+        registry=Entities,
+        skip_file_keys=reparented_file_keys,
+    )
+    plan = builder.build()
+
+    authorized_delete_keys = {
+        entity_key
+        for entity in (*removed, *old_histories)
+        if (entity_key := entity.key) is not None
+    }
+    if any(
+        effect.effect is MutationEffectType.DELETE
+        and (effect.entity is None or effect.entity.key not in authorized_delete_keys)
+        for effect in plan.effects
+    ):
+        _cleanup_migrated(migrated)
+        raise MutationConflict(
+            "One or more selected tasks changed while combining; reload and retry."
+        )
+
+    planned_writes = [
+        (effect.entity, effect.property_mask)
+        for effect in plan.effects
+        if effect.phase is MutationPhase.DURABLE
+        and effect.effect in WRITE_EFFECTS
+        and effect.entity is not None
+    ]
+    planned_deletes = [
+        effect.entity
+        for effect in plan.effects
+        if effect.phase is MutationPhase.DURABLE
+        and effect.effect is MutationEffectType.DELETE
+        and effect.entity is not None
+    ]
+    units = database_utility.plan_guarded_mutation_units(
+        planned_writes, guards, deletes=planned_deletes
+    )
+    if len(units) > 1:
+        _cleanup_migrated(migrated)
+        raise MutationConflict(
+            "Combining these tasks exceeds the single-transaction limit. Select fewer tasks and try again."
+        )
+
+    execute_mutation(plan, guards=guards)
     return TaskCombineResult(main, removed, tuple(migrated))

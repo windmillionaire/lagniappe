@@ -52,10 +52,15 @@ class Survivor:
 
 class DeleteCollector:
     def __init__(
-        self, registry: EntityRegistry, *, preserve_user_pages: bool = False
+        self,
+        registry: EntityRegistry,
+        *,
+        preserve_user_pages: bool = False,
+        skip_file_keys: Iterable[Key] = (),
     ) -> None:
         self.entities = registry
         self.preserve_user_pages = preserve_user_pages
+        self.skip_file_keys: frozenset[Key] = frozenset(skip_file_keys)
         self.to_delete: list[Entity] = []
         self.survivors: list[Survivor] = []
         self.search_deletes: list[tuple[str, Entity]] = []
@@ -333,10 +338,24 @@ class DeleteCollector:
                     self.delete(history)
 
     def _delete_files(self, rows: Iterable[Identifier]) -> None:
+        remaining = [
+            row
+            for row in rows
+            if not self.skip_file_keys
+            or (
+                row
+                if not hasattr(row, "key")
+                else getattr(row, "key", None)
+            )
+            not in self.skip_file_keys
+        ]
+        if not remaining:
+            return
         files = [
             entity
-            for entity in self.entities.fetch(*rows, request=Fetch.direct())
+            for entity in self.entities.fetch(*remaining, request=Fetch.direct())
             if isinstance(entity, self.entities.FILE)
+            and (not self.skip_file_keys or entity.key not in self.skip_file_keys)
         ]
         for file in files:
             self.delete(file)
@@ -936,19 +955,18 @@ def _merge_survivors(survivors: Iterable[Survivor]) -> list[Survivor]:
     return merged
 
 
-def plan_delete(
-    *entities: Entity, registry: EntityRegistry, preserve_user_pages: bool = False
-) -> MutationPlan:
-    entities = tuple(entity for entity in entities if entity)
-    builder = MutationPlanBuilder(
-        MutationOperation.DELETE,
-        entities,
-        registry=registry,
-        planner_for=planner_for,
-    )
+def collect_delete_plan(
+    builder: MutationPlanBuilder,
+    *entities: Entity,
+    registry: EntityRegistry,
+    preserve_user_pages: bool = False,
+    skip_file_keys: Iterable[Key] = (),
+) -> None:
+    """Append delete cascades, survivor repairs, and post-commit cleanups."""
     collector = DeleteCollector(
         registry,
         preserve_user_pages=preserve_user_pages,
+        skip_file_keys=skip_file_keys,
     )
     root_pages = [
         cast("Page", entity)
@@ -981,12 +999,17 @@ def plan_delete(
     ]
 
     for survivor in survivors:
+        effect = (
+            MutationEffectType.UPSERT
+            if builder.has_write(survivor.entity)
+            else MutationEffectType.UNLINK
+        )
         builder.patch(
             survivor.entity,
             *sorted(survivor.properties),
             property_updates=tuple(sorted(survivor.property_updates)),
             reason="+".join(sorted(survivor.reasons)),
-            effect=MutationEffectType.UNLINK,
+            effect=effect,
             refresh_cache=survivor.refresh_cache,
         )
         if not survivor.refresh_cache:
@@ -1036,4 +1059,22 @@ def plan_delete(
                 asset.get("visibility", "private"),
                 reason="delete-asset",
             )
+
+
+def plan_delete(
+    *entities: Entity, registry: EntityRegistry, preserve_user_pages: bool = False
+) -> MutationPlan:
+    entities = tuple(entity for entity in entities if entity)
+    builder = MutationPlanBuilder(
+        MutationOperation.DELETE,
+        entities,
+        registry=registry,
+        planner_for=planner_for,
+    )
+    collect_delete_plan(
+        builder,
+        *entities,
+        registry=registry,
+        preserve_user_pages=preserve_user_pages,
+    )
     return builder.build()

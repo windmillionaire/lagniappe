@@ -107,6 +107,14 @@ class MutationPlanBuilder:
             depends_on=_unique((*existing.depends_on, *incoming.depends_on)),
         )
 
+    def has_write(self, entity: Entity | None) -> bool:
+        """Return whether ``entity`` already has an UPSERT write queued."""
+        return (
+            entity is not None
+            and self._effect_key(MutationEffectType.UPSERT, entity=entity)
+            in self._effects
+        )
+
     def add_write(
         self,
         entity: Entity | None,
