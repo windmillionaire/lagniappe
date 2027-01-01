@@ -300,7 +300,9 @@ export class CollaborativeDocument extends Widget<
 		});
 
 		this.editor.on("blur", async ({ event }) => {
+			if (this.readonly || this._destroyed) return;
 			await this.waitForRender();
+			if (this.readonly || this._destroyed) return;
 			const activeElement = event.relatedTarget as Element | null;
 			if (
 				activeElement?.closest(
@@ -318,6 +320,7 @@ export class CollaborativeDocument extends Widget<
 		});
 
 		this.ydoc.on("update", (update, origin) => {
+			if (this.readonly) return;
 			if (origin !== "remote" && !this._applyingRemote) {
 				this.updateQueue.push(update);
 				if (this.initialized) {
@@ -442,7 +445,7 @@ export class CollaborativeDocument extends Widget<
 	}
 
 	get syncData() {
-		if (this._versionBusy) return null;
+		if (this.readonly || this._versionBusy) return null;
 		if (
 			!this.initialized ||
 			this._initialStateError ||

@@ -245,8 +245,8 @@ export class SyncManager {
 			beforePoll: () => {
 				const current = this.widgets[widget.syncId] ?? widget;
 				if (
-					!this._widgetVisible(current) &&
-					!this._activating.has(widget.syncId)
+					current.readonly ||
+					(!this._widgetVisible(current) && !this._activating.has(widget.syncId))
 				)
 					return;
 				return this.sendUpdates(
@@ -733,6 +733,7 @@ export class SyncManager {
 		const included = new Set<string>();
 		for (const widget of Object.values(this.widgets)) {
 			if (
+				widget.readonly ||
 				this._replayBlocked(widget.syncId) ||
 				this._discardedSyncIds.has(widget.syncId)
 			) {
@@ -765,7 +766,7 @@ export class SyncManager {
 				)
 					continue;
 				const widget = this.widgets[syncId];
-				if (!widget) continue;
+				if (!widget || widget.readonly) continue;
 				batch.push({
 					...this._descriptor(widget),
 					save: true,

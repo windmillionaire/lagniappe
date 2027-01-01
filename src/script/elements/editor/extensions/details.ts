@@ -33,6 +33,26 @@ export const expandEnclosingDetails = (
 	if (editor.isDestroyed || !editor.view) return false;
 	const { doc } = editor.state;
 	const clamped = Math.max(0, Math.min(pos, doc.content.size));
+	if (!editor.isEditable) {
+		try {
+			let node: Node | null = editor.view.domAtPos(clamped).node;
+			let opened = false;
+			while (node && node !== editor.view.dom) {
+				if (
+					node instanceof HTMLElement &&
+					node.tagName === "DETAILS" &&
+					!(node as HTMLDetailsElement).open
+				) {
+					(node as HTMLDetailsElement).open = true;
+					opened = true;
+				}
+				node = node.parentNode;
+			}
+			return opened;
+		} catch {
+			return false;
+		}
+	}
 	const $pos = doc.resolve(clamped);
 	let tr = editor.state.tr;
 	let changed = false;
@@ -407,10 +427,14 @@ export const Details = TiptapNode.create<{
 
 	addProseMirrorPlugins() {
 		const nodeName = this.name;
+		const editor = this.editor;
 		return [
 			new Plugin({
 				key: detailsAutoOpenKey,
 				appendTransaction(transactions, _oldState, newState) {
+					if (!editor.isEditable) {
+						return null;
+					}
 					if (transactions.some((tr) => tr.getMeta(DETAILS_TOGGLE_META))) {
 						return null;
 					}
