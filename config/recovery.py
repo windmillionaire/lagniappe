@@ -403,7 +403,7 @@ def validate_recovery_document(settings: Mapping[str, object]) -> dict[str, obje
     ai_email_value = recovered.get("AI_EMAIL_CONFIG")
     if ai_email_value not in (None, ""):
         ai_email_mapping = _mapping(ai_email_value, "AI_EMAIL_CONFIG")
-        if secret_manager_backend and ai_email_mapping.get("enabled"):
+        if secret_manager_backend:
             # Secret Resend keys live in Secret Manager rather than disk YAML.
             resend_raw = ai_email_mapping.get("resend")
             if isinstance(resend_raw, Mapping):

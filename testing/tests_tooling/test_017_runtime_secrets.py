@@ -470,3 +470,300 @@ def test_doctor_provider_checker_hydrates_secret_manager_settings_in_memory(monk
     assert "GIBBERISH" not in disk_settings
     assert "REDIS_PASSWORD" not in disk_settings
     assert all(entry["state"] == "AVAILABLE" for entry in report.values())
+
+
+def test_secret_manager_store_retries_get_access_but_not_post_add_version(monkeypatch):
+    monkeypatch.setattr(runtime_secrets.time, "sleep", lambda _seconds: None)
+    secrets_map = {"SECRET_KEY": "retry-test-key"}
+    raw = json.dumps(
+        {"schema": 1, "project": "pilot-project-1", "secrets": secrets_map},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+    # GET :access retries transient 503 responses and succeeds.
+    get_attempts = 0
+
+    class _RetryingGetSession:
+        def __init__(self) -> None:
+            self.headers: dict[str, str] = {}
+
+        def request(self, method, url, **_kwargs):
+            nonlocal get_attempts
+            assert method == "GET" and url.endswith(":access")
+            get_attempts += 1
+            if get_attempts == 1:
+                return SimpleNamespace(ok=False, status_code=503, json=lambda: {})
+            return SimpleNamespace(
+                ok=True,
+                status_code=200,
+                json=lambda: {
+                    "name": "projects/pilot-project-1/secrets/lagniappe-runtime-secrets/versions/1",
+                    "payload": {
+                        "data": base64.b64encode(raw).decode("ascii"),
+                        "dataCrc32c": str(google_crc32c.value(raw)),
+                    },
+                },
+            )
+
+    store = runtime_secrets.SecretManagerRuntimeStore(
+        "pilot-project-1",
+        access_token="fake-token",
+        session=_RetryingGetSession(),
+        propagation_retry_delays=(0.0, 0.0),
+    )
+    assert store.access("current") == ("1", secrets_map)
+    assert get_attempts == 2
+
+    # POST :addVersion must never retry transient failures.
+    post_attempts = 0
+
+    class _FailingPostSession:
+        def __init__(self) -> None:
+            self.headers: dict[str, str] = {}
+
+        def request(self, method, url, **_kwargs):
+            nonlocal post_attempts
+            if method == "GET":
+                return SimpleNamespace(
+                    ok=True,
+                    status_code=200,
+                    json=lambda: {"etag": "etag-1", "versionAliases": {}},
+                )
+            if method == "POST" and url.endswith(":addVersion"):
+                post_attempts += 1
+                return SimpleNamespace(ok=False, status_code=503, json=lambda: {})
+            raise AssertionError(f"Unexpected {method} {url}")
+
+    post_store = runtime_secrets.SecretManagerRuntimeStore(
+        "pilot-project-1",
+        access_token="fake-token",
+        session=_FailingPostSession(),
+        propagation_retry_delays=(0.0, 0.0),
+    )
+    with pytest.raises(runtime_secrets.SecretsBackendError, match="HTTP 503"):
+        post_store.publish(secrets_map)
+    assert post_attempts == 1
+
+    # PATCH with etag retries transient 503, but fails immediately on 409 conflict.
+    patch_attempts = 0
+
+    class _FlakyPatchSession(_FakeSecretSession):
+        def __init__(self, fail_status: int) -> None:
+            super().__init__()
+            self.fail_status = fail_status
+
+        def request(self, method, url, **kwargs):
+            nonlocal patch_attempts
+            if method == "PATCH":
+                patch_attempts += 1
+                if patch_attempts == 1:
+                    return SimpleNamespace(
+                        ok=False, status_code=self.fail_status, json=lambda: {}
+                    )
+            return super().request(method, url, **kwargs)
+
+    retry_patch_store = runtime_secrets.SecretManagerRuntimeStore(
+        "pilot-project-1",
+        access_token="fake-token",
+        session=_FlakyPatchSession(503),
+        propagation_retry_delays=(0.0, 0.0),
+    )
+    assert retry_patch_store.publish(secrets_map) == "1"
+    assert patch_attempts == 2
+
+    patch_attempts = 0
+    conflict_patch_store = runtime_secrets.SecretManagerRuntimeStore(
+        "pilot-project-1",
+        access_token="fake-token",
+        session=_FlakyPatchSession(409),
+        propagation_retry_delays=(0.0, 0.0),
+    )
+    with pytest.raises(runtime_secrets.SecretsBackendError, match="HTTP 409"):
+        conflict_patch_store.publish(secrets_map)
+    assert patch_attempts == 1
+
+
+def test_recovery_validation_accepts_disabled_stripped_ai_email_under_secret_manager():
+    full = _sample_full_app_settings("secret_manager")
+    full["AI_EMAIL_CONFIG"]["enabled"] = False
+    stripped = runtime_secrets.strip_secret_settings(full)
+
+    recovered = validate_recovery_document(stripped)
+    assert recovered["AI_EMAIL_CONFIG"]["enabled"] is False
+    assert "webhookSecret" not in recovered["AI_EMAIL_CONFIG"]["resend"]
+    assert "inboundApiKey" not in recovered["AI_EMAIL_CONFIG"]["resend"]
+    assert "sendingApiKey" not in recovered["AI_EMAIL_CONFIG"]["resend"]
+
+    legacy = dict(full)
+    legacy["SECRETS_BACKEND"] = "local_yaml"
+    legacy["AI_EMAIL_CONFIG"] = stripped["AI_EMAIL_CONFIG"]
+    with pytest.raises(RecoveryConfigurationError, match="AI_EMAIL_CONFIG"):
+        validate_recovery_document(legacy)
+
+    invalid_resend = dict(stripped)
+    invalid_resend["AI_EMAIL_CONFIG"] = {
+        **stripped["AI_EMAIL_CONFIG"],
+        "resend": "not-a-mapping",
+    }
+    with pytest.raises(RecoveryConfigurationError, match="resend must be a mapping"):
+        validate_recovery_document(invalid_resend)
+
+
+def test_hosted_e2e_secret_manager_iam_contract_and_preflight(monkeypatch):
+    from config import SETTINGS
+    from runner.hosted_e2e import HostedE2EError, HostedE2EInfrastructure
+    from runner.hosted_e2e import candidate as candidate_runner
+    from runner.hosted_e2e import provisioning
+
+    infrastructure = HostedE2EInfrastructure(
+        project="pilot-project-1",
+        project_number="1234",
+        region="us-central1",
+        service="e2e",
+        job="lagniappe-e2e",
+        runtime_email="lagniappe-e2e-runtime@pilot-project-1.iam.gserviceaccount.com",
+        invoker_email="lagniappe-e2e-invoker@pilot-project-1.iam.gserviceaccount.com",
+        artifact_repository="lagniappe-e2e",
+        artifact_bucket="lagniappe-e2e-artifacts-example",
+        settings_secret="lagniappe-e2e-settings",
+        redis_ca_secret="lagniappe-e2e-redis-ca",
+        workload_pool="lagniappe-e2e",
+        workload_provider="github",
+    )
+
+    monkeypatch.setattr(SETTINGS, "APP", {"SECRETS_BACKEND": "local_yaml"})
+    local_fp = provisioning._setup_contract_fingerprint()
+
+    monkeypatch.setattr(
+        SETTINGS,
+        "APP",
+        {
+            "SECRETS_BACKEND": "secret_manager",
+            "SECRETS_SECRET_NAME": "custom-runtime-secrets",
+        },
+    )
+    custom_fp = provisioning._setup_contract_fingerprint()
+    assert custom_fp != local_fp
+
+    monkeypatch.setattr(
+        SETTINGS,
+        "APP",
+        {
+            "SECRETS_BACKEND": "secret_manager",
+            "SECRETS_SECRET_NAME": "lagniappe-runtime-secrets",
+        },
+    )
+    default_sm_fp = provisioning._setup_contract_fingerprint()
+    assert default_sm_fp not in {local_fp, custom_fp}
+
+    gcloud_calls: list[tuple[object, ...]] = []
+    described: dict[str, dict[str, object] | None] = {
+        "lagniappe-runtime-secrets": {"name": "lagniappe-runtime-secrets"},
+    }
+
+    def fake_describe(arguments):
+        if arguments[:2] == ["secrets", "describe"]:
+            return described.get(arguments[2], {})
+        if arguments[:2] == ["secrets", "get-iam-policy"]:
+            return described.get(f"policy:{arguments[2]}", {"bindings": []})
+        return {}
+
+    monkeypatch.setattr(provisioning, "_activate", lambda **_options: None)
+    monkeypatch.setattr(provisioning, "_infrastructure", lambda: infrastructure)
+    monkeypatch.setattr(provisioning, "_describe", fake_describe)
+    monkeypatch.setattr(
+        provisioning,
+        "_gcloud",
+        lambda *arguments, **_options: gcloud_calls.append(arguments),
+    )
+    monkeypatch.setattr(
+        provisioning, "_ensure_service_account", lambda *_args: None
+    )
+    monkeypatch.setattr(provisioning, "_project_role", lambda *_args: None)
+    monkeypatch.setattr(provisioning, "_remove_project_role", lambda *_args: None)
+    monkeypatch.setattr(
+        provisioning, "_grant_runtime_identity_roles", lambda *_args: None
+    )
+    monkeypatch.setattr(provisioning, "_deployer_member", lambda: "user:owner@test")
+    monkeypatch.setattr(
+        provisioning,
+        "_cloud_build_service_account",
+        lambda _infra: "1234-compute@developer.gserviceaccount.com",
+    )
+    monkeypatch.setattr(provisioning, "_ensure_artifact_bucket", lambda *_args: None)
+    monkeypatch.setattr(provisioning, "_grant_ci_result_access", lambda *_args: None)
+    monkeypatch.setattr(provisioning, "_test_bucket_names", lambda: ())
+    monkeypatch.setattr(provisioning, "_ensure_workload_identity", lambda *_args: None)
+    monkeypatch.setattr(provisioning, "_ensure_anchor", lambda *_args: None)
+    monkeypatch.setattr(provisioning, "_write_json", lambda *_args, **_kwargs: None)
+
+    provisioning.setup(github_repository="owner/repository")
+    assert any(
+        call[:3] == ("secrets", "add-iam-policy-binding", "lagniappe-runtime-secrets")
+        and f"--member=serviceAccount:{infrastructure.runtime_email}" in call
+        and "--role=roles/secretmanager.secretAccessor" in call
+        for call in gcloud_calls
+    )
+
+    # Missing runtime secret must fail setup rather than silently creating an empty one.
+    described["lagniappe-runtime-secrets"] = None
+    with pytest.raises(HostedE2EError, match="does not exist"):
+        provisioning.setup(github_repository="owner/repository")
+
+    # Candidate preflight verifies existence and unconditional secretAccessor binding.
+    described["lagniappe-runtime-secrets"] = {"name": "lagniappe-runtime-secrets"}
+    described["policy:lagniappe-runtime-secrets"] = {"bindings": []}
+    with pytest.raises(HostedE2EError, match="secretAccessor"):
+        provisioning._verify_runtime_secret_access(infrastructure)
+
+    described["policy:lagniappe-runtime-secrets"] = {
+        "bindings": [
+            {
+                "role": "roles/secretmanager.secretAccessor",
+                "members": [f"serviceAccount:{infrastructure.runtime_email}"],
+                "condition": {"expression": "request.time < timestamp('2030-01-01T00:00:00Z')"},
+            }
+        ]
+    }
+    with pytest.raises(HostedE2EError, match="secretAccessor"):
+        provisioning._verify_runtime_secret_access(infrastructure)
+
+    described["policy:lagniappe-runtime-secrets"] = {
+        "bindings": [
+            {
+                "role": "roles/secretmanager.secretAccessor",
+                "members": [f"serviceAccount:{infrastructure.runtime_email}"],
+            }
+        ]
+    }
+    provisioning._verify_runtime_secret_access(infrastructure)
+
+    # candidate.create() runs runtime secret access verification before soft-routing guard.
+    events: list[str] = []
+    monkeypatch.setattr(candidate_runner, "require_clean_source", lambda: "a" * 40)
+    monkeypatch.setattr(
+        candidate_runner, "_require_committed_production_build", lambda _s: "b1234567"
+    )
+    monkeypatch.setattr(candidate_runner, "_run_create_preflight", lambda *_a, **_kw: None)
+    monkeypatch.setattr(candidate_runner, "_activate", lambda **_kw: None)
+    monkeypatch.setattr(candidate_runner, "_infrastructure", lambda: infrastructure)
+    monkeypatch.setattr(
+        candidate_runner,
+        "_require_current_setup",
+        lambda _infra: events.append("setup"),
+    )
+
+    def stop_verify(_infra):
+        events.append("verify_secret")
+        raise HostedE2EError("missing runtime secret access")
+
+    monkeypatch.setattr(candidate_runner, "_verify_runtime_secret_access", stop_verify)
+    monkeypatch.setattr(
+        candidate_runner,
+        "_verify_soft_routing_guard",
+        lambda _infra: events.append("guard"),
+    )
+    with pytest.raises(HostedE2EError, match="missing runtime secret access"):
+        candidate_runner.create()
+    assert events == ["setup", "verify_secret"]

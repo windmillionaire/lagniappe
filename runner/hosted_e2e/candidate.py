@@ -31,7 +31,7 @@ from .preflight import (
     _run_create_preflight,
     require_clean_source,
 )
-from .provisioning import _require_current_setup
+from .provisioning import _require_current_setup, _verify_runtime_secret_access
 from .runtime import (
     DEFAULT_BROWSER_WORKERS,
     HostedE2EError,
@@ -438,6 +438,7 @@ def create(
     _activate(adc=True)
     infrastructure = _infrastructure()
     _require_current_setup(infrastructure)
+    _verify_runtime_secret_access(infrastructure)
     _verify_soft_routing_guard(infrastructure)
     state_path = selected.state_path
     previous = _load_json(state_path)
