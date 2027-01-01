@@ -1822,6 +1822,66 @@ def test_api_status_errors_remain_typed_text_only_and_are_never_retried(
     assert "structuredContent" not in result
 
 
+@pytest.mark.parametrize(
+    ("status", "raw_retry_after", "expected_retry_after", "body"),
+    [
+        (429, "1", 1, {"error": {"code": "rate_limited", "message": "Slow down."}}),
+        (429, " 42 ", 42, {"error": {"code": "rate_limited", "message": "Slow down."}}),
+        (429, "300", 300, {"error": {"code": "rate_limited", "message": "Slow down."}}),
+        (429, "301", 300, {"error": {"code": "rate_limited", "message": "Slow down."}}),
+        (429, "999999", 300, {"unexpected": True}),
+        (429, "0", None, {"error": {"code": "rate_limited", "message": "Slow down."}}),
+        (429, "-5", None, {"error": {"code": "rate_limited", "message": "Slow down."}}),
+        (429, "1.5", None, {"error": {"code": "rate_limited", "message": "Slow down."}}),
+        (429, "+10", None, {"error": {"code": "rate_limited", "message": "Slow down."}}),
+        (429, "10s", None, {"error": {"code": "rate_limited", "message": "Slow down."}}),
+        (429, "abc", None, {"error": {"code": "rate_limited", "message": "Slow down."}}),
+        (
+            429,
+            "Wed, 21 Oct 2026 07:28:00 GMT",
+            None,
+            {"error": {"code": "rate_limited", "message": "Slow down."}},
+        ),
+        (429, "9" * 20, None, {"error": {"code": "rate_limited", "message": "Slow down."}}),
+        (429, None, None, {"error": {"code": "rate_limited", "message": "Slow down."}}),
+        (403, "30", None, {"error": {"code": "forbidden", "message": "Denied."}}),
+        (503, "30", None, {"error": {"code": "unavailable", "message": "Down."}}),
+    ],
+)
+def test_rest_client_parses_and_clamps_retry_after_only_for_429(
+    status: int,
+    raw_retry_after: str | None,
+    expected_retry_after: int | None,
+    body: dict[str, object],
+) -> None:
+    async def exercise() -> AdapterError:
+        headers = {"Content-Type": "application/json"}
+        if raw_retry_after is not None:
+            headers["Retry-After"] = raw_retry_after
+        injected = httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    status, headers=headers, json=body, request=request
+                )
+            )
+        )
+        rest = RESTClient(
+            ConnectionConfig(normalize_site_url("https://example.com"), "api-secret"),
+            client=injected,
+        )
+        try:
+            with pytest.raises(AdapterError) as caught:
+                await rest.request_json("GET", "me")
+            return caught.value
+        finally:
+            await rest.aclose()
+            await injected.aclose()
+
+    error = asyncio.run(exercise())
+    assert error.status == status
+    assert error.retry_after == expected_retry_after
+
+
 def test_api_transport_failures_are_bounded_distinct_and_never_retried() -> None:
     async def exercise() -> tuple[list[str], int]:
         outcomes: list[object] = [

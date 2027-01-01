@@ -652,6 +652,16 @@ def create_app(
                 raise MCPError(
                     code=-32001, message="Reconnect Lagniappe to continue."
                 ) from None
+            if error.status == 429:
+                raise MCPError(
+                    code=INTERNAL_ERROR,
+                    message="Too many requests. Try again shortly.",
+                ) from None
+            if error.status == 403:
+                raise MCPError(
+                    code=INTERNAL_ERROR,
+                    message="Access to this Lagniappe resource is forbidden.",
+                ) from None
             raise MCPError(
                 code=INTERNAL_ERROR,
                 message="The remote adapter is temporarily unavailable.",
@@ -894,6 +904,21 @@ def create_app(
                             + ', error="invalid_token"'
                         },
                     )(scope, receive, annotate)
+                elif error.status == 429:
+                    retry_headers = (
+                        {"Retry-After": str(min(error.retry_after, 300))}
+                        if error.retry_after is not None and error.retry_after > 0
+                        else None
+                    )
+                    await JSONResponse(
+                        {"error": "rate_limited"},
+                        429,
+                        headers=retry_headers,
+                    )(scope, receive, annotate)
+                elif error.status == 403:
+                    await JSONResponse({"error": "forbidden"}, 403)(
+                        scope, receive, annotate
+                    )
                 else:
                     await JSONResponse({"error": "upstream_unavailable"}, 503)(
                         scope, receive, annotate

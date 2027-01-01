@@ -484,6 +484,97 @@ def test_hosted_configuration_and_public_discovery_are_exact():
     asyncio.run(scenario())
 
 
+def test_preflight_and_metadata_preserve_429_retry_after_and_403_status():
+    async def scenario():
+        requests, revoked = [], set()
+        me_response = None
+        tools_response = None
+
+        def override(request):
+            if request.url.path == "/api/v1/me" and me_response is not None:
+                return me_response
+            if request.url.path == "/api/v1/tools" and tools_response is not None:
+                return tools_response
+            return None
+
+        app = hosted.create_app(
+            CONFIG,
+            adapter_factory=lambda token: _adapter(token, requests, revoked, override),
+        )
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=CONFIG.origin
+        ) as client:
+            # 429 with out-of-range positive Retry-After is clamped to 300.
+            me_response = httpx.Response(
+                429,
+                headers={"Retry-After": "900"},
+                json={"error": {"code": "rate_limited", "message": "secret-upstream"}},
+            )
+            res = await _rpc(client, "ping")
+            assert res.status_code == 429
+            assert res.json() == {"error": "rate_limited"}
+            assert res.headers["retry-after"] == "300"
+            assert "secret-upstream" not in res.text
+
+            # 429 with invalid/non-numeric Retry-After omits the header.
+            me_response = httpx.Response(
+                429,
+                headers={"Retry-After": "not-a-number"},
+                json={"error": {"code": "rate_limited", "message": "secret-upstream"}},
+            )
+            res = await _rpc(client, "ping")
+            assert res.status_code == 429
+            assert res.json() == {"error": "rate_limited"}
+            assert "retry-after" not in res.headers
+
+            # 403 maps cleanly to HTTP 403 forbidden without reflecting upstream text.
+            me_response = httpx.Response(
+                403,
+                json={"error": {"code": "external_ai_disabled", "message": "secret-policy"}},
+            )
+            res = await _rpc(client, "ping")
+            assert res.status_code == 403
+            assert res.json() == {"error": "forbidden"}
+            assert "secret-policy" not in res.text
+
+            # 503 remains upstream_unavailable.
+            me_response = httpx.Response(
+                503,
+                headers={"Retry-After": "12"},
+                json={"error": {"code": "unavailable", "message": "secret-outage"}},
+            )
+            res = await _rpc(client, "ping")
+            assert res.status_code == 503
+            assert res.json() == {"error": "upstream_unavailable"}
+            assert "retry-after" not in res.headers
+
+            # chatgpt_metadata returns distinct fixed messages for 429 and 403.
+            me_response = None
+            tools_response = httpx.Response(
+                429,
+                headers={"Retry-After": "15"},
+                json={"error": {"code": "rate_limited", "message": "secret-upstream"}},
+            )
+            rate_limited = await _rpc(client, "tools/list")
+            assert rate_limited.status_code == 200
+            msg_429 = rate_limited.json()["error"]["message"]
+            assert msg_429 == "Too many requests. Try again shortly."
+            assert "secret-upstream" not in rate_limited.text
+
+            tools_response = httpx.Response(
+                403,
+                json={"error": {"code": "forbidden", "message": "secret-policy"}},
+            )
+            forbidden = await _rpc(client, "tools/list")
+            assert forbidden.status_code == 200
+            msg_403 = forbidden.json()["error"]["message"]
+            assert msg_403 == "Access to this Lagniappe resource is forbidden."
+            assert "secret-policy" not in forbidden.text
+            assert msg_429 != msg_403
+
+    asyncio.run(scenario())
+
+
 def test_verified_metadata_reuses_setup_across_reads_and_rechecks_live_grants():
     async def scenario():
         requests, revoked = [], set()
