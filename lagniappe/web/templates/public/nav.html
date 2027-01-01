@@ -11,19 +11,21 @@
       {% if login_url %}
         {% if current_user.is_authenticated %}
           <a data-kind="page"
-             class="action-button inline-flex min-h-9 items-center gap-2 rounded-md bg-page-solid px-3 py-1.5 text-sm font-semibold text-white"
+             class="action-button inline-flex min-h-9 items-center gap-2 rounded-md border border-white/35 bg-page-solid-hover px-3 py-1.5 text-sm font-semibold text-white hover:border-white/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
              href="{{ url_for('home.home_page') }}">Home</a>
         {% else %}
           <a data-kind="page"
-             class="action-button inline-flex min-h-9 items-center gap-2 rounded-md bg-page-solid px-3 py-1.5 text-sm font-semibold text-white"
+             class="action-button inline-flex min-h-9 items-center gap-2 rounded-md border border-white/35 bg-page-solid-hover px-3 py-1.5 text-sm font-semibold text-white hover:border-white/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
              href="{{ login_url }}">Sign in</a>
         {% endif %}
       {% elif share or download_url %}
+        {% set nav_kind = share.kind if share and share.kind else ('file' if download_url else 'page') %}
         <div class="ml-auto flex items-center gap-2">
           {% if download_url %}
             <a href="{{ download_url }}"
+               data-kind="{{ nav_kind }}"
                data-role="public-download"
-               class="action-button inline-flex min-h-9 items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-semibold"
+               class="action-button inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-white/35 bg-kind-solid-hover px-3 py-1.5 text-sm font-semibold text-white hover:border-white/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                aria-label="Download {{ share.title if share else 'file' }}"
                title="Download">
               {{ render_icon("download", "icon-lg") }}
@@ -33,7 +35,8 @@
           {% if share %}
             <div class="relative" data-role="public-share">
               <button type="button"
-                      class="action-button inline-flex min-w-28 items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-semibold"
+                      data-kind="{{ nav_kind }}"
+                      class="action-button inline-flex min-w-28 items-center justify-center gap-2 rounded-md border border-white/35 bg-kind-solid-hover px-3 py-1.5 text-sm font-semibold text-white hover:border-white/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                       data-role="share-button"
                       data-share-url="{{ share.url }}"
                       aria-label="Share this {{ share.kind or 'page' }}">

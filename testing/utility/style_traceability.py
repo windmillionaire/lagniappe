@@ -18,7 +18,13 @@ from collections.abc import Iterable
 import yaml
 from yaml.nodes import MappingNode, ScalarNode
 
-from testing.utility import contract_common, icon_traceability, style_candidates, style_registry
+from testing.utility import (
+    contract_common,
+    icon_traceability,
+    style_candidates,
+    style_registry,
+    ui_contracts,
+)
 from testing.utility.artifacts import write_markdown_report
 from testing.utility.contract_common import (
     actionable_findings,
@@ -1539,6 +1545,7 @@ def build_manifest(
     ]
     inputs = _manifest_inputs(repo_root, styles_path, source_roots)
     pipeline = _pipeline_inventory(repo_root, styles_path)
+    pipeline.issues.extend(ui_contracts.check_semantic_color_and_kind_tokens(repo_root))
     _validate_compiled_candidates(repo_root, pipeline, definitions)
     selectors = _selector_inventory(repo_root, pipeline.authored_stylesheets)
     issues = _registry_issues(styles, selectors)

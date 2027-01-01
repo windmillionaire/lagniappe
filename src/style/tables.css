@@ -1265,9 +1265,6 @@ tfoot.table-aggregation-foot {
 		--agg-dark: var(--color-project-dark);
 	}
 
-	[data-kind="task_history"]
-		table[data-card-table="true"]
-		> tfoot.table-aggregation-foot,
 	table#task-history-table > tfoot.table-aggregation-foot {
 		--agg-bg: var(--color-page-bg);
 		--agg-light: var(--color-page-light);
