@@ -5,7 +5,7 @@ import { request } from "../../shared/request.ts";
 import { base64ToUint8Array } from "../../shared/utilities.ts";
 import type { DocumentState, PersistedSyncRecord } from "../../types/sync.d.ts";
 import type { CollaborativeDocument } from "./collaborative.ts";
-import { previewEditor } from "./editor.ts";
+import { collaborativeEditor, previewEditor } from "./editor.ts";
 
 export interface DocumentVersionEntry {
 	key: string;
@@ -88,6 +88,30 @@ export function incomingReplacements(
 	}
 }
 
+function renderOfflineDraftHtml(
+	doc: CollaborativeDocument,
+	offline: PersistedSyncRecord,
+): string {
+	const tempDoc = new Y.Doc();
+	const tempTarget = document.createElement("div");
+	let tempEditor: Editor | null = null;
+	try {
+		if (offline.ydoc) {
+			Y.applyUpdate(tempDoc, base64ToUint8Array(offline.ydoc));
+		} else if (doc.ydoc) {
+			Y.applyUpdate(tempDoc, Y.encodeStateAsUpdate(doc.ydoc));
+		}
+		if (offline.update) {
+			Y.applyUpdate(tempDoc, base64ToUint8Array(offline.update));
+		}
+		tempEditor = collaborativeEditor(tempTarget, tempDoc, false);
+		return tempEditor.getHTML();
+	} finally {
+		tempEditor?.destroy();
+		tempDoc.destroy();
+	}
+}
+
 export class DocumentVersions {
 	declare doc: CollaborativeDocument;
 	declare selection: number;
@@ -138,15 +162,19 @@ export class DocumentVersions {
 		return response.entry;
 	}
 
-	async beforeSync(remote: DocumentState) {
+	async beforeSync(
+		remote: DocumentState,
+		offlineRecord: PersistedSyncRecord | null = this.doc.offlineRecord,
+	) {
 		const doc = this.doc;
 		if (doc._versionBusy) return false;
-		const hasDraft = Boolean(
-			doc._dirty || doc.offlineRecord?.ydoc || doc.offlineRecord?.update,
+		const hasOfflineDraft = Boolean(
+			offlineRecord?.ydoc || offlineRecord?.update,
 		);
+		const hasDraft = Boolean(doc._dirty || hasOfflineDraft);
 		// New readers simply hydrate the current document, without historical notices.
 		if (!doc.initialized && !hasDraft) return true;
-		const changes = incomingReplacements(doc.ydoc, remote, doc.offlineRecord);
+		const changes = incomingReplacements(doc.ydoc, remote, offlineRecord);
 		if (!changes.length) return true;
 		const editable = doc.editor.isEditable;
 		doc._versionBusy = true;
@@ -157,9 +185,14 @@ export class DocumentVersions {
 				// A mounted editor may contain newer work than its persisted draft.
 				// Preserve both when they differ, before applying any remote deletes.
 				const drafts = new Set<string>();
-				if (typeof doc.offlineRecord?.html === "string")
-					drafts.add(doc.offlineRecord.html);
-				if (doc._dirty || !drafts.size) drafts.add(doc.editor.getHTML());
+				if (typeof offlineRecord?.html === "string") {
+					drafts.add(offlineRecord.html);
+				} else if (offlineRecord?.ydoc || offlineRecord?.update) {
+					drafts.add(renderOfflineDraftHtml(doc, offlineRecord));
+				}
+				if (doc._dirty || !hasOfflineDraft) {
+					drafts.add(doc.editor.getHTML());
+				}
 				for (const html of drafts) {
 					recovery = await this.pin(
 						html,

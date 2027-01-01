@@ -488,52 +488,51 @@ export class CollaborativeDocument extends Widget<
 	}
 
 	async sync() {
+		const remote = this.remote;
+		const offlineRecord = this.offlineRecord;
 		if (
-			(this.remote?.ydoc || this.remote?.updates?.length) &&
-			(await this.versions?.beforeSync(this.remote)) === false
+			(remote?.ydoc || remote?.updates?.length) &&
+			(await this.versions?.beforeSync(remote, offlineRecord)) === false
 		)
 			return false;
+		if (this._destroyed) return false;
 		this.pendingMentions ||= new Map();
-		for (const mention of this.offlineRecord?.mentions || []) {
+		for (const mention of offlineRecord?.mentions || []) {
 			if (mention?.occurrence_id) {
 				this.pendingMentions.set(mention.occurrence_id, mention);
 			}
 		}
 
-		if (!this.remote) {
-			if (this.offlineRecord?.ydoc) {
+		if (!remote) {
+			if (offlineRecord?.ydoc) {
 				Y.applyUpdate(
 					this.ydoc,
-					base64ToUint8Array(this.offlineRecord.ydoc),
+					base64ToUint8Array(offlineRecord.ydoc),
 					"local",
 				);
 			}
-			this.offlineRecord = null;
+			if (this.offlineRecord === offlineRecord) this.offlineRecord = null;
 			return;
 		}
 
-		if (this.remote.mode === "snapshot" && this.remote.ydoc) {
+		if (remote.mode === "snapshot" && remote.ydoc) {
 			this.userManager?.remoteUpdate(
-				"user_hash" in this.remote ? this.remote.user_hash : undefined,
-				"user_hash" in this.remote && this.remote.user_hash
-					? this.remote.authors?.[this.remote.user_hash]
+				"user_hash" in remote ? remote.user_hash : undefined,
+				"user_hash" in remote && remote.user_hash
+					? remote.authors?.[remote.user_hash]
 					: undefined,
 			);
 			try {
-				Y.applyUpdate(
-					this.ydoc,
-					base64ToUint8Array(this.remote.ydoc),
-					"remote",
-				);
+				Y.applyUpdate(this.ydoc, base64ToUint8Array(remote.ydoc), "remote");
 			} finally {
 				this.userManager?.clearRemoteUpdate();
 			}
-			this.snapshot = this.remote.ydoc;
-			this.fingerprint = this.remote.fingerprint;
-		} else if (this.remote.mode === "snapshot") {
+			this.snapshot = remote.ydoc;
+			this.fingerprint = remote.fingerprint;
+		} else if (remote.mode === "snapshot") {
 			this._applyingRemote = true;
 			try {
-				this.editor.commands.setContent(this.remote.markup || "", {
+				this.editor.commands.setContent(remote.markup || "", {
 					emitUpdate: false,
 				});
 			} finally {
@@ -544,17 +543,17 @@ export class CollaborativeDocument extends Widget<
 			// documents blank until focus changes.
 			this.editor.view.updateState(this.editor.state);
 			this.snapshot = this._packageState();
-			this.fingerprint = this.remote.fingerprint;
+			this.fingerprint = remote.fingerprint;
 		}
-		if (this.offlineRecord?.ydoc) {
+		if (offlineRecord?.ydoc) {
 			Y.applyUpdate(
 				this.ydoc,
-				base64ToUint8Array(this.offlineRecord.ydoc),
+				base64ToUint8Array(offlineRecord.ydoc),
 				"local",
 			);
 		}
-		this.offlineRecord = null;
-		for (const update of this.remote.updates ?? []) {
+		if (this.offlineRecord === offlineRecord) this.offlineRecord = null;
+		for (const update of remote.updates ?? []) {
 			if (!update?.update) continue;
 			const userHash =
 				"user_hash" in update && typeof update.user_hash === "string"
@@ -562,9 +561,7 @@ export class CollaborativeDocument extends Widget<
 					: undefined;
 			this.userManager?.remoteUpdate(
 				userHash,
-				"authors" in this.remote && userHash
-					? this.remote.authors?.[userHash]
-					: undefined,
+				"authors" in remote && userHash ? remote.authors?.[userHash] : undefined,
 			);
 			try {
 				Y.applyUpdate(this.ydoc, base64ToUint8Array(update.update), "remote");
@@ -572,9 +569,9 @@ export class CollaborativeDocument extends Widget<
 				this.userManager?.clearRemoteUpdate();
 			}
 		}
-		if (this.remote.fingerprint) this.fingerprint = this.remote.fingerprint;
+		if (remote.fingerprint) this.fingerprint = remote.fingerprint;
 
-		this.remote = null;
+		if (this.remote === remote) this.remote = null;
 		// A later successful poll can recover an initial transport failure.
 		if (this.initialized && this._initialStateError) {
 			await this.waitForRender();
