@@ -36,7 +36,7 @@ from . import categories
 
 @categories.route("/<key>", methods=["GET"])
 @timed(profile=True)
-@permission(Resource.CATEGORY, Action.RESTRICTED)
+@permission(Resource.CATEGORY, Action.RESTRICTED, expected=Entities.CATEGORY)
 def index(
     key: str, **kwargs: Unpack[EntityContext[models.Category]]
 ) -> ResponseReturnValue:
@@ -51,7 +51,7 @@ def index(
 
 
 @categories.route("/<key>/rows", methods=["GET"])
-@permission(Resource.CATEGORY, Action.RESTRICTED)
+@permission(Resource.CATEGORY, Action.RESTRICTED, expected=Entities.CATEGORY)
 def rows(
     key: str, **kwargs: Unpack[EntityContext[models.Category]]
 ) -> ResponseReturnValue:
@@ -64,7 +64,7 @@ def rows(
 
 
 @categories.route("/<key>/export.csv", methods=["GET"])
-@permission(Resource.CATEGORY, Action.RESTRICTED, no_store=True)
+@permission(Resource.CATEGORY, Action.RESTRICTED, expected=Entities.CATEGORY, no_store=True)
 def export_csv(
     key: str, **kwargs: Unpack[EntityContext[models.Category]]
 ) -> ResponseReturnValue:
@@ -91,7 +91,7 @@ def _category_data(form: MultiDict[str, str]) -> CategoryData:
 
 
 @categories.route("/<key>/patch", methods=["PATCH"])
-@permission(Resource.CATEGORY, Action.EDIT)
+@permission(Resource.CATEGORY, Action.EDIT, expected=Entities.CATEGORY)
 def patch(
     key: str, **kwargs: Unpack[EntityContext[models.Category]]
 ) -> ResponseReturnValue:
@@ -214,7 +214,7 @@ def create() -> ResponseReturnValue:
 
 
 @categories.route("<key>/delete", methods=["DELETE"])
-@permission(Resource.MODELS, Action.DELETE)
+@permission(Resource.MODELS, Action.DELETE, expected=Entities.CATEGORY)
 def delete(key: str, **kwargs: Unpack[EntityContext[Entity]]) -> ResponseReturnValue:
     category = kwargs["entity"]
     if not category:

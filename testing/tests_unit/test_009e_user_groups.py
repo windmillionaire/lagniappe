@@ -425,3 +425,170 @@ def test_specific_section_maps_user_personal_page_kind_to_pages():
     assert Specific.section("page") is Specific.PAGES
     with pytest.raises(ValueError, match="Invalid section kind"):
         Specific.section("unknown")
+
+
+@pytest.mark.unit
+def test_repair_orphaned_group_references_fails_closed_after_attach(monkeypatch):
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from types import SimpleNamespace
+
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools import groups as group_tools
+    from lagniappe.core.tools.site import health as site_health
+
+    def key(kind: str, ident: str) -> Key:
+        return Key(kind, ident, project="test-project")
+
+    live_key = key("models", "grp-live")
+    live_row = DatastoreEntity(live_key)
+    live_row.update({"type": "group", "name": "Live", "hash": "live-hash"})
+    live_group = UserGroup(live_row)
+
+    dead_key = key("models", "grp-dead")
+
+    sole_row = DatastoreEntity(key("instances", "page-sole"))
+    sole_row.update(
+        {
+            "type": "page",
+            "name": "Sole",
+            "hash": "sole-hash",
+            "groups": [dead_key],
+            "restricted_to": ["dead-hash"],
+        }
+    )
+    partial_row = DatastoreEntity(key("instances", "page-partial"))
+    partial_row.update(
+        {
+            "type": "page",
+            "name": "Partial",
+            "hash": "partial-hash",
+            "groups": [live_key, dead_key],
+            "restricted_to": ["live-hash", "dead-hash"],
+        }
+    )
+    dead_hash_only_row = DatastoreEntity(key("models", "form-dead-hash"))
+    dead_hash_only_row.update(
+        {
+            "type": "form",
+            "name": "Dead Hash",
+            "hash": "dead-form-hash",
+            "restricted_to": ["dead-hash"],
+        }
+    )
+
+    class _FakeQuery:
+        def __init__(self, kind):
+            self.kind = kind
+            self.entity_type = None
+
+        def filter(self, flt):
+            for cond in getattr(flt, "_conditions", ()):
+                if cond.property_name == "type":
+                    self.entity_type = cond.value
+            return self
+
+        def fetch_all(self):
+            if self.entity_type == "page":
+                return [sole_row, partial_row]
+            if self.entity_type == "form":
+                return [dead_hash_only_row]
+            return []
+
+    def fake_fetch(*items, request):
+        results = []
+        for item in items:
+            if item is live_row:
+                results.append(live_group)
+            elif item is sole_row:
+                ent = Entities.PAGE(sole_row)
+                # Mirror Fetch.direct() attaching missing groups and popping restricted_to.
+                ent.properties.groups.attach({})
+                results.append(ent)
+            elif item is partial_row:
+                ent = Entities.PAGE(partial_row)
+                ent.properties.groups.attach({live_key: live_group})
+                results.append(ent)
+            elif item is dead_hash_only_row:
+                results.append(Entities.FORM(dead_hash_only_row))
+        return results
+
+    saved = []
+    monkeypatch.setattr(site_health, "Query", _FakeQuery)
+    monkeypatch.setattr(site_health.database_get, "groups", lambda: [live_row])
+    monkeypatch.setattr(
+        site_health.database_get, "users", lambda **_kw: SimpleNamespace(results=[])
+    )
+    monkeypatch.setattr(site_health.Entities, "fetch", fake_fetch)
+    monkeypatch.setattr(site_health.Entities, "save", lambda *ents: saved.extend(ents))
+    monkeypatch.setattr(
+        group_tools, "scrub_group_hash_from_other_groups", lambda *_a, **_kw: ([], [])
+    )
+
+    result = site_health.repair_orphaned_group_references()
+    assert result["repaired_entities"] == 3
+    by_name = {ent.name: ent for ent in saved}
+    assert by_name["Sole"].properties.restricted_to.stored == ["admin"]
+    assert by_name["Sole"].db.get("groups") in (None, [])
+    assert by_name["Partial"].properties.restricted_to.stored == ["live-hash"]
+    assert by_name["Partial"].properties.groups.value == [live_group]
+    assert by_name["Dead Hash"].properties.restricted_to.stored == ["admin"]
+
+
+@pytest.mark.unit
+def test_group_delete_mutation_fails_closed_even_when_group_row_already_missing(monkeypatch):
+    from types import SimpleNamespace
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.mutations import executor as mutation_executor
+    from lagniappe.core.tools import groups as group_tools
+
+    group_key = Key("models", "grp-gone", project="test-project")
+    group_row = DatastoreEntity(group_key)
+    group_row.update({"type": "group", "name": "Gone", "hash": "gone-hash"})
+    group = UserGroup(group_row)
+
+    page_row = DatastoreEntity(Key("instances", "page-gone", project="test-project"))
+    page_row.update(
+        {
+            "type": "page",
+            "name": "Guarded",
+            "hash": "guarded-hash",
+            "groups": [group_key],
+            "restricted_to": ["gone-hash"],
+        }
+    )
+
+    def fake_fetch(*items, request):
+        out = []
+        for item in items:
+            if item is page_row:
+                page = Entities.PAGE(page_row)
+                page.properties.groups.attach({})
+                out.append(page)
+        return out
+
+    writes = []
+    deletes = []
+    monkeypatch.setattr(group_tools.database_get, "users", lambda **_kw: SimpleNamespace(results=[]))
+    monkeypatch.setattr(group_tools.database_get, "restricted_by_group", lambda *_a, **_kw: [page_row])
+    monkeypatch.setattr(group_tools.database_get, "groups", lambda **_kw: [])
+    monkeypatch.setattr(group_tools.Entities, "fetch", fake_fetch)
+    monkeypatch.setattr(
+        mutation_executor.database_utility, "save_mutations", lambda items, **_kw: writes.extend(items)
+    )
+    monkeypatch.setattr(
+        mutation_executor.database_utility, "delete_entities", lambda items: deletes.extend(items)
+    )
+    monkeypatch.setattr(mutation_executor, "execute_post_commit", lambda _plan: ([], []))
+
+    Entities.delete(group)
+
+    assert deletes == [group]
+    assert len(writes) == 1
+    repaired_page, mask = writes[0]
+    assert repaired_page.properties.restricted_to.stored == ["admin"]
+    assert "restricted_to" in mask
+    assert repaired_page._reconcile_restrictions is True

@@ -261,7 +261,8 @@ def save_mutations(
         entity.db for entity in deletes if _advances_site_fingerprint(entity, None)
     )
     if any(
-        mask is None and entity.db.get("type") in {"page", "form"}
+        (mask is None or "restricted_to" in mask)
+        and entity.db.get("type") in {"page", "form"}
         and getattr(entity, "_permission_sources_changed", False)
         for entity, mask in writes
     ):

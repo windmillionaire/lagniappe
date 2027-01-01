@@ -645,6 +645,7 @@ def test_delete_group_fails_closed_sole_restricted_page_to_admin_only(
     page_row.update(
         type="page",
         name="Sensitive Plan",
+        hash="sensitive-page-hash",
         groups=[group_key],
         restricted_to=["grp-hash-1"],
     )
@@ -653,6 +654,7 @@ def test_delete_group_fails_closed_sole_restricted_page_to_admin_only(
 
     deleted = []
     saved = []
+    from lagniappe.core.mutations import executor as mutation_executor
     monkeypatch.setattr(
         web_auth,
         "_load_request_context",
@@ -674,8 +676,17 @@ def test_delete_group_fails_closed_sole_restricted_page_to_admin_only(
         "fetch",
         lambda *rows, **_kw: [page] if rows else [],
     )
-    monkeypatch.setattr(Entities, "delete", lambda *items, **_kw: deleted.extend(items))
-    monkeypatch.setattr(Entities, "save", lambda *items, **_kw: saved.extend(items))
+    monkeypatch.setattr(
+        mutation_executor.database_utility,
+        "delete_entities",
+        lambda items: deleted.extend(items),
+    )
+    monkeypatch.setattr(
+        mutation_executor.database_utility,
+        "save_mutations",
+        lambda items, **_kw: saved.extend(entity for entity, _mask in items),
+    )
+    monkeypatch.setattr(mutation_executor, "execute_post_commit", lambda _plan: ([], []))
 
     with flask_app.test_request_context():
         csrf_token = generate_csrf()
@@ -691,6 +702,92 @@ def test_delete_group_fails_closed_sole_restricted_page_to_admin_only(
     assert page in saved
     assert list(page.properties.groups.value) == []
     assert page.properties.restricted_to.stored == ["admin"]
+
+
+def test_user_groups_blocks_non_admin_and_cross_kind_deletes(
+    monkeypatch: pytest.MonkeyPatch,
+    authenticated_http_client,
+):
+    delegated = _make_user(
+        monkeypatch,
+        entity_id=801,
+        name="Users Delegate",
+        email="delegate@example.test",
+        permissions={"users": "DELETE", "models": "DELETE"},
+    )
+    admin = _make_user(
+        monkeypatch,
+        entity_id=802,
+        name="Admin User",
+        email="admin-kind@example.test",
+        admin=True,
+    )
+    group_row = datastore.Entity(key=_make_key("models", 810))
+    group_row.update({"type": "group", "name": "Ops", "hash": "opshash"})
+    group = Entities.USER_GROUP(group_row)
+    page_row = datastore.Entity(key=_make_key("instances", 811))
+    page_row.update({"type": "page", "name": "Protected", "hash": "prothash"})
+    page = Entities.PAGE(page_row)
+    public_group_row = datastore.Entity(key=_make_key("models", 812))
+    public_group_row.update({"type": "public_group", "name": "public", "hash": "pubhash"})
+    public_group = Entities.PUBLIC_GROUP(public_group_row)
+
+    by_urlsafe = {
+        group.urlsafe_key: group,
+        page.urlsafe_key: page,
+        public_group.urlsafe_key: public_group,
+    }
+    monkeypatch.setattr(
+        Entities,
+        "delete",
+        lambda *_a, **_kw: pytest.fail("Rejected requests must not delete entities"),
+    )
+
+    monkeypatch.setattr(
+        web_auth,
+        "_load_request_context",
+        lambda key=None, **_kw: (delegated, by_urlsafe.get(key)),
+    )
+    delegate_client = authenticated_http_client(delegated)
+    headers = _csrf_headers(delegate_client)
+    assert (
+        delegate_client.delete(
+            f"/users/delete-group/{group.urlsafe_key}", headers=headers
+        ).status_code
+        == 403
+    )
+    assert (
+        delegate_client.get(
+            f"/users/group-permissions/{group.urlsafe_key}", headers=headers
+        ).status_code
+        == 403
+    )
+    assert (
+        delegate_client.delete(
+            f"/categories/{page.urlsafe_key}/delete", headers=headers
+        ).status_code
+        == 404
+    )
+
+    monkeypatch.setattr(
+        web_auth,
+        "_load_request_context",
+        lambda key=None, **_kw: (admin, by_urlsafe.get(key)),
+    )
+    admin_client = authenticated_http_client(admin)
+    admin_headers = _csrf_headers(admin_client)
+    assert (
+        admin_client.delete(
+            f"/users/delete-group/{page.urlsafe_key}", headers=admin_headers
+        ).status_code
+        == 404
+    )
+    assert (
+        admin_client.delete(
+            f"/users/delete-group/{public_group.urlsafe_key}", headers=admin_headers
+        ).status_code
+        == 404
+    )
 
 
 @pytest.mark.http

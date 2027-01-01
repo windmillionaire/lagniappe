@@ -114,7 +114,7 @@ def create() -> ResponseReturnValue:
 
 
 @users.route("<key>/delete", methods=["DELETE"])
-@permission(Resource.USERS, Action.DELETE)
+@permission(Resource.USERS, Action.DELETE, expected=(Entities.USER, Entities.PAGE))
 def delete(
     key: str, **kwargs: Unpack[EntityContext[models.User | models.Page]]
 ) -> ResponseReturnValue:

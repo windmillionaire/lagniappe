@@ -56,6 +56,53 @@ def test_resource_only_permission_checks_the_resource_for_keyed_requests(monkeyp
 
 
 @pytest.mark.unit
+def test_permission_enforces_admin_resource_and_expected_kind(monkeypatch):
+    import importlib.util
+    from pathlib import Path
+
+    from flask import Flask
+    from werkzeug.exceptions import Forbidden, NotFound
+
+    import lagniappe
+    from lagniappe.core.definitions import Action, Resource
+    from lagniappe.core.entities import Entities
+
+    path = Path(lagniappe.__file__).parent / "web" / "auth.py"
+    spec = importlib.util.spec_from_file_location("isolated_web_auth_kind", path)
+    assert spec is not None and spec.loader is not None
+    auth = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(auth)
+
+    non_admin = permission_user(admin=False, permissions={"users": "DELETE"})
+    non_admin.has_permission = lambda resource, action: resource.allowed(action, user=non_admin)
+    admin = permission_user(admin=True)
+    admin.has_permission = lambda resource, action: resource.allowed(action, user=admin)
+    group = Entities.USER_GROUP(datastore.Entity(datastore.Key("models", "g1", project="p")))
+    page = Entities.PAGE(datastore.Entity(datastore.Key("instances", "p1", project="p")))
+    group.allowed = lambda action, user: True
+    page.allowed = lambda action, user: True
+
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_kw: (non_admin, group))
+
+    @auth.permission(Resource.USER_GROUPS, Action.DELETE, expected=Entities.USER_GROUP)
+    def delete_group(*, key, entity):
+        return entity
+
+    @auth.permission(Resource.USERS, Action.DELETE, expected=(Entities.USER, Entities.PAGE))
+    def delete_user_or_page(*, key, entity):
+        return entity
+
+    with Flask(__name__).test_request_context(method="DELETE"), pytest.raises(Forbidden):
+        delete_group(key="g1")
+
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_kw: (admin, page))
+    with Flask(__name__).test_request_context(method="DELETE"):
+        with pytest.raises(NotFound):
+            delete_group(key="p1")
+        assert delete_user_or_page(key="p1") is page
+
+
+@pytest.mark.unit
 def test_resource_allowed_direct_contract():
     """Direct contract for permission action ordering and resource gates."""
     from lagniappe.core.definitions import Action, Resource

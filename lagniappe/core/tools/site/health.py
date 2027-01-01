@@ -301,20 +301,27 @@ def repair_orphaned_group_references() -> dict[str, int]:
                 dead_hashes_found.update(row_dead_hashes)
                 candidate_rows.append(row)
         if candidate_rows:
+            # Snapshot raw restricted_to before Fetch.direct() triggers
+            # Groups.attach() -> RestrictedTo.materialize(), which pops deleted hashes.
+            raw_restricted_by_key = {
+                row.key: list(row.get("restricted_to") or ())
+                for row in candidate_rows
+                if row.key is not None
+            }
             loaded = Entities.fetch(*candidate_rows, request=Fetch.direct())
             for entity in loaded:
                 if not isinstance(entity, (Entities.PAGE, Entities.FORM)):
                     continue
-                stored = entity.properties.restricted_to.stored
+                raw_stored = raw_restricted_by_key.get(entity.key, [])
                 remaining_groups = [
                     member
                     for member in list(entity.properties.groups.value)
                     if member.key in valid_keys
                 ]
-                entity.groups = remaining_groups
-                admin_only = not remaining_groups and bool(stored)
-                entity.properties.restricted_to.materialize(
-                    admin_only=bool(admin_only or stored == ["admin"])
+                group_tools.repair_restricted_entity_groups(
+                    entity,
+                    raw_restricted_to=raw_stored,
+                    remaining_groups=remaining_groups,
                 )
                 to_save.append(entity)
                 repaired_entities += 1

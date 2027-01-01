@@ -35,6 +35,7 @@ if TYPE_CHECKING:
         Task,
         TaskHistory,
         User,
+        UserGroup,
     )
     from ..mixins.related import RelatedEntityListMixin
     from ..properties.page_related import PageUser
@@ -776,6 +777,54 @@ class CategoryDeleteMutation(StandardDeleteMutation["Category"]):
         collector.category_pages(entity)
 
 
+class GroupDeleteMutation(StandardDeleteMutation["UserGroup"]):
+    def collect(self, entity: UserGroup, collector: DeleteCollector) -> None:
+        collector.delete(entity)
+        if entity.key is None:
+            return
+        from lagniappe.core.tools import groups as group_tools
+
+        users, repaired_restricted, scrubbed_groups = group_tools.group_delete_repairs(
+            entity
+        )
+        for user in users:
+            collector.repair(
+                user,
+                "groups",
+                "permissions",
+                "requires",
+                "invalidate_cache",
+                "cache_invalidation_revision",
+                property_updates=("requires", "modified"),
+                reason="group-delete-user-unlink",
+            )
+        for target in repaired_restricted:
+            if getattr(target, "_permission_sources_changed", False):
+                target._reconcile_restrictions = True
+            props = (
+                ("groups", "restricted_to", "requires")
+                if target.entity_kind == "page"
+                else ("groups", "restricted_to")
+            )
+            updates = (
+                ("requires", "modified")
+                if target.entity_kind == "page"
+                else ("modified",)
+            )
+            collector.repair(
+                target,
+                *props,
+                property_updates=updates,
+                reason="group-delete-restriction-repair",
+            )
+        for other_group in scrubbed_groups:
+            collector.repair(
+                other_group,
+                "permissions",
+                reason="group-delete-permission-scrub",
+            )
+
+
 STANDARD_DELETE = StandardDeleteMutation()
 DELETE_PLANNERS = {
     "user": UserDeleteMutation(),
@@ -788,7 +837,7 @@ DELETE_PLANNERS = {
     "users": CategoryDeleteMutation(),
     "page": PageDeleteMutation(),
     "task": TaskDeleteMutation(),
-    "group": STANDARD_DELETE,
+    "group": GroupDeleteMutation(),
     "public_group": STANDARD_DELETE,
     "filter": STANDARD_DELETE,
     "task_history": TaskDeleteMutation(),
