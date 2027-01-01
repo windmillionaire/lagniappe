@@ -677,15 +677,21 @@ function isAssetMedia(pathname: string) {
 	return ASSET_MEDIA_PATH.test(pathname);
 }
 
+const ROOT_STATIC_FILE = /^\/[^/]+\.(?:css|js|mjs|wasm|map|json|txt|ico)$/;
+
 function isStatic(pathname: string) {
-	return (
-		pathname.startsWith("/fonts/") ||
-		pathname.startsWith("/images/") ||
-		pathname.startsWith("/chunks/") ||
-		pathname.startsWith("/pdfjs/") ||
-		pathname.startsWith("/offline") ||
-		/\.(css|js|mjs|wasm|map|json|txt|ico)(\?|$)/.test(pathname)
-	);
+	const path = pathname.split("?", 1)[0];
+	if (
+		path.startsWith("/fonts/") ||
+		path.startsWith("/images/") ||
+		path.startsWith("/chunks/") ||
+		path.startsWith("/pdfjs/") ||
+		path.startsWith("/offline") ||
+		path === "/l/speculation-rules.json"
+	) {
+		return true;
+	}
+	return path !== "/robots.txt" && ROOT_STATIC_FILE.test(path);
 }
 
 function isShareHomeNavigation(request: Request, pathname: string) {
