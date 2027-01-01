@@ -11,7 +11,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from config import SETTINGS
+import config
 from config.constants import RUNTIME_BUCKET_ROLES, RUNTIME_PROJECT_ROLES
 from config.secrets import (
     SECRETS_BACKEND_LOCAL,
@@ -58,7 +58,7 @@ CLOUD_BUILD_IDENTITY_RETRY_DELAYS = (2, 4, 8, 16)
 def _runtime_secret_contract() -> dict[str, str]:
     """Return the active runtime-secrets contract for hosted E2E setup."""
     try:
-        normalized = normalize_secrets_config(SETTINGS.APP)
+        normalized = normalize_secrets_config(config.SETTINGS.APP)
     except SecretsBackendError as error:
         raise HostedE2EError(str(error)) from error
     if normalized["SECRETS_BACKEND"] == SECRETS_BACKEND_SECRET_MANAGER:
