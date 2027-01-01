@@ -1463,3 +1463,165 @@ test("test_scatter_kpis_unshaded_dots_and_non_negative_best_fit_bounds", async (
 
 	view.destroy();
 });
+
+test("test_history_charts_reconciles_solo_category_on_window_update_and_scatter_single_point", async (t) => {
+	createBrowser(t, {
+		url: "https://example.test/tasks/task-solo/history/view",
+		html: "<section data-role='history-charts-host'></section>",
+	});
+
+	const columns = [
+		{
+			id: "completed_on",
+			title: "Completed",
+			ordering: "date",
+			kind: "builtin",
+			field_type: "date",
+		},
+		{
+			id: "f_sleep",
+			title: "Sleep",
+			ordering: "numeric",
+			kind: "form",
+			field_type: "number",
+		},
+		{
+			id: "f_energy",
+			title: "Energy",
+			ordering: "numeric",
+			kind: "form",
+			field_type: "number",
+		},
+		{
+			id: "f_phase",
+			title: "Phase",
+			ordering: "categorical",
+			kind: "form",
+			field_type: "select",
+		},
+	];
+
+	// SoloOnly has exactly 1 paired point, while Baseline has 3 paired points.
+	const rows = [
+		makeRow(0, "2026-10-05", { f_sleep: 8, f_energy: 9, f_phase: "SoloOnly" }),
+		makeRow(1, "2026-10-04", { f_sleep: 7, f_energy: 7, f_phase: "Baseline" }),
+		makeRow(2, "2026-10-03", { f_sleep: 6, f_energy: 5, f_phase: "Baseline" }),
+		makeRow(3, "2026-10-02", { f_sleep: 5, f_energy: 3, f_phase: "Baseline" }),
+	];
+
+	const { HistoryChartsPanel } = await import(
+		"../../src/script/widgets/charts/historyCharts.ts"
+	);
+	const host = document.querySelector("[data-role='history-charts-host']");
+	const panel = new HistoryChartsPanel({ host });
+	try {
+		panel.update({ columns, rows });
+		panel.setState({
+			metricId: "f_sleep",
+			compareMetricId: "f_energy",
+			compareView: "scatter",
+			groupById: "f_phase",
+		});
+
+		// 1. Soloing a single-point category shows honest null correlation (no fallback to all pairs)
+		const soloBtn = host.querySelector(
+			"button[data-role='chart-legend-toggle'][data-category='SoloOnly']",
+		);
+		assert.ok(soloBtn);
+		soloBtn.click();
+		assert.equal(panel._soloCategory, "SoloOnly");
+		const kpis = Array.from(host.querySelectorAll("[data-role='chart-kpi']"));
+		assert.ok(kpis[0].textContent.includes("—"));
+		assert.ok(kpis[0].textContent.includes("Need 2+ varying pairs"));
+		assert.ok(kpis[1].textContent.includes("1"));
+		assert.equal(
+			host.querySelector("[data-chart-layer='trendline']"),
+			null,
+			"scatter trendline must not fall back to un-soloed pairs",
+		);
+		assert.ok(
+			host
+				.querySelector("svg")
+				.getAttribute("aria-label")
+				.includes("1 pairs, —"),
+		);
+
+		// 2. Narrowing the window drops SoloOnly -> clears _soloCategory and un-dims remaining points
+		panel.update({ columns, rows: rows.slice(1) });
+		assert.equal(panel._soloCategory, null);
+		assert.equal(
+			host.querySelector(
+				"button[data-role='chart-legend-toggle'][aria-pressed='true']",
+			),
+			null,
+		);
+		assert.ok(
+			!host
+				.querySelector("[data-role='chart-legend']")
+				.textContent.includes("SoloOnly"),
+		);
+		assert.ok(
+			host.querySelector("[data-chart-layer='trendline']"),
+			"reconciled un-soloed scatter should render trendline for remaining pairs",
+		);
+
+		// 3. Stacked category bars also clear vanished _soloCategory (never trapped at zero height)
+		panel.update({ columns, rows });
+		panel.setState({
+			metricId: "f_phase",
+			compareMetricId: null,
+			groupById: null,
+			categoricalView: "weekly",
+		});
+		const barSoloBtn = host.querySelector(
+			"button[data-role='chart-legend-toggle'][data-category='SoloOnly']",
+		);
+		assert.ok(barSoloBtn);
+		barSoloBtn.click();
+		assert.equal(panel._soloCategory, "SoloOnly");
+
+		panel.update({ columns, rows: rows.slice(1) });
+		assert.equal(panel._soloCategory, null);
+		assert.ok(
+			host.querySelector("g[data-chart-bar='true'] [data-category='Baseline']"),
+			"remaining Baseline bars must stay visible after solo reconciliation",
+		);
+		assert.ok(
+			!host
+				.querySelector("[data-role='chart-legend']")
+				.textContent.includes("Showing SoloOnly"),
+		);
+
+		// 4. Metric/group reset in update() clears _soloCategory even if category label still exists
+		panel.update({ columns, rows });
+		panel.setState({
+			metricId: "f_sleep",
+			compareMetricId: null,
+			groupById: "f_phase",
+			groupStyle: "bands",
+		});
+		host
+			.querySelector(
+				"button[data-role='chart-legend-toggle'][data-category='Baseline']",
+			)
+			.click();
+		assert.equal(panel._soloCategory, "Baseline");
+		// Drop f_phase column so groupById resets to null
+		panel.update({
+			columns: columns.filter((col) => col.id !== "f_phase"),
+			rows: rows.map((row) => ({
+				...row,
+				values: { f_sleep: row.values.f_sleep, f_energy: row.values.f_energy },
+			})),
+		});
+		assert.equal(panel.state.groupById, null);
+		assert.equal(panel._soloCategory, null);
+		assert.ok(
+			!host
+				.querySelector("[data-role='chart-legend']")
+				.textContent.includes("Highlighting Baseline"),
+		);
+	} finally {
+		panel.destroy();
+	}
+});

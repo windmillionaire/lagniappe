@@ -434,6 +434,7 @@ export class HistoryChartsPanel {
 	_resizeRaf: number | null;
 	_destroyed: boolean;
 	_soloCategory: string | null;
+	_renderedCategoryLabels: Set<string>;
 	_goalEditorOpen: boolean;
 	_controlsEl: HTMLDivElement;
 	_metricHostEl: HTMLDivElement;
@@ -487,6 +488,7 @@ export class HistoryChartsPanel {
 		this._resizeRaf = null;
 		this._destroyed = false;
 		this._soloCategory = null;
+		this._renderedCategoryLabels = new Set();
 		this._goalEditorOpen = false;
 		this._gradientId = `lp-history-chart-area-${++gradientIdSeq}`;
 
@@ -591,11 +593,13 @@ export class HistoryChartsPanel {
 		this._metrics = getChartableMetrics(window.columns, window.rows);
 		this._groups = getGroupableDimensions(window.columns, window.rows);
 
+		let resetSolo = false;
 		const hasSelected =
 			this._state.metricId !== null &&
 			this._metrics.some((metric) => metric.id === this._state.metricId);
 		if (!hasSelected) {
 			this._state.metricId = pickDefaultMetricId(this._metrics, window.rows);
+			resetSolo = true;
 		}
 		if (
 			this._state.compareMetricId !== null &&
@@ -605,12 +609,17 @@ export class HistoryChartsPanel {
 				))
 		) {
 			this._state.compareMetricId = null;
+			resetSolo = true;
 		}
 		if (
 			this._state.groupById !== null &&
 			!this._groups.some((grp) => grp.id === this._state.groupById)
 		) {
 			this._state.groupById = null;
+			resetSolo = true;
+		}
+		if (resetSolo) {
+			this._soloCategory = null;
 		}
 
 		const rect = this._stageEl.getBoundingClientRect?.();
@@ -620,6 +629,13 @@ export class HistoryChartsPanel {
 
 		this._renderControls();
 		this._renderVisualization();
+		if (
+			this._soloCategory !== null &&
+			!this._renderedCategoryLabels.has(this._soloCategory)
+		) {
+			this._soloCategory = null;
+			this._renderVisualization();
+		}
 	}
 
 	setState(patch: Partial<HistoryChartsState>) {
@@ -1510,6 +1526,7 @@ export class HistoryChartsPanel {
 		items: readonly LegendCategoryItem[],
 	) {
 		for (const item of items) {
+			this._renderedCategoryLabels.add(item.label);
 			const isSolo = this._soloCategory === item.label;
 			const isDimmed = this._soloCategory !== null && !isSolo;
 			const btn = document.createElement("button");
@@ -1698,6 +1715,7 @@ export class HistoryChartsPanel {
 	}
 
 	_renderVisualization() {
+		this._renderedCategoryLabels.clear();
 		this._hideTooltip();
 		const metric = this._activeMetric();
 		const rows = this._window.rows;
@@ -4782,9 +4800,7 @@ export class HistoryChartsPanel {
 							resolveGroupLabel(p.groupLabel) === this._soloCategory,
 					)
 				: pairs;
-		const corr = computePearsonCorrelation(
-			activePairs.length >= 2 ? activePairs : pairs,
-		);
+		const corr = computePearsonCorrelation(activePairs);
 
 		let sumX = 0;
 		let sumY = 0;
@@ -4867,7 +4883,7 @@ export class HistoryChartsPanel {
 		const svg = svgEl("svg", {
 			viewBox: `0 0 ${width} ${height}`,
 			role: "img",
-			"aria-label": `Scatter plot of ${primary.title} vs ${compare.title}: ${pairs.length} pairs, ${formatCorrelationValue(corr)}`,
+			"aria-label": `Scatter plot of ${primary.title} vs ${compare.title}: ${activePairs.length} pairs, ${formatCorrelationValue(corr)}`,
 			class: STYLES.table.history.chartSvg,
 		});
 		svg.dataset.chartKind = "scatter";
