@@ -974,3 +974,156 @@ test("test_request_returns_friendly_offline_and_transient_network_errors", async
 	assert.equal(transientResult.ok, false);
 	assert.match(transientResult.error, /Could not reach the server/i);
 });
+
+test("test_request_preserves_http_status_across_error_paths_and_supports_manual_redirect", async (t) => {
+	createBrowser(t, {
+		url: "https://example.test/home",
+		html: `<input id="token" value="tok"><main>active main</main>`,
+	});
+	const main = document.querySelector("main");
+	const { request } = await esmock.strict(
+		"../../src/script/shared/request.ts",
+		{
+			"../../src/script/shared/errors.ts": {
+				captureNetworkError() {},
+			},
+		},
+	);
+	let nextResponse = () => new Response("nope", { status: 400 });
+	replace(t, globalThis, "fetch", async () => nextResponse());
+
+	// 1. Plain-text 403 preserves status and httpStatus.
+	nextResponse = () =>
+		new Response("Forbidden", {
+			status: 403,
+			headers: { "Content-Type": "text/plain" },
+		});
+	const textErr = await request.post("/deny", { a: 1 });
+	assert.equal(textErr.ok, false);
+	assert.equal(textErr.status, 403);
+	assert.equal(textErr.httpStatus, 403);
+
+	// 2. JSON null and invalid JSON preserve status and httpStatus.
+	nextResponse = () =>
+		new Response("null", {
+			status: 404,
+			headers: { "Content-Type": "application/json" },
+		});
+	const nullJson = await request.delete("/missing");
+	assert.equal(nullJson.ok, false);
+	assert.equal(nullJson.status, 404);
+	assert.equal(nullJson.httpStatus, 404);
+
+	nextResponse = () =>
+		new Response("{broken", {
+			status: 400,
+			headers: { "Content-Type": "application/json" },
+		});
+	const brokenJson = await request.put("/broken", {});
+	assert.equal(brokenJson.ok, false);
+	assert.equal(brokenJson.status, 400);
+	assert.equal(brokenJson.httpStatus, 400);
+
+	// 3. JSON error with payload status keeps payload status while exposing httpStatus.
+	nextResponse = () =>
+		new Response(JSON.stringify({ status: "running", error: "Busy" }), {
+			status: 409,
+			headers: { "Content-Type": "application/json" },
+		});
+	const payloadStatus = await request.post("/busy", {});
+	assert.equal(payloadStatus.ok, false);
+	assert.equal(payloadStatus.status, "running");
+	assert.equal(payloadStatus.httpStatus, 409);
+
+	// 4. HTML error with replaceErrorPage: false preserves status/httpStatus and leaves <main> intact.
+	nextResponse = () =>
+		new Response("<main>error body</main>", {
+			status: 403,
+			headers: {
+				"Content-Type": "text/html",
+				"X-Lagniappe-Error": "Error 403",
+			},
+		});
+	const htmlErr = await request.put(
+		"/forbidden",
+		{},
+		{ replaceErrorPage: false },
+	);
+	assert.equal(htmlErr.ok, false);
+	assert.equal(htmlErr.status, 403);
+	assert.equal(htmlErr.httpStatus, 403);
+	assert.equal(main.innerHTML, "active main");
+
+	// 5. HTML upload-overload friendly error still preserves status and httpStatus.
+	const uploadForm = new FormData();
+	uploadForm.append("assets", "file-placeholder");
+	nextResponse = () =>
+		new Response(
+			"<html>upstream connect error or disconnect/reset before headers</html>",
+			{
+				status: 503,
+				headers: {
+					"Content-Type": "text/html",
+					"X-Lagniappe-Error": "Error 503",
+				},
+			},
+		);
+	const overloadErr = await request.post("/upload", uploadForm, {
+		replaceErrorPage: false,
+	});
+	assert.equal(overloadErr.ok, false);
+	assert.equal(overloadErr.status, 503);
+	assert.equal(overloadErr.httpStatus, 503);
+	assert.equal(overloadErr.error, "Upload fewer files?");
+
+	// 6. autoRedirect: false returns redirect metadata instead of navigating/returning undefined.
+	let navigatedTo = null;
+	const origWindow = globalThis.window;
+	const fakeLocation = {
+		pathname: "/home",
+		get href() {
+			return navigatedTo ?? "https://example.test/home";
+		},
+		set href(value) {
+			navigatedTo = value;
+		},
+	};
+	replace(
+		t,
+		globalThis,
+		"window",
+		new Proxy(origWindow, {
+			get(target, prop) {
+				if (prop === "location") return fakeLocation;
+				const value = Reflect.get(target, prop, target);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		}),
+	);
+	nextResponse = () => {
+		const res = new Response("login page", {
+			status: 200,
+			headers: { "Content-Type": "text/html" },
+		});
+		Object.defineProperty(res, "redirected", { value: true });
+		Object.defineProperty(res, "url", {
+			value: "https://example.test/users/login",
+		});
+		return res;
+	};
+	const redirectResult = await request.post(
+		"/l/sync",
+		{},
+		{ autoRedirect: false },
+	);
+	assert.equal(redirectResult.ok, false);
+	assert.equal(redirectResult.status, 401);
+	assert.equal(redirectResult.httpStatus, 401);
+	assert.equal(redirectResult.redirect, "https://example.test/users/login");
+	assert.equal(navigatedTo, null);
+
+	// Default autoRedirect keeps interactive navigation behavior.
+	const defaultRedirect = await request.post("/l/sync", {});
+	assert.equal(defaultRedirect, undefined);
+	assert.equal(navigatedTo, "https://example.test/users/login");
+});

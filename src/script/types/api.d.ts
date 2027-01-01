@@ -22,6 +22,7 @@ export type ConflictKind =
 interface ResponseMetadata {
 	ok: boolean;
 	status?: number;
+	httpStatus?: number;
 	error?: string;
 	code?: string;
 	path?: string;

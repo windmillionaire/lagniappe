@@ -246,7 +246,8 @@ export class SyncManager {
 				const current = this.widgets[widget.syncId] ?? widget;
 				if (
 					current.readonly ||
-					(!this._widgetVisible(current) && !this._activating.has(widget.syncId))
+					(!this._widgetVisible(current) &&
+						!this._activating.has(widget.syncId))
 				)
 					return;
 				return this.sendUpdates(
@@ -869,9 +870,14 @@ export class SyncManager {
 				client_id: this.view.PollingCoordinator?.clientId,
 				updates: batch,
 			},
-			{ keepalive, headers: offlineHeaders(), replaceErrorPage: false },
+			{
+				keepalive,
+				headers: offlineHeaders(),
+				replaceErrorPage: false,
+				autoRedirect: false,
+			},
 		);
-		if (response?.ok === false) {
+		if (!response || response.ok === false) {
 			for (const update of batch) {
 				await this._writeSyncRecord(update, replayRecords?.get(update.sync_id));
 				this._checkpointRetries.add(update.sync_id);
@@ -880,6 +886,13 @@ export class SyncManager {
 					savingIds.delete(update.sync_id);
 					target(update.sync_id)?.setSaveState?.("error");
 				}
+			}
+			if (
+				response?.redirect &&
+				typeof window !== "undefined" &&
+				window.location
+			) {
+				window.location.href = response.redirect;
 			}
 			return response;
 		}

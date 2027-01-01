@@ -1317,3 +1317,121 @@ test("test_readonly_details_expand_and_sync_manager_emit_no_updates", async (t) 
 		manager.destroy();
 	}
 });
+
+test("test_sync_manager_persists_drained_edits_before_redirect_on_expired_session", async (t) => {
+	createBrowser(t, {
+		url: "https://example.test/pages/p",
+		html: `<input id="token" value="tok"><meta name="offline-owner" content="owner">`,
+	});
+	const events = [];
+	const origWindow = globalThis.window;
+	const fakeLocation = {
+		pathname: "/pages/p",
+		get href() {
+			return "https://example.test/pages/p";
+		},
+		set href(value) {
+			events.push(`redirect:${value}`);
+		},
+	};
+	replaceGlobal(
+		t,
+		"window",
+		new Proxy(origWindow, {
+			get(target, prop) {
+				if (prop === "location") return fakeLocation;
+				const value = Reflect.get(target, prop, target);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		}),
+	);
+	replaceGlobal(t, "indexedDB", { databases: async () => [] });
+	const origFetch = globalThis.fetch;
+	t.after(() => {
+		globalThis.fetch = origFetch;
+	});
+	globalThis.fetch = async () => {
+		const res = new Response("<html>login</html>", {
+			status: 200,
+			headers: { "Content-Type": "text/html" },
+		});
+		Object.defineProperty(res, "redirected", { value: true });
+		Object.defineProperty(res, "url", {
+			value: "https://example.test/users/login",
+		});
+		return res;
+	};
+
+	const persisted = [];
+	const { request } = await import("../../src/script/shared/request.ts");
+	const { SyncManager } = await esmock.strict(
+		"../../src/script/shared/sync.ts",
+		{
+			"../../src/script/shared/request.ts": { request },
+			"../../src/script/shared/offline.ts": {
+				deleteSyncRecord: async () => {},
+				deleteSyncRecords: async () => {},
+				getAllSyncRecords: async () => [],
+				getSyncRecord: async () => null,
+				updateSyncRecord: async (record) => {
+					await new Promise((resolve) => setTimeout(resolve, 10));
+					persisted.push(record);
+					events.push(`persisted:${record.sync_id}`);
+				},
+			},
+			"../../src/script/shared/utilities.ts": {
+				waitForAttribute: async () => undefined,
+			},
+		},
+	);
+
+	const saveStates = [];
+	const manager = new SyncManager({
+		online: true,
+		hidden: false,
+		components: {
+			p: {
+				key: "p",
+				visible: true,
+				widgets: {
+					doc: {
+						syncId: "p:document",
+						key: "p",
+						setSaveState: (state) => saveStates.push(state),
+					},
+				},
+			},
+		},
+		PollingCoordinator: {
+			clientId: "client-1",
+			subscribe: () => () => {},
+			get: () => null,
+			update() {},
+		},
+	}).init();
+	await manager.ready;
+
+	const response = await manager.sendUpdates(true, [
+		{
+			key: "p",
+			sync_id: "p:document",
+			generation: "g1",
+			revision: 1,
+			save: true,
+			ydoc: "ydoc-unsaved",
+			html: "<p>Important edit</p>",
+		},
+	]);
+
+	assert.equal(response?.ok, false);
+	assert.equal(response?.status, 401);
+	assert.equal(response?.redirect, "https://example.test/users/login");
+	assert.equal(persisted.length, 1);
+	assert.equal(persisted[0].ydoc, "ydoc-unsaved");
+	assert.deepEqual(events, [
+		"persisted:p:document",
+		"redirect:https://example.test/users/login",
+	]);
+	assert.deepEqual(saveStates, ["saving", "error"]);
+	manager.destroy();
+});

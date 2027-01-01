@@ -737,3 +737,113 @@ test("test_offline_queue_isolates_conflicts_and_permanent_4xx_while_preserving_r
 	);
 	queue.destroy();
 });
+
+test("test_offline_queue_with_real_request_isolates_html_403_without_wiping_main", async (t) => {
+	const dom = createBrowser(t, {
+		formData: "native",
+		url: "https://lagniappe.test/home",
+		html: `<input id="token" value="tok"><main>Active Workspace</main>`,
+	});
+	installIndexedDB(t, dom.window);
+	const owner = document.createElement("meta");
+	owner.name = "offline-owner";
+	owner.content = "real-req-owner";
+	document.head.append(owner);
+	const main = document.querySelector("main");
+
+	const origFetch = globalThis.fetch;
+	t.after(() => {
+		globalThis.fetch = origFetch;
+	});
+	const seen = [];
+	globalThis.fetch = async (url, init) => {
+		seen.push({ url, method: init?.method });
+		if (url === "/pages/forbidden") {
+			return new Response("<main>Access denied HTML</main>", {
+				status: 403,
+				headers: {
+					"Content-Type": "text/html",
+					"X-Lagniappe-Error": "Error 403",
+				},
+			});
+		}
+		if (url === "/pages/payload-status") {
+			return new Response(
+				JSON.stringify({ status: "failed", error: "Invalid state" }),
+				{
+					status: 400,
+					headers: { "Content-Type": "application/json" },
+				},
+			);
+		}
+		if (url === "/pages/plain-404") {
+			return new Response("Not found", {
+				status: 404,
+				headers: { "Content-Type": "text/plain" },
+			});
+		}
+		return new Response(JSON.stringify({ ok: true }), {
+			status: 200,
+			headers: { "Content-Type": "application/json" },
+		});
+	};
+
+	const { OfflineQueue } = await import(
+		"../../src/script/shared/offlineQueue.ts"
+	);
+	const queue = new OfflineQueue({ online: true, components: {} });
+	await queue.init();
+	await queue.queue({
+		id: "m-403",
+		kind: "page",
+		action: "delete",
+		method: "DELETE",
+		route: "/pages/forbidden",
+		target_key: "p-403",
+		created_at: 1,
+		fields: [],
+	});
+	await queue.queue({
+		id: "m-400",
+		kind: "page",
+		action: "update",
+		method: "PUT",
+		route: "/pages/payload-status",
+		target_key: "p-400",
+		created_at: 2,
+		fields: [],
+	});
+	await queue.queue({
+		id: "m-404",
+		kind: "note",
+		action: "create",
+		method: "POST",
+		route: "/pages/plain-404",
+		client_key: "offline:m-404",
+		created_at: 3,
+		fields: [],
+	});
+	await queue.queue({
+		id: "m-ok",
+		kind: "note",
+		action: "create",
+		method: "POST",
+		route: "/pages/ok",
+		client_key: "offline:m-ok",
+		created_at: 4,
+		fields: [],
+	});
+
+	assert.equal(await queue.replay(), 1);
+	assert.equal(main.innerHTML, "Active Workspace");
+	assert.deepEqual(
+		queue.records.map((r) => [r.id, r.conflict_state]),
+		[
+			["m-403", "error"],
+			["m-400", "error"],
+			["m-404", "error"],
+		],
+	);
+	assert.equal(seen.length, 4);
+	queue.destroy();
+});
