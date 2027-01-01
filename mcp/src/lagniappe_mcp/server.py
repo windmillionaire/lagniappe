@@ -87,6 +87,9 @@ _LOG_METHODS = {
     "notifications/initialized",
     "notifications/cancelled",
 }
+_EXECUTE_CAPABLE_TOOLS = frozenset(
+    {"submit_plan", "create_artifact", "update_artifact", "page_image"}
+)
 
 
 @dataclass(frozen=True)
@@ -351,7 +354,12 @@ class HostedAdapter(LagniappeAdapter):
                     cached = cache.lookup(execute=execute, digest=digest)
                     if cached is None:
                         await self._load_tools()
-                        if rest.metadata_verified and self.discovery is not None:
+                        verified_digest = rest.metadata_digest
+                        if (
+                            rest.metadata_verified
+                            and verified_digest
+                            and self.discovery is not None
+                        ):
                             published = self._published_metadata()
                             self._screen_metadata(
                                 self.config.api_key,
@@ -359,8 +367,14 @@ class HostedAdapter(LagniappeAdapter):
                                 published=published,
                             )
                             published_json = json.dumps(published, separators=(",", ":"))
+                            for key in [
+                                entry_key
+                                for entry_key, entry in cache.entries.items()
+                                if entry.digest != verified_digest
+                            ]:
+                                cache.entries.pop(key, None)
                             cache.entries[execute] = _ToolMetadata(
-                                digest,
+                                verified_digest,
                                 self.discovery,
                                 self.tools.copy(),
                                 published_json,
@@ -541,13 +555,6 @@ def create_app(
                 _reject_private_model_data(
                     tuple(item.data for item in result.media), bearer=proof
                 )
-            rest = cast(RequestREST, adapter.rest)
-            if (
-                adapter._cached_digest
-                and rest.metadata_digest
-                and rest.metadata_digest != adapter._cached_digest
-            ):
-                metadata_cache.invalidate(adapter._cached_digest)
             if params.name == "upload_files":
                 for item in (params.arguments or {}).get("files", []):
                     _reject_private_model_data(
@@ -611,6 +618,14 @@ def create_app(
                     "The remote adapter could not complete this call.",
                 )
             )
+        finally:
+            rest = cast(RequestREST, adapter.rest)
+            if (
+                adapter._cached_digest
+                and rest.metadata_digest
+                and rest.metadata_digest != adapter._cached_digest
+            ):
+                metadata_cache.invalidate(adapter._cached_digest)
 
     server = Server[dict[str, object]](
         "lagniappe",
@@ -825,10 +840,21 @@ def create_app(
                         if can_bypass_preflight and isinstance(params, dict)
                         else None
                     )
+                    raw_arguments = (
+                        params.get("arguments")
+                        if can_bypass_preflight and isinstance(params, dict)
+                        else None
+                    )
+                    uses_execute_args = (
+                        tool_name in _EXECUTE_CAPABLE_TOOLS
+                        and isinstance(raw_arguments, dict)
+                        and ("execute" in raw_arguments or "operation_id" in raw_arguments)
+                    )
                     warm = (
                         metadata_cache.warm_entry()
                         if tool_name is not None
                         and tool_name not in {"get_actor", "execute_plan"}
+                        and not uses_execute_args
                         else None
                     )
                     if warm is not None and tool_name in warm.tools:

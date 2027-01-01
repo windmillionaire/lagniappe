@@ -733,6 +733,263 @@ def test_warm_cache_skips_actor_preflight_enforces_revocation_and_evicts_on_drif
     asyncio.run(scenario())
 
 
+def test_warm_cache_handles_mixed_tiers_rollout_digests_and_output_validation_errors():
+    from lagniappe_mcp.limits import CONTRACT_VERSION_MAX
+
+    async def scenario():
+        requests, revoked = [], set()
+        async with _adapter(TOKEN_A, [], set()) as probe:
+            discovery, _, catalog_v1 = await probe.rest.startup()
+        catalog_v2 = {
+            **catalog_v1,
+            "tools": [
+                *catalog_v1["tools"],
+                {
+                    "name": "get_entities",
+                    "description": "Read multiple entities.",
+                    "input_schema": {
+                        "type": "object",
+                        "required": ["ids"],
+                        "properties": {
+                            "ids": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "additionalProperties": False,
+                    },
+                    "output_schema": {
+                        "type": "object",
+                        "required": ["results"],
+                        "properties": {
+                            "results": {"type": "array", "items": {"type": "object"}},
+                        },
+                        "additionalProperties": False,
+                    },
+                    "result_paths": {},
+                },
+            ],
+            "selected_count": 2,
+        }
+
+        def digest(doc):
+            wire = "\n".join(
+                json.dumps(part, sort_keys=True, separators=(",", ":"))
+                for part in (discovery, doc)
+            )
+            return sha256(wire.encode()).hexdigest()
+
+        current_catalog = catalog_v1
+        revision = digest(current_catalog)
+        bad_output = False
+        entity_digest_override = None
+
+        def receipt(plan_id="plan12345678"):
+            return {
+                "id": plan_id,
+                "status": "ready",
+                "preview_url": f"{CONFIG.issuer}/tools/api-plan/{plan_id}",
+                "review_url": f"{CONFIG.issuer}/tools/reports/{plan_id}",
+                "status_url": f"{CONFIG.issuer}/api/v1/plans/{plan_id}",
+                "contract_version": CONTRACT_VERSION_MAX,
+                "proposal_fingerprint": "f" * 64,
+                "execution": {"started": True},
+                "operation": {"id": "op-1", "status": "queued"},
+            }
+
+        def factory(token):
+            def upstream(request):
+                if request.url.path.endswith("/me"):
+                    actor = _actor(token)
+                    # TOKEN_A is standard; TOKEN_B can execute plans.
+                    actor["capabilities"]["execute_plan"] = token == TOKEN_B
+                    return httpx.Response(
+                        200, json=actor, headers={"X-Lagniappe-MCP-Metadata": revision}
+                    )
+                if request.url.path.endswith("/tools"):
+                    return httpx.Response(
+                        200,
+                        json=current_catalog,
+                        headers={"X-Lagniappe-MCP-Metadata": revision},
+                    )
+                if request.url.path.endswith("/tools/get_entity"):
+                    payload = (
+                        {"result": {"wrong_field": 1}}
+                        if bad_output
+                        else {"result": {"name": "Alice's record"}}
+                    )
+                    header_digest = entity_digest_override or revision
+                    return httpx.Response(
+                        200,
+                        json=payload,
+                        headers={"X-Lagniappe-MCP-Metadata": header_digest},
+                    )
+                if request.url.path.endswith("/plans/plan12345678/submit"):
+                    return httpx.Response(
+                        200,
+                        json=receipt(),
+                        headers={"X-Lagniappe-MCP-Metadata": revision},
+                    )
+                if request.url.path.endswith("/plans/plan12345678/artifacts"):
+                    return httpx.Response(
+                        200,
+                        json=receipt(),
+                        headers={"X-Lagniappe-MCP-Metadata": revision},
+                    )
+                if request.url.path.endswith("/plans/plan12345678/page-image"):
+                    return httpx.Response(
+                        200,
+                        json=receipt(),
+                        headers={"X-Lagniappe-MCP-Metadata": revision},
+                    )
+                return None
+
+            return _adapter(token, requests, revoked, upstream)
+
+        app = hosted.create_app(CONFIG, adapter_factory=factory)
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=CONFIG.origin,
+        ) as client:
+            # 1. Standard user warms entries[False] first.
+            listed = await _rpc(client, "tools/list", token=TOKEN_A)
+            assert listed.status_code == 200
+
+            # Privileged user's execute/operation_id calls on all 4 lifecycle tools
+            # force /api/v1/me preflight instead of hydrating entries[False].
+            execute_calls = (
+                (
+                    "submit_plan",
+                    {
+                        "plan_id": "plan12345678",
+                        "contract_version": CONTRACT_VERSION_MAX,
+                        "proposal": {"title": "Run"},
+                        "file_usage": [],
+                        "execute": True,
+                        "operation_id": "op-1",
+                    },
+                ),
+                (
+                    "create_artifact",
+                    {
+                        "plan_id": "plan12345678",
+                        "page": "hash:aabbccddeeff",
+                        "name": "Widget",
+                        "html": "<p>Hi</p>",
+                        "execute": True,
+                        "operation_id": "op-1",
+                    },
+                ),
+                (
+                    "update_artifact",
+                    {
+                        "plan_id": "plan12345678",
+                        "file": "hash:artifact1234",
+                        "html": "<p>Updated</p>",
+                        "execute": True,
+                        "operation_id": "op-1",
+                    },
+                ),
+                (
+                    "page_image",
+                    {
+                        "plan_id": "plan12345678",
+                        "operation": "add",
+                        "page": "hash:aabbccddeeff",
+                        "file": "hash:112233445566",
+                        "execute": True,
+                        "operation_id": "op-1",
+                    },
+                ),
+            )
+            for name, arguments in execute_calls:
+                requests.clear()
+                res = await _rpc(
+                    client,
+                    "tools/call",
+                    token=TOKEN_B,
+                    params={"name": name, "arguments": arguments},
+                )
+                assert res.status_code == 200
+                assert res.json()["result"]["isError"] is False, (name, res.text)
+                assert requests[0] == (TOKEN_B, "/api/v1/me")
+
+            # Non-execute lifecycle call still uses the warm-cache bypass.
+            requests.clear()
+            non_exec = await _rpc(
+                client,
+                "tools/call",
+                token=TOKEN_B,
+                params={
+                    "name": "submit_plan",
+                    "arguments": {
+                        "plan_id": "plan12345678",
+                        "contract_version": CONTRACT_VERSION_MAX,
+                        "proposal": {"title": "Review"},
+                        "file_usage": [],
+                    },
+                },
+            )
+            assert non_exec.status_code == 200
+            assert non_exec.json()["result"]["isError"] is False
+            assert requests == [(TOKEN_B, "/api/v1/plans/plan12345678/submit")]
+
+            # 2. Mixed-digest rollout: privileged user verifies catalog_v2 (D2),
+            # evicting entries[False] still holding catalog_v1 (D1).
+            current_catalog = catalog_v2
+            revision = digest(catalog_v2)
+            requests.clear()
+            refreshed_b = await _rpc(client, "tools/list", token=TOKEN_B)
+            assert refreshed_b.status_code == 200
+            assert any(
+                tool["name"] == "get_entities"
+                for tool in refreshed_b.json()["result"]["tools"]
+            )
+            # Warm read now serves D2 (get_entities exists) instead of stale D1.
+            requests.clear()
+            warm_read = await _rpc(
+                client,
+                "tools/call",
+                token=TOKEN_A,
+                params={"name": "get_entities", "arguments": {"ids": ["hash:0123456789ab"]}},
+            )
+            assert warm_read.status_code == 200
+            # Upstream mock returns 404 for get_entities, so we confirm it was NOT rejected
+            # locally as an unknown tool (which would have triggered a /api/v1/me fallback).
+            assert requests[0] == (TOKEN_A, "/api/v1/tools/get_entities")
+
+            # 3. 2xx response with new digest that fails output validation still evicts.
+            current_catalog = catalog_v1
+            revision = digest(catalog_v1)
+            await _rpc(client, "tools/list", token=TOKEN_A)
+            requests.clear()
+            bad_output = True
+            entity_digest_override = "d" * 64
+            failed_output = await _rpc(
+                client,
+                "tools/call",
+                token=TOKEN_A,
+                params={"name": "get_entity", "arguments": {"hash": "hash:0123456789ab"}},
+            )
+            assert failed_output.status_code == 200
+            assert failed_output.json()["result"]["isError"] is True
+            assert requests == [(TOKEN_A, "/api/v1/tools/get_entity")]
+
+            # Next call sees the evicted cache and preflights /api/v1/me + /api/v1/tools.
+            bad_output = False
+            entity_digest_override = None
+            requests.clear()
+            recovered = await _rpc(
+                client,
+                "tools/call",
+                token=TOKEN_A,
+                params={"name": "get_entity", "arguments": {"hash": "hash:0123456789ab"}},
+            )
+            assert recovered.status_code == 200
+            assert recovered.json()["result"]["isError"] is False
+            assert (TOKEN_A, "/api/v1/me") in requests
+            assert (TOKEN_A, "/api/v1/tools") in requests
+            assert (TOKEN_A, "/api/v1/tools/get_entity") in requests
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("version", ["2025-03-26", "2026-07-28"])
 def test_remote_catalog_and_calls_reuse_adapter_behavior_and_isolate_users(version):
     async def scenario():
