@@ -13,7 +13,6 @@ from pathlib import Path
 
 from config.constants import RUNTIME_BUCKET_ROLES, RUNTIME_PROJECT_ROLES
 from config.secrets import (
-    SECRETS_BACKEND_LOCAL,
     SECRETS_BACKEND_SECRET_MANAGER,
     SecretsBackendError,
     normalize_secrets_config,
@@ -67,13 +66,13 @@ def _runtime_secret_contract() -> dict[str, str]:
             "secrets_backend": SECRETS_BACKEND_SECRET_MANAGER,
             "runtime_secret_name": normalized["SECRETS_SECRET_NAME"],
         }
-    return {"secrets_backend": SECRETS_BACKEND_LOCAL}
+    return {}
 
 
 def _runtime_secret_name() -> str | None:
     """Return the configured runtime secret name when Secret Manager is active."""
     contract = _runtime_secret_contract()
-    if contract["secrets_backend"] == SECRETS_BACKEND_SECRET_MANAGER:
+    if contract.get("secrets_backend") == SECRETS_BACKEND_SECRET_MANAGER:
         return contract["runtime_secret_name"]
     return None
 
