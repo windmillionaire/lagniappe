@@ -228,7 +228,12 @@ test("test_recovery_renders_html_less_offline_ydoc_for_merged_and_delta_only_dra
 	branchB.destroy();
 
 	const merged = combineDrafts(
-		{ key: "page", sync_id: "page:document", ydoc: snapA, html: "<p>Alpha Shared</p>" },
+		{
+			key: "page",
+			sync_id: "page:document",
+			ydoc: snapA,
+			html: "<p>Alpha Shared</p>",
+		},
 		{
 			key: "page",
 			sync_id: "page:document",
@@ -265,7 +270,10 @@ test("test_recovery_renders_html_less_offline_ydoc_for_merged_and_delta_only_dra
 		},
 	};
 	const controller = new DocumentVersions(doc);
-	assert.equal(await controller.beforeSync({ ydoc: snapshot(remoteDoc) }), true);
+	assert.equal(
+		await controller.beforeSync({ ydoc: snapshot(remoteDoc) }),
+		true,
+	);
 	assert.equal(requests.length, 1);
 	assert.match(requests[0].payload.html, /Alpha/);
 	assert.match(requests[0].payload.html, /Shared/);
@@ -279,7 +287,10 @@ test("test_recovery_renders_html_less_offline_ydoc_for_merged_and_delta_only_dra
 		sync_id: "page:document",
 		ydoc: deltaOnlyYdoc,
 	};
-	assert.equal(await controller.beforeSync({ ydoc: snapshot(remoteDoc) }), true);
+	assert.equal(
+		await controller.beforeSync({ ydoc: snapshot(remoteDoc) }),
+		true,
+	);
 	assert.equal(requests.length, 1);
 	assert.equal(requests[0].payload.html, "<p>Delta only edit</p>");
 
@@ -309,11 +320,7 @@ test("test_collaborative_sync_snapshots_remote_and_offline_record_across_before_
 		const firstRemoteDoc = new Y.Doc();
 		const firstEditor = (
 			await import("../../src/script/elements/editor/editor.ts")
-		).collaborativeEditor(
-			document.createElement("div"),
-			firstRemoteDoc,
-			false,
-		);
+		).collaborativeEditor(document.createElement("div"), firstRemoteDoc, false);
 		firstEditor.commands.setContent("<p>First remote</p>");
 		const firstRemote = { mode: "snapshot", ydoc: snapshot(firstRemoteDoc) };
 		firstEditor.destroy();

@@ -549,11 +549,7 @@ export class CollaborativeDocument extends Widget<
 			this.fingerprint = remote.fingerprint;
 		}
 		if (offlineRecord?.ydoc) {
-			Y.applyUpdate(
-				this.ydoc,
-				base64ToUint8Array(offlineRecord.ydoc),
-				"local",
-			);
+			Y.applyUpdate(this.ydoc, base64ToUint8Array(offlineRecord.ydoc), "local");
 		}
 		if (this.offlineRecord === offlineRecord) this.offlineRecord = null;
 		for (const update of remote.updates ?? []) {
@@ -564,7 +560,9 @@ export class CollaborativeDocument extends Widget<
 					: undefined;
 			this.userManager?.remoteUpdate(
 				userHash,
-				"authors" in remote && userHash ? remote.authors?.[userHash] : undefined,
+				"authors" in remote && userHash
+					? remote.authors?.[userHash]
+					: undefined,
 			);
 			try {
 				Y.applyUpdate(this.ydoc, base64ToUint8Array(update.update), "remote");
