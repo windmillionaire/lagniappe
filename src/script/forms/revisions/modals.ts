@@ -1,5 +1,6 @@
 import { buttons } from "../../elements/buttons.ts";
 import { STYLES } from "../../generated/styles.mjs";
+import { captureError } from "../../shared/errors.ts";
 import { Modal } from "../../shared/modal.ts";
 import { createModalDialog } from "../../shared/modalShell.ts";
 import { request } from "../../shared/request.ts";
@@ -919,14 +920,26 @@ export class WholeFormRevisionModal extends Modal {
 		saved.className = STYLES.button.submit;
 		saved.textContent = "Use saved version";
 
-		retry.addEventListener("click", async () => {
-			await this.reconciler.resolveRevision(this.marker, "local");
-			await this.remove();
-		});
-		saved.addEventListener("click", async () => {
-			await this.reconciler.resolveRevision(this.marker, "server");
-			await this.remove();
-		});
+		let resolving = false;
+		const resolve = async (choice: "local" | "server") => {
+			if (resolving || retry.disabled || saved.disabled) return;
+			resolving = true;
+			retry.disabled = true;
+			saved.disabled = true;
+			try {
+				await this.reconciler.resolveRevision(this.marker, choice);
+				await this.remove();
+			} catch (error) {
+				captureError(error, this.marker);
+			} finally {
+				resolving = false;
+				if (retry.isConnected) retry.disabled = false;
+				if (saved.isConnected) saved.disabled = false;
+			}
+		};
+
+		retry.addEventListener("click", () => void resolve("local"));
+		saved.addEventListener("click", () => void resolve("server"));
 
 		await super.attach(modal, this.widget.component);
 		saved.focus();

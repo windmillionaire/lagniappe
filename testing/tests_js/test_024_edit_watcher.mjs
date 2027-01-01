@@ -671,3 +671,262 @@ test("test_reloaded_saved_form_does_not_cancel_different_queued_answers", async 
 	assert.equal(button.textContent, "Review values");
 	assert.equal(reconciler._state(marker).record, record);
 });
+
+test("test_edit_reconciler_serializes_resolution_and_guards_destroy_and_stale_conflicts", async (t) => {
+	replaceGlobal(t, "document", { activeElement: null });
+	const makeMarkerAndWidget = (route = "/form-x") => {
+		const button = {
+			textContent: "Review values",
+			disabled: false,
+			isConnected: true,
+			removeAttribute() {},
+			setAttribute() {},
+		};
+		const message = { textContent: "" };
+		const marker = {
+			isConnected: true,
+			dataset: { visible: "true", editedRoute: route },
+			querySelector(selector) {
+				return selector === "[data-role='edited-reset']" ? button : message;
+			},
+			closest() {
+				return null;
+			},
+		};
+		const widget = {
+			key: "form-x",
+			schema: [{ id: "summary", type: "input" }],
+			submission: { summary: "local" },
+			revisionBaseline: "local",
+			revisionSnapshot: () => "local",
+			canApplyRevision: () => true,
+			extractRemoteSnapshot: (response) => response.snapshot,
+			projectLocalSnapshot: (_response, local) => local.response.snapshot,
+			buildLocalRevision: (response) => ({ response }),
+			commitRevisionBaseline() {},
+			target: {
+				isConnected: true,
+				querySelector: () => marker,
+				contains: () => false,
+			},
+		};
+		widget.component = { active: widget };
+		marker.closest = (selector) =>
+			selector === "form[data-widget]" ? { _lp_widget: widget } : null;
+		return { marker, button, widget };
+	};
+
+	// 1. Double-click / concurrent resolveRevision executes only once.
+	const cancelCalls = [];
+	const commits = [];
+	const cancelGate = Promise.withResolvers();
+	const { EditReconciler } = await loadEditOwners({
+		request: { get: async () => ({ ok: true, unchanged: true }) },
+	});
+	const view = {
+		_destroyed: false,
+		addFlash() {},
+		offlineQueue: {
+			async cancel(id) {
+				cancelCalls.push(id);
+				await cancelGate.promise;
+			},
+			async rebaseSubmit() {
+				return false;
+			},
+			async replay() {},
+		},
+	};
+	const reconciler = new EditReconciler(view);
+	const firstCase = makeMarkerAndWidget();
+	firstCase.widget.prepareRevision = async () => () => commits.push("server");
+	reconciler._setConflict(firstCase.marker, firstCase.widget, {
+		kind: "reset",
+		response: { ok: true, snapshot: "saved-1" },
+		fingerprint: "fp-1",
+		modified: "m-1",
+		record: { id: "rec-1", target_key: "form-x" },
+		remoteSnapshot: "saved-1",
+		schemaChanged: false,
+		autofillOnly: false,
+		message: "Changed",
+	});
+	const p1 = reconciler.resolveRevision(firstCase.marker, "server");
+	const p2 = reconciler.resolveRevision(firstCase.marker, "server");
+	assert.equal(await p2, false, "concurrent resolveRevision is ignored");
+	assert.deepEqual(cancelCalls, ["rec-1"]);
+	cancelGate.resolve();
+	assert.equal(await p1, true);
+	assert.deepEqual(commits, ["server"]);
+
+	// 2. Superseded conflict during prepareRevision aborts commit.
+	const secondCase = makeMarkerAndWidget();
+	const prepareGate = Promise.withResolvers();
+	let staleCommitted = false;
+	secondCase.widget.prepareRevision = async () => {
+		await prepareGate.promise;
+		return () => {
+			staleCommitted = true;
+		};
+	};
+	reconciler._setConflict(secondCase.marker, secondCase.widget, {
+		kind: "reset",
+		response: { ok: true, snapshot: "saved-1" },
+		fingerprint: "fp-1",
+		modified: "m-1",
+		record: null,
+		remoteSnapshot: "saved-1",
+		schemaChanged: false,
+		autofillOnly: false,
+		message: "Changed",
+	});
+	const staleResolve = reconciler.resolveRevision(secondCase.marker, "server");
+	reconciler._setConflict(secondCase.marker, secondCase.widget, {
+		kind: "review",
+		response: { ok: true, snapshot: "saved-2" },
+		fingerprint: "fp-2",
+		modified: "m-2",
+		record: null,
+		remoteSnapshot: "saved-2",
+		schemaChanged: false,
+		autofillOnly: false,
+		message: "Newer change",
+	});
+	prepareGate.resolve();
+	assert.equal(await staleResolve, false);
+	assert.equal(staleCommitted, false);
+
+	// 3. View destroy during _activateAction refresh GET skips modal and button mutation.
+	const refreshGate = Promise.withResolvers();
+	const modalInits = [];
+	const { EditReconciler: ModalGuardedReconciler } = await esmock.strict(
+		"../../src/script/forms/revisions/reconciler.ts",
+		{
+			"../../src/script/shared/errors.ts": {
+				captureError(error) {
+					throw error;
+				},
+			},
+			"../../src/script/shared/request.ts": {
+				request: { get: () => refreshGate.promise },
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: async (cb) => cb(),
+			},
+			"../../src/script/shared/utilities.ts": { areEqual },
+			"../../src/script/forms/representation.ts": { incompatibleSchema },
+			"../../src/script/forms/revisions/modals.ts": {
+				FormRevisionModal: class {
+					async init() {
+						modalInits.push("form");
+						return true;
+					}
+				},
+				WholeFormRevisionModal: class {
+					async init() {
+						modalInits.push("whole");
+					}
+				},
+			},
+		},
+	);
+	const destroyView = { _destroyed: false, addFlash() {} };
+	const destroyReconciler = new ModalGuardedReconciler(destroyView);
+	const thirdCase = makeMarkerAndWidget();
+	thirdCase.button.textContent = "Original";
+	destroyReconciler._setConflict(thirdCase.marker, thirdCase.widget, {
+		kind: "review",
+		response: { ok: true, snapshot: "saved-1" },
+		fingerprint: "fp-1",
+		modified: "m-1",
+		record: null,
+		remoteSnapshot: "saved-1",
+		schemaChanged: false,
+		autofillOnly: false,
+		message: "Changed",
+	});
+	const activatePromise = destroyReconciler._activateAction(
+		thirdCase.marker,
+		thirdCase.button,
+		{ refresh: true },
+	);
+	destroyView._destroyed = true;
+	destroyReconciler.destroy();
+	const textAtDestroy = thirdCase.button.textContent;
+	const disabledAtDestroy = thirdCase.button.disabled;
+	refreshGate.resolve({ ok: true, unchanged: true });
+	await activatePromise;
+	assert.deepEqual(modalInits, []);
+	assert.equal(thirdCase.button.textContent, textAtDestroy);
+	assert.equal(thirdCase.button.disabled, disabledAtDestroy);
+
+	// 4. stageConflict aborts when view is destroyed during probeRunner.active.
+	const probeGate = Promise.withResolvers();
+	const stageView = { _destroyed: false, addFlash() {} };
+	const stageReconciler = new EditReconciler(stageView);
+	const fourthCase = makeMarkerAndWidget();
+	stageReconciler._slot(fourthCase.marker).probeRunner = {
+		active: probeGate.promise,
+		destroy() {},
+	};
+	const stagePromise = stageReconciler.stageConflict(fourthCase.widget, {
+		response: { conflict: true, schema: [], submission: {} },
+	});
+	stageView._destroyed = true;
+	probeGate.resolve();
+	assert.equal(await stagePromise, false);
+});
+
+test("test_whole_form_revision_modal_disables_buttons_and_resets_in_finally", async (t) => {
+	const { createBrowser } = await import("../utility/js/environment.mjs");
+	createBrowser(t, { html: "<div lp-edited-marker></div>" });
+	const captured = [];
+	const { WholeFormRevisionModal } = await esmock.strict(
+		"../../src/script/forms/revisions/modals.ts",
+		{
+			"../../src/script/shared/errors.ts": {
+				captureError: (error) => captured.push(error),
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (cb) => {
+					cb();
+					return Promise.resolve(true);
+				},
+			},
+		},
+	);
+	const resolveGate = Promise.withResolvers();
+	let calls = 0;
+	const marker = document.querySelector("[lp-edited-marker]");
+	const modal = new WholeFormRevisionModal(
+		{
+			view: { kind: "page" },
+			_state: () => ({}),
+			resolveRevision: async () => {
+				calls += 1;
+				return resolveGate.promise;
+			},
+		},
+		marker,
+		{ kind: "page", target: document.createElement("form") },
+	);
+	await modal.init();
+	const dialog = document.querySelector("dialog#modal");
+	const [retry, saved] = Array.from(dialog.querySelectorAll("button")).filter(
+		(btn) => btn.getAttribute("lp-control") !== "close",
+	);
+	retry.click();
+	saved.click();
+	assert.equal(calls, 1, "double click while resolving is ignored");
+	assert.equal(retry.disabled, true);
+	assert.equal(saved.disabled, true);
+
+	resolveGate.reject(new Error("boom"));
+	await new Promise((resolve) => setImmediate(resolve));
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(captured.length, 1);
+	assert.equal(captured[0].message, "boom");
+	assert.equal(retry.disabled, false);
+	assert.equal(saved.disabled, false);
+	modal.destroy();
+});
