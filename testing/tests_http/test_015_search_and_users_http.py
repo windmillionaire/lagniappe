@@ -884,3 +884,206 @@ def test_curated_help_triggers_exist_and_all_topics_resolve():
     assert "navigation" in topics()
     for topic_id in topics():
         assert get_topic(topic_id).id == topic_id
+
+
+def test_users_create_validates_groups_and_page_ownership(
+    monkeypatch: pytest.MonkeyPatch,
+    authenticated_http_client,
+):
+    from lagniappe.core.entities import index as entity_index
+    from lagniappe.core.tools.auth import references as auth_references
+    from lagniappe.web.routes.users import main as users_main
+
+    creator = _make_user(
+        monkeypatch,
+        entity_id=701,
+        name="Delegated Creator",
+        email="creator@example.test",
+        permissions={"users": "CREATE", "models": "EDIT"},
+    )
+    admin = _make_user(
+        monkeypatch,
+        entity_id=702,
+        name="Admin Creator",
+        email="admin-creator@example.test",
+        admin=True,
+    )
+    priv_row = datastore.Entity(key=_make_key("models", 710))
+    priv_row.update(
+        {"type": "group", "name": "Admins", "hash": "privgrp", "permissions": {"models": "DELETE"}}
+    )
+    privileged_group = Entities.USER_GROUP(priv_row)
+
+    pub_row = datastore.Entity(key=_make_key("models", 711))
+    pub_row.update({"type": "public_group", "name": "public", "hash": "pubgrp"})
+    public_group = Entities.PUBLIC_GROUP(pub_row)
+
+    existing_owner = _make_user(
+        monkeypatch,
+        entity_id=703,
+        name="Victim",
+        email="victim@example.test",
+    )
+    owned_row = datastore.Entity(key=_make_key("instances", 720))
+    owned_row.update({"type": "page", "name": "Victim Page", "hash": "victimp", "user": existing_owner.key})
+    owned_page = Entities.PAGE(owned_row)
+
+    restricted_row = datastore.Entity(key=_make_key("instances", 721))
+    restricted_row.update(
+        {"type": "page", "name": "Restricted Page", "hash": "restrp", "restricted_to": ["admin"]}
+    )
+    restricted_page = Entities.PAGE(restricted_row)
+
+    unowned_row = datastore.Entity(key=_make_key("instances", 722))
+    unowned_row.update({"type": "page", "name": "Unowned Page", "hash": "unownedp"})
+    unowned_page = Entities.PAGE(unowned_row)
+    unowned_page.properties.form._value = None
+    unowned_page.properties.categories._value = []
+    unowned_page.properties.model._value = None
+    restricted_page.properties.form._value = None
+    owned_page.properties.form._value = None
+
+    by_key = {
+        entity.key: entity
+        for entity in (
+            privileged_group,
+            public_group,
+            owned_page,
+            restricted_page,
+            unowned_page,
+        )
+    }
+
+    def fake_fetch(*identifiers, **_kw):
+        found = []
+        for ident in identifiers:
+            key = database_get.datastore_key(ident)
+            if key in by_key:
+                found.append(by_key[key])
+        return found
+
+    monkeypatch.setattr(auth_references.Entities, "fetch", fake_fetch)
+    monkeypatch.setattr(database_get, "user", lambda _email: None)
+    monkeypatch.setattr(entity_index, "UserIndex", lambda: SimpleNamespace())
+    monkeypatch.setattr(
+        users_main.responses,
+        "rows",
+        lambda new_user, _idx: ({"groups": [g.hash for g in new_user.groups], "page": new_user.page.hash}, 200),
+    )
+    saved_users = []
+    monkeypatch.setattr(
+        Entities.USER,
+        "save",
+        lambda self, *_a, **_kw: saved_users.append(self),
+    )
+    users_model_row = datastore.Entity(key=_make_key("models", 799))
+    users_model_row.update({"type": "users", "name": "Users", "hash": "users", "reserved": True})
+    users_model = Entities.USERS(users_model_row)
+    monkeypatch.setattr(Entities.USERS, "get", classmethod(lambda cls: users_model))
+    new_user_key = _make_key("users", 750)
+    monkeypatch.setattr(
+        "lagniappe.core.entities.entity.database_utility.create_key",
+        lambda *_a, **_kw: new_user_key,
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.entities.entity.database_utility.create_entity",
+        lambda key, **_kw: datastore.Entity(key=key),
+    )
+    monkeypatch.setattr(database_get, "entity", lambda _k: None)
+
+    # Non-admin holding delegable users:CREATE cannot attach groups.
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *_a, **_kw: (creator, None))
+    creator_client = authenticated_http_client(creator)
+    headers = _csrf_headers(creator_client)
+    resp_group = creator_client.post(
+        "/users/create",
+        data={
+            "name": "Escalated",
+            "email": "esc@example.test",
+            "group": privileged_group.urlsafe_key,
+        },
+        headers=headers,
+    )
+    assert resp_group.status_code == 403
+
+    # Non-admin cannot hijack another user's page or attach a restricted page.
+    resp_owned = creator_client.post(
+        "/users/create",
+        data={
+            "name": "Hijack",
+            "email": "hijack@example.test",
+            "page": owned_page.urlsafe_key,
+        },
+        headers=headers,
+    )
+    assert resp_owned.status_code == 422
+    assert owned_page.db["user"] == existing_owner.key
+
+    resp_restricted = creator_client.post(
+        "/users/create",
+        data={
+            "name": "Restricted",
+            "email": "restr@example.test",
+            "page": restricted_page.urlsafe_key,
+        },
+        headers=headers,
+    )
+    assert resp_restricted.status_code == 422
+
+    # Admin cannot attach an already-owned page, wrong-kind group, or PublicGroup.
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *_a, **_kw: (admin, None))
+    admin_client = authenticated_http_client(admin)
+    admin_headers = _csrf_headers(admin_client)
+    assert (
+        admin_client.post(
+            "/users/create",
+            data={
+                "name": "Admin Hijack",
+                "email": "ahijack@example.test",
+                "page": owned_page.urlsafe_key,
+            },
+            headers=admin_headers,
+        ).status_code
+        == 422
+    )
+    assert (
+        admin_client.post(
+            "/users/create",
+            data={
+                "name": "Bad Group",
+                "email": "badgrp@example.test",
+                "group": unowned_page.urlsafe_key,
+            },
+            headers=admin_headers,
+        ).status_code
+        == 422
+    )
+    assert (
+        admin_client.post(
+            "/users/create",
+            data={
+                "name": "Public Group",
+                "email": "pubgrp@example.test",
+                "group": public_group.urlsafe_key,
+            },
+            headers=admin_headers,
+        ).status_code
+        == 422
+    )
+    assert not saved_users
+
+    # Admin can still adopt an unowned page and assign a valid UserGroup.
+    created_resp = admin_client.post(
+        "/users/create",
+        data={
+            "name": "Valid User",
+            "email": "valid@example.test",
+            "page": unowned_page.urlsafe_key,
+            "group": privileged_group.urlsafe_key,
+        },
+        headers=admin_headers,
+    )
+    assert created_resp.status_code == 200, created_resp.get_data(as_text=True)
+    assert created_resp.get_json() == {"groups": ["privgrp"], "page": "unownedp"}
+    assert len(saved_users) == 1
+    assert saved_users[0].page is unowned_page

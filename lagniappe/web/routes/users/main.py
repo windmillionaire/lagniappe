@@ -14,10 +14,12 @@ from flask import abort, request
 from flask_login import current_user
 
 from lagniappe import CONFIG
+from lagniappe.core import exceptions
 from lagniappe.core.entities import Entities, index
-from lagniappe.core.definitions import Action, Fetch, Resource
+from lagniappe.core.definitions import Action, Resource
+from lagniappe.core.tools.auth.references import SubmittedReferenceResolver
 from lagniappe.core.tools.services import identity_platform
-from lagniappe.web.auth import permission
+from lagniappe.web.auth import authenticated_user, permission
 from lagniappe.web.pagination import pagination_options
 from lagniappe.web import responses
 
@@ -45,15 +47,33 @@ def user_data(request: Request) -> UserCreationData:
     if "ai_access" in request.form and not current_user.is_admin:
         abort(403)
 
+    actor = authenticated_user()
+    group_keys = [group_key for group_key in request.form.getlist("group") if group_key]
+    if group_keys and not actor.is_admin:
+        abort(403)
+
     selected_page = request.form.get("page")
-    page = Entities.fetch_one(selected_page, request=Fetch.direct()) if selected_page else None
-    if page is not None and not isinstance(page, Entities.PAGE):
-        raise ValueError("Selected page is unavailable.")
+    resolver = SubmittedReferenceResolver(actor, selected_page, *group_keys)
+    page = resolver.one(
+        selected_page,
+        expected=Entities.PAGE,
+        action=Action.EDIT,
+        predicate=lambda candidate: (
+            candidate.db.get("user") is None
+            and (actor.is_admin or not candidate.restricted_to)
+        ),
+    )
+    groups = resolver.many(
+        group_keys,
+        expected=Entities.USER_GROUP,
+        action=Action.VIEW,
+        predicate=lambda group: group.entity_kind == "group",
+    )
     data: UserCreationData = {
         "name": request.form.get("name"),
         "email": request.form.get("email"),
         "page": page,
-        "groups": [Entities.USER_GROUP(g) for g in request.form.getlist("group") if g],
+        "groups": groups,
     }
     if "ai_access" in request.form:
         data["ai_access"] = request.form.get("ai_access")
@@ -85,7 +105,7 @@ def create() -> ResponseReturnValue:
             user_data(request),
             adopt_public=current_user.is_admin,
         )
-    except (TypeError, ValueError) as error:
+    except (exceptions.ValidationError, TypeError, ValueError) as error:
         return responses.error(str(error))
 
     new_user.save()

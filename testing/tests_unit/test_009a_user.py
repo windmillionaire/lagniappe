@@ -300,9 +300,29 @@ def test_user_groups_reject_invalid_relation_inputs():
     with pytest.raises(ValueError, match="Value must have a key"):
         user.properties.groups.remove(SimpleNamespace())
 
+    non_group = TestEntities.get("PAGE", {"name": "Not A Group", "hash": "not-a-group"})
+    with pytest.raises(ValueError, match="Value must be a user group"):
+        user.groups = [non_group]
+
+    with pytest.raises(ValueError, match="Value must be a user group"):
+        user.properties.groups.add(non_group)
+
     assert user.groups == [group]
     assert user.db["groups"] == ["keep-group"]
     user.properties.permissions.create.assert_not_called()
+
+
+@pytest.mark.unit
+def test_user_page_refuses_to_overwrite_existing_owner():
+    owner = TestEntities.get("USER", {"name": "Owner", "hash": "page-owner-1"})
+    intruder = TestEntities.get("USER", {"name": "Intruder", "hash": "page-owner-2"})
+    page = TestEntities.get("PAGE", {"name": "Owned Page", "hash": "owned-page-1"})
+    page.user = owner
+
+    with pytest.raises(ValueError, match="already assigned to another user"):
+        intruder.page = page
+
+    assert page.db["user"] == owner.key
 
 
 @pytest.mark.unit
