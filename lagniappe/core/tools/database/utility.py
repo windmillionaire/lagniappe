@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from copy import copy
+from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, cast
 
@@ -160,6 +161,356 @@ class Fingerprint(Enum, metaclass=DefaultEnum):
 
 
 DATASTORE_BATCH_LIMIT = 500
+UNGUARDED_LEAF_DELETE_KINDS = frozenset(
+    {"task_history", "file", "note", "mention_marker", "message"}
+)
+
+
+@dataclass(frozen=True)
+class GuardedMutationUnit:
+    """One atomic guarded Datastore transaction bounded by DATASTORE_BATCH_LIMIT."""
+
+    writes: tuple[tuple[DomainEntity, tuple[str, ...] | None], ...] = ()
+    deletes: tuple[DomainEntity, ...] = ()
+    guards: tuple[tuple[Key, Mapping[str, object] | None], ...] = ()
+
+
+def _dedupe_guards(
+    guards: Iterable[tuple[Key, Mapping[str, object] | None]],
+) -> tuple[tuple[Key, Mapping[str, object] | None], ...]:
+    unique: list[tuple[Key, Mapping[str, object] | None]] = []
+    by_key: dict[Key, list[Mapping[str, object] | None]] = {}
+    for key, expected in guards:
+        seen = by_key.setdefault(key, [])
+        if any(
+            type(existing) is type(expected) and existing == expected
+            for existing in seen
+        ):
+            continue
+        seen.append(expected)
+        unique.append((key, expected))
+    return tuple(unique)
+
+
+def _entity_key(entity: DomainEntity) -> Key:
+    key = entity.key
+    if key is None:
+        raise ValueError("A guarded mutation entity requires a Datastore key.")
+    return key
+
+
+def _entity_kind_name(entity: DomainEntity) -> str | None:
+    kind = getattr(entity, "entity_kind", None)
+    if isinstance(kind, str) and kind:
+        return kind
+    raw_type = entity.db.get("type")
+    return raw_type if isinstance(raw_type, str) and raw_type else None
+
+
+def _write_fingerprint_names(entity: DomainEntity, mask: tuple[str, ...] | None) -> frozenset[str]:
+    if not _advances_site_fingerprint(entity, mask):
+        return frozenset()
+    names: set[str] = set()
+    raw_type = entity.db.get("type")
+    if isinstance(raw_type, str) and (name := Fingerprint[raw_type].value):
+        names.add(name)
+    if (
+        (mask is None or "restricted_to" in mask)
+        and raw_type in {"page", "form"}
+        and getattr(entity, "_permission_sources_changed", False)
+        and (task_name := Fingerprint["task"].value)
+    ):
+        names.add(task_name)
+    return frozenset(names)
+
+
+def _delete_fingerprint_names(entity: DomainEntity) -> frozenset[str]:
+    if not _advances_site_fingerprint(entity, None):
+        return frozenset()
+    raw_type = entity.db.get("type")
+    if isinstance(raw_type, str) and (name := Fingerprint[raw_type].value):
+        return frozenset((name,))
+    return frozenset()
+
+
+def _fingerprints_for_operations(
+    writes: Sequence[tuple[DomainEntity, tuple[str, ...] | None]],
+    deletes: Sequence[DomainEntity],
+) -> list[Entity]:
+    fingerprint_entities = [
+        entity.db for entity, mask in writes if _advances_site_fingerprint(entity, mask)
+    ]
+    fingerprint_entities.extend(
+        entity.db for entity in deletes if _advances_site_fingerprint(entity, None)
+    )
+    if any(
+        (mask is None or "restricted_to" in mask)
+        and entity.db.get("type") in {"page", "form"}
+        and getattr(entity, "_permission_sources_changed", False)
+        for entity, mask in writes
+    ):
+        # One collection invalidation replaces a write to every affected Task.
+        fingerprint_entities.append({"type": "task"})
+    return (
+        update_site_fingerprints(*fingerprint_entities) if fingerprint_entities else []
+    )
+
+
+def _pack_guarded_items(
+    items: Sequence[
+        tuple[
+            tuple[tuple[DomainEntity, tuple[str, ...] | None], ...],
+            tuple[DomainEntity, ...],
+            frozenset[str],
+        ]
+    ],
+    *,
+    guards_for: Iterable[tuple[Key, Mapping[str, object] | None]],
+    guard_keys_by_item: Sequence[set[Key]] | None = None,
+    shared_guards: tuple[tuple[Key, Mapping[str, object] | None], ...] = (),
+    guards_by_key: Mapping[Key, tuple[tuple[Key, Mapping[str, object] | None], ...]] | None = None,
+    limit: int = DATASTORE_BATCH_LIMIT,
+) -> list[GuardedMutationUnit]:
+    """Pack indivisible write/delete items into guarded units within ``limit``."""
+    if not items:
+        return []
+    static_guards = tuple(guards_for)
+    keyed_guards = guards_by_key or {}
+    units: list[GuardedMutationUnit] = []
+    chunk_writes: list[tuple[DomainEntity, tuple[str, ...] | None]] = []
+    chunk_deletes: list[DomainEntity] = []
+    chunk_fps: set[str] = set()
+    chunk_guard_keys: set[Key] = set()
+
+    def flush() -> None:
+        if not chunk_writes and not chunk_deletes:
+            return
+        if static_guards:
+            unit_guards = static_guards
+        else:
+            collected: list[tuple[Key, Mapping[str, object] | None]] = []
+            for key in chunk_guard_keys:
+                collected.extend(keyed_guards.get(key, ()))
+            collected.extend(shared_guards)
+            unit_guards = _dedupe_guards(collected)
+        units.append(
+            GuardedMutationUnit(
+                writes=tuple(chunk_writes),
+                deletes=tuple(chunk_deletes),
+                guards=unit_guards,
+            )
+        )
+        chunk_writes.clear()
+        chunk_deletes.clear()
+        chunk_fps.clear()
+        chunk_guard_keys.clear()
+
+    for idx, (item_writes, item_deletes, item_fps) in enumerate(items):
+        item_ops = len(item_writes) + len(item_deletes)
+        if item_ops + len(item_fps) > limit:
+            raise ValueError(
+                f"Atomic guarded mutation unit has {item_ops + len(item_fps)} mutations; "
+                f"limit is {limit}."
+            )
+        next_fps = chunk_fps | item_fps
+        if (chunk_writes or chunk_deletes) and (
+            len(chunk_writes) + len(chunk_deletes) + item_ops + len(next_fps) > limit
+        ):
+            flush()
+        chunk_writes.extend(item_writes)
+        chunk_deletes.extend(item_deletes)
+        chunk_fps.update(item_fps)
+        if guard_keys_by_item is not None:
+            chunk_guard_keys.update(guard_keys_by_item[idx])
+    flush()
+    return units
+
+
+def _validate_write_masks(
+    writes: Sequence[tuple[DomainEntity, tuple[str, ...] | None]],
+) -> None:
+    for entity, mask in writes:
+        if mask == ():
+            raise ValueError("Property-masked writes require at least one property")
+        if mask is not None and getattr(entity.key, "is_partial", False):
+            raise ValueError("Property-masked writes require a complete entity key")
+
+
+def plan_guarded_mutation_units(
+    writes: Sequence[tuple[DomainEntity, tuple[str, ...] | None]],
+    guards: Iterable[tuple[Key, Mapping[str, object] | None]],
+    *,
+    deletes: Sequence[DomainEntity] = (),
+    limit: int = DATASTORE_BATCH_LIMIT,
+) -> list[GuardedMutationUnit]:
+    """Split guarded writes and deletes into dependency-safe transactions <= ``limit``.
+
+    When everything fits in one Datastore commit (counting site fingerprints),
+    returns a single atomic unit. Otherwise:
+    - unguarded leaf deletes run first (checking all guards) so parents remain
+      discoverable on partial failure and conflicts abort before parent deletes;
+    - non-archive writes run next with their own guards plus unmutated/form-delete guards;
+    - non-form deletes run next with their own guards plus unmutated/form-delete guards;
+    - each deleted Form runs last, paired atomically with its FormHistory write(s).
+    """
+    deduped_guards = _dedupe_guards(guards)
+    guard_keys = {key for key, _expected in deduped_guards}
+    all_fps: set[str] = set()
+    for entity, mask in writes:
+        all_fps.update(_write_fingerprint_names(entity, mask))
+    for entity in deletes:
+        all_fps.update(_delete_fingerprint_names(entity))
+    if len(writes) + len(deletes) + len(all_fps) <= limit:
+        return [
+            GuardedMutationUnit(
+                writes=tuple(writes),
+                deletes=tuple(deletes),
+                guards=deduped_guards,
+            )
+        ]
+
+    form_deletes = [entity for entity in deletes if _entity_kind_name(entity) == "form"]
+    form_delete_keys = {_entity_key(entity) for entity in form_deletes}
+    paired_history_by_form: dict[Key, list[tuple[DomainEntity, tuple[str, ...] | None]]] = {
+        _entity_key(entity): [] for entity in form_deletes
+    }
+    remaining_writes: list[tuple[DomainEntity, tuple[str, ...] | None]] = []
+    for entry in writes:
+        entity, _mask = entry
+        if _entity_kind_name(entity) == "form_history":
+            target_form_key = entity.db.get("form")
+            if not isinstance(target_form_key, Key) or target_form_key not in paired_history_by_form:
+                parent_key = getattr(entity.key, "parent", None)
+                target_form_key = (
+                    parent_key
+                    if isinstance(parent_key, Key) and parent_key in paired_history_by_form
+                    else None
+                )
+            if target_form_key is not None and target_form_key in paired_history_by_form:
+                paired_history_by_form[target_form_key].append(entry)
+                continue
+        remaining_writes.append(entry)
+
+    leaf_deletes: list[DomainEntity] = []
+    parent_deletes: list[DomainEntity] = []
+    for entity in deletes:
+        entity_key = _entity_key(entity)
+        if entity_key in form_delete_keys:
+            continue
+        if _entity_kind_name(entity) in UNGUARDED_LEAF_DELETE_KINDS and entity_key not in guard_keys:
+            leaf_deletes.append(entity)
+        else:
+            parent_deletes.append(entity)
+
+    guards_by_key: dict[Key, list[tuple[Key, Mapping[str, object] | None]]] = {}
+    for guard in deduped_guards:
+        guards_by_key.setdefault(guard[0], []).append(guard)
+    frozen_guards_by_key = {
+        key: tuple(items) for key, items in guards_by_key.items()
+    }
+    mutated_keys = {_entity_key(entity) for entity, _mask in writes} | {
+        _entity_key(entity) for entity in deletes
+    }
+    unmutated_guards = tuple(
+        guard for guard in deduped_guards if guard[0] not in mutated_keys
+    )
+    form_delete_guards = tuple(
+        guard for guard in deduped_guards if guard[0] in form_delete_keys
+    )
+    parent_delete_keys = {_entity_key(entity) for entity in parent_deletes}
+    parent_delete_guards = tuple(
+        guard for guard in deduped_guards if guard[0] in parent_delete_keys
+    )
+    phase_b1_shared_guards = _dedupe_guards(
+        (*unmutated_guards, *parent_delete_guards, *form_delete_guards)
+    )
+    phase_b2_shared_guards = _dedupe_guards((*unmutated_guards, *form_delete_guards))
+
+    units: list[GuardedMutationUnit] = []
+    # Phase A: leaf deletes check every guard (nothing mutated yet) before removing children.
+    leaf_items = [
+        ((), (entity,), _delete_fingerprint_names(entity)) for entity in leaf_deletes
+    ]
+    units.extend(
+        _pack_guarded_items(
+            leaf_items,
+            guards_for=deduped_guards,
+            limit=limit,
+        )
+    )
+
+    # Phase B1: non-archive writes with self-guards plus unmutated and deleted-form guards.
+    write_items = [
+        (((entity, mask),), (), _write_fingerprint_names(entity, mask))
+        for entity, mask in remaining_writes
+    ]
+    write_guard_keys = [{_entity_key(entity)} for entity, _mask in remaining_writes]
+    units.extend(
+        _pack_guarded_items(
+            write_items,
+            guards_for=(),
+            guard_keys_by_item=write_guard_keys,
+            shared_guards=phase_b1_shared_guards,
+            guards_by_key=frozen_guards_by_key,
+            limit=limit,
+        )
+    )
+
+    # Phase B2: non-form deletes with self-guards plus unmutated and deleted-form guards.
+    parent_items = [
+        ((), (entity,), _delete_fingerprint_names(entity)) for entity in parent_deletes
+    ]
+    parent_guard_keys = [{_entity_key(entity)} for entity in parent_deletes]
+    units.extend(
+        _pack_guarded_items(
+            parent_items,
+            guards_for=(),
+            guard_keys_by_item=parent_guard_keys,
+            shared_guards=phase_b2_shared_guards,
+            guards_by_key=frozen_guards_by_key,
+            limit=limit,
+        )
+    )
+
+    # Phase C: each deleted Form stays atomically paired with its FormHistory write(s).
+    form_items = []
+    form_guard_keys: list[set[Key]] = []
+    for form in form_deletes:
+        form_key = _entity_key(form)
+        histories = tuple(paired_history_by_form.get(form_key, ()))
+        fps = set(_delete_fingerprint_names(form))
+        keys: set[Key] = {form_key}
+        for history, mask in histories:
+            fps.update(_write_fingerprint_names(history, mask))
+            keys.add(_entity_key(history))
+        form_items.append((histories, (form,), frozenset(fps)))
+        form_guard_keys.append(keys)
+    units.extend(
+        _pack_guarded_items(
+            form_items,
+            guards_for=(),
+            guard_keys_by_item=form_guard_keys,
+            shared_guards=unmutated_guards,
+            guards_by_key=frozen_guards_by_key,
+            limit=limit,
+        )
+    )
+    return units
+
+
+def save_guarded_mutation_units(units: Sequence[GuardedMutationUnit]) -> None:
+    """Commit pre-planned atomic guarded transaction units in order."""
+    for unit in units:
+        if not unit.writes and not unit.deletes:
+            continue
+        _validate_write_masks(unit.writes)
+        fingerprints = _fingerprints_for_operations(unit.writes, unit.deletes)
+        _save_guarded_mutations(
+            unit.writes,
+            fingerprints,
+            unit.guards,
+            deletes=unit.deletes,
+        )
 
 
 def _put_multi_chunked(rows: Sequence[object]) -> None:
@@ -248,31 +599,12 @@ def save_mutations(
     if not writes and not deletes:
         return
 
-    for entity, mask in writes:
-        if mask == ():
-            raise ValueError("Property-masked writes require at least one property")
-        if mask is not None and getattr(entity.key, "is_partial", False):
-            raise ValueError("Property-masked writes require a complete entity key")
+    _validate_write_masks(writes)
 
-    fingerprint_entities = [
-        entity.db for entity, mask in writes if _advances_site_fingerprint(entity, mask)
-    ]
-    fingerprint_entities.extend(
-        entity.db for entity in deletes if _advances_site_fingerprint(entity, None)
-    )
-    if any(
-        (mask is None or "restricted_to" in mask)
-        and entity.db.get("type") in {"page", "form"}
-        and getattr(entity, "_permission_sources_changed", False)
-        for entity, mask in writes
-    ):
-        # One collection invalidation replaces a write to every affected Task.
-        fingerprint_entities.append({"type": "task"})
-    fingerprints = (
-        update_site_fingerprints(*fingerprint_entities) if fingerprint_entities else []
-    )
     if guards:
-        return _save_guarded_mutations(writes, fingerprints, guards, deletes=deletes)
+        units = plan_guarded_mutation_units(writes, guards, deletes=deletes)
+        return save_guarded_mutation_units(units)
+    fingerprints = _fingerprints_for_operations(writes, deletes)
     operations: list[tuple[str, object, tuple[str, ...] | None]] = [
         ("write", entity.db, mask) for entity, mask in writes
     ]
@@ -291,6 +623,12 @@ def save_mutations(
 
 @retry_aborted
 def _save_guarded_mutations(writes, fingerprints, guards, *, deletes=()):
+    total = len(writes) + len(fingerprints) + len(deletes)
+    if total > DATASTORE_BATCH_LIMIT:
+        raise ValueError(
+            f"Guarded Datastore transaction has {total} mutations; "
+            f"limit is {DATASTORE_BATCH_LIMIT}."
+        )
     with DATA.datastore.transaction() as transaction:
         guarded_pages = check_mutation_guards(transaction, guards)
         for entity, mask in writes:

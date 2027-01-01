@@ -99,7 +99,10 @@ def recovery(monkeypatch, request):
     owner = Entity(key)
     owner["assets"] = json.dumps({"document": {"path": name, "generation": "7"}})
     database = SimpleNamespace(
-        project=key.project, database="", get=Mock(return_value=owner), put_multi=Mock()
+        project=key.project,
+        database="",
+        get_multi=Mock(return_value=[owner]),
+        put_multi=Mock(),
     )
     catalog = {}
     context = SimpleNamespace(
@@ -153,7 +156,9 @@ def test_capture_and_restore_select_recorded_generations(recovery):
     assert restore["sourceGeneration"] == restore["ifSourceGenerationMatch"] == "1"
     assert "ifGenerationMatch" not in restore
     assert recovery.live == {7: b"saved", 8: b"newer", 9: b"saved"}
-    recovery.database.get.assert_called_once_with(recovery.key)
+    recovery.database.get_multi.assert_called_once()
+    [lookup_keys] = recovery.database.get_multi.call_args.args
+    assert len(lookup_keys) == 1 and lookup_keys[0].flat_path == recovery.key.flat_path
     recovery.database.put_multi.assert_called_once()
     [owner] = recovery.database.put_multi.call_args.args[0]
     assert owner.key.flat_path == recovery.key.flat_path

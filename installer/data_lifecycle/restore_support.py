@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import NotRequired, TypedDict, cast
 from .provider import ProviderContext
 from .staging import _query_pages as _restore_query_pages
@@ -37,6 +37,7 @@ from .provider import (
 
 
 RESTORE_NORMALIZE_PAGE_SIZE = 250
+DATASTORE_BATCH_LIMIT = 500
 SERIALIZED_REFERENCE_PROPERTIES = frozenset({"submission", "default_submission"})
 DEFERRED_JOB_CONTROL_ID = "deferred-jobs-control"
 class RestorePlan(TypedDict):
@@ -708,6 +709,64 @@ def _bind_entities_to_client_database(client, entities):
     return entities
 
 
+def _get_multi_chunked(
+    client: Client,
+    keys: Iterable[Key],
+    *,
+    chunk_size: int = DATASTORE_BATCH_LIMIT,
+) -> list[Entity]:
+    """Fetch Datastore entities in bounded batches."""
+    if chunk_size < 1 or chunk_size > DATASTORE_BATCH_LIMIT:
+        raise ValueError(f"chunk_size must be between 1 and {DATASTORE_BATCH_LIMIT}")
+    key_list = list(keys)
+    if not key_list:
+        return []
+    if len(key_list) <= chunk_size:
+        return list(client.get_multi(key_list))
+    rows: list[Entity] = []
+    for offset in range(0, len(key_list), chunk_size):
+        rows.extend(client.get_multi(key_list[offset : offset + chunk_size]))
+    return rows
+
+
+def _put_multi_chunked(
+    client: Client,
+    entities: Iterable[Entity],
+    *,
+    chunk_size: int = DATASTORE_BATCH_LIMIT,
+) -> None:
+    """Write Datastore entities in batches within the 500-entity limit."""
+    if chunk_size < 1 or chunk_size > DATASTORE_BATCH_LIMIT:
+        raise ValueError(f"chunk_size must be between 1 and {DATASTORE_BATCH_LIMIT}")
+    entity_list = list(entities)
+    if not entity_list:
+        return
+    if len(entity_list) <= chunk_size:
+        client.put_multi(entity_list)
+        return
+    for offset in range(0, len(entity_list), chunk_size):
+        client.put_multi(entity_list[offset : offset + chunk_size])
+
+
+def _delete_multi_chunked(
+    client: Client,
+    keys: Iterable[Key],
+    *,
+    chunk_size: int = DATASTORE_BATCH_LIMIT,
+) -> None:
+    """Delete Datastore keys in batches within the 500-entity limit."""
+    if chunk_size < 1 or chunk_size > DATASTORE_BATCH_LIMIT:
+        raise ValueError(f"chunk_size must be between 1 and {DATASTORE_BATCH_LIMIT}")
+    key_list = list(keys)
+    if not key_list:
+        return
+    if len(key_list) <= chunk_size:
+        client.delete_multi(key_list)
+        return
+    for offset in range(0, len(key_list), chunk_size):
+        client.delete_multi(key_list[offset : offset + chunk_size])
+
+
 def normalize_restored_database(
     client: Client,
     *,
@@ -761,11 +820,12 @@ def normalize_restored_database(
                     keys = [entity.key for entity in page]
                     counts["entities_scanned"] += len(keys)
                     if keys:
-                        client.delete_multi(
+                        _delete_multi_chunked(
+                            client,
                             [
                                 _bind_key_to_client_database(client, key)
                                 for key in keys
-                            ]
+                            ],
                         )
                         counts["deferred_records_deleted"] += len(keys)
                 continue
@@ -794,16 +854,18 @@ def normalize_restored_database(
                     if any(changed.values()):
                         writes.append(entity)
                 if deletes:
-                    client.delete_multi(
+                    _delete_multi_chunked(
+                        client,
                         [
                             _bind_key_to_client_database(client, key)
                             for key in deletes
-                        ]
+                        ],
                     )
                     counts["deferred_records_deleted"] += len(deletes)
                 if writes:
-                    client.put_multi(
-                        _bind_entities_to_client_database(client, writes)
+                    _put_multi_chunked(
+                        client,
+                        _bind_entities_to_client_database(client, writes),
                     )
                     counts["entities_written"] += len(writes)
     return counts

@@ -826,3 +826,152 @@ def test_save_mutations_and_delete_entities_chunk_batches_at_500(monkeypatch):
 
     utility.save_raw(*(SimpleNamespace(key=e.key) for e in entities))
     assert put_multi_sizes == [500, 500, 120]
+
+
+@pytest.mark.unit
+def test_guarded_mutations_chunk_within_500_preserving_form_archive_and_leaf_order(
+    monkeypatch,
+):
+    from lagniappe.core.exceptions import MutationConflict
+
+    tx_log: list[dict[str, object]] = []
+    rows_by_key: dict[Key, dict[str, object]] = {}
+
+    class FakeTx:
+        def __init__(self):
+            self.writes: list[Key] = []
+            self.fps: list[Key] = []
+            self.deletes: list[Key] = []
+            self.guard_keys: list[Key] = []
+
+        def put(self, row):
+            key = row.key
+            if key.kind == "site":
+                self.fps.append(key)
+            else:
+                self.writes.append(key)
+
+        def delete(self, key):
+            self.deletes.append(key)
+
+    def make_tx():
+        tx = FakeTx()
+
+        class _Ctx:
+            def __enter__(self):
+                return tx
+
+            def __exit__(self, exc_type, *_exc):
+                if exc_type is None:
+                    tx_log.append(
+                        {
+                            "writes": list(tx.writes),
+                            "fps": list(tx.fps),
+                            "deletes": list(tx.deletes),
+                            "guards": list(tx.guard_keys),
+                            "total": len(tx.writes) + len(tx.fps) + len(tx.deletes),
+                        }
+                    )
+                return False
+
+        return _Ctx()
+
+    def get_multi(keys, missing=None, transaction=None):
+        found = []
+        for k in keys:
+            if transaction is not None:
+                transaction.guard_keys.append(k)
+            if k in rows_by_key:
+                row = Entity(k)
+                row.update(rows_by_key[k])
+                found.append(row)
+            elif missing is not None:
+                missing.append(k)
+        return found
+
+    def make_entity_obj(kind: str, name: str, *, entity_type: str | None = None, parent=None, **data):
+        k = Key(kind, name, parent=parent, project="unit")
+        row = Entity(k)
+        row.update(type=entity_type or kind, **data)
+        rows_by_key[k] = dict(row)
+        return SimpleNamespace(key=k, entity_kind=entity_type or kind, db=row)
+
+    monkeypatch.setattr(
+        utility,
+        "DATA",
+        SimpleNamespace(
+            datastore=SimpleNamespace(
+                transaction=make_tx,
+                get_multi=get_multi,
+                key=lambda *parts: Key(*parts, project="unit"),
+                entity=lambda key: Entity(key),
+            )
+        ),
+    )
+    monkeypatch.setattr(utility, "_put_mutation", lambda tx, row, _mask: tx.put(row))
+
+    form = make_entity_obj("models", "form-1", entity_type="form", generation=0)
+    archive = make_entity_obj(
+        "history", "hist-1", entity_type="form_history", parent=form.key, form=form.key
+    )
+    survivor = make_entity_obj("instances", "survivor-1", entity_type="page")
+    pages = [
+        make_entity_obj("instances", f"page-{i}", entity_type="page")
+        for i in range(510)
+    ]
+    leaves = [
+        make_entity_obj("files", f"file-{i}", entity_type="file")
+        for i in range(520)
+    ]
+    guards = [
+        (form.key, utility.ExactEntityState(dict(form.db))),
+        (survivor.key, {"type": "page"}),
+    ]
+
+    utility.save_mutations(
+        [(survivor, None), (archive, None)],
+        guards=guards,
+        deletes=[*pages, *leaves, form],
+    )
+
+    assert len(tx_log) >= 5
+    # Every transaction stays strictly within Datastore's 500-entity mutation limit.
+    assert all(entry["total"] <= 500 for entry in tx_log)
+    # Leaves delete before parents, writes before parent deletes, and Form+FormHistory last.
+    first_leaf_idx = next(
+        idx for idx, entry in enumerate(tx_log) if any(k.kind == "files" for k in entry["deletes"])
+    )
+    write_idx = next(
+        idx for idx, entry in enumerate(tx_log) if survivor.key in entry["writes"]
+    )
+    first_parent_idx = next(
+        idx for idx, entry in enumerate(tx_log) if any(k.kind == "instances" for k in entry["deletes"])
+    )
+    form_idx = next(
+        idx for idx, entry in enumerate(tx_log) if form.key in entry["deletes"]
+    )
+    assert first_leaf_idx < write_idx < first_parent_idx < form_idx
+    # Form deletion and its FormHistory archive commit in the exact same transaction.
+    assert archive.key in tx_log[form_idx]["writes"]
+    assert form.key in tx_log[form_idx]["guards"]
+    assert survivor.key not in tx_log[form_idx]["guards"]
+    # Every leaf batch checked guards before deleting leaves.
+    for entry in tx_log[:write_idx]:
+        assert form.key in entry["guards"]
+        assert survivor.key in entry["guards"]
+
+    # Direct _save_guarded_mutations enforces the 500-entity cap as well.
+    oversized = [make_entity_obj("instances", f"over-{i}", entity_type="page") for i in range(501)]
+    with pytest.raises(ValueError, match="limit is 500"):
+        utility._save_guarded_mutations([(e, None) for e in oversized], [], guards)
+
+    # Guard conflict aborts before deleting a single leaf.
+    tx_log.clear()
+    rows_by_key[form.key]["generation"] = 99
+    with pytest.raises(MutationConflict):
+        utility.save_mutations(
+            [(survivor, None), (archive, None)],
+            guards=guards,
+            deletes=[*pages, *leaves, form],
+        )
+    assert tx_log == []
