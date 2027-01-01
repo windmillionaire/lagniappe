@@ -193,6 +193,7 @@ export class BaseUpload extends Widget {
 	declare directUploads: DirectUploadRecord[];
 	declare directUploadSignature: string | null;
 	declare directUploadSelectionSignature: string | null;
+	declare _selectionEpoch: number;
 
 	constructor(attributes?: UploadAttributes) {
 		super(attributes ?? {});
@@ -203,6 +204,7 @@ export class BaseUpload extends Widget {
 		this.directUploads = [];
 		this.directUploadSignature = null;
 		this.directUploadSelectionSignature = null;
+		this._selectionEpoch = 0;
 	}
 
 	async init() {
@@ -212,6 +214,7 @@ export class BaseUpload extends Widget {
 			},
 		);
 		await this.form.init();
+		if (this._destroyed) return;
 
 		if (this.readonly) {
 			this.dropzone?.menuButton?.remove();
@@ -339,6 +342,7 @@ export class BaseUpload extends Widget {
 	}
 
 	clearDirectUploads() {
+		this._selectionEpoch += 1;
 		this.directUploads = [];
 		this.directUploadSignature = null;
 		this.directUploadSelectionSignature = null;
@@ -378,6 +382,7 @@ export class BaseUpload extends Widget {
 	}
 
 	async prepareSubmit({ route = null }: { route?: string | null } = {}) {
+		if (this._destroyed) return false;
 		const files = Array.from(this.fileInput?.element?.files || []);
 		if (!files.length) {
 			this.clearDirectUploads();
@@ -400,6 +405,12 @@ export class BaseUpload extends Widget {
 			return false;
 		}
 
+		const epoch = this._selectionEpoch;
+		const isStale = () =>
+			this._destroyed ||
+			this._selectionEpoch !== epoch ||
+			this.currentFileSignature() !== signature;
+
 		const reusable =
 			this.directUploadSelectionSignature === signature
 				? new Map(
@@ -410,6 +421,7 @@ export class BaseUpload extends Widget {
 		let activeFile: File | null = null;
 		try {
 			for (const [index, file] of files.entries()) {
+				if (isStale()) return false;
 				if (!file.size) continue;
 				activeFile = file;
 				const fileSignature = this._directUploadFileSignature(file, index);
@@ -423,14 +435,17 @@ export class BaseUpload extends Widget {
 					file,
 					inputName: this.inputName,
 				});
+				if (isStale()) return false;
 				const metadata = await directUpload.upload({
 					file,
 					sessionUrl: session.session_url,
 					chunkSize: session.chunk_size,
 					onProgress: (loaded, total) => {
+						if (isStale()) return;
 						this._updateDirectUploadProgress(file, loaded, total);
 					},
 				});
+				if (isStale()) return false;
 				completed.push({
 					_fileSignature: fileSignature,
 					token: session.token,
@@ -443,6 +458,7 @@ export class BaseUpload extends Widget {
 				});
 			}
 		} catch {
+			if (isStale()) return false;
 			this.directUploads = completed;
 			this.directUploadSignature = null;
 			this.directUploadSelectionSignature = signature;
@@ -458,6 +474,7 @@ export class BaseUpload extends Widget {
 			return false;
 		}
 
+		if (isStale()) return false;
 		this.directUploads = completed;
 		this.directUploadSignature = signature;
 		this.directUploadSelectionSignature = signature;
@@ -465,6 +482,7 @@ export class BaseUpload extends Widget {
 	}
 
 	async _processNewFile(file: File, options: FileSelectionOptions = {}) {
+		if (this._destroyed) return;
 		const source = options.source || "unknown";
 		const existingCount =
 			this.multiple && options.preserveExisting !== false
@@ -490,12 +508,15 @@ export class BaseUpload extends Widget {
 		}
 		let processed = file;
 		if (this.uploadType === "image") {
+			const imageEpoch = this._selectionEpoch;
 			try {
 				processed = await this._processImage(file);
 			} catch (error) {
+				if (this._destroyed || this._selectionEpoch !== imageEpoch) return;
 				this.showError(PROCESS_NEW_FILE_ERROR(error));
 				return;
 			}
+			if (this._destroyed || this._selectionEpoch !== imageEpoch) return;
 		}
 
 		const dataTransfer = new DataTransfer();
@@ -507,6 +528,7 @@ export class BaseUpload extends Widget {
 		dataTransfer.items.add(processed);
 		this.fileInput.element.files = dataTransfer.files;
 		this.clearDirectUploads();
+		const attachedEpoch = this._selectionEpoch;
 		this.uploadMenu?.create();
 
 		this.hideError();
@@ -526,6 +548,7 @@ export class BaseUpload extends Widget {
 		} else {
 			this.applyDefaultAttachUI(processed, context);
 		}
+		if (this._destroyed || this._selectionEpoch !== attachedEpoch) return;
 		this.onFileAttached(processed, context);
 	}
 
@@ -557,6 +580,7 @@ export class BaseUpload extends Widget {
 
 		let preserveExisting = options.preserveExisting;
 		for (const file of selected) {
+			if (this._destroyed) return;
 			await this._processNewFile(file, {
 				...options,
 				preserveExisting: preserveExisting,
@@ -718,6 +742,7 @@ export class BaseUpload extends Widget {
 	}
 
 	destroy() {
+		this._selectionEpoch += 1;
 		this.uploadMenu?.destroy();
 		this.form?.destroy();
 		super.destroy();

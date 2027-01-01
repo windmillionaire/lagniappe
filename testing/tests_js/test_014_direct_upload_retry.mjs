@@ -586,3 +586,113 @@ test("test_image_resize_preserves_retina_diagrams_transparency_and_steps_down_hu
 		}
 	}
 });
+
+test("test_base_upload_prepare_submit_drops_stale_selection_and_destroyed_results", async (t) => {
+	const { BaseUpload, directUpload, errors } = await setupBaseUpload(t);
+	const fileA = new File(["aaaa"], "a.txt", {
+		type: "text/plain",
+		lastModified: 1,
+	});
+	const fileB = new File(["bbbb"], "b.txt", {
+		type: "text/plain",
+		lastModified: 2,
+	});
+	const firstSession = Promise.withResolvers();
+	const secondSession = Promise.withResolvers();
+	const sessions = [firstSession, secondSession];
+
+	directUpload.createSession = async () => sessions.shift().promise;
+	directUpload.upload = async ({ file }) => ({
+		generation: "1",
+		name: `tmp/${file.name}`,
+	});
+
+	const instance = new BaseUpload({});
+	instance.inputName = "upload";
+	instance.route = "/files/upload";
+	instance.fileInput = { element: { files: [fileA] } };
+	instance.showError = (message) => errors.push(message);
+
+	// 1. Replacing selection during prepareSubmit drops stale directUploads metadata.
+	const staleRun = instance.prepareSubmit();
+	instance.fileInput.element.files = [fileB];
+	instance.clearDirectUploads();
+	firstSession.resolve({
+		chunk_size: 8,
+		session_url: "https://storage.example.test/a",
+		token: "token:a",
+	});
+	assert.equal(await staleRun, false);
+	assert.deepEqual(instance.directUploads, []);
+	assert.equal(instance.directUploadSignature, null);
+	assert.deepEqual(errors, []);
+
+	// 2. Destroying during prepareSubmit drops completion without mutating state or showing errors.
+	const destroyRun = instance.prepareSubmit();
+	instance.destroy();
+	secondSession.resolve({
+		chunk_size: 8,
+		session_url: "https://storage.example.test/b",
+		token: "token:b",
+	});
+	assert.equal(await destroyRun, false);
+	assert.deepEqual(instance.directUploads, []);
+	assert.deepEqual(errors, []);
+});
+
+test("test_task_upload_skips_post_and_event_when_selection_changes_during_prepare", async (t) => {
+	createBrowser(t, { formData: "native", url: "https://app.example.test/" });
+	const postCalls = [];
+	const prepare = Promise.withResolvers();
+	const { TaskUpload } = await esmock.strict(
+		"../../src/script/elements/taskUpload.ts",
+		{
+			"../../src/script/shared/index.ts": {
+				ENDPOINTS: {
+					TaskUpload: ({ key }) => ({
+						upload: `/tasks/${key}/upload`,
+						remove: (id) => `/tasks/${key}/files/${id}`,
+					}),
+				},
+				request: {
+					post: async (route, data) => {
+						postCalls.push({ route, data });
+						return { ok: true, assets: {} };
+					},
+				},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (cb) => cb(),
+			},
+		},
+	);
+	const button = document.createElement("button");
+	button.dataset.preload = "{}";
+	document.body.append(button);
+	const upload = new TaskUpload(button, { key: "t-1", readonly: false });
+	upload.fileInput = {
+		element: {
+			files: [new File(["one"], "one.txt", { type: "text/plain" })],
+		},
+		clear() {
+			this.element.files = [];
+		},
+	};
+	upload.prepareSubmit = () => prepare.promise;
+	let changedEvents = 0;
+	upload.target.addEventListener("task-assets-changed", () => {
+		changedEvents += 1;
+	});
+
+	const run = upload.uploadFile();
+	upload.fileInput.element.files = [
+		new File(["two"], "two.txt", { type: "text/plain" }),
+	];
+	upload.clearDirectUploads();
+	prepare.resolve(true);
+	await run;
+
+	assert.equal(postCalls.length, 0);
+	assert.equal(changedEvents, 0);
+	upload.destroy();
+});

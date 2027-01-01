@@ -123,6 +123,7 @@ export class TaskUpload extends BaseUpload {
 
 	async init() {
 		await super.init();
+		if (this._destroyed) return;
 
 		this.toggle?.display();
 		this.assetsList.addEventListener("click", this._deleteFile);
@@ -220,34 +221,46 @@ export class TaskUpload extends BaseUpload {
 	}
 
 	async uploadFile() {
+		if (this._destroyed) return;
 		const route = this.endpoints.upload;
 		if (!route) {
 			this.showError("Upload route unavailable");
 			return;
 		}
 
+		const epoch = this._selectionEpoch;
+		const signature = this.currentFileSignature();
+		const isStale = () =>
+			this._destroyed ||
+			this._selectionEpoch !== epoch ||
+			this.currentFileSignature() !== signature;
+
 		this.dropzone.setContent(createIcon("spinner"), " Uploading...");
 		const prepared = await this.prepareSubmit({ route });
-		if (!prepared) return;
+		if (!prepared || isStale()) return;
 
 		const response = await request.post<TaskAssetResponse>(
 			route,
 			this.formData,
 		);
+		if (isStale()) return;
 		if (!response?.ok) {
 			this.showError(response?.error || "Could not upload attachment");
 			return;
 		}
 
-		this.assets = taskAssets(response.assets);
+		const committedAssets = taskAssets(response.assets);
+		this.assets = committedAssets;
 		withTransition(() => {
+			if (isStale()) return;
 			this.renderAssets();
 			this.reset();
 		});
+		if (this._destroyed) return;
 		this.target.dispatchEvent(
 			new CustomEvent("task-assets-changed", {
 				bubbles: true,
-				detail: { assets: this.assets, action: "upload" },
+				detail: { assets: committedAssets, action: "upload" },
 			}),
 		);
 	}
