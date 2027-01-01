@@ -41,6 +41,50 @@ from .url_security import quote_path_segment, validate_storage_url
 _FILE_FLAGS = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
 _READ_BLOCK_BYTES = 64 * 1024
 _UPLOAD_BATCH_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+_UPLOAD_CONCURRENCY = 4
+
+
+@dataclass(frozen=True, slots=True)
+class PrecomputedFileHash:
+    """Download-time identity and 64 KiB block digests for a private 0o700 spool."""
+
+    device: int
+    inode: int
+    mode: int
+    size: int
+    modified_ns: int
+    changed_ns: int
+    link_count: int
+    block_hashes: tuple[bytes, ...]
+
+
+def _matches_private_spool(
+    selected_path: Path,
+    metadata: os.stat_result,
+    precomputed: PrecomputedFileHash,
+) -> bool:
+    if metadata.st_nlink != 1 or any(
+        current_value != expected_value
+        for current_value, expected_value in (
+            (metadata.st_dev, precomputed.device),
+            (metadata.st_ino, precomputed.inode),
+            (metadata.st_mode, precomputed.mode),
+            (metadata.st_size, precomputed.size),
+            (metadata.st_mtime_ns, precomputed.modified_ns),
+            (metadata.st_ctime_ns, precomputed.changed_ns),
+            (metadata.st_nlink, precomputed.link_count),
+        )
+    ):
+        return False
+    try:
+        parent_stat = os.stat(selected_path.parent, follow_symlinks=False)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(parent_stat.st_mode):
+        return False
+    if stat.S_IMODE(parent_stat.st_mode) != 0o700:
+        return False
+    return not hasattr(os, "geteuid") or parent_stat.st_uid == os.geteuid()
 
 
 class UploadFileDeclaration(TypedDict):
@@ -226,6 +270,7 @@ class OpenedFileBatch:
         *,
         max_file_bytes: int | None = None,
         max_total_bytes: int | None = None,
+        precomputed_hashes: Mapping[str, PrecomputedFileHash] | None = None,
     ) -> OpenedFileBatch:
         if (
             not isinstance(file_items, list)
@@ -313,11 +358,21 @@ class OpenedFileBatch:
                             "A selected local file changed while it was being opened.",
                             index=index,
                         )
-                    opened.block_hashes = await _capture_descriptor_hashes(
-                        opened.fd,
-                        snapshot_metadata,
-                        index=index,
+                    precomputed = (
+                        precomputed_hashes.get(raw_path)
+                        if precomputed_hashes is not None
+                        else None
                     )
+                    if precomputed is not None and _matches_private_spool(
+                        selected_path, snapshot_metadata, precomputed
+                    ):
+                        opened.block_hashes = precomputed.block_hashes
+                    else:
+                        opened.block_hashes = await _capture_descriptor_hashes(
+                            opened.fd,
+                            snapshot_metadata,
+                            index=index,
+                        )
                 except BaseException:
                     opened.close()
                     raise
@@ -434,6 +489,8 @@ class _DescriptorChunkStream(httpx.AsyncByteStream):
             payload = block[slice_start : slice_start + count]
             self.bytes_read += len(payload)
             yield payload
+            if self.bytes_read < self.length:
+                await asyncio.sleep(0)
 
     async def aclose(self) -> None:
         return None
@@ -933,6 +990,7 @@ async def upload_local_files(
     plan_id: str,
     file_items: object,
     contract: Mapping[str, object],
+    precomputed_hashes: Mapping[str, PrecomputedFileHash] | None = None,
 ) -> JsonObject:
     """Upload one explicit batch and return final Plan state plus file inventory."""
     deadline = asyncio.get_running_loop().time() + UPLOAD_OPERATION_TIMEOUT_SECONDS
@@ -944,6 +1002,7 @@ async def upload_local_files(
                 file_items=file_items,
                 contract=contract,
                 deadline=deadline,
+                precomputed_hashes=precomputed_hashes,
             )
     except TimeoutError as error:
         raise TransportError(
@@ -960,6 +1019,7 @@ async def _upload_local_files(
     file_items: object,
     contract: Mapping[str, object],
     deadline: float,
+    precomputed_hashes: Mapping[str, PrecomputedFileHash] | None = None,
 ) -> JsonObject:
     encoded_plan_id = quote_path_segment(plan_id)
     _preflight_requested_count(contract, file_items)
@@ -968,6 +1028,7 @@ async def _upload_local_files(
         file_items,
         max_file_bytes=max_file_bytes,
         max_total_bytes=max_batch_bytes,
+        precomputed_hashes=precomputed_hashes,
     )
     with batch:
         declarations = [opened.declaration for opened in batch.files]
@@ -980,16 +1041,42 @@ async def _upload_local_files(
         )
         upload_batch_id, sessions = _validate_sessions(created, plan_id, declarations)
         uploader = ResumableUploader(rest.storage_client)
-        for index, (opened, session) in enumerate(
-            zip(batch.files, sessions, strict=True)
-        ):
+        if len(batch.files) == 1:
             await uploader.upload(
-                opened,
-                index=index,
-                session_url=session[0],
-                chunk_size=session[1],
+                batch.files[0],
+                index=0,
+                session_url=sessions[0][0],
+                chunk_size=sessions[0][1],
                 deadline=deadline,
             )
+        else:
+            semaphore = asyncio.Semaphore(_UPLOAD_CONCURRENCY)
+
+            async def upload_one(
+                index: int, opened: OpenedFile, session: tuple[str, int]
+            ) -> None:
+                async with semaphore:
+                    await uploader.upload(
+                        opened,
+                        index=index,
+                        session_url=session[0],
+                        chunk_size=session[1],
+                        deadline=deadline,
+                    )
+
+            tasks = [
+                asyncio.create_task(upload_one(index, opened, session))
+                for index, (opened, session) in enumerate(
+                    zip(batch.files, sessions, strict=True)
+                )
+            ]
+            try:
+                await asyncio.gather(*tasks)
+            except BaseException:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise
 
         try:
             finalized, _request_id = await rest.request_json(

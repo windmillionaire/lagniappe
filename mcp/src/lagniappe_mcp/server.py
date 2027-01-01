@@ -52,7 +52,11 @@ from lagniappe_mcp.adapter import (
 from lagniappe_mcp.configuration import ConnectionConfig
 from lagniappe_mcp.catalog import ToolDefinition
 from lagniappe_mcp.errors import AdapterError, ConfigurationError
-from lagniappe_mcp.files import _preflight_contract, _preflight_requested_count
+from lagniappe_mcp.files import (
+    PrecomputedFileHash,
+    _preflight_contract,
+    _preflight_requested_count,
+)
 from .attachments import spool_attachments
 from . import terminal_files
 from lagniappe_mcp.schema import validate_value
@@ -456,20 +460,36 @@ class HostedAdapter(LagniappeAdapter):
         self._enforce_result_limits(result)
         return result
 
-    async def _upload_files(self, arguments: dict[str, object]) -> AdapterResult:
+    async def _upload_files(
+        self,
+        arguments: dict[str, object],
+        *,
+        contract: Mapping[str, object] | None = None,
+        precomputed_hashes: Mapping[str, PrecomputedFileHash] | None = None,
+    ) -> AdapterResult:
         try:
             async with asyncio.timeout(UPLOAD_OPERATION_TIMEOUT_SECONDS):
                 plan_id = cast(str, arguments["plan_id"])
-                contract = await self._load_contract(plan_id, view="summary")
-                _preflight_requested_count(contract, arguments["files"])
-                max_file, max_total = _preflight_contract(contract, ())
+                summary = (
+                    contract
+                    if contract is not None
+                    else await self._load_contract(plan_id, view="summary")
+                )
+                _preflight_requested_count(summary, arguments["files"])
+                max_file, max_total = _preflight_contract(summary, ())
+                spooled_hashes: dict[str, PrecomputedFileHash] = (
+                    dict(precomputed_hashes) if precomputed_hashes is not None else {}
+                )
                 async with spool_attachments(
                     cast(list[dict[str, str]], arguments["files"]),
                     max_file_bytes=max_file,
                     max_total_bytes=max_total,
+                    hashes_out=spooled_hashes,
                 ) as files:
                     return await super()._upload_files(
-                        {"plan_id": arguments["plan_id"], "files": files}
+                        {"plan_id": arguments["plan_id"], "files": files},
+                        contract=summary,
+                        precomputed_hashes=spooled_hashes,
                     )
         except TimeoutError:
             raise AdapterError(

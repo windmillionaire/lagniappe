@@ -2,20 +2,24 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, Mapping
-from typing import Protocol
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
+import hashlib
 import ipaddress
 import mimetypes
+import os
 from pathlib import Path
 import re
 import socket
 import tempfile
+from typing import Protocol
 import unicodedata
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 
 from lagniappe_mcp.errors import AdapterError
+from lagniappe_mcp.files import PrecomputedFileHash, _READ_BLOCK_BYTES
 from lagniappe_mcp.limits import MAX_UPLOAD_FILES
 from lagniappe_mcp.rest import _raw_chunks
 
@@ -25,6 +29,67 @@ class _ClientFactory(Protocol):
 
 
 _MAX_REDIRECTS = 3
+_ATTACHMENT_DOWNLOAD_CONCURRENCY = 4
+
+
+class _ByteBudget:
+    """Track total spooled bytes atomically across concurrent downloads."""
+
+    def __init__(self, limit: int) -> None:
+        self.remaining = limit
+        self._consumed: dict[int, int] = {}
+
+    def consume(self, index: int, amount: int) -> None:
+        if amount > self.remaining:
+            raise AdapterError(
+                "file_too_large",
+                "The attachment exceeds the remaining upload limit.",
+            )
+        self.remaining -= amount
+        self._consumed[index] = self._consumed.get(index, 0) + amount
+
+    def finalize(self, index: int, count: int) -> None:
+        already = self._consumed.pop(index, 0)
+        delta = count - already
+        if delta > 0:
+            self.consume(index, delta)
+
+    def release(self, index: int) -> None:
+        self.remaining += self._consumed.pop(index, 0)
+
+
+class _RollingBlockHasher:
+    """Compute fixed 64 KiB SHA-256 block digests matching files.py."""
+
+    def __init__(self) -> None:
+        self._buffer = bytearray()
+        self._digests: list[bytes] = []
+
+    def update(self, chunk: bytes) -> None:
+        view = memoryview(chunk)
+        offset = 0
+        while offset < len(view):
+            needed = _READ_BLOCK_BYTES - len(self._buffer)
+            take = min(needed, len(view) - offset)
+            self._buffer.extend(view[offset : offset + take])
+            offset += take
+            if len(self._buffer) == _READ_BLOCK_BYTES:
+                self._digests.append(hashlib.sha256(self._buffer).digest())
+                self._buffer.clear()
+
+    def finish(self) -> tuple[bytes, ...]:
+        if self._buffer:
+            self._digests.append(hashlib.sha256(self._buffer).digest())
+            self._buffer.clear()
+        return tuple(self._digests)
+
+
+_ACTIVE_BUDGET: ContextVar[_ByteBudget | None] = ContextVar(
+    "lagniappe_mcp_attachment_budget", default=None
+)
+_ACTIVE_HASH_SINK: ContextVar[dict[str, PrecomputedFileHash] | None] = ContextVar(
+    "lagniappe_mcp_attachment_hashes", default=None
+)
 
 
 async def pinned_url(url: object) -> tuple[str, str]:
@@ -155,9 +220,13 @@ async def download_attachment(
                         "attachment_download_failed",
                         "The attachment host did not return an uncompressed file.",
                     )
+                budget = _ACTIVE_BUDGET.get()
+                hash_sink = _ACTIVE_HASH_SINK.get()
                 declared = response.headers.get("content-length")
                 if declared is not None and (
-                    not re.fullmatch(r"[0-9]{1,20}", declared) or int(declared) > cap
+                    not re.fullmatch(r"[0-9]{1,20}", declared)
+                    or int(declared) > cap
+                    or (budget is not None and int(declared) > budget.remaining)
                 ):
                     raise AdapterError(
                         "file_too_large",
@@ -167,6 +236,7 @@ async def download_attachment(
                     item, index, response.headers.get("content-type", "")
                 )
                 count = 0
+                hasher = _RollingBlockHasher() if hash_sink is not None else None
                 try:
                     with path.open("xb") as spool:
                         async for chunk in _raw_chunks(response):
@@ -175,20 +245,42 @@ async def download_attachment(
                                     "file_too_large",
                                     "The attachment exceeds the remaining upload limit.",
                                 )
+                            if budget is not None:
+                                budget.consume(index, len(chunk))
                             count += len(chunk)
                             spool.write(chunk)
+                            if hasher is not None:
+                                hasher.update(chunk)
                             await asyncio.sleep(0)
-                    if count == 0:
-                        raise AdapterError(
-                            "empty_attachment", "Empty attachments cannot be uploaded."
-                        )
-                    if declared is not None and count != int(declared):
-                        raise AdapterError(
-                            "attachment_incomplete",
-                            "The attachment download was incomplete. Reattach it and retry.",
-                            retryable=True,
-                        )
+                        if count == 0:
+                            raise AdapterError(
+                                "empty_attachment",
+                                "Empty attachments cannot be uploaded.",
+                            )
+                        if declared is not None and count != int(declared):
+                            raise AdapterError(
+                                "attachment_incomplete",
+                                "The attachment download was incomplete. Reattach it and retry.",
+                                retryable=True,
+                            )
+                        if hash_sink is not None and hasher is not None:
+                            spool.flush()
+                            meta = os.fstat(spool.fileno())
+                            hash_sink[str(path)] = PrecomputedFileHash(
+                                device=meta.st_dev,
+                                inode=meta.st_ino,
+                                mode=meta.st_mode,
+                                size=meta.st_size,
+                                modified_ns=meta.st_mtime_ns,
+                                changed_ns=meta.st_ctime_ns,
+                                link_count=meta.st_nlink,
+                                block_hashes=hasher.finish(),
+                            )
                 except BaseException:
+                    if hash_sink is not None:
+                        hash_sink.pop(str(path), None)
+                    if budget is not None:
+                        budget.release(index)
                     path.unlink(missing_ok=True)
                     raise
                 return path, count
@@ -208,7 +300,11 @@ async def download_attachment(
 
 @asynccontextmanager
 async def spool_attachments(
-    items: list[dict[str, str]], *, max_file_bytes: int, max_total_bytes: int,
+    items: list[dict[str, str]],
+    *,
+    max_file_bytes: int,
+    max_total_bytes: int,
+    hashes_out: dict[str, PrecomputedFileHash] | None = None,
 ) -> AsyncGenerator[list[dict[str, str]]]:
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_UPLOAD_FILES:
         raise AdapterError(
@@ -222,13 +318,38 @@ async def spool_attachments(
             "duplicate_attachment", "An attachment was selected more than once."
         )
     with tempfile.TemporaryDirectory(prefix="lagniappe-mcp-") as temporary:
-        paths, total = [], 0
-        for index, item in enumerate(items):
-            directory = Path(temporary) / str(index)
-            directory.mkdir(mode=0o700)
-            path, count = await download_attachment(
-                item, directory, index, cap=min(max_file_bytes, max_total_bytes - total)
-            )
-            total += count
-            paths.append({"path": str(path)})
-        yield paths
+        budget = _ByteBudget(max_total_bytes)
+        semaphore = asyncio.Semaphore(_ATTACHMENT_DOWNLOAD_CONCURRENCY)
+        results: list[dict[str, str] | None] = [None] * len(items)
+        budget_token = _ACTIVE_BUDGET.set(budget)
+        hash_token = (
+            _ACTIVE_HASH_SINK.set(hashes_out) if hashes_out is not None else None
+        )
+        try:
+            async def fetch_one(index: int, item: dict[str, str]) -> None:
+                async with semaphore:
+                    directory = Path(temporary) / str(index)
+                    directory.mkdir(mode=0o700)
+                    cap = min(max_file_bytes, budget.remaining)
+                    path, count = await download_attachment(
+                        item, directory, index, cap=cap
+                    )
+                    budget.finalize(index, count)
+                    results[index] = {"path": str(path)}
+
+            tasks = [
+                asyncio.create_task(fetch_one(index, item))
+                for index, item in enumerate(items)
+            ]
+            try:
+                await asyncio.gather(*tasks)
+            except BaseException:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise
+        finally:
+            _ACTIVE_BUDGET.reset(budget_token)
+            if hash_token is not None:
+                _ACTIVE_HASH_SINK.reset(hash_token)
+        yield [entry for entry in results if entry is not None]

@@ -309,7 +309,206 @@ def test_remote_attachment_uses_shared_upload_and_preserves_pending_failure(
         assert paths.count("/api/v1/plans/plan-1/uploads/finalize") == (
             0 if storage_failure else 1
         )
+        if not terminal and not storage_failure:
+            # Pre-upload summary contract is reused instead of fetched twice;
+            # only the post-finalization lifecycle context read runs afterward.
+            assert paths.count("/api/v1/plans/plan-1/contract") == 2
         assert not any(path.endswith("/submit") for path in paths)
+
+    asyncio.run(scenario())
+
+
+def test_hosted_upload_files_reuses_download_hashes_without_rehash(monkeypatch):
+    import socket
+    from lagniappe_mcp import files as mcp_files
+    from lagniappe_mcp.limits import CONTRACT_VERSION_MAX, MIN_UPLOAD_CHUNK_BYTES
+
+    async def scenario():
+        requests, revoked = [], set()
+        content = b"z" * (64 * 1024 + 512)
+        batch_id = "batch-bbbbbbbbbbbbbbbb"
+        session_url = (
+            "https://storage.googleapis.com/upload/storage/v1/b/bucket/o"
+            "?uploadType=resumable&upload_id=private-hash"
+        )
+        attachment = {
+            "download_url": "https://files.example.com/hashed.bin",
+            "file_id": "file-hash-1",
+            "file_name": "hashed.bin",
+            "mime_type": "application/octet-stream",
+        }
+        plan_url = CONFIG.audience + "/plans/plan-1"
+        finalized = False
+        capture_calls = 0
+
+        async def resolve(*_args, **_kwargs):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolve)
+
+        def client_factory(*, trust_env, follow_redirects):
+            return httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda _req: httpx.Response(200, content=content)
+                ),
+                trust_env=trust_env,
+                follow_redirects=follow_redirects,
+            )
+
+        real_download = hosted_files.download_attachment
+
+        async def fake_dns_download(item, directory, index, *, cap):
+            return await real_download(
+                item, directory, index, cap=cap, client_factory=client_factory
+            )
+
+        monkeypatch.setattr(hosted_files, "download_attachment", fake_dns_download)
+
+        original_capture = mcp_files._capture_descriptor_hashes
+
+        async def counting_capture(*args, **kwargs):
+            nonlocal capture_calls
+            capture_calls += 1
+            return await original_capture(*args, **kwargs)
+
+        monkeypatch.setattr(mcp_files, "_capture_descriptor_hashes", counting_capture)
+
+        def inventory():
+            return (
+                [
+                    {
+                        "ref": "hash:abcdefghijkl",
+                        "name": "hashed.bin",
+                        "filename": "hashed.bin",
+                        "mimetype": "application/octet-stream",
+                        "size": len(content),
+                    }
+                ]
+                if finalized
+                else []
+            )
+
+        def override(request):
+            nonlocal finalized
+            path = request.url.path
+            if path.endswith("/contract"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "contract_version": CONTRACT_VERSION_MAX,
+                        "current_date": "2026-09-05",
+                        "timezone": "UTC",
+                        "personal_page": {},
+                        "file_usage_schema": {"type": "array"},
+                        "proposal_schema": None,
+                        "schema_scope": "summary",
+                        "schema_actions": [],
+                        "schema_instructions": "Request schemas.",
+                        "permissions": {},
+                        "required_file_refs": [item["ref"] for item in inventory()],
+                        "file_checklist": [],
+                        "guidance_requirements": {},
+                        "uploads_supported": True,
+                        "workflow_rules": [],
+                        "reference_rules": [],
+                        "payload_sizes": {},
+                        "limits": {
+                            "max_files": 10,
+                            "max_file_bytes": len(content) + 1024,
+                            "max_total_file_bytes": len(content) + 1024,
+                        },
+                        "upload_inventory": {
+                            "status": "finalized",
+                            "authoritative": True,
+                            "count": len(inventory()),
+                            "files": inventory(),
+                        },
+                        "submission_format": {
+                            "method": "POST",
+                            "url": plan_url + "/submit",
+                            "contract_version": CONTRACT_VERSION_MAX,
+                            "body": {
+                                "contract_version": CONTRACT_VERSION_MAX,
+                                "proposal": {},
+                                "file_usage": [],
+                            },
+                            "rule": "Review first.",
+                        },
+                    },
+                )
+            if path.endswith("/uploads"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "plan_id": "plan-1",
+                        "upload_batch_id": batch_id,
+                        "uploads": [
+                            {
+                                "index": 0,
+                                "filename": "hashed.bin",
+                                "session_url": session_url,
+                                "chunk_size": MIN_UPLOAD_CHUNK_BYTES,
+                            }
+                        ],
+                    },
+                )
+            if path.endswith("/uploads/finalize"):
+                finalized = True
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "plan-1",
+                        "status": "draft",
+                        "name": "Hashed plan",
+                        "instructions": "Done.",
+                        "files": inventory(),
+                        "uploads_pending": False,
+                        "contract_version": CONTRACT_VERSION_MAX,
+                        "upload_batch_id": batch_id,
+                        "preview_url": CONFIG.issuer + "/tools/api-plan/abcdefghijkl",
+                        "review_url": CONFIG.issuer + "/tools/reports/abcdefghijkl",
+                        "status_url": plan_url,
+                        "submit_url": plan_url + "/submit",
+                        "contract_url": plan_url + "/contract",
+                    },
+                )
+
+        async def storage(request):
+            data = await request.aread()
+            assert data == content
+            return httpx.Response(200)
+
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(storage)
+        ) as storage_client:
+            app = hosted.create_app(
+                CONFIG,
+                adapter_factory=lambda token: _adapter(
+                    token,
+                    requests,
+                    revoked,
+                    override,
+                    proof="workload-proof",
+                    storage=storage_client,
+                ),
+            )
+            async with app.router.lifespan_context(app), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url=CONFIG.origin
+            ) as client:
+                response = await _rpc(
+                    client,
+                    "tools/call",
+                    params={
+                        "name": "upload_files",
+                        "arguments": {"plan_id": "plan-1", "files": [attachment]},
+                    },
+                )
+                assert response.status_code == 200
+                assert response.json()["result"]["isError"] is False, response.text
+
+        assert capture_calls == 0
+        paths = [path for _, path in requests]
+        assert paths.count("/api/v1/plans/plan-1/contract") == 2
 
     asyncio.run(scenario())
 
