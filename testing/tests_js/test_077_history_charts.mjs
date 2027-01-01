@@ -647,6 +647,7 @@ test("test_task_history_charts_panel_modes_live_sync_tooltips_and_persistence", 
 	const search = root.querySelector("input[data-role='history-search']");
 	search.value = "zzzz-no-match";
 	search.dispatchEvent(new Event("input", { bubbles: true }));
+	await new Promise((r) => setTimeout(r, 160));
 	assert.ok(host.querySelector("[data-role='chart-empty']"));
 	assert.ok(
 		host
@@ -657,6 +658,7 @@ test("test_task_history_charts_panel_modes_live_sync_tooltips_and_persistence", 
 
 	search.value = "";
 	search.dispatchEvent(new Event("input", { bubbles: true }));
+	await new Promise((r) => setTimeout(r, 160));
 	assert.ok(host.querySelector("svg"));
 
 	// Persistence across reload: select Workout and reload view
