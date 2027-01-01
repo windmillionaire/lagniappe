@@ -987,6 +987,156 @@ def test_foreign_asset_key_is_missing_before_session_lookup(http_client, monkeyp
     assert looked_up == [None, local]
 
 
+def test_foreign_context_entity_keys_are_filtered_in_auth_poll_sync_and_refresh(
+    http_client, monkeypatch
+):
+    from flask import session as flask_session
+    from flask_wtf.csrf import generate_csrf
+    from google.cloud.datastore import Entity, Key
+    from config.datastore import encode_urlsafe_key
+    from lagniappe.core.tools.database import get as database_get
+    from lagniappe.core.tools.database import utility as database_utility
+
+    foreign = encode_urlsafe_key(Key("instances", 9, project="other-installation"))
+    local_key = Key("instances", 10, project=CONFIG.GOOGLE_CLOUD_PROJECT)
+    local = encode_urlsafe_key(local_key)
+    user_key = Key("users", "local-u", project=CONFIG.GOOGLE_CLOUD_PROJECT)
+    user_page_key = Key("instances", "local-up", project=CONFIG.GOOGLE_CLOUD_PROJECT)
+    user_row = Entity(key=user_key)
+    user_row.update(
+        {
+            "type": "user",
+            "name": "Local User",
+            "email": "local@example.test",
+            "hash": "local-u-hash",
+            "page": user_page_key,
+            "admin": True,
+            "permissions": "{}",
+            "invalidate_cache": False,
+            "groups": [],
+        }
+    )
+    local_row = Entity(key=local_key)
+    local_row.update(
+        {
+            "type": "page",
+            "name": "Local Page",
+            "hash": "local-page-hash",
+            "requires": ["models"],
+            "active": True,
+        }
+    )
+    user_page_row = Entity(key=user_page_key)
+    user_page_row.update(
+        {
+            "type": "page",
+            "name": "Local User Page",
+            "hash": "local-up-hash",
+            "user": user_key,
+            "requires": ["users"],
+            "active": True,
+        }
+    )
+    local_rows = {
+        user_key: user_row,
+        user_page_key: user_page_row,
+        local_key: local_row,
+    }
+    queried_keys: list[Key] = []
+
+    def fake_get_entities(*items):
+        batch = items[0] if len(items) == 1 and isinstance(items[0], list) else items
+        result = []
+        for item in batch:
+            key = database_get.datastore_key(item)
+            if key is None:
+                continue
+            queried_keys.append(key)
+            if key.project != CONFIG.GOOGLE_CLOUD_PROJECT:
+                raise RuntimeError("Foreign-project key reached Datastore get_multi")
+            if key in local_rows:
+                result.append(local_rows[key])
+        return result
+
+    monkeypatch.setattr(database_get, "entities", fake_get_entities)
+    monkeypatch.setattr(database_get, "entity", lambda item: local_rows.get(database_get.datastore_key(item)))
+    monkeypatch.setattr(database_utility, "site_fingerprint_keys", lambda paths: {})
+    monkeypatch.setattr(database_utility, "site_fingerprints", lambda paths, **_kw: {})
+    monkeypatch.setattr(
+        "lagniappe.core.tools.email.notifications.presence.record_site_activity",
+        lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr(
+        app.login_manager,
+        "_user_callback",
+        lambda ident: Entities.USER(user_row) if ident == "local@example.test" else None,
+    )
+
+    with app.test_request_context("/"):
+        csrf_token = generate_csrf()
+        raw_csrf = flask_session["csrf_token"]
+    with http_client.session_transaction() as sess:
+        sess["_user_id"] = "local@example.test"
+        sess["_fresh"] = True
+        sess["csrf_token"] = raw_csrf
+        sess[web_auth.LOGIN_USER_KEY] = encode_urlsafe_key(user_key)
+        sess[web_auth.LOGIN_USER_PAGE_KEY] = encode_urlsafe_key(user_page_key)
+    headers = {"X-CSRFToken": csrf_token}
+
+    poll_resp = http_client.post(
+        "/l/poll",
+        json={
+            "version": 1,
+            "client_id": "tab-1",
+            "subscriptions": [
+                {"id": "s-foreign", "type": "entity", "key": foreign, "revision": "r1"},
+                {"id": "s-local", "type": "entity", "key": local, "revision": "r1"},
+            ],
+        },
+        headers=headers,
+    )
+    assert poll_resp.status_code == 200, poll_resp.get_data(as_text=True)
+    by_id = {entry["id"]: entry for entry in poll_resp.get_json()["results"]}
+    assert by_id["s-foreign"]["status"] == "unavailable"
+    assert by_id["s-local"]["status"] == "changed"
+    assert all(key.project == CONFIG.GOOGLE_CLOUD_PROJECT for key in queried_keys)
+    assert local_key in queried_keys
+
+    queried_keys.clear()
+    sync_resp = http_client.post(
+        "/l/sync",
+        json={
+            "client_id": "tab-1",
+            "updates": [
+                {
+                    "key": foreign,
+                    "sync_id": "doc-foreign:document",
+                    "generation": "g1",
+                    "revision": 0,
+                    "save": False,
+                }
+            ],
+        },
+        headers=headers,
+    )
+    assert sync_resp.status_code == 422
+    assert "unavailable" in sync_resp.get_data(as_text=True)
+    assert all(key.project == CONFIG.GOOGLE_CLOUD_PROJECT for key in queried_keys)
+
+    queried_keys.clear()
+    refresh_resp = http_client.post(
+        "/l/refresh",
+        json={
+            "view": {"key": foreign},
+            "targets": [{"id": "tasks", "rows": []}],
+        },
+        headers=headers,
+    )
+    assert refresh_resp.status_code == 200
+    assert refresh_resp.get_json()["targets"] == [{"id": "tasks", "fallback": True}]
+    assert all(key.project == CONFIG.GOOGLE_CLOUD_PROJECT for key in queried_keys)
+
+
 def test_document_history_and_asset_redirect_caching_headers(http_client, monkeypatch):
     from google.cloud.datastore import Entity, Key
     from lagniappe.core.definitions.asset import FileAsset, ImageAsset

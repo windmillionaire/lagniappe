@@ -20,7 +20,7 @@ from lagniappe.core.tools.polling.refresh import (
     resolve_refresh_delta,
 )
 from lagniappe.web import responses
-from lagniappe.web.auth import authenticated_user, logged_in
+from lagniappe.web.auth import _is_local_identifier, authenticated_user, logged_in
 
 from . import internal
 
@@ -95,12 +95,13 @@ def _refresh_context():
     key = view.get("key")
     paths: list[str] = []
     if isinstance(key, str) and key:
-        context["context_entity_keys"] = (key,)
-        if isinstance(targets, list) and any(
-            isinstance(target, dict) and target.get("id") == "tasks"
-            for target in targets
-        ):
-            paths.append("/tasks/index")
+        if _is_local_identifier(key):
+            context["context_entity_keys"] = (key,)
+            if isinstance(targets, list) and any(
+                isinstance(target, dict) and target.get("id") == "tasks"
+                for target in targets
+            ):
+                paths.append("/tasks/index")
     else:
         view_index = view.get("index")
         if isinstance(view_index, str) and view_index in FINGERPRINTED_INDEXES:
@@ -126,6 +127,12 @@ def refresh() -> ResponseReturnValue:
         or len(targets) > MAX_REFRESH_TARGETS
     ):
         return responses.error("Invalid refresh targets.")
+
+    view_key = view.get("key")
+    if isinstance(view_key, str) and view_key and not _is_local_identifier(view_key):
+        return responses.json_response(
+            {"targets": [_fallback(target) for target in targets]}
+        )
 
     try:
         refresh_view = load_refresh_view(

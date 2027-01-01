@@ -31,7 +31,7 @@ from lagniappe.core.tools.polling.projections import (
     operation_statuses as _operation_statuses,
 )
 from lagniappe.web import responses
-from lagniappe.web.auth import authenticated_user, logged_in
+from lagniappe.web.auth import _is_local_identifier, authenticated_user, logged_in
 
 from . import internal
 
@@ -57,7 +57,9 @@ def _poll_context():
         "context_keys": tuple(set(database_utility.site_fingerprint_keys(paths).values())),
         "context_entity_keys": tuple(dict.fromkeys(
             descriptor["key"] for descriptor in descriptors
-            if descriptor["type"] != "channel" and descriptor["type"] != "operation"
+            if descriptor["type"] != "channel"
+            and descriptor["type"] != "operation"
+            and _is_local_identifier(descriptor["key"])
         )),
     }
 
@@ -136,7 +138,10 @@ def poll() -> ResponseReturnValue:
         {key: prefetched[key] for key in entity_keys if key in prefetched}
         if prefetched is not None else {
             entity.urlsafe_key: entity
-            for entity in Entities.fetch(*dict.fromkeys(entity_keys), request=Fetch.direct())
+            for entity in Entities.fetch(
+                *(key for key in dict.fromkeys(entity_keys) if _is_local_identifier(key)),
+                request=Fetch.direct(),
+            )
         }
     )
     Entities.fetch(
