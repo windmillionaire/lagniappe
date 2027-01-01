@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from copy import deepcopy
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -18,17 +19,25 @@ from lagniappe.core.definitions import (
     MutationPlan,
 )
 from lagniappe.core.entities import Entities
-from lagniappe.core.mutations import execute_post_commit
+from lagniappe.core.mutations import (
+    consume_mutation_intents,
+    execute_post_commit,
+    plan_mutation,
+    prepare_durable_writes,
+)
 from lagniappe.core.tools.database import agent_api as agent_api_store
 from lagniappe.core.tools.database import assets as storage_assets
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import utility as database_utility
+from lagniappe.core.tools.database.utility import ExactEntityState
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
 
 from . import external_operations
 from .reporting import uploads as report_uploads
 
 if TYPE_CHECKING:
+    from google.cloud.datastore import Key
+
     from ...entities.ai_report import AIReport
     from ...entities.deferred_job import DeferredJob
     from ...entities.file import File
@@ -243,38 +252,6 @@ def _other_report_references(
     )
 
 
-def _prefetch_existing_report_refs(
-    reports: Sequence[AIReport],
-    deleting_keys: set[str],
-) -> set[str]:
-    candidate_refs: list[str] = []
-    seen: set[str] = set()
-    for report in reports:
-        for file in report.input_files or ():
-            if file.has_references:
-                continue
-            raw_refs = file.db.get("report_refs", [])
-            if not isinstance(raw_refs, list):
-                continue
-            for ref in raw_refs:
-                if (
-                    isinstance(ref, str)
-                    and ref
-                    and ref not in deleting_keys
-                    and ref not in seen
-                ):
-                    seen.add(ref)
-                    candidate_refs.append(ref)
-    if not candidate_refs:
-        return set()
-    loaded = Entities.fetch(*candidate_refs, request=Fetch.root())
-    return {
-        entity.urlsafe_key
-        for entity in loaded
-        if entity is not None and getattr(entity, "urlsafe_key", None)
-    }
-
-
 def _select_files_to_delete(
     report: AIReport,
     *,
@@ -292,6 +269,103 @@ def _select_files_to_delete(
             deleting_keys=deleting_keys,
         )
     ]
+
+
+def _delete_orphaned_batch_files(
+    deleted_reports: Sequence[AIReport],
+    undeleted_reports: Sequence[AIReport],
+    batch_post_commit: _BatchPostCommit,
+) -> None:
+    """Re-verify and delete unattached evidence files left unreferenced after Phase 1."""
+    undeleted_file_keys = {
+        file.key
+        for report in undeleted_reports
+        for file in (report.input_files or ())
+        if getattr(file, "key", None) is not None
+    }
+    candidate_files: dict[Key, File] = {}
+    for report in deleted_reports:
+        for file in report.input_files or ():
+            file_key = getattr(file, "key", None)
+            if file_key is None or file.has_references or file_key in undeleted_file_keys:
+                continue
+            candidate_files.setdefault(file_key, file)
+    if not candidate_files:
+        return
+
+    live_loaded = Entities.fetch(*candidate_files.keys(), request=Fetch.direct())
+    live_files = [
+        entity
+        for entity in live_loaded
+        if isinstance(entity, Entities.FILE)
+        and not entity.has_references
+        and entity.key is not None
+        and entity.key not in undeleted_file_keys
+    ]
+    if not live_files:
+        return
+
+    candidate_refs: list[str] = []
+    seen_refs: set[str] = set()
+    for live_file in live_files:
+        raw_refs = live_file.db.get("report_refs", [])
+        if not isinstance(raw_refs, list):
+            continue
+        for ref in raw_refs:
+            if isinstance(ref, str) and ref and ref not in seen_refs:
+                seen_refs.add(ref)
+                candidate_refs.append(ref)
+
+    existing_refs: set[str] = set()
+    if candidate_refs:
+        loaded_refs = Entities.fetch(*candidate_refs, request=Fetch.root())
+        existing_refs = {
+            entity.urlsafe_key
+            for entity in loaded_refs
+            if entity is not None and getattr(entity, "urlsafe_key", None)
+        }
+
+    for live_file in live_files:
+        file_key = live_file.key
+        if file_key is None:
+            continue
+        raw_refs = live_file.db.get("report_refs", [])
+        if not isinstance(raw_refs, list):
+            continue
+        if any(
+            isinstance(ref, str) and ref and ref in existing_refs
+            for ref in raw_refs
+        ):
+            continue
+        expected_state = ExactEntityState(deepcopy(dict(live_file.db)))
+        try:
+            plan = plan_mutation(MutationOperation.DELETE, live_file)
+            writes = prepare_durable_writes(plan)
+            deletes = [
+                effect.entity
+                for effect in plan.effects
+                if effect.phase is MutationPhase.DURABLE
+                and effect.effect is MutationEffectType.DELETE
+                and effect.entity is not None
+            ]
+            database_utility.save_mutations(
+                [(effect.entity, effect.property_mask) for effect in writes],
+                guards=[(file_key, expected_state)],
+                deletes=deletes,
+            )
+            consume_mutation_intents(plan)
+            batch_post_commit.add_plan(plan)
+        except exceptions.MutationConflict:
+            # A concurrent save_correction or attach_file claimed this evidence.
+            continue
+        except Exception as error:
+            exceptions.capture(
+                error,
+                context={
+                    "operation": "bulk-report-delete-orphan-file",
+                    "file_key": live_file.urlsafe_key,
+                },
+            )
 
 
 class _BatchPostCommit:
@@ -446,6 +520,7 @@ def _delete_single_report_record(
     *,
     existing_refs: set[str] | None = None,
     deleting_keys: set[str] | None = None,
+    delete_files: bool = True,
     batch_post_commit: _BatchPostCommit | None = None,
 ) -> str:
     """Fence one report deletion against concurrent execution and correction links."""
@@ -453,8 +528,12 @@ def _delete_single_report_record(
 
     if not report.available:
         snapshot = external_operations.report_snapshot(report)
-        files_to_delete = _select_files_to_delete(
-            report, existing_refs=existing_refs, deleting_keys=deleting_keys
+        files_to_delete = (
+            _select_files_to_delete(
+                report, existing_refs=existing_refs, deleting_keys=deleting_keys
+            )
+            if delete_files
+            else []
         )
         upload_manifest = report.upload_manifest
         if batch_post_commit is not None:
@@ -480,8 +559,12 @@ def _delete_single_report_record(
     if report.origin == "api" and report.deferred_job:
         return agent_api_store.PLAN_OPERATION_BUSY
 
-    files_to_delete = _select_files_to_delete(
-        report, existing_refs=existing_refs, deleting_keys=deleting_keys
+    files_to_delete = (
+        _select_files_to_delete(
+            report, existing_refs=existing_refs, deleting_keys=deleting_keys
+        )
+        if delete_files
+        else []
     )
     snapshot = external_operations.report_snapshot(report)
     deferred_job = report.deferred_job
@@ -565,19 +648,20 @@ def delete_reports_batch(
             Entities.touch(user)
         return results
 
-    deleting_keys = {report.urlsafe_key for report in report_list}
-    existing_refs = _prefetch_existing_report_refs(report_list, deleting_keys)
+    # Phase 1: delete only report records so skipped/failed siblings never lose shared evidence.
     batch_post_commit = _BatchPostCommit()
+    deleted_reports: list[AIReport] = []
+    undeleted_reports: list[AIReport] = []
 
     for report in report_list:
         key = report.urlsafe_key
+        target_report = report
         try:
             if cancel_active_jobs_first and report.available and report.deferred_job:
                 DeferredJobs.cancel(report.deferred_job)
             outcome = _delete_single_report_record(
                 report,
-                existing_refs=existing_refs,
-                deleting_keys=deleting_keys,
+                delete_files=False,
                 batch_post_commit=batch_post_commit,
             )
             if (
@@ -586,22 +670,37 @@ def delete_reports_batch(
             ):
                 refreshed = Entities.fetch_one(report.key, request=Fetch.direct())
                 if isinstance(refreshed, Entities.REPORT):
+                    target_report = refreshed
                     outcome = _delete_single_report_record(
                         refreshed,
-                        existing_refs=existing_refs,
-                        deleting_keys=deleting_keys,
+                        delete_files=False,
                         batch_post_commit=batch_post_commit,
                     )
             if outcome == agent_api_store.PLAN_OPERATION_COMMITTED:
                 results["deleted"].append(key)
+                deleted_reports.append(target_report)
             else:
                 results["skipped"].append(key)
+                undeleted_reports.append(report)
+                if target_report is not report:
+                    undeleted_reports.append(target_report)
         except Exception as error:
             exceptions.capture(
                 error,
                 context={"operation": "delete_report_batch", "report_key": key},
             )
             results["failed"].append(key)
+            undeleted_reports.append(report)
+            if target_report is not report:
+                undeleted_reports.append(target_report)
+
+    # Phase 2: re-verify live report_refs and delete only truly unreferenced orphan Files.
+    if deleted_reports:
+        _delete_orphaned_batch_files(
+            deleted_reports,
+            undeleted_reports,
+            batch_post_commit,
+        )
 
     if results["deleted"]:
         batch_post_commit.flush(refresh_automations=refresh_automations)
@@ -643,7 +742,7 @@ def delete_executed_reports(user: User, keys: Iterable[str]) -> dict[str, list[s
         if (
             report is None
             or not _is_owned_report(report, user)
-            or not is_report_deletable_in_tab(report, "executed", check_migration=False)
+            or not is_report_deletable_in_tab(report, "executed")
         ):
             skipped.append(key)
             continue

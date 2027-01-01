@@ -930,6 +930,25 @@ def test_idle_plan_mutation_fences_api_claims_and_stale_browser_snapshots(
     assert file_key in rows
 
     rows[report_key]["proposal"] = expected["proposal"]
+    # A concurrent save_correction updating file.db['report_refs'] must abort deletion
+    # even when the report row itself still matches expected_report.
+    concurrent_file_row = DatastoreEntity(key=file_key)
+    concurrent_file_row.update(
+        {"type": "file", "name": "report-only", "report_refs": ["sibling", "correction"]}
+    )
+    rows[file_key] = concurrent_file_row
+    assert (
+        credential_store.commit_plan_mutation_if_idle(
+            report_key,
+            **options,
+        )
+        == credential_store.PLAN_OPERATION_STALE
+    )
+    assert report_key in rows
+    assert file_key in rows
+    assert rows[file_key]["report_refs"] == ["sibling", "correction"]
+
+    rows[file_key] = file_row
     assert (
         credential_store.commit_plan_mutation_if_idle(
             report_key,

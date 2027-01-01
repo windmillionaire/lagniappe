@@ -253,6 +253,11 @@ def _claim_matches(claim, phase: str, operation_id: str, claim_token: str) -> bo
     )
 
 
+def _file_report_refs(row: Mapping[str, object]) -> object:
+    refs = row.get("report_refs")
+    return [] if refs is None else refs
+
+
 def _plan_fingerprints(prepared_writes, prepared_deletes=()):
     fingerprint_entities = [
         row
@@ -549,6 +554,11 @@ def commit_plan_mutation_if_idle(
         raise ValueError("Idle Plan mutation must include its report")
 
     fingerprint_rows = _plan_fingerprints(prepared_writes, prepared_deletes)
+    guarded_file_deletes = [
+        row
+        for row in prepared_deletes
+        if row.key != report_key and row.get("type") == "file"
+    ]
 
     claim_key = plan_operation_claim_key(report_key)
     with DATA.datastore.transaction() as transaction:
@@ -577,6 +587,13 @@ def commit_plan_mutation_if_idle(
             return PLAN_OPERATION_INVALID
         if claim and claim["expires_at"] > now:
             return PLAN_OPERATION_BUSY
+
+        for file_row in guarded_file_deletes:
+            current_file = DATA.datastore.get(file_row.key, transaction=transaction)
+            if current_file is None:
+                continue
+            if _file_report_refs(current_file) != _file_report_refs(file_row):
+                return PLAN_OPERATION_STALE
 
         # Deleting an absent/expired claim is intentional: this transaction
         # must write the same key an API claimant creates or replaces.
