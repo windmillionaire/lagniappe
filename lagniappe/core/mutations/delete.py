@@ -868,13 +868,18 @@ def _merge_survivors(survivors: Iterable[Survivor]) -> list[Survivor]:
 
             relation = cast("RelatedEntityListMixin[Entity] | None", canonical.properties.get(property_name))
             if relation is not None and relation.is_set:
-                attached = {
-                    getattr(item, "key", None): item
-                    for copy in copies
-                    for item in (getattr(copy.entity, property_name, None) or [])
-                    if getattr(item, "key", None) in kept
-                }
-                relation.value = [attached[key] for key in ordered if key in attached]
+                attached: dict[object, Entity] = {}
+                for copy in copies:
+                    copy_relation = cast(
+                        "RelatedEntityListMixin[Entity] | None",
+                        copy.entity.properties.get(property_name),
+                    )
+                    if copy_relation is None or not copy_relation.is_set:
+                        continue
+                    for item_key, item in copy_relation._attached_entities_from_value().items():
+                        if item_key in kept:
+                            attached.setdefault(item_key, item)
+                relation._sync_attached([attached[key] for key in ordered if key in attached])
         merged.append(Survivor(
             canonical, properties, property_updates, reasons,
             any(copy.refresh_cache for copy in copies),

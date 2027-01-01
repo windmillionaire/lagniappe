@@ -139,6 +139,12 @@ class RelatedEntityListMixin[Related: Entity = "Entity"](
 
         return {item.key: item for item in value if getattr(item, "key", None)}
 
+    def _sync_attached(self, value: list[Related]) -> None:
+        """Replace the cached attached list without invoking domain setters."""
+        self._value = list(value)
+        self._cache_attached_entities()
+        self._invalidate_projections()
+
     # Property Attributes
     @property
     def value(self) -> list[Related]:
