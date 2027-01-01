@@ -257,11 +257,15 @@ def test_css_cascade_layers_and_kind_token_defaults_are_wired() -> None:
     tables_css = (REPO_ROOT / "src/style/tables.css").read_text(encoding="utf-8")
     state_css = (REPO_ROOT / "src/style/state.css").read_text(encoding="utf-8")
 
-    assert main_css.startswith("@layer theme, base, components, utilities, state;")
+    assert main_css.startswith("@layer theme, base, components, utilities, overrides;")
     for line in main_css.splitlines():
         if line.startswith('@import "./'):
             assert " layer(" in line, f"Unlayered stylesheet import in main.css: {line}"
-    assert '@import "./state.css" layer(state);' in main_css
+    assert '@import "./base.css" layer(base);' in main_css
+    assert '@import "./media.css" layer(base);' in main_css
+    assert '@import "./kinds.css" layer(components);' in main_css
+    assert '@import "./navigation.css" layer(overrides);' in main_css
+    assert '@import "./state.css" layer(overrides);' in main_css
     assert 'data-full-width="true"' in state_css
     assert ":root {" in kinds_css and "--kind-solid:" in kinds_css
     assert '[data-kind="public"]' in kinds_css

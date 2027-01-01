@@ -1340,7 +1340,7 @@ def test_navbar_logout_purges_sw_cache_and_isolates_private_pages(
         secret_note
     )
 
-    user_a.page.wait_for_function("Boolean(navigator.serviceWorker.controller)")
+    user_a.page.wait_for_function("() => Boolean(navigator.serviceWorker.controller)")
     user_a.page.reload(wait_until="load")
     expect(user_a.locate("[lp-view]")).to_have_attribute("initialized", "")
     expect(

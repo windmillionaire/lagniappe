@@ -1,21 +1,21 @@
-@layer theme, base, components, utilities, state;
+@layer theme, base, components, utilities, overrides;
 
 @import "tailwindcss" source(none);
-@import "./fonts.css" layer(components);
-@import "./editor.css" layer(components);
-@import "./kinds.css" layer(components);
 @import "./base.css" layer(base);
-@import "./interaction.css" layer(components);
 @import "./media.css" layer(base);
-@import "./motion.css" layer(components);
-@import "./navigation.css" layer(components);
-@import "./tables.css" layer(components);
-@import "./forms.css" layer(components);
-@import "./state.css" layer(state);
-@import "./attributes.css" layer(components);
-@import "./buttons.css" layer(components);
-@import "./links.css" layer(components);
-@import "./content.css" layer(components);
+@import "./kinds.css" layer(components);
+@import "./fonts.css" layer(overrides);
+@import "./editor.css" layer(overrides);
+@import "./interaction.css" layer(overrides);
+@import "./motion.css" layer(overrides);
+@import "./navigation.css" layer(overrides);
+@import "./tables.css" layer(overrides);
+@import "./forms.css" layer(overrides);
+@import "./state.css" layer(overrides);
+@import "./attributes.css" layer(overrides);
+@import "./buttons.css" layer(overrides);
+@import "./links.css" layer(overrides);
+@import "./content.css" layer(overrides);
 
 @source "./styles.yaml";
 @source "../script";

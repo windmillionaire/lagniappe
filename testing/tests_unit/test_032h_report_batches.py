@@ -929,3 +929,56 @@ def test_delete_page_full_delete_repairs_surviving_categories_in_same_plan(monke
         (s.entity.key, "page-delete-category-invalidation" in s.reasons)
         for s in collector.survivors
     } == {(cat_a.key, True), (cat_b.key, True)}
+
+
+def test_delete_page_fetches_unloaded_categories_without_strict_relation_error(monkeypatch):
+    from lagniappe import CONFIG
+    from lagniappe.core.definitions import Fetch
+    from lagniappe.core.mutations.delete import DeleteCollector
+
+    _patch_fake_keys(monkeypatch)
+    monkeypatch.setattr(CONFIG, "STRICT_RELATION_LOADS", True, raising=False)
+
+    model_cat = TestEntities.get("CATEGORY", {"name": "Model Cat", "hash": "model-cat-del"})
+    extra_cat = TestEntities.get("CATEGORY", {"name": "Extra Cat", "hash": "extra-cat-del"})
+    users_cat = TestEntities.get("USERS", {"name": "Users", "hash": "users-cat-del"})
+    users_cat.kind = "users"
+
+    page = TestEntities.get("PAGE", {"name": "Unloaded Page", "hash": "page-unloaded-del"})
+    page.db["model"] = model_cat.key
+    page.db["categories"] = [extra_cat.key, users_cat.key]
+    page.properties.model.unset()
+    page.properties.categories.unset()
+
+    by_key = {
+        model_cat.key: model_cat,
+        extra_cat.key: extra_cat,
+        users_cat.key: users_cat,
+    }
+    fetch_calls = []
+
+    def fake_fetch(*keys, request=None):
+        fetch_calls.append((tuple(keys), request))
+        return [by_key[key] for key in keys if key in by_key]
+
+    monkeypatch.setattr(Entities, "fetch", fake_fetch)
+    monkeypatch.setattr(DeleteCollector, "page_tasks", lambda *_: None)
+    monkeypatch.setattr(DeleteCollector, "page_task_references", lambda *_: None)
+    monkeypatch.setattr(DeleteCollector, "page_page_references", lambda *_: None)
+    monkeypatch.setattr(DeleteCollector, "page_linked_targets", lambda *_: None)
+    monkeypatch.setattr(DeleteCollector, "page_files", lambda *_: None)
+    monkeypatch.setattr(DeleteCollector, "page_notes", lambda *_: None)
+    monkeypatch.setattr(DeleteCollector, "document_mentions", lambda *_: None)
+    monkeypatch.setattr(DeleteCollector, "user_messages", lambda *_: None)
+
+    collector = DeleteCollector(Entities)
+    collector.collect(page)
+
+    assert page in collector.to_delete
+    assert {
+        (s.entity.key, "page-delete-category-invalidation" in s.reasons)
+        for s in collector.survivors
+    } == {(model_cat.key, True), (extra_cat.key, True)}
+    assert len(fetch_calls) == 1
+    assert set(fetch_calls[0][0]) == {model_cat.key, extra_cat.key, users_cat.key}
+    assert fetch_calls[0][1] == Fetch.direct()

@@ -38,7 +38,7 @@ if TYPE_CHECKING:
         UserGroup,
     )
     from ..mixins.related import RelatedEntityListMixin
-    from ..properties.page_related import PageUser
+    from ..properties.page_related import PageModelCategory, PageUser
 
 
 @dataclass
@@ -126,6 +126,54 @@ class DeleteCollector:
             else None
         )
 
+    def _page_categories(self, pages: Iterable[Page]) -> list[Category]:
+        """Resolve non-users categories for deleted Pages without unloaded relation reads."""
+        loaded: dict[Key, Category] = {}
+        missing_keys: list[Key] = []
+        seen_missing: set[Key] = set()
+
+        def _collect(entity: Entity | None) -> None:
+            if (
+                entity
+                and isinstance(entity, self.entities.CATEGORY)
+                and getattr(entity, "kind", None) != "users"
+                and entity.key is not None
+            ):
+                loaded[entity.key] = entity
+
+        def _queue_key(key: Key | None) -> None:
+            if key is not None and key not in loaded and key not in seen_missing:
+                seen_missing.add(key)
+                missing_keys.append(key)
+
+        for page in pages:
+            model_relation = cast(
+                "PageModelCategory | None", page.properties.get("model")
+            )
+            if model_relation:
+                if model_relation.is_set:
+                    _collect(model_relation.value)
+                else:
+                    _queue_key(model_relation.key)
+
+            categories_relation = cast(
+                "RelatedEntityListMixin[Category] | None",
+                page.properties.get("categories"),
+            )
+            if categories_relation:
+                if categories_relation.is_set:
+                    for category in categories_relation._read_related_list():
+                        _collect(category)
+                else:
+                    for key in categories_relation.keys:
+                        _queue_key(key)
+
+        if missing_keys:
+            for entity in self.entities.fetch(*missing_keys, request=Fetch.direct()):
+                _collect(entity)
+
+        return list(loaded.values())
+
     def page(self, page: Page, *, force: bool = False) -> None:
         if force or not page.categories:
             self.page_notes(page)
@@ -134,7 +182,7 @@ class DeleteCollector:
             self.user_messages(page_user)
             self.delete(page_user)
             self.delete(page)
-            for category in page.categories:
+            for category in self._page_categories((page,)):
                 self.repair(category, reason="page-delete-category-invalidation")
             self.page_tasks(page)
             self.page_task_references(page)
@@ -207,8 +255,8 @@ class DeleteCollector:
 
         for page in deleting:
             self.delete(page)
-            for category in page.categories:
-                self.repair(category, reason="page-delete-category-invalidation")
+        for category in self._page_categories(deleting):
+            self.repair(category, reason="page-delete-category-invalidation")
 
         if page_keys:
             task_rows = database_get.pages_tasks(page_keys)
