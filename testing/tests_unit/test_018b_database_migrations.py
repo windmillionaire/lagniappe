@@ -83,7 +83,7 @@ def test_canonical_restrictions_migration_preserves_local_settings_and_inheritan
     from lagniappe.core.tools.database.core import KINDS
     from lagniappe.core.tools.database.migration_steps.v2_0_file_pages import migrate_canonical_restrictions
 
-    group = _entity(KINDS.users.value, "local-group", {"type": "group", "hash": "local"})
+    group = _entity(KINDS.models.value, "local-group", {"type": "group", "hash": "local"})
     form = _entity(KINDS.models.value, "local-form", {"type": "form", "groups": [group.key]})
     admin = _entity(KINDS.instances.value, "admin-page", {"type": "page", "restricted_to": ["owner"], "groups": [group.key]})
     mixed = _entity(KINDS.instances.value, "mixed-page", {"type": "page", "restricted_to": ["owner", "z", "a", "z"]})
@@ -101,6 +101,31 @@ def test_canonical_restrictions_migration_preserves_local_settings_and_inheritan
     assert "restricted_to" not in datastore.rows[inherited.key]
     assert datastore.rows[task.key] == task
     assert migrate_canonical_restrictions(context)["changed"] == 0
+
+
+@pytest.mark.parametrize("group_type", ["group", "public_group"])
+@pytest.mark.parametrize(
+    ("step_module", "step_name"),
+    [
+        ("lagniappe.core.tools.database.migration_steps.v2_0_permissions", "migrate_local_restrictions"),
+        ("lagniappe.core.tools.database.migration_steps.v2_0_file_pages", "migrate_canonical_restrictions"),
+    ],
+)
+def test_restriction_migrations_ignore_group_rows_in_users_kind(group_type, step_module, step_name):
+    import importlib
+    from lagniappe.core.tools.database.core import KINDS
+
+    runner = getattr(importlib.import_module(step_module), step_name)
+    users_kind_group = _entity(KINDS.users.value, "wrong-kind-group", {"type": group_type, "hash": "wrong"})
+    form = _entity(KINDS.models.value, "form-ref", {"type": "form", "groups": [users_kind_group.key]})
+    datastore = _Datastore([users_kind_group, form])
+    context = migrations.MigrationContext(datastore.query_factory, datastore.write, datastore)
+
+    result = runner(context)
+
+    assert result["changed"] == 0
+    assert result["failed"] == 1
+    assert "restricted_to" not in datastore.rows[form.key]
 
 
 def _key(kind, identifier):

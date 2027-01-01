@@ -70,7 +70,7 @@ def migrate_file_ownership(context: MigrationContext) -> MigrationResult:
 
 def migrate_local_restrictions(context: MigrationContext) -> MigrationResult:
     result = _result("RST-001", "Materialized local restrictions")
-    groups = {row.key: row.get("hash") for row in context.query_factory(KINDS.users).fetch_iter()
+    groups = {row.key: row.get("hash") for row in context.query_factory(KINDS.models).fetch_iter()
               if row.get("type") in {"group", "public_group"}}
 
     def transform(row):
