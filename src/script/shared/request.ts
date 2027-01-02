@@ -497,10 +497,16 @@ const _requestResponse = async (
 			return;
 		}
 
-		return response.ok || response.status === 304
+		return await (response.ok || response.status === 304
 			? _formatResponse(response, { acknowledgeEntities })
-			: _formatError(response, { body, replaceErrorPage });
+			: _formatError(response, { body, replaceErrorPage }));
 	} catch (error) {
+		if (signal?.aborted) {
+			return {
+				ok: false,
+				error: "Request aborted",
+			};
+		}
 		captureNetworkError(error, url, { method, body, ...config });
 		let message = "Network request failed";
 		if (typeof navigator !== "undefined" && navigator.onLine === false) {

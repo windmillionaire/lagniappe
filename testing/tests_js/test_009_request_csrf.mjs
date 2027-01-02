@@ -1127,3 +1127,31 @@ test("test_request_preserves_http_status_across_error_paths_and_supports_manual_
 	assert.equal(defaultRedirect, undefined);
 	assert.equal(navigatedTo, "https://example.test/users/login");
 });
+
+test("test_request_catches_body_read_abort_without_reporting", async (t) => {
+	const { request, networkErrors } = await setupRequest(t, {
+		pathname: "/messages",
+	});
+	const controller = new AbortController();
+	const fetchImpl = async () => ({
+		ok: true,
+		status: 200,
+		statusText: "OK",
+		redirected: false,
+		headers: new Headers({ "Content-Type": "application/json" }),
+		async json() {
+			controller.abort();
+			const error = new Error("The operation was aborted.");
+			error.name = "AbortError";
+			throw error;
+		},
+	});
+	t.mock.method(globalThis, "fetch", fetchImpl);
+	t.mock.method(window, "fetch", fetchImpl);
+
+	const result = await request.get("/messages/conversations", null, {
+		signal: controller.signal,
+	});
+	assert.deepEqual(result, { ok: false, error: "Request aborted" });
+	assert.deepEqual(networkErrors, []);
+});
