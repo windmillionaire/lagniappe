@@ -32,13 +32,10 @@ from lagniappe.core.entities import Entities
 from lagniappe.core.exceptions import ValidationError
 from lagniappe.core.tools.entity_patches import prepare_patch, _copy_entity
 
+from .contracts.actions import (
+    ENTITY_UPDATE_RELATION_FIELDS as RELATION_FIELDS,
+)
 from .contracts.actions import UPDATE_TARGETS as UPDATE_TARGETS
-
-RELATION_FIELDS = {
-    "page": "page", "project": "project", "model": "model",
-    "form": "form", "assigned_to": "page",
-    "categories": "category", "model_tasks": "model",
-}
 
 
 def prepare_update_action(

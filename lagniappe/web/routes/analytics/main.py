@@ -1151,7 +1151,7 @@ def index() -> ResponseReturnValue:
 
 
 @analytics.route("/ai/operations/<job_id>.json", methods=["GET"])
-@permission(Resource.SITE, Action.EDIT)
+@permission(Resource.SITE, Action.EDIT, no_store=True)
 def operation_diagnostic(job_id: str) -> ResponseReturnValue:
     """Return one transferable, privacy-bounded job/provider snapshot."""
     if not ai_enabled():

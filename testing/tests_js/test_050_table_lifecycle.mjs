@@ -2761,3 +2761,246 @@ test("test_base_table_handles_thead_sort_clicks_and_outside_dismissal", async (t
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	assert.deepEqual(deactivated, [visibilityPanel]);
 });
+
+test("test_index_table_clear_handles_errors_truncation_missing_route_and_destroy", async (t) => {
+	createBrowser(t, {
+		html:
+			'<main lp-view data-fingerprint="fp-1">' +
+			'<span data-role="table-row-count" data-for="table"></span>' +
+			'<div data-role="table-scroll">' +
+			'<table id="table" data-kind="page"><thead><tr><th>Name</th></tr></thead>' +
+			'<tbody data-route="/categories/c1/rows" loaded="">' +
+			'<tr lp-entity data-key="p1"><td>Alpha 1</td></tr>' +
+			"</tbody></table></div></main>",
+	});
+	const parseDoc = (html) =>
+		new DOMParser().parseFromString(
+			`<table><tbody>${html}</tbody></table>`,
+			"text/html",
+		);
+	const responses = new Map();
+	mockFetch(t, ({ url }) => {
+		const route = `${url.pathname}${url.search}`;
+		const handler = responses.get(route);
+		const result = typeof handler === "function" ? handler() : handler;
+		if (result && typeof result.then === "function") return result;
+		return result;
+	});
+	const { IndexTable } = await import(
+		"../../src/script/widgets/tables/indexTable.ts"
+	);
+	const viewElt = document.querySelector("[lp-view]");
+	const tableEl = document.querySelector("#table");
+	const tbody = tableEl.querySelector("tbody");
+	let committed = 0;
+	const component = {
+		name: "table",
+		elt: tableEl,
+		widgets: { TableSorting: { initialized: true, refreshRows() {} } },
+		emitBeforeRowsDetach() {},
+		emitRowsCommitted() {
+			committed += 1;
+		},
+		async loadWidget() {
+			return null;
+		},
+	};
+	const indexTable = new IndexTable({
+		target: tbody,
+		component,
+		view: { elt: viewElt, addFlash() {} },
+	});
+
+	// 1. Chunk 1 failure with error-envelope HTML: do not parse decoy rows, stay unloaded, offer Retry.
+	assert.equal(
+		indexTable.applyFilteredRows(
+			parseDoc('<tr lp-entity data-key="f1"><td>Filtered</td></tr>'),
+		),
+		1,
+	);
+	indexTable.invalidateUnfilteredSnapshot();
+	responses.set(
+		"/categories/c1/rows",
+		new Response(
+			JSON.stringify({
+				error: "Server unavailable",
+				html: '<table><tbody><tr lp-entity data-key="decoy"><td>Decoy</td></tr></tbody></table>',
+			}),
+			{ status: 503, headers: { "content-type": "application/json" } },
+		),
+	);
+	const beforeFailCommit = committed;
+	assert.equal(await indexTable.clearFilteredRows(), false);
+	assert.equal(tbody.querySelectorAll("tr[lp-entity]").length, 0);
+	assert.equal(indexTable.loaded, false);
+	assert.equal(tbody.hasAttribute("loaded"), false);
+	assert.equal(indexTable._continuationRoute, "/categories/c1/rows");
+	assert.equal(indexTable._continuationError, "Server unavailable");
+	assert.equal(committed, beforeFailCommit + 1);
+	const bar1 = document.querySelector("[data-role='table-continuation']");
+	assert.ok(bar1);
+	assert.equal(
+		bar1.querySelector("[data-role='load-more']").textContent,
+		"Retry",
+	);
+	assert.equal(bar1.querySelector("[data-role='load-all']").hidden, true);
+	assert.equal(
+		bar1.querySelector("[data-role='continuation-error']").textContent,
+		"Server unavailable",
+	);
+
+	// Retrying chunk 1 recovers cleanly and marks table loaded.
+	responses.set(
+		"/categories/c1/rows",
+		() =>
+			new Response(
+				'<table><tbody><tr lp-entity data-key="p-retry"><td>Recovered</td></tr></tbody></table>',
+				{ status: 200, headers: { "content-type": "text/html" } },
+			),
+	);
+	assert.equal(await indexTable.loadNextChunk(), true);
+	assert.equal(indexTable.loaded, true);
+	assert.equal(tbody.hasAttribute("loaded"), true);
+	assert.deepEqual(
+		Array.from(tbody.querySelectorAll("tr[lp-entity]"), (r) => r.dataset.key),
+		["p-retry"],
+	);
+	assert.equal(indexTable._continuationError, null);
+
+	// 2. Chunk 2 failure during non-lazy reload: keep chunk 1 rows and retain chunk 2 route for retry.
+	assert.equal(
+		indexTable.applyFilteredRows(
+			parseDoc('<tr lp-entity data-key="f2"><td>Filtered 2</td></tr>'),
+		),
+		1,
+	);
+	indexTable.invalidateUnfilteredSnapshot();
+	responses.set(
+		"/categories/c1/rows",
+		() =>
+			new Response(
+				'<table><tbody><tr lp-entity data-key="c1"><td>Chunk 1</td></tr>' +
+					'<tr lp-load data-route="/categories/c1/rows?cursor=c2"></tr></tbody></table>',
+				{ status: 200, headers: { "content-type": "text/html" } },
+			),
+	);
+	responses.set(
+		"/categories/c1/rows?cursor=c2",
+		() =>
+			new Response(JSON.stringify({ error: "Chunk 2 failed" }), {
+				status: 503,
+				headers: { "content-type": "application/json" },
+			}),
+	);
+	assert.equal(await indexTable.clearFilteredRows(), false);
+	assert.deepEqual(
+		Array.from(tbody.querySelectorAll("tr[lp-entity]"), (r) => r.dataset.key),
+		["c1"],
+	);
+	assert.equal(indexTable.loaded, true);
+	assert.equal(tbody.hasAttribute("loaded"), true);
+	assert.equal(indexTable._continuationRoute, "/categories/c1/rows?cursor=c2");
+	assert.equal(indexTable._continuationError, "Chunk 2 failed");
+
+	responses.set(
+		"/categories/c1/rows?cursor=c2",
+		() =>
+			new Response(
+				'<table><tbody><tr lp-entity data-key="c2"><td>Chunk 2</td></tr></tbody></table>',
+				{ status: 200, headers: { "content-type": "text/html" } },
+			),
+	);
+	assert.equal(await indexTable.loadNextChunk(), true);
+	assert.deepEqual(
+		Array.from(tbody.querySelectorAll("tr[lp-entity]"), (r) => r.dataset.key),
+		["c1", "c2"],
+	);
+
+	// 3. Missing route still emits rowsCommitted and returns true.
+	assert.equal(
+		indexTable.applyFilteredRows(
+			parseDoc('<tr lp-entity data-key="f3"><td>Filtered 3</td></tr>'),
+		),
+		1,
+	);
+	indexTable.invalidateUnfilteredSnapshot();
+	indexTable.route = null;
+	delete tbody.dataset.route;
+	const beforeNoRouteCommit = committed;
+	assert.equal(await indexTable.clearFilteredRows(), true);
+	assert.equal(committed, beforeNoRouteCommit + 1);
+
+	// 4. Destroy mid-clear stops without mutating DOM or emitting rowsCommitted.
+	tbody.dataset.route = "/categories/c1/rows";
+	assert.equal(
+		indexTable.applyFilteredRows(
+			parseDoc('<tr lp-entity data-key="f4"><td>Filtered 4</td></tr>'),
+		),
+		1,
+	);
+	indexTable.invalidateUnfilteredSnapshot();
+	const pendingClear = Promise.withResolvers();
+	responses.set("/categories/c1/rows", () => pendingClear.promise);
+	const clearPromise = indexTable.clearFilteredRows();
+	await new Promise((r) => setTimeout(r, 0));
+	const beforeDestroyCommit = committed;
+	indexTable.destroy();
+	pendingClear.resolve(
+		new Response(
+			'<table><tbody><tr lp-entity data-key="late"><td>Late</td></tr></tbody></table>',
+			{ status: 200, headers: { "content-type": "text/html" } },
+		),
+	);
+	assert.equal(await clearPromise, false);
+	assert.equal(tbody.querySelectorAll("tr[lp-entity]").length, 0);
+	assert.equal(committed, beforeDestroyCommit);
+});
+
+test("test_filter_bar_surfaces_error_when_clear_filtered_rows_fails", async (t) => {
+	createBrowser(t, {
+		html: `<div id="filter-bar" lp-component data-default="FilterBar">
+			<div data-widget="FilterBar" data-key="proj-1" data-kind="task">
+				<div data-role="saved-anchor">
+					<button type="button" data-role="saved-trigger"></button>
+					<div data-role="saved-popover"></div>
+				</div>
+				<div data-role="add-anchor">
+					<button type="button" data-role="add-trigger"></button>
+					<div data-role="add-popover"></div>
+				</div>
+				<div data-role="chips"></div>
+				<div data-role="bar-actions">
+					<span data-role="match-status"></span>
+					<button type="button" data-role="clear-filters"></button>
+				</div>
+			</div>
+		</div>`,
+	});
+	const { FilterBar } = await esmock.strict(
+		"../../src/script/widgets/filterBar.ts",
+		{ "../../src/script/shared/index.ts": { request: {} } },
+	);
+	const fakeTable = {
+		_destroyed: false,
+		_continuationError: "Temporary reload failure",
+		async clearFilteredRows() {
+			return false;
+		},
+	};
+	const widget = new FilterBar({
+		target: document.querySelector("[data-widget='FilterBar']"),
+		component: {},
+		key: "proj-1",
+		kind: "task",
+		view: {
+			elt: document.body,
+			components: { table: { widgets: { IndexTable: fakeTable } } },
+			successfulResponse: () => true,
+		},
+	});
+	widget.init();
+	await widget._runFilter();
+	assert.equal(widget.matchStatus.textContent, "Temporary reload failure");
+	assert.equal(widget.matchStatus.getAttribute("role"), "alert");
+	widget.destroy();
+});

@@ -134,7 +134,7 @@ def view(key: str, **kwargs: Unpack[EntityContext[models.Form]]) -> ResponseRetu
 
 
 @forms.route("/<key>/change", methods=["GET", "POST"])
-@permission(Resource.FORM, Action.EDIT, no_store=True)
+@permission(Resource.FORM, Action.EDIT, expected=Entities.FORM, no_store=True)
 def form_change(
     key: str, **kwargs: Unpack[EntityContext[models.Form]]
 ) -> ResponseReturnValue:
@@ -149,7 +149,7 @@ def form_change(
 
 
 @forms.route("/<key>/filter-impact", methods=["POST"])
-@permission(Resource.FORM, Action.EDIT, no_store=True)
+@permission(Resource.FORM, Action.EDIT, expected=Entities.FORM, no_store=True)
 def filter_impact_preview(
     key: str, **kwargs: Unpack[EntityContext[models.Form]]
 ) -> ResponseReturnValue:
@@ -172,7 +172,7 @@ def filter_impact_preview(
 
 
 @forms.route("<key>/update", methods=["PUT"])
-@permission(Resource.FORM, Action.EDIT)
+@permission(Resource.FORM, Action.EDIT, expected=Entities.FORM)
 def update(
     key: str, **kwargs: Unpack[EntityContext[models.Form]]
 ) -> ResponseReturnValue:
@@ -193,7 +193,7 @@ def update(
 
 
 @forms.route("<key>/update/direct-upload", methods=["POST"])
-@permission(Resource.FORM, Action.EDIT)
+@permission(Resource.FORM, Action.EDIT, expected=Entities.FORM)
 def update_direct(key: str, **kwargs: object) -> ResponseReturnValue:
     return direct_uploads.direct_upload_response()
 
@@ -222,7 +222,7 @@ def create() -> ResponseReturnValue:
 
 
 @forms.route("<key>/copy", methods=["POST"])
-@permission(Resource.FORM, Action.CREATE)
+@permission(Resource.FORM, Action.CREATE, expected=Entities.FORM)
 def copy_form(
     key: str, **kwargs: Unpack[EntityContext[models.Form]]
 ) -> ResponseReturnValue:
@@ -245,13 +245,13 @@ def copy_form(
 
 
 @forms.route("<key>/copy/direct-upload", methods=["POST"])
-@permission(Resource.FORM, Action.CREATE)
+@permission(Resource.FORM, Action.CREATE, expected=Entities.FORM)
 def copy_direct(key: str, **kwargs: object) -> ResponseReturnValue:
     return direct_uploads.direct_upload_response()
 
 
 @forms.route("<key>/delete", methods=["DELETE"])
-@permission(Resource.FORM, Action.DELETE)
+@permission(Resource.FORM, Action.DELETE, expected=Entities.FORM)
 def delete(
     key: str, **kwargs: Unpack[EntityContext[models.Form]]
 ) -> ResponseReturnValue:
@@ -338,7 +338,7 @@ def _form_has_public_exposure(form: models.Form) -> bool:
 # @scaffolding testing/resources/form.py::Builder.restrict_to_owner
 # @scaffolding testing/resources/form.py::Builder.restrict_to_group
 @forms.route("<key>/restrictions", methods=["PUT"])
-@permission(Resource.FORM, Action.PERMISSIONS)
+@permission(Resource.FORM, Action.PERMISSIONS, expected=Entities.FORM)
 def restrictions(
     key: str, **kwargs: Unpack[EntityContext[models.Form]]
 ) -> ResponseReturnValue:

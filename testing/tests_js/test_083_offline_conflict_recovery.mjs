@@ -21,6 +21,15 @@ function setOfflineOwner(owner = "offline-conflict-owner") {
 	return meta;
 }
 
+async function waitFor(predicate, timeoutMs = 500) {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (await predicate()) return;
+		await new Promise((r) => setTimeout(r, 5));
+	}
+	assert.ok(await predicate(), `Condition not met within ${timeoutMs}ms`);
+}
+
 test("test_core_offline_indicator_and_offline_modal_show_conflicts_retry_and_discard", async (t) => {
 	const dom = createBrowser(t, {
 		formData: "native",
@@ -111,7 +120,10 @@ test("test_core_offline_indicator_and_offline_modal_show_conflicts_retry_and_dis
 		coreStub.offlineIndicator,
 	);
 	await modal.attach();
-	await new Promise((r) => setTimeout(r, 20));
+	await waitFor(
+		() =>
+			modal.modal.querySelector("[data-role='offline-item-status']") !== null,
+	);
 
 	assert.equal(
 		modal.modal.querySelector("[data-role='offline-item-status']")?.textContent,
@@ -131,11 +143,21 @@ test("test_core_offline_indicator_and_offline_modal_show_conflicts_retry_and_dis
 	);
 
 	modal.modal.querySelector("[data-role='offline-item-retry']").click();
-	await new Promise((r) => setTimeout(r, 20));
+	await waitFor(() => retriedId === "m-conflict");
+	await waitFor(() => {
+		const retryBtn = modal.modal.querySelector(
+			"[data-role='offline-item-retry']",
+		);
+		return retryBtn !== null && !retryBtn.disabled;
+	});
 	assert.equal(retriedId, "m-conflict");
 
 	modal.modal.querySelector("[data-role='offline-item-discard']").click();
-	await new Promise((r) => setTimeout(r, 20));
+	await waitFor(
+		() =>
+			cancelledId === "m-conflict" &&
+			modal.modal.querySelector("[data-role='offline-mutation-item']") === null,
+	);
 	assert.equal(cancelledId, "m-conflict");
 	assert.equal(
 		modal.modal.querySelector("[data-role='offline-mutation-item']"),
@@ -144,7 +166,11 @@ test("test_core_offline_indicator_and_offline_modal_show_conflicts_retry_and_dis
 
 	// Discarding a pending document edit deletes the sync record and refreshes the modal.
 	modal.modal.querySelector("[data-role='offline-sync-discard']").click();
-	await new Promise((r) => setTimeout(r, 20));
+	await waitFor(
+		async () =>
+			modal.modal.querySelector("[data-role='offline-sync-item']") === null &&
+			(await storage.getAllSyncRecords()).length === 0,
+	);
 	assert.equal(
 		modal.modal.querySelector("[data-role='offline-sync-item']"),
 		null,

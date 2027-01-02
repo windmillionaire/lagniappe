@@ -38,6 +38,11 @@ type SubmissionFields = FormRevisionFields & {
 type SubmissionResponse = RequestResult<SubmissionFields>;
 type Submitter = HTMLElement & { disabled: boolean };
 
+interface SubmitterLease {
+	submitter: Submitter;
+	released: boolean;
+}
+
 function getSubmissionWidget(component: ViewComponent): LoadedWidget | null {
 	const { active } = component;
 	if (active) {
@@ -101,19 +106,47 @@ function isSubmitTarget(target: EventTarget | null): target is Element {
  */
 export class SubmissionManager {
 	declare view: Core | null;
-	declare activeSubmitter: Submitter | null;
+	declare activeSubmitters: Map<Submitter, Set<SubmitterLease>>;
 
 	constructor(view: Core) {
 		this.view = view;
-		this.activeSubmitter = null;
+		this.activeSubmitters = new Map();
 		this.submit = this.submit.bind(this);
 	}
 
-	_clearActiveSubmitter() {
-		if (this.activeSubmitter) {
-			this.activeSubmitter.disabled = false;
-			this.activeSubmitter = null;
+	_acquireSubmitter(submitter: Submitter | null): SubmitterLease | null {
+		if (!submitter) return null;
+		const lease: SubmitterLease = { submitter, released: false };
+		let leases = this.activeSubmitters.get(submitter);
+		if (!leases) {
+			leases = new Set();
+			this.activeSubmitters.set(submitter, leases);
 		}
+		leases.add(lease);
+		submitter.disabled = true;
+		return lease;
+	}
+
+	_releaseSubmitter(lease: SubmitterLease | null | undefined) {
+		if (!lease || lease.released) return;
+		lease.released = true;
+		const leases = this.activeSubmitters.get(lease.submitter);
+		if (leases) {
+			leases.delete(lease);
+			if (leases.size === 0) {
+				this.activeSubmitters.delete(lease.submitter);
+				lease.submitter.disabled = false;
+			}
+		}
+		this._syncOfflineSubmitStates();
+	}
+
+	_clearAllSubmitters() {
+		for (const [submitter, leases] of this.activeSubmitters) {
+			for (const lease of leases) lease.released = true;
+			submitter.disabled = false;
+		}
+		this.activeSubmitters.clear();
 		this._syncOfflineSubmitStates();
 	}
 
@@ -123,13 +156,6 @@ export class SubmissionManager {
 				widget.form?.syncOfflineState?.();
 			}
 		}
-	}
-
-	_setActiveSubmitter(submitter: Submitter | null) {
-		if (!submitter) return;
-
-		this.activeSubmitter = submitter;
-		this.activeSubmitter.disabled = true;
 	}
 
 	async submit(event: ViewSubmitEvent) {
@@ -158,14 +184,21 @@ export class SubmissionManager {
 		const restoreTask =
 			detail?.role === "save-toggle" || detail?.role === "complete-toggle";
 
-		const createButton = submitWidget?.target?.hasAttribute("lp-create")
-			? submitWidget.form?.submitButton
-			: null;
-		this._setActiveSubmitter(
-			isSubmitter(submitter) ? submitter : (createButton ?? null),
+		const isCreate = Boolean(submitWidget?.target?.hasAttribute("lp-create"));
+		const isUpdate = Boolean(
+			detail?.update || submitWidget?.target?.hasAttribute("lp-update"),
+		);
+		const candidateFallback =
+			isCreate || isUpdate ? submitWidget?.form?.submitButton : null;
+		const fallbackButton =
+			isSubmitter(candidateFallback) && !candidateFallback.disabled
+				? candidateFallback
+				: null;
+		const lease = this._acquireSubmitter(
+			isSubmitter(submitter) ? submitter : fallbackButton,
 		);
 		if (submitWidget?.form?.syncOfflineState?.()) {
-			this._clearActiveSubmitter();
+			this._releaseSubmitter(lease);
 			if (restoreTask) component.enable?.();
 			settle();
 			return;
@@ -189,13 +222,13 @@ export class SubmissionManager {
 						"Could not prepare upload",
 				);
 			}
-			this._clearActiveSubmitter();
+			this._releaseSubmitter(lease);
 			if (restoreTask) component.enable?.();
 			settle();
 			return;
 		}
 		if (prepared === false) {
-			this._clearActiveSubmitter();
+			this._releaseSubmitter(lease);
 			if (restoreTask) component.enable?.();
 			settle();
 			return;
@@ -207,7 +240,7 @@ export class SubmissionManager {
 			!submitWidget?.target?.isConnected ||
 			!submitForm?.isConnected
 		) {
-			this._clearActiveSubmitter();
+			this._releaseSubmitter(lease);
 			if (restoreTask) component.enable?.();
 			settle();
 			return;
@@ -216,7 +249,7 @@ export class SubmissionManager {
 		const data = component.formData;
 		if (!data) {
 			captureError(new Error("No form data found"), submitWidget.target);
-			this._clearActiveSubmitter();
+			this._releaseSubmitter(lease);
 			if (restoreTask) component.enable?.();
 			settle();
 			return;
@@ -231,40 +264,33 @@ export class SubmissionManager {
 		}
 		if (role) data.append("role", role);
 
-		if (submitWidget.target?.hasAttribute("lp-create")) {
+		if (isCreate) {
 			try {
 				// Keep the shell's per-form guard until the create request settles.
-				await this.create(component, data, route);
+				await this.create(component, data, route, lease);
 			} catch (error) {
 				if (component.active === submitWidget && submitForm.isConnected) {
 					component.showError?.(
 						"Could not finish the request. Please try again.",
 					);
 				}
-				this._clearActiveSubmitter();
+				this._releaseSubmitter(lease);
 				captureError(error, submitWidget.target);
 			} finally {
 				settle();
 			}
-		} else if (
-			detail?.update ||
-			submitWidget.target?.hasAttribute("lp-update")
-		) {
-			if (detail?.onSettled) {
-				try {
-					await this.update(component, data, route);
-				} catch (error) {
+		} else if (isUpdate) {
+			try {
+				// Keep the shell's per-form guard until the update request settles.
+				await this.update(component, data, route, lease);
+			} catch (error) {
+				if (detail?.onSettled) {
 					component.showError?.(
 						(error instanceof Error && error.message) ||
 							"Could not retry autofill.",
 					);
 					captureError(error);
-					this._clearActiveSubmitter();
-				} finally {
-					settle();
-				}
-			} else {
-				void this.update(component, data, route).catch((error) => {
+				} else {
 					if (
 						(component.active === expectedActive ||
 							component.active === submitWidget) &&
@@ -274,12 +300,15 @@ export class SubmissionManager {
 							"Could not finish the update. Please try again.",
 						);
 					}
-					this._clearActiveSubmitter();
 					if (restoreTask) component.enable?.();
 					captureError(error, submitWidget?.target);
-				});
+				}
+				this._releaseSubmitter(lease);
+			} finally {
+				settle();
 			}
 		} else {
+			this._releaseSubmitter(lease);
 			settle();
 		}
 	}
@@ -287,8 +316,12 @@ export class SubmissionManager {
 	successfulResponse(
 		response: SubmissionResponse | undefined,
 		component: ViewComponent,
+		lease: SubmitterLease | null = null,
 	): response is SubmissionResponse {
-		if (!response) return false;
+		if (!response) {
+			this._releaseSubmitter(lease);
+			return false;
+		}
 		if (isLockConflict(response)) {
 			const widget = getSubmissionWidget(component);
 			if (isRevisionWidget(widget)) {
@@ -310,7 +343,7 @@ export class SubmissionManager {
 			component?.showError?.(
 				response.message || "Autofill is already running. Your draft was kept.",
 			);
-			this._clearActiveSubmitter();
+			this._releaseSubmitter(lease);
 			return false;
 		}
 		if (response.conflict) return false;
@@ -320,7 +353,7 @@ export class SubmissionManager {
 				failOnNotOk: true,
 			})
 		) {
-			this._clearActiveSubmitter();
+			this._releaseSubmitter(lease);
 			return false;
 		}
 
@@ -331,122 +364,120 @@ export class SubmissionManager {
 		component: ViewComponent,
 		data: FormData,
 		route: string | URL | undefined = component.route,
+		lease: SubmitterLease | null = null,
 	) {
 		const view = this.view;
-		if (!view) return;
-		if (!view.online || !connectivity.online) {
-			const queue = view.offlineQueue || (await view.ensureOfflineQueue?.());
-			const response =
-				route &&
-				(await queue?.queueSubmit(component, data, String(route), "PUT"));
-			if (response) {
-				await withTransition(
-					() => {
-						getSubmissionWidget(component)?.form?.queued?.();
-						component.enable?.();
-						this._clearActiveSubmitter();
-					},
-					{ label: "submission:queue-offline" },
-				);
-			} else {
-				component.showError?.("This action isn't available offline.");
-				component.enable?.();
-				this._clearActiveSubmitter();
-			}
+		if (!view) {
+			this._releaseSubmitter(lease);
 			return;
 		}
-
-		const expectedActive = component.active;
-		const submittedWidget = getSubmissionWidget(component);
-		const revisionWidget = isRevisionWidget(submittedWidget)
-			? submittedWidget
-			: null;
-		const submittedSnapshot = revisionWidget?.revisionSnapshot();
-		const response = await request.put<SubmissionFields>(
-			route ?? String(route),
-			data,
-		);
-		if (
-			(component.active !== expectedActive &&
-				component.active !== submittedWidget) ||
-			submittedWidget?.target?.isConnected === false
-		) {
-			// The request still belongs to its original form after navigation.
-			if (response?.deferred && response.operation) {
-				const operations = await this.view?.ensureDeferredOperations?.();
-				operations?.track(response.operation, {
-					status: isOperationStatus(response.status)
-						? response.status
-						: undefined,
-					revision: response.revision,
-				});
-			}
-			this._clearActiveSubmitter();
-			return;
-		}
-		if (isLockConflict(response)) {
-			this.successfulResponse(response, component);
-			return;
-		}
-		if (response?.conflict) {
-			try {
-				const watcher = await this.view?.ensureEditWatcher?.();
-				if (
-					revisionWidget &&
-					(await watcher?.stageConflict?.(revisionWidget, { response }))
-				)
-					await watcher?.openConflictReview?.(revisionWidget, {
-						blockedAction:
-							data.get("role") === "autofill-submit" ? "autofill" : null,
-					});
-			} finally {
-				submittedWidget?.form?.resetSubmitButton?.();
-				this._clearActiveSubmitter();
-			}
-			return;
-		}
-		if (!this.successfulResponse(response, component)) return;
-		const changedDuringSave =
-			revisionWidget && submittedSnapshot !== revisionWidget.revisionSnapshot();
-		if (response.deferred) {
-			if (response.form_revision && revisionWidget) {
-				revisionWidget.reviewState =
-					response.form_state ?? revisionWidget.reviewState ?? {};
-				revisionWidget.reviewState.revision = response.form_revision;
-				if (revisionWidget.initialTarget) {
-					revisionWidget.initialTarget.dataset.formState = JSON.stringify(
-						revisionWidget.reviewState,
+		try {
+			if (!view.online || !connectivity.online) {
+				const queue = view.offlineQueue || (await view.ensureOfflineQueue?.());
+				const response =
+					route &&
+					(await queue?.queueSubmit(component, data, String(route), "PUT"));
+				if (response) {
+					await withTransition(
+						() => {
+							getSubmissionWidget(component)?.form?.queued?.();
+							component.enable?.();
+							this._releaseSubmitter(lease);
+						},
+						{ label: "submission:queue-offline" },
 					);
+				} else {
+					component.showError?.("This action isn't available offline.");
+					component.enable?.();
+					this._releaseSubmitter(lease);
 				}
-				// A deferred start does not change the saved baseline or this tab's draft.
-				delete revisionWidget._autofillRetry;
+				return;
 			}
-			await this._deferredUpdated(response, component);
-			return;
-		}
-		// A successful ordinary save consumed the review markers on the server.
-		// Carrying them into a later Update would refer to an obsolete review.
-		revisionWidget?._reviewedOperations?.clear();
-		revisionWidget?._usedAutofillOperations?.clear();
-		if (changedDuringSave && revisionWidget) {
-			if (Object.hasOwn(response, "submission"))
-				revisionWidget._baselineSubmission = structuredClone(
-					response.submission ?? {},
-				);
-			try {
+
+			const expectedActive = component.active;
+			const submittedWidget = getSubmissionWidget(component);
+			const revisionWidget = isRevisionWidget(submittedWidget)
+				? submittedWidget
+				: null;
+			const submittedSnapshot = revisionWidget?.revisionSnapshot();
+			const response = await request.put<SubmissionFields>(
+				route ?? String(route),
+				data,
+			);
+			if (
+				(component.active !== expectedActive &&
+					component.active !== submittedWidget) ||
+				submittedWidget?.target?.isConnected === false
+			) {
+				// The request still belongs to its original form after navigation.
+				if (response?.deferred && response.operation) {
+					const operations = await this.view?.ensureDeferredOperations?.();
+					operations?.track(response.operation, {
+						status: isOperationStatus(response.status)
+							? response.status
+							: undefined,
+						revision: response.revision,
+					});
+				}
+				return;
+			}
+			if (isLockConflict(response)) {
+				this.successfulResponse(response, component, lease);
+				return;
+			}
+			if (response?.conflict) {
+				try {
+					const watcher = await this.view?.ensureEditWatcher?.();
+					if (
+						revisionWidget &&
+						(await watcher?.stageConflict?.(revisionWidget, { response }))
+					)
+						await watcher?.openConflictReview?.(revisionWidget, {
+							blockedAction:
+								data.get("role") === "autofill-submit" ? "autofill" : null,
+						});
+				} finally {
+					submittedWidget?.form?.resetSubmitButton?.();
+				}
+				return;
+			}
+			if (!this.successfulResponse(response, component, lease)) return;
+			const changedDuringSave =
+				revisionWidget &&
+				submittedSnapshot !== revisionWidget.revisionSnapshot();
+			if (response.deferred) {
+				if (response.form_revision && revisionWidget) {
+					revisionWidget.reviewState =
+						response.form_state ?? revisionWidget.reviewState ?? {};
+					revisionWidget.reviewState.revision = response.form_revision;
+					if (revisionWidget.initialTarget) {
+						revisionWidget.initialTarget.dataset.formState = JSON.stringify(
+							revisionWidget.reviewState,
+						);
+					}
+					// A deferred start does not change the saved baseline or this tab's draft.
+					delete revisionWidget._autofillRetry;
+				}
+				await this._deferredUpdated(response, component, lease);
+				return;
+			}
+			// A successful ordinary save consumed the review markers on the server.
+			// Carrying them into a later Update would refer to an obsolete review.
+			revisionWidget?._reviewedOperations?.clear();
+			revisionWidget?._usedAutofillOperations?.clear();
+			if (changedDuringSave && revisionWidget) {
+				if (Object.hasOwn(response, "submission"))
+					revisionWidget._baselineSubmission = structuredClone(
+						response.submission ?? {},
+					);
 				const watcher = await this.view?.ensureEditWatcher?.();
 				await watcher?.stageConflict?.(revisionWidget, { response });
-			} finally {
-				this._clearActiveSubmitter();
+				return;
 			}
-			return;
-		}
-		submittedWidget?.form?.clearUnsavedState?.();
-
-		try {
+			submittedWidget?.form?.clearUnsavedState?.();
 			await component.updated(response);
 		} finally {
-			this._clearActiveSubmitter();
+			this._releaseSubmitter(lease);
 		}
 	}
 
@@ -454,49 +485,49 @@ export class SubmissionManager {
 		component: ViewComponent,
 		data: FormData,
 		route: string | URL | undefined = component.route,
+		lease: SubmitterLease | null = null,
 	) {
 		const view = this.view;
-		if (!view) return;
-		if (!view.online || !connectivity.online) {
-			const queue = view.offlineQueue || (await view.ensureOfflineQueue?.());
-			const response =
-				route &&
-				(await queue?.queueSubmit(component, data, String(route), "POST"));
-			if (response) {
-				try {
-					await component.created(response);
-				} finally {
-					this._clearActiveSubmitter();
-				}
-			} else {
-				component.showError?.("This action isn't available offline.");
-				component.enable?.();
-				this._clearActiveSubmitter();
-			}
+		if (!view) {
+			this._releaseSubmitter(lease);
 			return;
 		}
-
-		const response = await request.post<SubmissionFields>(
-			route ?? String(route),
-			data,
-		);
-		if (!this.successfulResponse(response, component)) return;
-		getSubmissionWidget(component)?.form?.clearUnsavedState?.();
-		if (response.deferred) {
-			await this._deferredCreated(response, component);
-			return;
-		}
-
 		try {
+			if (!view.online || !connectivity.online) {
+				const queue = view.offlineQueue || (await view.ensureOfflineQueue?.());
+				const response =
+					route &&
+					(await queue?.queueSubmit(component, data, String(route), "POST"));
+				if (response) {
+					await component.created(response);
+				} else {
+					component.showError?.("This action isn't available offline.");
+					component.enable?.();
+				}
+				return;
+			}
+
+			const response = await request.post<SubmissionFields>(
+				route ?? String(route),
+				data,
+			);
+			if (!this.successfulResponse(response, component, lease)) return;
+			getSubmissionWidget(component)?.form?.clearUnsavedState?.();
+			if (response.deferred) {
+				await this._deferredCreated(response, component, lease);
+				return;
+			}
+
 			await component.created(response);
 		} finally {
-			this._clearActiveSubmitter();
+			this._releaseSubmitter(lease);
 		}
 	}
 
 	async _deferredCreated(
 		response: SubmissionResponse,
 		component: ViewComponent,
+		lease: SubmitterLease | null = null,
 	) {
 		const [operations, notifications] = await Promise.all([
 			this.view?.ensureDeferredOperations?.(),
@@ -515,7 +546,7 @@ export class SubmissionManager {
 			try {
 				await component.created(response);
 			} finally {
-				this._clearActiveSubmitter();
+				this._releaseSubmitter(lease);
 			}
 			return;
 		}
@@ -527,7 +558,7 @@ export class SubmissionManager {
 				const widget = getSubmissionWidget(component);
 				widget?.postreconcile?.();
 				widget?.success?.();
-				this._clearActiveSubmitter();
+				this._releaseSubmitter(lease);
 			},
 			{ label: "submission:create-without-html" },
 		);
@@ -536,6 +567,7 @@ export class SubmissionManager {
 	async _deferredUpdated(
 		response: SubmissionResponse,
 		component: ViewComponent,
+		lease: SubmitterLease | null = null,
 	) {
 		const widget = getSubmissionWidget(component);
 		if (response.scope === "form-autofill" && !isLockConflict(response)) {
@@ -576,7 +608,7 @@ export class SubmissionManager {
 			try {
 				await component.updated(response);
 			} finally {
-				this._clearActiveSubmitter();
+				this._releaseSubmitter(lease);
 			}
 			return;
 		}
@@ -590,12 +622,12 @@ export class SubmissionManager {
 			) {
 				getSubmissionWidget(component)?.form?.success?.();
 			}
-			this._clearActiveSubmitter();
+			this._releaseSubmitter(lease);
 		});
 	}
 
 	destroy() {
-		this._clearActiveSubmitter();
+		this._clearAllSubmitters();
 		this.view = null;
 	}
 }

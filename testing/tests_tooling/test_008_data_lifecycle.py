@@ -16,6 +16,7 @@ from installer.data_lifecycle import archive as archive_module
 from installer.data_lifecycle import backup as backup_module
 from installer.data_lifecycle import restore as restore_module
 from installer.data_lifecycle import restore_in_place
+from installer.data_lifecycle import restore_support
 from installer.data_lifecycle.archive import _root_manifest, _write_bundle
 from installer.data_lifecycle.assets import AssetCollector
 from installer.data_lifecycle.backup import create_backup, delete_backup, list_backups
@@ -1173,9 +1174,10 @@ def test_restore_assets_rebinds_owner_to_new_generation(monkeypatch):
         project = PROJECT_ID
         database = ""
 
-        def get(self, key):
-            assert key == owner_key
-            return owner
+        def get_multi(self, keys):
+            assert [key.flat_path for key in keys] == [owner_key.flat_path]
+            assert keys[0].database == self.database
+            return [owner]
 
         def put_multi(self, entities):
             assert entities == [owner]
@@ -1198,6 +1200,125 @@ def test_restore_assets_rebinds_owner_to_new_generation(monkeypatch):
     assert result == {"assets": 1, "owners": 1}
     assert owner["assets"]["document"]["generation"] == "10"
     assert target.blob("documents/page.html").payload == b"hello"
+
+
+def test_restore_assets_and_tasks_and_normalize_chunk_at_500(monkeypatch):
+    from config import SETTINGS
+    from config.storage import storage_bucket_names
+
+    monkeypatch.setitem(SETTINGS.APP, "GIBBERISH", "restore-chunk-test")
+    count = 1120
+    owners = {}
+    assets = []
+    recovery = _Bucket()
+    target = _Bucket()
+    payload = b"x"
+    digest = hashlib.sha256(payload).hexdigest()
+    for i in range(count):
+        owner_key = Key("instances", f"page-{i}", project=PROJECT_ID, database="")
+        owners[owner_key] = _entity(
+            owner_key,
+            type="page",
+            assets={"document": {"path": f"docs/{i}.html", "generation": "1"}},
+        )
+        rec_name = f"lagniappe-data/v3/recovery-sets/source/assets/{i}"
+        recovery.blob(rec_name).upload_from_string(payload)
+        recovery.blob(rec_name).generation = 5
+        assets.append(
+            {
+                "role": "private",
+                "path": f"docs/{i}.html",
+                "generation": "1",
+                "size": len(payload),
+                "sha256": digest,
+                "recovery_object": rec_name,
+                "recovery_generation": "5",
+                "owners": [{"key": encode_urlsafe_key(owner_key), "name": "document"}],
+            }
+        )
+    catalog = {"asset_count": count, "assets": assets}
+    get_sizes = []
+    put_sizes = []
+
+    class AssetClient:
+        project = PROJECT_ID
+        database = ""
+
+        def get(self, _key):
+            raise AssertionError("restore_generation_bound_assets must batch get_multi")
+
+        def get_multi(self, keys):
+            get_sizes.append(len(keys))
+            return [owners[k] for k in keys if k in owners]
+
+        def put_multi(self, entities):
+            put_sizes.append(len(entities))
+
+    private_name = storage_bucket_names(SETTINGS.APP)["private"]
+    context = SimpleNamespace(
+        recovery_bucket=BUCKET,
+        bucket=recovery,
+        storage=SimpleNamespace(
+            bucket=lambda name: target if name == private_name else _Bucket()
+        ),
+        load_json_object=lambda name: (catalog, recovery.blob(name)),
+        datastore_client=lambda _database: AssetClient(),
+    )
+    result = restore_in_place.restore_generation_bound_assets(
+        context, {"assets_uri": f"gs://{BUCKET}/assets.json"}
+    )
+    assert result == {"assets": count, "owners": count}
+    assert get_sizes == [500, 500, 120]
+    assert put_sizes == [500, 500, 120]
+
+    tasks = [
+        _entity(
+            Key("instances", f"task-{i}", project=PROJECT_ID),
+            type="task",
+            completed=True,
+            active=True,
+            schedule={"frequency": "weekly"},
+        )
+        for i in range(count)
+    ]
+    task_put_sizes = []
+
+    class TaskClient(_ScanClient):
+        project = PROJECT_ID
+        database = ""
+
+        def put_multi(self, entities):
+            task_put_sizes.append(len(entities))
+
+    task_context = SimpleNamespace(
+        datastore_client=lambda _database: TaskClient({("", "instances"): tasks}),
+        create_scheduled_uncomplete_task=lambda *args, **kwargs: None,
+    )
+    reconcile_result = restore_in_place.reconcile_scheduled_uncomplete_tasks(
+        task_context,
+        {
+            "kind_prefix": "",
+            "queue": "lagniappe-tasks",
+            "queue_location": "us-central1",
+            "app_url": "https://example.test",
+            "runtime_service_account": f"runtime@{PROJECT_ID}.iam.gserviceaccount.com",
+        },
+        now=datetime(2026, 8, 24, 12, tzinfo=UTC),
+    )
+    assert reconcile_result == {"queued": count, "backfilled": count}
+    assert task_put_sizes == [500, 500, 120]
+
+    # Direct helper check ensures >500 single-page writes and deletes chunk at 500.
+    helper_puts = []
+    helper_deletes = []
+    helper_client = SimpleNamespace(
+        put_multi=lambda rows: helper_puts.append(len(rows)),
+        delete_multi=lambda keys: helper_deletes.append(len(keys)),
+    )
+    restore_support._put_multi_chunked(helper_client, tasks)
+    restore_support._delete_multi_chunked(helper_client, [t.key for t in tasks])
+    assert helper_puts == [500, 500, 120]
+    assert helper_deletes == [500, 500, 120]
 
 
 @pytest.mark.parametrize("key_database", [None, "(default)"])

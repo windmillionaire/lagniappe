@@ -74,7 +74,7 @@ def migrate_canonical_restrictions(context: MigrationContext) -> MigrationResult
     result = _result("RST-002", "Canonical restriction groups")
     groups = {
         row.key: row.get("hash")
-        for row in context.query_factory(KINDS.users).fetch_iter()
+        for row in context.query_factory(KINDS.models).fetch_iter()
         if row.get("type") in {"group", "public_group"}
     }
 

@@ -214,11 +214,17 @@ def _remove_installer_project_access(
     owner_member = iam.principal_member(owner_email)
     policy = _project_policy(project_client, project_id)
     if iam.remove_member_bindings(policy, installer_member):
-        project_client.set_iam_policy(
+        updated = project_client.set_iam_policy(
             request={"resource": f"projects/{project_id}", "policy": policy}
         )
+        verified = (
+            updated
+            if updated is not None
+            else _project_policy(project_client, project_id)
+        )
+    else:
+        verified = policy
 
-    verified = _project_policy(project_client, project_id)
     if iam.policy_member_roles(verified, installer_member):
         raise RuntimeError("Installer still has a direct project IAM binding.")
     if OWNER_ROLE not in iam.policy_member_roles(

@@ -1,5 +1,5 @@
 import { STYLES } from "../generated/styles.mjs";
-import { BaseElement } from "./base/baseElement.ts";
+import { BaseElement, dispatchFieldChange } from "./base/baseElement.ts";
 import { primitives } from "./primitives.ts";
 
 export class TextareaElement extends BaseElement {
@@ -18,7 +18,10 @@ export class TextareaElement extends BaseElement {
 	clear() {
 		this.submission = null;
 		const textarea = findTextarea(this._edit);
-		if (textarea) textarea.value = "";
+		if (textarea && textarea.value !== "") {
+			textarea.value = "";
+			dispatchFieldChange(textarea);
+		}
 	}
 
 	get read() {

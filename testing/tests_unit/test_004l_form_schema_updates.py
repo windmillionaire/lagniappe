@@ -228,6 +228,46 @@ def test_scalar_preview_reports_exact_conversion_and_clearing(scope, before, aft
     assert result["next_cursor"] == compact["next_cursor"]
 
 
+def test_preview_form_schema_update_authorizes_before_lock_or_operation_validation(
+    scope, monkeypatch
+):
+    from lagniappe.core.tools.forms import schema_updates as form_schema_updates
+
+    monkeypatch.setattr(
+        form_schema_updates,
+        "apply_operations",
+        lambda *_a, **_kw: pytest.fail(
+            "apply_operations must not run before Form edit authorization"
+        ),
+    )
+    monkeypatch.setattr(Entities.FORM, "allowed", lambda self, action, user=None: False)
+
+    missing = execute_preview_form_schema_update(
+        {"id": "missing-form", "operations": [{"op": "remove_field", "schema_id": "nope"}]},
+        scope.actor,
+    )
+    denied = execute_preview_form_schema_update(
+        {"id": scope.form.urlsafe_key, "operations": [{"op": "remove_field", "schema_id": "nope"}]},
+        scope.actor,
+    )
+    scope.form.db["pending_form_change"] = json.dumps({"id": "pending"})
+    denied_pending = execute_preview_form_schema_update(
+        {"id": scope.form.urlsafe_key, "operations": [{"op": "remove_field", "schema_id": "nope"}]},
+        scope.actor,
+    )
+    assert denied == denied_pending == missing
+    assert denied == {"error": "Form is unavailable or already being updated."}
+
+    scope.form.db.pop("pending_form_change", None)
+    monkeypatch.setattr(Entities.FORM, "allowed", lambda self, action, user=None: True)
+    scope.form.db["reserved"] = True
+    denied_reserved = execute_preview_form_schema_update(
+        {"id": scope.form.urlsafe_key, "operations": [{"op": "remove_field", "schema_id": "nope"}]},
+        scope.actor,
+    )
+    assert denied_reserved == missing
+
+
 def candidates_for(scope):
     preview = updates.inspect_scope(scope.form, scope.changes, scope.actor)
     return preview, [
@@ -1093,14 +1133,20 @@ def test_filter_impact_evaluates_deletes_type_changes_options_and_privacy(monkey
     assert "Secret Filter Name" not in json.dumps(impact)
     assert "Top Secret" not in json.dumps(impact)
 
-    saved_items = []
-    deleted_items = []
-    monkeypatch.setattr(
-        Entities, "save", lambda *items, **_kw: saved_items.extend(items)
-    )
-    monkeypatch.setattr(
-        Entities, "delete", lambda *items, **_kw: deleted_items.extend(items)
-    )
+    from lagniappe.core.definitions import MutationEffectType, MutationOutcome, MutationOperation
+    from lagniappe.core.exceptions import MutationConflict
+
+    executed_calls: list[tuple[object, list[object]]] = []
+
+    def fake_execute(plan, *, guards=None):
+        executed_calls.append((plan, list(guards or ())))
+        return MutationOutcome(
+            MutationOperation.SAVE,
+            durable_committed=True,
+            post_commit_complete=True,
+        )
+
+    monkeypatch.setattr(filter_impact, "execute_mutation", fake_execute)
 
     cleanup = filter_impact.apply_saved_filter_cleanup(
         form,
@@ -1108,8 +1154,128 @@ def test_filter_impact_evaluates_deletes_type_changes_options_and_privacy(monkey
         target_schema=target_schema,
     )
     assert cleanup == {"updated": 1, "deleted": 1}
-    assert deleted_items == [f2]
-    assert f1 in saved_items
+    assert len(executed_calls) == 1
+    plan, guards = executed_calls[0]
+    writes = [
+        eff for eff in plan.effects if eff.effect is MutationEffectType.UPSERT
+    ]
+    deletes = [
+        eff for eff in plan.effects if eff.effect is MutationEffectType.DELETE
+    ]
+    assert [eff.entity for eff in deletes] == [f2]
+    assert f1 in [eff.entity for eff in writes]
     updated_conditions = json.loads(f1.db["definitions"])["conditions"]
     assert [c["field"] for c in updated_conditions] == ["f_choice", "f_keep"]
     assert updated_conditions[0]["values"] == ["o1"]
+    guard_keys = {key for key, _expected in guards}
+    assert guard_keys == {f1.key, f2.key}
+
+    # Concurrent edit conflict reloads fresh definitions and retries cleanly.
+    f1_retry_contract = {
+        "version": 1,
+        "conditions": [
+            {
+                "source_id": f"hash:{form.hash}",
+                "field": "f_drop",
+                "comparator": "CONTAINS",
+                "values": ["old"],
+            },
+            {
+                "source_id": form.urlsafe_key,
+                "field": "f_keep",
+                "comparator": "CONTAINS",
+                "values": ["Grace"],
+            },
+        ],
+    }
+    f1_v1 = Entities.FILTER(
+        _ds_row(
+            "filters",
+            "flt-1",
+            {
+                "type": "filter",
+                "name": "Open Tracker",
+                "parent": visible_cat.key,
+                "related": [form_key],
+                "definitions": json.dumps(f1_retry_contract),
+            },
+        )
+    )
+    f1_v1.properties.parent._value = visible_cat
+    f1_v2_contract = {
+        "version": 1,
+        "conditions": [
+            {
+                "source_id": str(form.key),
+                "field": "f_choice",
+                "comparator": "EQUALS",
+                "values": ["o2"],
+            }
+        ],
+    }
+    f1_v2 = Entities.FILTER(
+        _ds_row(
+            "filters",
+            "flt-1",
+            {
+                "type": "filter",
+                "name": "Open Tracker",
+                "parent": visible_cat.key,
+                "related": [form_key],
+                "definitions": json.dumps(f1_v2_contract),
+            },
+        )
+    )
+    f1_v2.properties.parent._value = visible_cat
+    load_count = {"n": 0}
+
+    def reload_filters(_form):
+        load_count["n"] += 1
+        return [f1_v1.db] if load_count["n"] == 1 else [f1_v2.db]
+
+    monkeypatch.setattr(database_get, "filters_referencing", reload_filters)
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *items, request=None, **_kw: [
+            (
+                f1_v1
+                if getattr(item, "key", item) == f1.key and load_count["n"] == 1
+                else f1_v2
+                if getattr(item, "key", item) == f1.key
+                else by_key[getattr(item, "key", item)]
+            )
+            for item in items
+            if getattr(item, "key", item) in by_key
+        ],
+    )
+    retry_calls = []
+
+    def conflict_once(plan, *, guards=None):
+        retry_calls.append((plan, list(guards or ())))
+        if len(retry_calls) == 1:
+            raise MutationConflict("Filter changed concurrently")
+        return MutationOutcome(
+            MutationOperation.SAVE,
+            durable_committed=True,
+            post_commit_complete=True,
+        )
+
+    monkeypatch.setattr(filter_impact, "execute_mutation", conflict_once)
+    retry_result = filter_impact.apply_saved_filter_cleanup(
+        form,
+        source_schema=source_schema,
+        target_schema=target_schema,
+    )
+    # After reload, f1_v2 has only a raw-key source_id with removed option o2 -> deleted.
+    assert retry_result == {"updated": 0, "deleted": 1}
+    assert load_count["n"] == 2
+    assert len(retry_calls) == 2
+    first_guards = dict(retry_calls[0][1])
+    second_guards = dict(retry_calls[1][1])
+    assert json.loads(first_guards[f1.key]["definitions"]) == f1_retry_contract
+    assert json.loads(second_guards[f1.key]["definitions"]) == f1_v2_contract
+    second_deletes = [
+        eff.entity for eff in retry_calls[1][0].effects if eff.effect is MutationEffectType.DELETE
+    ]
+    assert second_deletes == [f1_v2]

@@ -292,6 +292,7 @@ def test_delete_reports_batch_aggregates_refs_blobs_post_commit_and_automation_r
         MutationPlan,
     )
     from lagniappe.core.tools.automations import runner as automation_runner
+    from lagniappe.core.tools.database.utility import ExactEntityState
 
     _patch_fake_keys(monkeypatch)
     owner = _test_user("batch-owner")
@@ -315,16 +316,12 @@ def test_delete_reports_batch_aggregates_refs_blobs_post_commit_and_automation_r
             "proposal": {"summary": "R2", "actions": [{"type": "needs_review", "data": {}}]},
         }
     )
-    shared_in_batch = SimpleNamespace(
-        key="file-shared-batch",
-        has_references=False,
-        db={"report_refs": [rep1.urlsafe_key, rep2.urlsafe_key]},
-    )
-    shared_outside = SimpleNamespace(
-        key="file-shared-outside",
-        has_references=False,
-        db={"report_refs": [rep1.urlsafe_key, "survivor-report"]},
-    )
+    shared_in_batch = Entities.FILE(testing=True)
+    shared_in_batch._key = "file-shared-batch"
+    shared_in_batch.db.update({"type": "file", "report_refs": [rep1.urlsafe_key, rep2.urlsafe_key]})
+    shared_outside = Entities.FILE(testing=True)
+    shared_outside._key = "file-shared-outside"
+    shared_outside.db.update({"type": "file", "report_refs": [rep1.urlsafe_key, "survivor-report"]})
     rep1.properties.input_files._value = [shared_in_batch, shared_outside]
     rep2.properties.input_files._value = [shared_in_batch]
     rep1.upload_manifest = [
@@ -345,15 +342,23 @@ def test_delete_reports_batch_aggregates_refs_blobs_post_commit_and_automation_r
 
     fetch_calls: list[tuple[object, ...]] = []
     commit_entities: list[tuple[object, ...]] = []
+    orphan_deletes: list[tuple[list[object], list[tuple[object, object]]]] = []
     post_commit_plans: list[MutationPlan] = []
     blob_calls: list[tuple[list[str], list[str], list[dict[str, object]]]] = []
     refreshed: list[tuple[object, set[str]]] = []
+
+    live_files = {
+        shared_in_batch.key: shared_in_batch,
+        shared_outside.key: shared_outside,
+    }
 
     def fake_fetch(*keys, **_kw):
         fetch_calls.append(keys)
         results = []
         for k in keys:
-            if k == "survivor-report":
+            if k in live_files:
+                results.append(live_files[k])
+            elif k == "survivor-report":
                 results.append(SimpleNamespace(urlsafe_key="survivor-report"))
             elif k == auto_key:
                 results.append(automation)
@@ -379,6 +384,28 @@ def test_delete_reports_batch_aggregates_refs_blobs_post_commit_and_automation_r
         )
         return "committed", plan
 
+    def fake_plan_mutation(operation, *entities):
+        assert operation is MutationOperation.DELETE
+        return MutationPlan(
+            MutationOperation.DELETE,
+            effects=[
+                MutationEffect(
+                    MutationEffectType.DELETE,
+                    MutationPhase.DURABLE,
+                    entity=entities[0],
+                ),
+                MutationEffect(
+                    MutationEffectType.BLOB_DELETE,
+                    MutationPhase.POST_COMMIT,
+                    path=f"files/{entities[0].key}.bin",
+                    visibility="private",
+                ),
+            ],
+        )
+
+    def fake_save_mutations(_writes, *, guards=None, deletes=()):
+        orphan_deletes.append((list(deletes), list(guards or ())))
+
     monkeypatch.setattr(Entities, "fetch", fake_fetch)
     monkeypatch.setattr(Entities, "touch", lambda _u: None)
     monkeypatch.setattr(
@@ -387,6 +414,12 @@ def test_delete_reports_batch_aggregates_refs_blobs_post_commit_and_automation_r
     )
     monkeypatch.setattr(
         report_history.external_operations, "commit_plan_delete_if_idle", fake_commit
+    )
+    monkeypatch.setattr(report_history, "plan_mutation", fake_plan_mutation)
+    monkeypatch.setattr(report_history, "prepare_durable_writes", lambda _plan: [])
+    monkeypatch.setattr(report_history, "consume_mutation_intents", lambda _plan: None)
+    monkeypatch.setattr(
+        report_history.database_utility, "save_mutations", fake_save_mutations
     )
     monkeypatch.setattr(
         report_history,
@@ -409,21 +442,197 @@ def test_delete_reports_batch_aggregates_refs_blobs_post_commit_and_automation_r
     result = report_history.delete_reports_batch([rep1, rep2], user=owner)
 
     assert result == {"deleted": [rep1.urlsafe_key, rep2.urlsafe_key], "skipped": [], "failed": []}
-    # Prefetched external report_refs in 1 call (only "survivor-report") + 1 call for affected automations.
-    assert fetch_calls == [("survivor-report",), (auto_key,)]
-    # shared_in_batch is deleted because all referencing reports are in this batch; shared_outside is kept.
-    assert shared_in_batch in commit_entities[0]
-    assert shared_outside not in commit_entities[0]
-    # Post-commit non-blob effects and blob deletes are each flushed once for the whole batch.
+    # Phase 1 deletes reports only without touching shared evidence files.
+    assert commit_entities == [(rep1,), (rep2,)]
+    # Phase 2 fetches deduplicated candidate files once, verifies live report_refs once, then automations once.
+    assert fetch_calls == [
+        (shared_in_batch.key, shared_outside.key),
+        (rep1.urlsafe_key, rep2.urlsafe_key, "survivor-report"),
+        (auto_key,),
+    ]
+    # shared_in_batch is deleted once with an ExactEntityState guard; shared_outside is preserved.
+    assert len(orphan_deletes) == 1
+    deleted_files, guards = orphan_deletes[0]
+    assert deleted_files == [shared_in_batch]
+    assert len(guards) == 1
+    assert guards[0][0] == shared_in_batch.key
+    assert isinstance(guards[0][1], ExactEntityState)
+    assert guards[0][1]["report_refs"] == [rep1.urlsafe_key, rep2.urlsafe_key]
+    # Post-commit non-blob effects and blob deletes are each flushed once without duplicate orphan blob deletes.
     assert len(post_commit_plans) == 1
     assert len(post_commit_plans[0].effects) == 2
     assert len(blob_calls) == 1
     priv, pub, gens = blob_calls[0]
-    assert set(priv) == {f"files/{rep1.urlsafe_key}.bin", f"files/{rep2.urlsafe_key}.bin"}
+    assert set(priv) == {
+        f"files/{rep1.urlsafe_key}.bin",
+        f"files/{rep2.urlsafe_key}.bin",
+        f"files/{shared_in_batch.key}.bin",
+    }
+    assert len(priv) == 3
     assert pub == []
     assert gens == [{"path": "temp/u1.png", "visibility": "private", "generation": 7}]
     # Affected parent Automation summary refreshed once with both deleted keys excluded.
     assert refreshed == [(automation, {rep1.urlsafe_key, rep2.urlsafe_key})]
+
+
+def test_delete_reports_batch_preserves_shared_evidence_on_skip_failure_and_race(
+    monkeypatch,
+):
+    from lagniappe.core import exceptions
+    from lagniappe.core.definitions import (
+        MutationEffect,
+        MutationEffectType,
+        MutationOperation,
+        MutationPhase,
+        MutationPlan,
+    )
+
+    _patch_fake_keys(monkeypatch)
+    owner = _test_user("safe-owner")
+
+    def make_report(name):
+        return Entities.REPORT.create(
+            {
+                "user": owner,
+                "name": name,
+                "status": "complete",
+                "proposal": {"summary": name, "actions": [{"type": "needs_review", "data": {}}]},
+            }
+        )
+
+    rep1 = make_report("R1")
+    rep2 = make_report("R2")
+    shared = Entities.FILE(testing=True)
+    shared._key = "file-shared-guarded"
+    shared.db.update({"type": "file", "report_refs": [rep1.urlsafe_key, rep2.urlsafe_key]})
+    rep1.properties.input_files._value = [shared]
+    rep2.properties.input_files._value = [shared]
+
+    deleted_orphans = []
+    blob_calls = []
+    monkeypatch.setattr(Entities, "touch", lambda _u: None)
+    monkeypatch.setattr(report_history, "execute_post_commit", lambda _plan: None)
+    monkeypatch.setattr(
+        report_history.database_utility,
+        "delete_blobs",
+        lambda priv, pub, *, generation_deletes=(): blob_calls.append(list(priv)),
+    )
+    monkeypatch.setattr(
+        report_history.external_operations,
+        "commit_plan_delete_if_idle",
+        lambda current, _snap, *_entities: (
+            "committed",
+            MutationPlan(MutationOperation.DELETE, effects=[]),
+        ),
+    )
+    monkeypatch.setattr(
+        report_history,
+        "plan_mutation",
+        lambda _op, entity: MutationPlan(
+            MutationOperation.DELETE,
+            effects=[
+                MutationEffect(MutationEffectType.DELETE, MutationPhase.DURABLE, entity=entity),
+                MutationEffect(
+                    MutationEffectType.BLOB_DELETE,
+                    MutationPhase.POST_COMMIT,
+                    path=f"files/{entity.key}.bin",
+                    visibility="private",
+                ),
+            ],
+        ),
+    )
+    monkeypatch.setattr(report_history, "prepare_durable_writes", lambda _plan: [])
+    monkeypatch.setattr(report_history, "consume_mutation_intents", lambda _plan: None)
+    monkeypatch.setattr(
+        report_history.database_utility,
+        "save_mutations",
+        lambda _writes, *, guards=None, deletes=(): deleted_orphans.extend(deletes),
+    )
+
+    # Case 1: migration_pending sibling is skipped by Phase 1 and by delete_executed_reports.
+    monkeypatch.setattr(
+        "lagniappe.core.tools.ai.reporting.schema_updates.migration_pending",
+        lambda r: r is rep2,
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *keys, **_kw: [
+            item
+            for item in (shared, rep2)
+            if item.key in keys or getattr(item, "urlsafe_key", None) in keys
+        ],
+    )
+    res_skip = report_history.delete_reports_batch([rep1, rep2], user=owner)
+    assert res_skip == {"deleted": [rep1.urlsafe_key], "skipped": [rep2.urlsafe_key], "failed": []}
+    assert deleted_orphans == []
+    assert blob_calls == []
+
+    # delete_executed_reports excludes migration-pending siblings before calling delete_reports_batch.
+    captured_eligible = []
+    monkeypatch.setattr(
+        report_history,
+        "_load_reports_by_keys",
+        lambda _keys: {rep1.urlsafe_key: rep1, rep2.urlsafe_key: rep2},
+    )
+    orig_batch = report_history.delete_reports_batch
+    monkeypatch.setattr(
+        report_history,
+        "delete_reports_batch",
+        lambda reports, **_kw: captured_eligible.extend(reports)
+        or {"deleted": [r.urlsafe_key for r in reports], "skipped": [], "failed": []},
+    )
+    exec_res = report_history.delete_executed_reports(owner, [rep1.urlsafe_key, rep2.urlsafe_key])
+    assert captured_eligible == [rep1]
+    assert exec_res == {"deleted": [rep1.urlsafe_key], "skipped": [rep2.urlsafe_key], "failed": []}
+    monkeypatch.setattr(report_history, "delete_reports_batch", orig_batch)
+
+    # Case 2: sibling raises exception -> shared evidence file stays untouched.
+    monkeypatch.setattr(
+        "lagniappe.core.tools.ai.reporting.schema_updates.migration_pending",
+        lambda _r: False,
+    )
+    monkeypatch.setattr(
+        report_history.exceptions, "capture", lambda _err, **_kw: None
+    )
+
+    def fail_on_rep2(current, _snap, *_entities):
+        if current is rep2:
+            raise RuntimeError("transient datastore error")
+        return "committed", MutationPlan(MutationOperation.DELETE, effects=[])
+
+    monkeypatch.setattr(
+        report_history.external_operations, "commit_plan_delete_if_idle", fail_on_rep2
+    )
+    res_fail = report_history.delete_reports_batch([rep1, rep2], user=owner)
+    assert res_fail == {"deleted": [rep1.urlsafe_key], "skipped": [], "failed": [rep2.urlsafe_key]}
+    assert deleted_orphans == []
+
+    # Case 3: concurrent save_correction triggers MutationConflict during Phase 2 -> orphan file preserved.
+    monkeypatch.setattr(
+        report_history.external_operations,
+        "commit_plan_delete_if_idle",
+        lambda current, _snap, *_entities: (
+            "committed",
+            MutationPlan(MutationOperation.DELETE, effects=[]),
+        ),
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *keys, **_kw: [shared] if shared.key in keys else [],
+    )
+    monkeypatch.setattr(
+        report_history.database_utility,
+        "save_mutations",
+        lambda _writes, *, guards=None, deletes=(): (_ for _ in ()).throw(
+            exceptions.MutationConflict("report_refs changed")
+        ),
+    )
+    res_race = report_history.delete_reports_batch([rep1, rep2], user=owner)
+    assert res_race == {"deleted": [rep1.urlsafe_key, rep2.urlsafe_key], "skipped": [], "failed": []}
+    assert deleted_orphans == []
+    assert blob_calls == []
 
 
 def test_prune_quiet_connector_reports_keeps_latest_n_per_key_and_preserves_failed_or_paused(

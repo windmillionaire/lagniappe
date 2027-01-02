@@ -511,7 +511,7 @@ def update(
 
 
 @pages.route("<key>/update/direct-upload", methods=["POST"])
-@permission(Resource.PAGE, Action.EDIT)
+@permission(Resource.PAGE, Action.EDIT, expected=Entities.PAGE)
 def update_direct(
     key: str, **kwargs: Unpack[EntityContext[models.Page]]
 ) -> ResponseReturnValue:
@@ -525,7 +525,7 @@ def update_direct(
 
 
 @pages.route("<key>/patch", methods=["PATCH"])
-@permission(Resource.PAGE, Action.EDIT)
+@permission(Resource.PAGE, Action.EDIT, expected=Entities.PAGE)
 def patch(
     key: str, **kwargs: Unpack[EntityContext[models.Page]]
 ) -> ResponseReturnValue:
@@ -588,7 +588,7 @@ def patch(
 
 
 @pages.route("<key>/create", methods=["POST"])
-@permission(Resource.CATEGORY, Action.EDIT)
+@permission(Resource.CATEGORY, Action.EDIT, expected=Entities.CATEGORY)
 def create(
     key: str, **kwargs: Unpack[EntityContext[models.Category]]
 ) -> ResponseReturnValue:
@@ -666,7 +666,7 @@ def create_from_home() -> ResponseReturnValue:
 
 
 @pages.route("<key>/delete", methods=["DELETE"])
-@permission(Resource.PAGE, Action.DELETE)
+@permission(Resource.PAGE, Action.DELETE, expected=Entities.PAGE)
 def delete(
     key: str, **kwargs: Unpack[EntityContext[models.Page]]
 ) -> ResponseReturnValue:
@@ -943,7 +943,7 @@ def _apply_page_access_restrictions(page, form):
 
 
 @pages.route("<key>/view-access", methods=["GET", "PUT"])
-@permission(Resource.PAGE, Action.PERMISSIONS)
+@permission(Resource.PAGE, Action.PERMISSIONS, expected=Entities.PAGE)
 def view_access(
     key: str, **kwargs: Unpack[EntityContext[models.Page]]
 ) -> ResponseReturnValue:

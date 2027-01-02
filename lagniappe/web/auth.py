@@ -37,7 +37,7 @@ from flask_login import current_user
 
 from lagniappe import CONFIG
 from uuid import uuid4
-from lagniappe.core.definitions import AI, Action, Fetch, FetchReason
+from lagniappe.core.definitions import AI, Action, Fetch, FetchReason, Resource
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import utility as database_utility
@@ -391,14 +391,23 @@ def _load_session_user_context(entity_identifier=None, *, context_keys=(), conte
     return current_user, entity
 
 
+def _is_local_identifier(identifier: object) -> bool:
+    """Return True when ``identifier`` is not a Datastore key from another project."""
+    key = database_get.datastore_key(identifier)
+    project = getattr(key, "project", None)
+    return project is None or project == CONFIG.GOOGLE_CLOUD_PROJECT
+
+
 @timed("auth", "context")
 def _load_request_context(entity_identifier=None, *, context_keys=(), context_entity_keys=()):
     # A relative link copied from a different installation must not put a
     # foreign key in the session lookup. Let permission() handle it as missing.
-    if entity_identifier:
-        key = database_get.datastore_key(entity_identifier)
-        if key is not None and key.project != CONFIG.GOOGLE_CLOUD_PROJECT:
-            entity_identifier = None
+    if entity_identifier and not _is_local_identifier(entity_identifier):
+        entity_identifier = None
+    if context_entity_keys:
+        context_entity_keys = tuple(
+            value for value in context_entity_keys if _is_local_identifier(value)
+        )
     user, entity = _load_session_user_context(
         entity_identifier, context_keys=context_keys, context_entity_keys=context_entity_keys,
     )
@@ -440,10 +449,14 @@ def _load_request_context(entity_identifier=None, *, context_keys=(), context_en
     return user, entity
 
 
+_ADMIN_RESOURCES = frozenset({Resource.SITE, Resource.USER_GROUPS, Resource.INGRESS})
+
+
 def permission[T](
     resource: Resource | None = None,
     requested: Action | None = None,
     *,
+    expected: type[Entity] | tuple[type[Entity], ...] | None = None,
     no_store: bool = False,
     fingerprint: Callable[[T, models.User], str | None] | None = None,
     stable_etag: bool = False,
@@ -465,9 +478,21 @@ def permission[T](
             elif not resource and not kwargs.get("key"):
                 abort(403)
 
+            if resource in _ADMIN_RESOURCES and not user.has_permission(
+                resource, requested or Action.ALL
+            ):
+                abort(403)
+
             allowed = False
 
             if kwargs.get("key") and not entity:
+                abort(404)
+
+            if (
+                expected is not None
+                and entity is not None
+                and not isinstance(entity, expected)
+            ):
                 abort(404)
 
             if request.method == "GET" and not no_store:
@@ -487,7 +512,11 @@ def permission[T](
                     else entity_etag_fingerprint(base_fingerprint, entity, user)
                 )
 
-            if entity and requested is not None:
+            if resource in _ADMIN_RESOURCES:
+                allowed = user.has_permission(resource, requested or Action.ALL)
+                if allowed and entity and requested is not None:
+                    allowed = entity.allowed(requested, user)
+            elif entity and requested is not None:
                 allowed = entity.allowed(requested, user)
             elif resource is not None:
                 allowed = user.has_permission(resource, requested or Action.ALL)

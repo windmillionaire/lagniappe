@@ -979,3 +979,131 @@ test("test_submission_manager_offline_unqueueable_update_reenables_and_reports_e
 	assert.ok(calls.includes("enable"));
 	assert.ok(calls.some((entry) => entry.startsWith("error:")));
 });
+
+test("test_submission_manager_owns_concurrent_submitters_and_awaits_lp_update", async (t) => {
+	const { SubmissionManager, request } = await setupSubmissionManager(t);
+	const resolvers = new Map();
+	request.put.mock.mockImplementation(
+		(route) =>
+			new Promise((resolve) => {
+				resolvers.set(route, resolve);
+			}),
+	);
+
+	const makeForm = (route, { buttonDisabled = false } = {}) => {
+		const form = document.body.appendChild(document.createElement("form"));
+		form.setAttribute("lp-update", "");
+		const submitButton = document.createElement("button");
+		submitButton.type = "submit";
+		submitButton.disabled = buttonDisabled;
+		form.appendChild(submitButton);
+		const widget = {
+			target: form,
+			route,
+			prepareSubmit: async () => true,
+			form: {
+				submitButton,
+				syncOfflineState: () => false,
+				clearUnsavedState() {},
+			},
+		};
+		const component = {
+			active: widget,
+			route,
+			formData: new FormData(),
+			widgets: { Form: widget },
+			async updated() {},
+		};
+		return { form, submitButton, component };
+	};
+
+	const formA = makeForm("/forms/a/update");
+	const formB = makeForm("/forms/b/update");
+	const directC = makeForm("/forms/c/complete");
+	const lockedD = makeForm("/forms/d/locked", { buttonDisabled: true });
+
+	const components = {
+		a: formA.component,
+		b: formB.component,
+		c: directC.component,
+		d: lockedD.component,
+	};
+	const manager = new SubmissionManager({
+		online: true,
+		components,
+		getComponent(target) {
+			return Object.values(components).find((c) => c.active.target === target);
+		},
+	});
+
+	let settledA = false;
+	let settledB = false;
+	const submitA = manager
+		.submit(
+			createSubmitEvent({
+				form: formA.form,
+				submitter: formA.submitButton,
+			}),
+		)
+		.then(() => {
+			settledA = true;
+		});
+	// Omit event.submitter on Form B to verify lp-update falls back to form.submitButton.
+	const submitB = manager
+		.submit(createSubmitEvent({ form: formB.form, submitter: null }))
+		.then(() => {
+			settledB = true;
+		});
+	// Already-disabled fallback button must not be claimed or unlocked.
+	const submitLocked = manager.submit(
+		createSubmitEvent({ form: lockedD.form, submitter: null }),
+	);
+	await new Promise(setImmediate);
+
+	assert.equal(formA.submitButton.disabled, true);
+	assert.equal(formB.submitButton.disabled, true);
+	assert.equal(settledA, false, "ordinary lp-update A stays awaited");
+	assert.equal(settledB, false, "ordinary lp-update B stays awaited");
+	assert.equal(lockedD.submitButton.disabled, true);
+
+	// Direct view.update() (e.g., complete-toggle) must not unlock Form B.
+	const updateC = manager.update(
+		directC.component,
+		new FormData(),
+		"/forms/c/complete",
+	);
+	await new Promise(setImmediate);
+	resolvers.get("/forms/c/complete")({ ok: true });
+	await updateC;
+	assert.equal(formA.submitButton.disabled, true);
+	assert.equal(formB.submitButton.disabled, true);
+
+	// Settling Form A releases only Form A, not Form B.
+	resolvers.get("/forms/a/update")({ ok: true });
+	await submitA;
+	assert.equal(settledA, true);
+	assert.equal(formA.submitButton.disabled, false);
+	assert.equal(formB.submitButton.disabled, true);
+
+	// Settling locked form keeps its pre-existing disabled button locked.
+	resolvers.get("/forms/d/locked")({ ok: true });
+	await submitLocked;
+	assert.equal(lockedD.submitButton.disabled, true);
+
+	// Settling Form B releases Form B.
+	resolvers.get("/forms/b/update")({ ok: true });
+	await submitB;
+	assert.equal(settledB, true);
+	assert.equal(formB.submitButton.disabled, false);
+
+	// destroy() releases any still-active submitters.
+	const submitE = manager.submit(
+		createSubmitEvent({ form: formA.form, submitter: formA.submitButton }),
+	);
+	await new Promise(setImmediate);
+	assert.equal(formA.submitButton.disabled, true);
+	manager.destroy();
+	assert.equal(formA.submitButton.disabled, false);
+	resolvers.get("/forms/a/update")({ ok: true });
+	await submitE;
+});

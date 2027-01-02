@@ -173,6 +173,7 @@ def _probe_bucket(project_id, bucket_name):
             "buckets",
             "describe",
             f"gs://{bucket_name}",
+            "--raw",
             f"--project={project_id}",
             "--format=json",
         ]
@@ -466,7 +467,9 @@ def verify_recovery_resources(
                 "disabled at the provider."
             )
 
-    expected_project_number = str((project_details or {}).get("projectNumber") or "")
+    expected_project_number = str(
+        (project_details or {}).get("projectNumber") or ""
+    ).strip()
     if not expected_project_number:
         raise RecoveryResourceError(
             "Recovery stopped because the target project number is unavailable."
@@ -481,14 +484,20 @@ def verify_recovery_resources(
             f"{kind} Cloud Storage bucket",
             _probe_bucket(project_id, bucket_name),
         )
-        if report[key]["state"] == AVAILABLE and expected_project_number:
+        if report[key]["state"] == AVAILABLE:
             details = report[key]["details"]
-            provider_number = (
-                str(details.get("projectNumber") or "")
+            raw_provider_number = (
+                (details.get("project_number") or details.get("projectNumber"))
                 if isinstance(details, dict)
-                else ""
+                else None
             )
-            if provider_number and provider_number != expected_project_number:
+            provider_number = str(raw_provider_number or "").strip()
+            if not provider_number:
+                raise RecoveryResourceError(
+                    f"Recovered {kind} bucket ownership could not be verified: "
+                    "project number missing."
+                )
+            if provider_number != expected_project_number:
                 raise RecoveryResourceError(
                     f"Recovered {kind} bucket belongs to a different project."
                 )

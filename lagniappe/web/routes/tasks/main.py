@@ -134,7 +134,7 @@ def view(key: str, **kwargs: Unpack[EntityContext[models.Task]]) -> ResponseRetu
 
 
 @tasks.route("<key>/delete", methods=["DELETE"])
-@permission(Resource.TASK, Action.DELETE)
+@permission(Resource.TASK, Action.DELETE, expected=Entities.TASK)
 def delete(
     key: str, **kwargs: Unpack[EntityContext[models.Task]]
 ) -> ResponseReturnValue:
@@ -149,7 +149,7 @@ def delete(
 
 
 @tasks.route("<key>/move", methods=["PUT"])
-@permission(Resource.TASK, Action.EDIT)
+@permission(Resource.TASK, Action.EDIT, expected=Entities.TASK)
 def move(key: str, **kwargs: Unpack[EntityContext[models.Task]]) -> ResponseReturnValue:
     task = load_route_entity(
         kwargs["entity"],
@@ -172,7 +172,7 @@ def move(key: str, **kwargs: Unpack[EntityContext[models.Task]]) -> ResponseRetu
 
 
 @tasks.route("<key>/combine", methods=["GET", "PUT"])
-@permission(Resource.TASK, Action.DELETE, no_store=True)
+@permission(Resource.TASK, Action.DELETE, expected=Entities.TASK, no_store=True)
 def combine(
     key: str, **kwargs: Unpack[EntityContext[models.Task]]
 ) -> ResponseReturnValue:
@@ -193,6 +193,10 @@ def combine(
             page,
             authenticated_user(),
         )
+    except exceptions.MutationConflict as error:
+        response = responses.error(str(error))
+        response.status_code = 409
+        return response
     except exceptions.ValidationError as error:
         return responses.error(str(error))
 
@@ -456,7 +460,7 @@ def _should_submit_task_form(active, role, task):
 
 
 @tasks.route("<key>/update", methods=["PUT"])
-@permission(Resource.TASK, Action.EDIT)
+@permission(Resource.TASK, Action.EDIT, expected=Entities.TASK)
 def update(
     key: str, **kwargs: Unpack[EntityContext[models.Task]]
 ) -> ResponseReturnValue:
@@ -600,7 +604,7 @@ def update(
 
 
 @tasks.route("<key>/update/direct-upload", methods=["POST"])
-@permission(Resource.TASK, Action.EDIT)
+@permission(Resource.TASK, Action.EDIT, expected=Entities.TASK)
 def update_direct(
     key: str, **kwargs: Unpack[EntityContext[models.Task]]
 ) -> ResponseReturnValue:
@@ -628,7 +632,7 @@ def _apply_requested_schedule(
 
 
 @tasks.route("<key>/create", methods=["POST"])
-@permission(Resource.PAGE, Action.EDIT)
+@permission(Resource.PAGE, Action.EDIT, expected=Entities.PAGE)
 def create(
     key: str, **kwargs: Unpack[EntityContext[models.Page]]
 ) -> ResponseReturnValue:
@@ -654,7 +658,7 @@ def create(
 
 
 @tasks.route("<key>/personal", methods=["POST"])
-@permission(Resource.PAGE, Action.EDIT)
+@permission(Resource.PAGE, Action.EDIT, expected=Entities.PAGE)
 def personal(
     key: str, **kwargs: Unpack[EntityContext[models.Page]]
 ) -> ResponseReturnValue:
@@ -881,7 +885,7 @@ def latest_history_submission(
 
 
 @tasks.route("<key>/patch", methods=["PATCH"])
-@permission(Resource.TASK, Action.EDIT)
+@permission(Resource.TASK, Action.EDIT, expected=Entities.TASK)
 def patch(
     key: str, **kwargs: Unpack[EntityContext[models.Task]]
 ) -> ResponseReturnValue:
@@ -972,7 +976,7 @@ def _apply_due_date_restore(task: models.Task, form: Mapping[str, str]) -> None:
 
 
 @tasks.route("/<key>/complete", methods=["PUT"])
-@permission(Resource.TASK, Action.EDIT)
+@permission(Resource.TASK, Action.EDIT, expected=Entities.TASK)
 def complete(
     key: str, **kwargs: Unpack[EntityContext[models.Task]]
 ) -> ResponseReturnValue:
@@ -1025,7 +1029,7 @@ def complete(
 
 
 @tasks.route("/<key>/change-due-date", methods=["PUT"])
-@permission(Resource.TASK, Action.EDIT)
+@permission(Resource.TASK, Action.EDIT, expected=Entities.TASK)
 def change_due_date(
     key: str, **kwargs: Unpack[EntityContext[models.Task]]
 ) -> ResponseReturnValue:

@@ -4,7 +4,12 @@ import CodeBlock, {
 	tildeInputRegex,
 } from "@tiptap/extension-code-block";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import {
+	Plugin,
+	PluginKey,
+	TextSelection,
+	type Transaction,
+} from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import {
 	CODE_LANGUAGES,
@@ -70,6 +75,45 @@ const docHasHighlightableCode = (doc: ProseMirrorNode): boolean => {
 	return found;
 };
 
+const pushCodeBlockDecorations = (
+	node: ProseMirrorNode,
+	pos: number,
+	syntax: SyntaxHighlightModule | null,
+	decorations: Decoration[],
+) => {
+	const language = normalizeCodeLanguage(node.attrs.language);
+	const text = node.textContent;
+	if (!language || !text) return;
+	const basePos = pos + 1;
+	if (language === "prompt") {
+		for (const range of findPromptInlineCodeRanges(text)) {
+			const from = basePos + range.from;
+			const to = basePos + range.to;
+			if (to - from < 3 || to > basePos + text.length) continue;
+			decorations.push(
+				Decoration.inline(from, from + 1, {
+					class: "prompt-inline-code-start",
+				}),
+				Decoration.inline(from + 1, to - 1, {
+					class: "prompt-inline-code",
+				}),
+				Decoration.inline(to - 1, to, {
+					class: "prompt-inline-code-end",
+				}),
+			);
+		}
+		return;
+	}
+	if (!syntax || !isHighlightableLanguage(language)) return;
+	for (const span of syntax.highlightCodeTokens(text, language)) {
+		const from = basePos + span.from;
+		const to = basePos + span.to;
+		if (to > from && to <= basePos + text.length) {
+			decorations.push(Decoration.inline(from, to, { class: span.className }));
+		}
+	}
+};
+
 const buildCodeDecorations = (
 	doc: ProseMirrorNode,
 	syntax: SyntaxHighlightModule | null,
@@ -77,44 +121,86 @@ const buildCodeDecorations = (
 	const decorations: Decoration[] = [];
 	doc.descendants((node, pos) => {
 		if (node.type.name !== "codeBlock") return true;
-		const language = normalizeCodeLanguage(node.attrs.language);
-		const text = node.textContent;
-		if (!language || !text) return false;
-		const basePos = pos + 1;
-		if (language === "prompt") {
-			for (const range of findPromptInlineCodeRanges(text)) {
-				const from = basePos + range.from;
-				const to = basePos + range.to;
-				if (to - from < 3 || to > basePos + text.length) continue;
-				decorations.push(
-					Decoration.inline(from, from + 1, {
-						class: "prompt-inline-code-start",
-					}),
-					Decoration.inline(from + 1, to - 1, {
-						class: "prompt-inline-code",
-					}),
-					Decoration.inline(to - 1, to, {
-						class: "prompt-inline-code-end",
-					}),
-				);
-			}
-			return false;
-		}
-		if (!syntax || !isHighlightableLanguage(language)) return false;
-		for (const span of syntax.highlightCodeTokens(text, language)) {
-			const from = basePos + span.from;
-			const to = basePos + span.to;
-			if (to > from && to <= basePos + text.length) {
-				decorations.push(
-					Decoration.inline(from, to, { class: span.className }),
-				);
-			}
-		}
+		pushCodeBlockDecorations(node, pos, syntax, decorations);
 		return false;
 	});
 	return decorations.length
 		? DecorationSet.create(doc, decorations)
 		: DecorationSet.empty;
+};
+
+const updateCodeDecorations = (
+	tr: Transaction,
+	oldSet: DecorationSet,
+	doc: ProseMirrorNode,
+	syntax: SyntaxHighlightModule | null,
+): DecorationSet => {
+	let nextSet = oldSet.map(tr.mapping, doc);
+	const touchedBlocks = new Map<number, number>();
+	const dirtyCodeBlocks = new Map<number, ProseMirrorNode>();
+
+	const markNode = (node: ProseMirrorNode, pos: number) => {
+		if (node.type.name === "codeBlock") {
+			touchedBlocks.set(pos, pos + node.nodeSize);
+			dirtyCodeBlocks.set(pos, node);
+			return false;
+		}
+		if (node.isTextblock) {
+			touchedBlocks.set(pos, pos + node.nodeSize);
+			return false;
+		}
+		return true;
+	};
+
+	const markRange = (rawFrom: number, rawTo: number) => {
+		const from = Math.max(0, Math.min(rawFrom, doc.content.size));
+		const to = Math.max(from, Math.min(rawTo, doc.content.size));
+		if (from === to) {
+			const $pos = doc.resolve(from);
+			for (let depth = $pos.depth; depth > 0; depth--) {
+				const node = $pos.node(depth);
+				if (node.type.name === "codeBlock" || node.isTextblock) {
+					markNode(node, $pos.before(depth));
+					break;
+				}
+			}
+			return;
+		}
+		doc.nodesBetween(from, to, markNode);
+	};
+
+	for (let i = 0; i < tr.mapping.maps.length; i++) {
+		const stepMap = tr.mapping.maps[i];
+		const rest = tr.mapping.slice(i + 1);
+		const step = tr.steps[i] as { pos?: unknown } | undefined;
+		let touched = false;
+		stepMap.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+			touched = true;
+			markRange(rest.map(newStart, -1), rest.map(newEnd, 1));
+		});
+		if (!touched && typeof step?.pos === "number") {
+			const mappedPos = rest.map(step.pos, -1);
+			markRange(mappedPos, Math.min(doc.content.size, mappedPos + 1));
+		}
+	}
+
+	if (touchedBlocks.size === 0) return nextSet;
+
+	const toRemove: Decoration[] = [];
+	for (const [pos, end] of touchedBlocks) {
+		for (const decoration of nextSet.find(pos, end)) {
+			if (decoration.from >= pos && decoration.to <= end) {
+				toRemove.push(decoration);
+			}
+		}
+	}
+	const toAdd: Decoration[] = [];
+	for (const [pos, node] of dirtyCodeBlocks) {
+		pushCodeBlockDecorations(node, pos, syntax, toAdd);
+	}
+	if (toRemove.length) nextSet = nextSet.remove(toRemove);
+	if (toAdd.length) nextSet = nextSet.add(doc, toAdd);
+	return nextSet;
 };
 
 const createSyntaxHighlightPlugin = () =>
@@ -128,10 +214,13 @@ const createSyntaxHighlightPlugin = () =>
 				const meta = tr.getMeta(CODE_SYNTAX_PLUGIN_KEY) as
 					| { refresh?: boolean }
 					| undefined;
-				if (!tr.docChanged && !meta?.refresh) {
+				if (meta?.refresh) {
+					return buildCodeDecorations(newState.doc, loadedSyntax);
+				}
+				if (!tr.docChanged) {
 					return oldSet;
 				}
-				return buildCodeDecorations(newState.doc, loadedSyntax);
+				return updateCodeDecorations(tr, oldSet, newState.doc, loadedSyntax);
 			},
 		},
 		props: {

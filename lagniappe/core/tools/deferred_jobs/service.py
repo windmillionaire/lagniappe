@@ -319,12 +319,14 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
 
         try:
             adapter.started(context)
-            dispatch_revision = int(job.status_revision or 0) + 1
-            job.start_completed = True
-            job.dispatch_state = "dispatching"
-            job.dispatched_at = _utc()
-            job.status_revision = dispatch_revision
-            Entities.save(job)
+            expected_revision = int(job.status_revision or 0)
+            dispatch_revision = expected_revision + 1
+            dispatched_at = _utc()
+            began = database_deferred_jobs.begin_deferred_job_dispatch(
+                job.key,
+                expected_revision,
+                dispatched_at,
+            )
         except Exception as error:
             self._fail_unclaimed_start(
                 job,
@@ -335,6 +337,20 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
                 notification_error="The operation could not be initialized.",
             )
             raise
+        if not began:
+            current = cast(
+                "DeferredJob | None",
+                Entities.fetch_one(job.key, request=Fetch.direct()),
+            )
+            if current is None:
+                raise DeferredJobInfrastructureError(
+                    "Deferred operation disappeared before dispatch."
+                )
+            return current, getattr(current, "notification", notification)
+        job.start_completed = True
+        job.dispatch_state = "dispatching"
+        job.dispatched_at = dispatched_at
+        job.status_revision = dispatch_revision
 
         try:
             task_identity = self.dispatch(

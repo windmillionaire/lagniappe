@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 import re
-from typing import Generic, NotRequired, TypedDict, TypeVar, cast
+from typing import TYPE_CHECKING, Generic, NotRequired, TypedDict, TypeVar, cast
 
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
@@ -52,6 +52,9 @@ from .schema import json_size, validate_schema_document, validate_value
 from .url_security import (
     quote_path_segment, validate_api_url, validate_human_url, validate_storage_url,
 )
+
+if TYPE_CHECKING:
+    from .files import PrecomputedFileHash
 
 
 class _ContractArguments(TypedDict):
@@ -709,21 +712,37 @@ class LagniappeAdapter:
         )
         return AdapterResult(self._safe_receipt(raw, expected_plan_id=plan_id))
 
-    async def _upload_files(self, arguments: dict[str, object]) -> AdapterResult:
+    async def _upload_files(
+        self,
+        arguments: dict[str, object],
+        *,
+        contract: Mapping[str, object] | None = None,
+        precomputed_hashes: Mapping[str, PrecomputedFileHash] | None = None,
+    ) -> AdapterResult:
         from .files import upload_local_files
 
         plan_id = cast(str, arguments["plan_id"])
-        contract = await self._load_contract(plan_id, view="summary")
+        if contract is None:
+            contract = await self._load_contract(plan_id, view="summary")
         if contract["uploads_supported"] is not True:
             raise AdapterError(
                 "uploads_not_supported", "This Plan does not accept file uploads."
             )
-        raw = await upload_local_files(
-            self.rest,
-            plan_id=plan_id,
-            file_items=arguments["files"],
-            contract=contract,
-        )
+        if precomputed_hashes:
+            raw = await upload_local_files(
+                self.rest,
+                plan_id=plan_id,
+                file_items=arguments["files"],
+                contract=contract,
+                precomputed_hashes=precomputed_hashes,
+            )
+        else:
+            raw = await upload_local_files(
+                self.rest,
+                plan_id=plan_id,
+                file_items=arguments["files"],
+                contract=contract,
+            )
         if not isinstance(raw, dict) or set(raw) != {"plan", "upload_inventory"}:
             raise TransportError(
                 "invalid_response", "Upload completion returned an invalid result."

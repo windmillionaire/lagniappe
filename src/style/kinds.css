@@ -1,3 +1,12 @@
+:root {
+	--kind-bg: var(--color-page-bg);
+	--kind-light: var(--color-page-light);
+	--kind-default: var(--color-page-default);
+	--kind-dark: var(--color-page-dark);
+	--kind-solid: var(--color-page-solid);
+	--kind-solid-hover: var(--color-page-solid-hover);
+}
+
 [data-kind="form"] {
 	--kind-bg: var(--color-form-bg);
 	--kind-light: var(--color-form-light);
@@ -10,6 +19,7 @@
 [data-kind="project"],
 [data-kind="save"],
 [data-kind="visible"],
+[data-kind="public"],
 [data-kind="saved"],
 [data-kind="success"],
 [data-kind="add"] {
@@ -22,7 +32,8 @@
 }
 
 [data-kind="page"],
-[data-kind="help"] {
+[data-kind="help"],
+[data-kind="task_history"] {
 	--kind-bg: var(--color-page-bg);
 	--kind-light: var(--color-page-light);
 	--kind-default: var(--color-page-default);

@@ -330,6 +330,176 @@ def test_resend_webhook_retries_only_unfinished_duplicates(monkeypatch, reason, 
     assert response.data == b""
 
 
+def test_resend_email_automation_reply_retry_reuses_completed_report(monkeypatch):
+    from copy import deepcopy
+    from google.cloud.datastore import Entity as DatastoreEntity, Key
+    from svix.webhooks import Webhook
+
+    from lagniappe.core.definitions import AI
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.entities.automation import Automation
+    from lagniappe.core.properties.automation import normalize_inputs
+    from lagniappe.core.tools.automations import runner as automation_runner
+    from lagniappe.core.tools.automations import targets as automation_targets
+    from lagniappe.core.tools.cache import rate_limit
+    from lagniappe.core.tools.database import ai_email as email_database
+    from lagniappe.core.tools.database import get as database_get
+    from lagniappe.core.tools.database import utility as database_utility
+    from lagniappe.core.tools.email import ai as ai_email
+
+    secret = "whsec_dGVzdC1zZWNyZXQ="
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(
+        CONFIG,
+        "AI_EMAIL_CONFIG",
+        {
+            "provider": "resend",
+            "enabled": True,
+            "domain": "inbound.example.com",
+            "resend": {
+                "webhookSecret": secret,
+                "inboundApiKey": "re_test_inbound",
+                "sendingApiKey": "re_test_send",
+                "senderEmail": "noreply@inbound.example.com",
+                "senderName": "Lagniappe",
+                "domainId": "d1",
+                "webhookId": "w1",
+            },
+        },
+    )
+
+    claims = {}
+    reports = {}
+    starts = []
+    replies = []
+
+    class ClaimStore:
+        def key(self, kind, name, parent=None):
+            return kind, name, parent
+
+        def transaction(self):
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def get(self, key, transaction=None):
+            return claims.get(key)
+
+        def put(self, record):
+            claims[record.key] = record
+
+    class ClaimEntity(dict):
+        def __init__(self, key, exclude_from_indexes=()):
+            super().__init__()
+            self.key = key
+            self.exclude_from_indexes = set(exclude_from_indexes)
+
+    monkeypatch.setattr(email_database, "Entity", ClaimEntity)
+    monkeypatch.setattr(email_database.DATA, "_datastore_client", ClaimStore())
+    monkeypatch.setattr(
+        rate_limit, "check_limit", lambda *_args: {"allowed": True, "retry_after": 0}
+    )
+
+    user_row = DatastoreEntity(Key("users", 101, project="test-project"))
+    user_row.update(
+        {"type": "user", "hash": "email-auto-user", "active": True, "email": "alice@example.com"}
+    )
+    user = Entities.USER(user_row)
+    monkeypatch.setattr(type(user), "access", lambda self, level: level in {AI.ASK, AI.CREATE})
+
+    auto_row = DatastoreEntity(Key("automations", 202, project="test-project"))
+    auto_row.update({"type": "automation", "hash": "digest-auto"})
+    automation = Automation(auto_row)
+    automation.name = "Digest"
+    automation.user = user
+    automation.trigger = "manual"
+    automation.inputs = normalize_inputs([])
+    automation.execution_mode = "answer_only"
+    automation.enabled = True
+    monkeypatch.setattr(Automation, "allowed", lambda self, action, user=None: True)
+    monkeypatch.setattr(database_get, "user", lambda _email: user.key)
+    monkeypatch.setattr(
+        automation_targets, "find_user_automation_by_slug", lambda _u, _s: automation
+    )
+    monkeypatch.setattr(
+        database_utility,
+        "create_named_key",
+        lambda kind, name, parent=None: (
+            Key("site", name, project="test-project")
+            if kind == "site"
+            else Key("activity", name, parent=automation.key, project="test-project")
+        ),
+    )
+
+    def fetch_one(identifier, *, request):
+        if identifier == user.key:
+            return user
+        if identifier in reports:
+            return Entities.REPORT(deepcopy(reports[identifier].db))
+        return None
+
+    def claim_run(auto, actor, report, *, auto_execute, target_run_at, resume_existing=False):
+        starts.append(report.key)
+        # Complete the run before the outbound reply fails transiently.
+        report.status = "complete"
+        report.pending = False
+        reports[report.key] = report
+        return report, True
+
+    monkeypatch.setattr(Entities, "fetch_one", fetch_one)
+    monkeypatch.setattr(automation_runner, "_claim_run", claim_run)
+    monkeypatch.setattr(
+        ai_email, "report_url", lambda rep: f"https://app.test/reports/{rep.urlsafe_key}"
+    )
+
+    class FlakyClient:
+        def __init__(self, *_args):
+            pass
+
+        def retrieve_received_email(self, email_id):
+            return {
+                "id": email_id,
+                "from": "alice@example.com",
+                "to": ["ai+digest@inbound.example.com"],
+                "subject": "Run digest",
+                "text": "Summary please.",
+                "headers": {},
+            }
+
+        def list_received_attachments(self, _email_id):
+            return []
+
+        def send_email(self, payload, *, idempotency_key):
+            replies.append((payload, idempotency_key))
+            if len(replies) == 1:
+                raise ai_email.AIEmailProviderError("Resend timeout")
+            return {"id": "sent-ok"}
+
+    monkeypatch.setattr(ai_email, "ResendAIEmailClient", FlakyClient)
+    body = '{"type":"email.received","data":{"email_id":"email-auto-1"}}'
+    now = datetime.now(UTC)
+    headers = {
+        "svix-id": "event-auto-1",
+        "svix-timestamp": str(int(now.timestamp())),
+        "svix-signature": Webhook(secret).sign("event-auto-1", now, body),
+    }
+
+    first = _open_request("POST", "/webhooks/resend/ai-email", data=body, headers=headers)
+    second = _open_request("POST", "/webhooks/resend/ai-email", data=body, headers=headers)
+
+    assert first.status_code == 503
+    assert second.status_code == 204
+    assert len(starts) == 1
+    assert len(reports) == 1
+    assert len(replies) == 2
+    assert replies[0][1] == replies[1][1]
+    assert replies[1][0]["subject"] == "Automation started: Digest"
+
+
 def test_flask_security_configuration_and_session_cookie_attributes():
     flask_app = Flask("security-wiring")
     runtime_config = SimpleNamespace(
@@ -985,6 +1155,156 @@ def test_foreign_asset_key_is_missing_before_session_lookup(http_client, monkeyp
     for key in (foreign, local):
         assert http_client.get(f"/assets/{key}/image.jpg").status_code == 404
     assert looked_up == [None, local]
+
+
+def test_foreign_context_entity_keys_are_filtered_in_auth_poll_sync_and_refresh(
+    http_client, monkeypatch
+):
+    from flask import session as flask_session
+    from flask_wtf.csrf import generate_csrf
+    from google.cloud.datastore import Entity, Key
+    from config.datastore import encode_urlsafe_key
+    from lagniappe.core.tools.database import get as database_get
+    from lagniappe.core.tools.database import utility as database_utility
+
+    foreign = encode_urlsafe_key(Key("instances", 9, project="other-installation"))
+    local_key = Key("instances", 10, project=CONFIG.GOOGLE_CLOUD_PROJECT)
+    local = encode_urlsafe_key(local_key)
+    user_key = Key("users", "local-u", project=CONFIG.GOOGLE_CLOUD_PROJECT)
+    user_page_key = Key("instances", "local-up", project=CONFIG.GOOGLE_CLOUD_PROJECT)
+    user_row = Entity(key=user_key)
+    user_row.update(
+        {
+            "type": "user",
+            "name": "Local User",
+            "email": "local@example.test",
+            "hash": "local-u-hash",
+            "page": user_page_key,
+            "admin": True,
+            "permissions": "{}",
+            "invalidate_cache": False,
+            "groups": [],
+        }
+    )
+    local_row = Entity(key=local_key)
+    local_row.update(
+        {
+            "type": "page",
+            "name": "Local Page",
+            "hash": "local-page-hash",
+            "requires": ["models"],
+            "active": True,
+        }
+    )
+    user_page_row = Entity(key=user_page_key)
+    user_page_row.update(
+        {
+            "type": "page",
+            "name": "Local User Page",
+            "hash": "local-up-hash",
+            "user": user_key,
+            "requires": ["users"],
+            "active": True,
+        }
+    )
+    local_rows = {
+        user_key: user_row,
+        user_page_key: user_page_row,
+        local_key: local_row,
+    }
+    queried_keys: list[Key] = []
+
+    def fake_get_entities(*items):
+        batch = items[0] if len(items) == 1 and isinstance(items[0], list) else items
+        result = []
+        for item in batch:
+            key = database_get.datastore_key(item)
+            if key is None:
+                continue
+            queried_keys.append(key)
+            if key.project != CONFIG.GOOGLE_CLOUD_PROJECT:
+                raise RuntimeError("Foreign-project key reached Datastore get_multi")
+            if key in local_rows:
+                result.append(local_rows[key])
+        return result
+
+    monkeypatch.setattr(database_get, "entities", fake_get_entities)
+    monkeypatch.setattr(database_get, "entity", lambda item: local_rows.get(database_get.datastore_key(item)))
+    monkeypatch.setattr(database_utility, "site_fingerprint_keys", lambda paths: {})
+    monkeypatch.setattr(database_utility, "site_fingerprints", lambda paths, **_kw: {})
+    monkeypatch.setattr(
+        "lagniappe.core.tools.email.notifications.presence.record_site_activity",
+        lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr(
+        app.login_manager,
+        "_user_callback",
+        lambda ident: Entities.USER(user_row) if ident == "local@example.test" else None,
+    )
+
+    with app.test_request_context("/"):
+        csrf_token = generate_csrf()
+        raw_csrf = flask_session["csrf_token"]
+    with http_client.session_transaction() as sess:
+        sess["_user_id"] = "local@example.test"
+        sess["_fresh"] = True
+        sess["csrf_token"] = raw_csrf
+        sess[web_auth.LOGIN_USER_KEY] = encode_urlsafe_key(user_key)
+        sess[web_auth.LOGIN_USER_PAGE_KEY] = encode_urlsafe_key(user_page_key)
+    headers = {"X-CSRFToken": csrf_token}
+
+    poll_resp = http_client.post(
+        "/l/poll",
+        json={
+            "version": 1,
+            "client_id": "tab-1",
+            "subscriptions": [
+                {"id": "s-foreign", "type": "entity", "key": foreign, "revision": "r1"},
+                {"id": "s-local", "type": "entity", "key": local, "revision": "r1"},
+            ],
+        },
+        headers=headers,
+    )
+    assert poll_resp.status_code == 200, poll_resp.get_data(as_text=True)
+    by_id = {entry["id"]: entry for entry in poll_resp.get_json()["results"]}
+    assert by_id["s-foreign"]["status"] == "unavailable"
+    assert by_id["s-local"]["status"] == "changed"
+    assert all(key.project == CONFIG.GOOGLE_CLOUD_PROJECT for key in queried_keys)
+    assert local_key in queried_keys
+
+    queried_keys.clear()
+    sync_resp = http_client.post(
+        "/l/sync",
+        json={
+            "client_id": "tab-1",
+            "updates": [
+                {
+                    "key": foreign,
+                    "sync_id": "doc-foreign:document",
+                    "generation": "g1",
+                    "revision": 0,
+                    "save": False,
+                }
+            ],
+        },
+        headers=headers,
+    )
+    assert sync_resp.status_code == 422
+    assert "unavailable" in sync_resp.get_data(as_text=True)
+    assert all(key.project == CONFIG.GOOGLE_CLOUD_PROJECT for key in queried_keys)
+
+    queried_keys.clear()
+    refresh_resp = http_client.post(
+        "/l/refresh",
+        json={
+            "view": {"key": foreign},
+            "targets": [{"id": "tasks", "rows": []}],
+        },
+        headers=headers,
+    )
+    assert refresh_resp.status_code == 200
+    assert refresh_resp.get_json()["targets"] == [{"id": "tasks", "fallback": True}]
+    assert all(key.project == CONFIG.GOOGLE_CLOUD_PROJECT for key in queried_keys)
 
 
 def test_document_history_and_asset_redirect_caching_headers(http_client, monkeypatch):

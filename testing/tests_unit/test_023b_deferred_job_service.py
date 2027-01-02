@@ -377,6 +377,61 @@ def test_start_dispatch_marker_does_not_overwrite_a_fast_worker(monkeypatch):
     assert getattr(returned_job, "task_identity", None) is None
 
 
+@pytest.mark.parametrize(
+    ("concurrent_status", "concurrent_dispatch", "concurrent_lease"),
+    [
+        (DeferredJobStatus.CANCELLED.value, "delivery_pending", None),
+        (DeferredJobStatus.SUPERSEDED.value, "delivery_pending", None),
+        (DeferredJobStatus.RUNNING.value, "claimed", "worker-lease"),
+    ],
+)
+def test_start_skips_dispatch_when_cancelled_or_claimed_during_started(
+    monkeypatch,
+    concurrent_status,
+    concurrent_dispatch,
+    concurrent_lease,
+):
+    actor, state = fake_start_entities(monkeypatch)
+    registry = DeferredJobService()
+    adapter = RecordingAdapter()
+
+    def racing_started(context):
+        current = state["job"]
+        current.status = concurrent_status
+        current.dispatch_state = concurrent_dispatch
+        current.status_revision = int(current.status_revision or 0) + 1
+        current.lease_token = concurrent_lease
+
+    monkeypatch.setattr(adapter, "started", racing_started)
+    registry.adapter_registry._defaults_loaded = True
+    registry.register(adapter)
+    monkeypatch.setattr(
+        registry,
+        "dispatch",
+        lambda *_args, **_kwargs: pytest.fail("must not dispatch cancelled or claimed job"),
+    )
+    monkeypatch.setattr(
+        registry,
+        "dispatch_feedback",
+        lambda *_args, **_kwargs: pytest.fail("must not schedule feedback after lost CAS"),
+    )
+
+    returned_job, _notification = registry.start(
+        DeferredJobSpec(
+            job_type=DeferredJobType.AUTOFILL,
+            actor=actor,
+            idempotency_key="raced-start-operation",
+            inputs={},
+        )
+    )
+
+    assert returned_job is state["job"]
+    assert returned_job.status == concurrent_status
+    assert returned_job.dispatch_state == concurrent_dispatch
+    assert returned_job.lease_token == concurrent_lease
+    assert returned_job.start_completed is False
+
+
 def test_start_rejects_operation_id_reuse_for_different_request(monkeypatch):
     actor, state = fake_start_entities(monkeypatch)
     existing = SimpleNamespace(

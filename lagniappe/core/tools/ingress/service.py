@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from copy import deepcopy
 from datetime import UTC, datetime
 import hashlib
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
@@ -27,6 +28,7 @@ from lagniappe.core.definitions import (
 from lagniappe.core.entities import Entities
 from lagniappe.core.exceptions import ValidationError
 from lagniappe.core.mutations import (
+    collect_mutation_guards,
     consume_mutation_intents,
     execute_post_commit,
     plan_mutation,
@@ -690,11 +692,14 @@ class IngressService:
         except Exception as error:
             self.fail_run(error, expected_cursor=failure_cursor, now=now)
             # A lost acknowledgement can look like a failed write. Only discard
-            # the upload when the guarded failure left this row uncommitted.
-            if (
-                block
-                and self.cursor == failure_cursor
-                and self.run_status == IngressRunStatus.FAILED.value
+            # the upload when the error proved or confirmed this row uncommitted.
+            definitely_uncommitted = isinstance(error, ValidationError)
+            if block and (
+                definitely_uncommitted
+                or (
+                    self.cursor == failure_cursor
+                    and self.run_status == IngressRunStatus.FAILED.value
+                )
             ):
                 self._discard_rejected_block(block)
             raise
@@ -718,6 +723,8 @@ class IngressService:
         complete=False,
         dispatch_next=False,
     ):
+        previous_execution = deepcopy(self.execution)
+        previous_workflow = deepcopy(self.workflow)
         self.execution["cursor"] = cursor + 1
         self.execution["status"] = IngressRunStatus.QUEUED.value
         self.execution.pop("error", None)
@@ -740,13 +747,25 @@ class IngressService:
                 "reason": "committed",
                 "execution": dict(self.execution),
             }
-        committed = ingress_database.commit_ingress_row(
-            self.entity,
-            cursor,
-            self.entity,
-            ((effect.entity, effect.property_mask) for effect in writes),
-            now,
-        )
+        try:
+            mutation_guards = collect_mutation_guards(writes)
+            committed = ingress_database.commit_ingress_row(
+                self.entity,
+                cursor,
+                self.entity,
+                ((effect.entity, effect.property_mask) for effect in writes),
+                now,
+                guards=mutation_guards,
+            )
+        except Exception as error:
+            if isinstance(error, ValidationError):
+                for effect in writes:
+                    storage.cleanup_rejected_attempt(effect.entity)
+            cast("dict[str, object]", self.execution).clear()
+            self.execution.update(previous_execution)
+            cast("dict[str, object]", self.workflow).clear()
+            self.workflow.update(previous_workflow)
+            raise
         if not committed.get("committed") and (raw_entity := committed.get("entity")) is not None:
             self._replace_from_raw(raw_entity)
         if committed.get("committed"):

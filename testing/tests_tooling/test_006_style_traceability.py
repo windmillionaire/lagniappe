@@ -752,6 +752,44 @@ def test_inventory_css_selectors_ignores_quotes_and_braces_inside_comments(tmp_p
     assert by_selector[".after-comment"].ownership == "semantic"
 
 
+def test_oklch_contrast_check_passes_live_repo_and_flags_regressions(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    assert style_traceability._oklch_contrast_issues(repo_root) == []
+
+    write_file(
+        tmp_path / "src/style/main.css",
+        """
+        :root {
+            --surface-light: oklch(1 0 0);
+            --base-bg-light: oklch(0.96 0.005 260);
+            --note-bg-light: oklch(0.96 0.05 92);
+            --note-dark-light: oklch(0.58 0.14 88);
+            --note-solid-light: oklch(0.58 0.14 88);
+            --user-bg-light: oklch(0.96 0.03 190);
+            --user-default-light: oklch(0.55 0.12 190);
+            --user-solid-light: oklch(0.55 0.12 190);
+        }
+        """,
+    )
+    issues = style_traceability._oklch_contrast_issues(tmp_path)
+    assert all(item["kind"] == "wcag-contrast-failure" for item in issues)
+    messages = "\n".join(item["message"] for item in issues)
+    assert "--note-dark-light on --note-bg-light" in messages
+    assert "white on --note-solid-light" in messages
+    assert "--user-default-light on --user-bg-light" in messages
+    assert "white on --user-solid-light" in messages
+
+    badge_html = (repo_root / "lagniappe/web/templates/badge.html").read_text(encoding="utf-8")
+    tasks_html = (repo_root / "lagniappe/web/templates/pages/tasks.html").read_text(encoding="utf-8")
+    results_html = (repo_root / "lagniappe/web/templates/files/status/results.html").read_text(encoding="utf-8")
+    assert "text-base-light" not in badge_html
+    assert "text-base-light" not in tasks_html
+    assert "text-note-default" not in results_html
+    assert "text-task-light" not in results_html
+    assert "text-note-dark" in results_html
+    assert "text-task-default" in results_html
+
+
 def write_file(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text.lstrip())

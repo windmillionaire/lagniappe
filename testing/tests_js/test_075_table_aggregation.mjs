@@ -608,3 +608,58 @@ test("test_table_sorting_init_awaits_saved_sort_drain_before_revealing", async (
 		window.sessionStorage.removeItem("sorts-cat-sort-await");
 	}
 });
+
+test("test_format_aggregation_date_caches_intl_formatters_by_timezone", async (t) => {
+	const { formatAggregationDate, formatAggregationDateCompact } = await import(
+		"../../src/script/widgets/tables/aggregationMath.ts"
+	);
+
+	const OriginalDateTimeFormat = Intl.DateTimeFormat;
+	let constructed = 0;
+	function CountingDateTimeFormat(locales, options) {
+		constructed += 1;
+		return new OriginalDateTimeFormat(locales, options);
+	}
+	Object.setPrototypeOf(CountingDateTimeFormat, OriginalDateTimeFormat);
+	Intl.DateTimeFormat = CountingDateTimeFormat;
+	t.after(() => {
+		Intl.DateTimeFormat = OriginalDateTimeFormat;
+	});
+
+	const ts1 = Date.UTC(2026, 0, 10, 12, 0, 0) / 1000;
+	const ts2 = Date.UTC(2026, 5, 20, 12, 0, 0) / 1000;
+
+	// Use unique valid zones to avoid interference from earlier tests in the same process.
+	assert.equal(
+		formatAggregationDateCompact(ts1, "Pacific/Guam"),
+		"Jan 10, 2026",
+	);
+	assert.equal(
+		formatAggregationDateCompact(ts2, "Pacific/Guam"),
+		"Jun 20, 2026",
+	);
+	assert.equal(
+		constructed,
+		1,
+		"compact formatter should be constructed once per timezone",
+	);
+
+	const full1 = formatAggregationDate(ts1, "Pacific/Guam");
+	const full2 = formatAggregationDate(ts2, "Pacific/Guam");
+	assert.equal(full1.compact, "Jan 10, 2026");
+	assert.equal(full2.compact, "Jun 20, 2026");
+	assert.ok(full1.full.includes("2026"));
+	assert.equal(
+		constructed,
+		2,
+		"full formatter should be constructed once per timezone while reusing compact",
+	);
+
+	formatAggregationDateCompact(ts1, "Atlantic/Azores");
+	formatAggregationDate(ts2, "Atlantic/Azores");
+	assert.equal(
+		constructed,
+		4,
+		"distinct timezones should cache separate compact and full formatters",
+	);
+});

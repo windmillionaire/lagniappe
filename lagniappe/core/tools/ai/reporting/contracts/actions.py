@@ -75,6 +75,16 @@ DELETE_TARGETS = {
     "delete_file": "file",
 }
 
+ENTITY_UPDATE_RELATION_FIELDS = {
+    "page": "page",
+    "project": "project",
+    "model": "model",
+    "form": "form",
+    "assigned_to": "page",
+    "categories": "category",
+    "model_tasks": "model",
+}
+
 DOCUMENT_ACTION_TYPES = frozenset(
     {
         "create_page",

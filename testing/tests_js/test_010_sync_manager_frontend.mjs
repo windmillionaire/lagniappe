@@ -1187,3 +1187,251 @@ test("test_sync_manager_posts_with_replace_error_page_disabled_and_keeps_draft_o
 	assert.equal(savedDrafts.length, 1);
 	assert.deepEqual(saveStates, ["saving", "error"]);
 });
+
+test("test_readonly_details_expand_and_sync_manager_emit_no_updates", async (t) => {
+	createBrowser(t, { html: '<meta name="offline-owner" content="owner">' });
+	const { CollaborativeDocument } = await import(
+		"../../src/script/elements/editor/collaborative.ts"
+	);
+	const { expandEnclosingDetails } = await import(
+		"../../src/script/elements/editor/extensions/details.ts"
+	);
+	const { waitForAttribute } = await import(
+		"../../src/script/shared/utilities.ts"
+	);
+	const postCalls = [];
+	const { SyncManager } = await esmock.strict(
+		"../../src/script/shared/sync.ts",
+		{
+			"../../src/script/shared/request.ts": {
+				request: {
+					post: async (url, body, options) => {
+						postCalls.push({ url, body, options });
+						return { ok: true, updates: [] };
+					},
+				},
+			},
+		},
+	);
+
+	const target = document.createElement("div");
+	target.setAttribute("lp-sync", "page:document");
+	document.body.appendChild(target);
+	const syncSaveEvents = [];
+	window.addEventListener("sync-save", () => syncSaveEvents.push("sync-save"));
+
+	let capturedBeforePoll = null;
+	const component = { key: "page", widgets: {}, visible: true };
+	const view = {
+		online: true,
+		hidden: false,
+		components: { page: component },
+		PollingCoordinator: {
+			clientId: "client-1",
+			subscribe: (_descriptor, hooks) => {
+				capturedBeforePoll = hooks?.beforePoll ?? null;
+				return () => {};
+			},
+			get: () => null,
+			update() {},
+		},
+	};
+	const manager = new SyncManager(view);
+	view.SyncManager = manager;
+	const doc = new CollaborativeDocument({
+		target,
+		kind: "page",
+		key: "page",
+		view,
+		component,
+		visible: true,
+		readonly: true,
+	});
+	component.active = component.widgets.document = doc;
+	doc.remote = {
+		mode: "snapshot",
+		markup:
+			"<details><summary>Toggle</summary><h2>Hidden Heading</h2><p>Secret body</p></details>",
+	};
+	doc._initToolbar = () => {};
+	doc.init();
+
+	try {
+		await waitForAttribute(doc.container, "initialized");
+		let detailsPos = -1;
+		let headingPos = -1;
+		doc.editor.state.doc.descendants((node, pos) => {
+			if (node.type.name === "details") detailsPos = pos;
+			if (node.type.name === "heading") headingPos = pos;
+		});
+		assert.ok(detailsPos >= 0);
+		assert.ok(headingPos >= 0);
+		assert.equal(doc.editor.state.doc.nodeAt(detailsPos).attrs.open, false);
+		assert.equal(doc.updateQueue.length, 0);
+
+		// 1. Outline jump expands only the rendered DOM <details> without mutating Yjs/ProseMirror.
+		const detailsEl = doc.container.querySelector("details");
+		assert.ok(detailsEl);
+		assert.equal(detailsEl.open, false);
+		assert.equal(expandEnclosingDetails(doc.editor, headingPos + 1), true);
+		assert.equal(detailsEl.open, true);
+		assert.equal(doc.editor.state.doc.nodeAt(detailsPos).attrs.open, false);
+		assert.equal(doc.updateQueue.length, 0);
+		assert.equal(doc._dirty, false);
+
+		// 2. Selecting inside the collapsed details body does not trigger detailsAutoOpenKey Yjs write.
+		detailsEl.open = false;
+		doc.editor.commands.setTextSelection(headingPos + 2);
+		assert.equal(doc.editor.state.doc.nodeAt(detailsPos).attrs.open, false);
+		assert.equal(doc.updateQueue.length, 0);
+		assert.equal(doc._dirty, false);
+
+		// 3. Direct Yjs local update on a readonly document is ignored by updateQueue and syncData.
+		doc.ydoc.getText("extra").insert(0, "ignored");
+		assert.equal(doc.updateQueue.length, 0);
+		assert.equal(doc.syncData, null);
+
+		// 4. Blur on a readonly editor does not dispatch sync-save.
+		doc.editor.emit("blur", { event: { relatedTarget: null } });
+		await doc.waitForRender();
+		assert.deepEqual(syncSaveEvents, []);
+
+		// 5. SyncManager._collect() and beforePoll skip readonly widgets (including pending parent touches).
+		doc.updateQueue.push(new Uint8Array([1, 2, 3]));
+		doc._dirty = true;
+		manager._pendingParentTouches.add("page:document");
+		assert.deepEqual(
+			manager._collect(false, { touchSyncIds: ["page:document"] }),
+			[],
+		);
+		assert.deepEqual(
+			manager._collect(true, { touchSyncIds: ["page:document"] }),
+			[],
+		);
+		manager._subscribe(doc, { force: true });
+		assert.equal(typeof capturedBeforePoll, "function");
+		await capturedBeforePoll();
+		assert.deepEqual(postCalls, []);
+	} finally {
+		doc.destroy();
+		manager.destroy();
+	}
+});
+
+test("test_sync_manager_persists_drained_edits_before_redirect_on_expired_session", async (t) => {
+	createBrowser(t, {
+		url: "https://example.test/pages/p",
+		html: `<input id="token" value="tok"><meta name="offline-owner" content="owner">`,
+	});
+	const events = [];
+	const origWindow = globalThis.window;
+	const fakeLocation = {
+		pathname: "/pages/p",
+		get href() {
+			return "https://example.test/pages/p";
+		},
+		set href(value) {
+			events.push(`redirect:${value}`);
+		},
+	};
+	replaceGlobal(
+		t,
+		"window",
+		new Proxy(origWindow, {
+			get(target, prop) {
+				if (prop === "location") return fakeLocation;
+				const value = Reflect.get(target, prop, target);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		}),
+	);
+	replaceGlobal(t, "indexedDB", { databases: async () => [] });
+	const origFetch = globalThis.fetch;
+	t.after(() => {
+		globalThis.fetch = origFetch;
+	});
+	globalThis.fetch = async () => {
+		const res = new Response("<html>login</html>", {
+			status: 200,
+			headers: { "Content-Type": "text/html" },
+		});
+		Object.defineProperty(res, "redirected", { value: true });
+		Object.defineProperty(res, "url", {
+			value: "https://example.test/users/login",
+		});
+		return res;
+	};
+
+	const persisted = [];
+	const { request } = await import("../../src/script/shared/request.ts");
+	const { SyncManager } = await esmock.strict(
+		"../../src/script/shared/sync.ts",
+		{
+			"../../src/script/shared/request.ts": { request },
+			"../../src/script/shared/offline.ts": {
+				deleteSyncRecord: async () => {},
+				deleteSyncRecords: async () => {},
+				getAllSyncRecords: async () => [],
+				getSyncRecord: async () => null,
+				updateSyncRecord: async (record) => {
+					await new Promise((resolve) => setTimeout(resolve, 10));
+					persisted.push(record);
+					events.push(`persisted:${record.sync_id}`);
+				},
+			},
+			"../../src/script/shared/utilities.ts": {
+				waitForAttribute: async () => undefined,
+			},
+		},
+	);
+
+	const saveStates = [];
+	const manager = new SyncManager({
+		online: true,
+		hidden: false,
+		components: {
+			p: {
+				key: "p",
+				visible: true,
+				widgets: {
+					doc: {
+						syncId: "p:document",
+						key: "p",
+						setSaveState: (state) => saveStates.push(state),
+					},
+				},
+			},
+		},
+		PollingCoordinator: {
+			clientId: "client-1",
+			subscribe: () => () => {},
+			get: () => null,
+			update() {},
+		},
+	}).init();
+	await manager.ready;
+
+	const response = await manager.sendUpdates(true, [
+		{
+			key: "p",
+			sync_id: "p:document",
+			generation: "g1",
+			revision: 1,
+			save: true,
+			ydoc: "ydoc-unsaved",
+			html: "<p>Important edit</p>",
+		},
+	]);
+
+	assert.equal(response?.ok, false);
+	assert.equal(response?.status, 401);
+	assert.equal(response?.redirect, "https://example.test/users/login");
+	assert.equal(persisted.length, 1);
+	assert.equal(persisted[0].ydoc, "ydoc-unsaved");
+	assert.deepEqual(events, [
+		"persisted:p:document",
+		"redirect:https://example.test/users/login",
+	]);
+	assert.deepEqual(saveStates, ["saving", "error"]);
+	manager.destroy();
+});

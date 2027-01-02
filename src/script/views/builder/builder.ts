@@ -965,54 +965,71 @@ class FormBuilder {
 		draftSetting: object | null = null,
 	) {
 		if (this._destroyed || this.conditions.loading) return;
-		this.conditions.loading = true;
 		const element = this.selectedElement;
-		if (!element) {
-			this.conditions.loading = false;
-			return;
-		}
+		if (!element) return;
 
-		element.conditions ??= {};
-		let condition = element.conditions[name] ?? null;
+		const token = Symbol("builder:show-condition");
+		this.conditions._loadToken = token;
+		this.conditions.loading = true;
+
+		let condition: Condition | null = null;
 		let created = false;
-		if (!condition) {
-			condition = await loadCondition(this, name);
-			created = true;
+		let opened = false;
+		try {
+			element.conditions ??= {};
+			condition = element.conditions[name] ?? null;
+			if (!condition) {
+				condition = await loadCondition(this, name);
+				created = true;
+				if (this._destroyed || this.selectedElement !== element) {
+					return;
+				}
+				element.conditions[name] = condition;
+			}
+
+			if (!element.destroy) {
+				element.destroy = () => {
+					Object.values(element.conditions ?? {}).forEach((condition) => {
+						condition.destroy();
+					});
+				};
+			}
+
+			condition.index = index;
+			condition.draftSetting = draftSetting;
+			await condition.init();
 			if (this._destroyed || this.selectedElement !== element) {
-				condition?.destroy?.();
-				this.conditions.loading = false;
 				return;
 			}
-			element.conditions[name] = condition;
-		}
 
-		if (!element.destroy) {
-			element.destroy = () => {
-				Object.values(element.conditions ?? {}).forEach((condition) => {
-					condition.destroy();
+			const activeCondition = condition;
+			await withTransition(
+				() => {
+					if (this._destroyed || this.selectedElement !== element) return;
+					this.conditions.open(activeCondition);
+					opened = true;
+				},
+				{ label: "builder:show-condition" },
+			);
+		} catch (error) {
+			captureError(error, this.elt ?? undefined, { condition: name });
+			if (!this._destroyed && this.selectedElement === element) {
+				this.header?.message?.("Could not open this panel. Try again.", {
+					persistent: true,
 				});
-			};
-		}
-
-		condition.index = index;
-		condition.draftSetting = draftSetting;
-		await condition.init();
-		if (this._destroyed || this.selectedElement !== element) {
-			if (created) {
-				condition.destroy?.();
-				delete element.conditions[name];
 			}
-			this.conditions.loading = false;
-			return;
+		} finally {
+			if (!opened && created && condition) {
+				condition.destroy?.();
+				if (element.conditions?.[name] === condition) {
+					delete element.conditions[name];
+				}
+			}
+			if (this.conditions._loadToken === token) {
+				this.conditions._loadToken = null;
+				this.conditions.loading = false;
+			}
 		}
-
-		await withTransition(
-			() => {
-				if (this._destroyed || this.selectedElement !== element) return;
-				this.conditions.open(condition);
-			},
-			{ label: "builder:show-condition" },
-		);
 	}
 
 	updateSchemaOrder() {

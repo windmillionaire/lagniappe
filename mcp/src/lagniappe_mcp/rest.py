@@ -87,6 +87,23 @@ def _retryable_status(method: str, status: int) -> bool:
     return method.upper() == "GET" and status in {408, 425, 502, 503, 504}
 
 
+_MAX_RETRY_AFTER_SECONDS = 300
+_RETRY_AFTER_PATTERN = re.compile(r"^[0-9]{1,10}$")
+
+
+def _parse_retry_after(response: httpx.Response) -> int | None:
+    raw = response.headers.get("retry-after")
+    if not raw:
+        return None
+    stripped = raw.strip()
+    if not _RETRY_AFTER_PATTERN.fullmatch(stripped):
+        return None
+    seconds = int(stripped)
+    if seconds <= 0:
+        return None
+    return min(seconds, _MAX_RETRY_AFTER_SECONDS)
+
+
 def _reject_json_constant(_value: str) -> None:
     raise ValueError("non-finite JSON constant")
 
@@ -376,6 +393,11 @@ class RESTClient:
                     status=response.status_code,
                 ) from error
             if response.status_code >= 400:
+                retry_after = (
+                    _parse_retry_after(response)
+                    if response.status_code == 429
+                    else None
+                )
                 problem = value.get("error") if isinstance(value, dict) else None
                 if not isinstance(value, dict) or not isinstance(problem, dict):
                     raise TransportError(
@@ -384,6 +406,7 @@ class RESTClient:
                         retryable=_retryable_status(method, response.status_code),
                         request_id=request_id,
                         status=response.status_code,
+                        retry_after=retry_after,
                     )
                 raw_code = problem.get("code")
                 code = (
@@ -419,6 +442,7 @@ class RESTClient:
                         problem.get("details"), api_key=self.config.api_key
                     ),
                     status=response.status_code,
+                    retry_after=retry_after,
                 )
             if not 200 <= response.status_code < 300:
                 raise TransportError(

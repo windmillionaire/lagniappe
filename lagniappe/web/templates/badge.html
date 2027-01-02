@@ -177,7 +177,7 @@
          aria-label="Schedule {{ recurring.interval }} {{ recurring.unit }}{% if recurring.interval|int > 1 %}s{% endif %} after completion"
          title="Schedule: {{ recurring.interval }} {{ recurring.unit }}{% if recurring.interval|int > 1 %}s{% endif %} after completion">
       {{ render_icon("recurring", (styles.badge.icon), "task") }}
-      <span class="text-base-light">
+      <span class="text-base-medium">
         {{- recurring.interval }} {{ recurring.unit -}}{%- if recurring.interval|int > 1 -%}s{%- endif %}
         after completion
       </span>
@@ -191,7 +191,7 @@
          aria-label="Schedule {{ scheduled.user_prompt or scheduled.mode }}"
          title="Schedule: {{ scheduled.user_prompt or scheduled.mode }}">
       {{ render_icon("recurring", (styles.badge.icon), "task") }}
-      <span class="text-base-light">{{ scheduled.user_prompt or scheduled.mode }}</span>
+      <span class="text-base-medium">{{ scheduled.user_prompt or scheduled.mode }}</span>
     </div>
   {%- elif task.schedule.periodic -%}
     {% set periodic = task.schedule.periodic %}
@@ -202,7 +202,7 @@
          aria-label="Schedule {{ periodic.user_prompt or periodic.description }}"
          title="Schedule: {{ periodic.user_prompt or periodic.description }}">
       {{ render_icon("recurring", (styles.badge.icon), "task") }}
-      <span class="text-base-light">{{ periodic.user_prompt or periodic.description }}</span>
+      <span class="text-base-medium">{{ periodic.user_prompt or periodic.description }}</span>
     </div>
   {%- endif -%}
 {% endmacro %}

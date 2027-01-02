@@ -44,7 +44,7 @@ def test_read_document_survives_offline_reload_without_saving(get_admin, browser
     editor = user.locate("#document [data-role='editor']")
     expect(editor).to_have_attribute("initialized", "")
     expect(editor).to_have_text(content)
-    user.page.wait_for_function("Boolean(navigator.serviceWorker.controller)")
+    user.page.wait_for_function("() => Boolean(navigator.serviceWorker.controller)")
     # Repeat under worker control so the HTML and its used assets are cached.
     user.page.reload()
     expect(editor).to_have_attribute("initialized", "")

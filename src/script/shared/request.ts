@@ -51,12 +51,13 @@ type RequestOptions = {
 	requestHeaders?: Record<string, string>;
 	acknowledgeEntities?: boolean;
 	replaceErrorPage?: boolean;
+	autoRedirect?: boolean;
 	signal?: AbortSignal;
 	retryUpstream?: boolean;
 };
 type PostOptions = Pick<
 	RequestOptions,
-	"keepalive" | "priority" | "signal" | "replaceErrorPage"
+	"keepalive" | "priority" | "signal" | "replaceErrorPage" | "autoRedirect"
 > & { headers?: Record<string, string> };
 
 let _tokenRefresh: Promise<string | null> | null = null;
@@ -191,7 +192,12 @@ const _formatError = async (
 		try {
 			const parsed: ResponseJson | null = JSON.parse(text);
 			if (parsed === null) {
-				return { ok: false, error: _friendlyError(text, body) };
+				return {
+					ok: false,
+					httpStatus: response.status,
+					status: response.status,
+					error: _friendlyError(text, body),
+				};
 			}
 			const { html, ...data } = parsed;
 			if (data.error) {
@@ -200,17 +206,23 @@ const _formatError = async (
 			const entities = _parseEntityRevisions(response.headers);
 			// Conflict responses carry the same replacement HTML as successful
 			// form responses, even though their HTTP status is not successful.
+			// Keep payload status fields (e.g. deferred operation state) while
+			// always exposing the transport code on httpStatus.
 			return {
 				ok: false,
-				...(response.status === 409 && data.status === undefined
-					? { status: 409 }
-					: {}),
+				status: response.status,
 				...data,
+				httpStatus: response.status,
 				...(entities.length ? { entities } : {}),
 				...(html !== undefined ? { html: _parseHtml(html) } : {}),
 			};
 		} catch {
-			return { ok: false, error: _friendlyError(text, body) };
+			return {
+				ok: false,
+				httpStatus: response.status,
+				status: response.status,
+				error: _friendlyError(text, body),
+			};
 		}
 	}
 
@@ -223,6 +235,8 @@ const _formatError = async (
 	if (!contentType?.includes("text/html")) {
 		return {
 			ok: false,
+			httpStatus: response.status,
+			status: response.status,
 			error,
 		};
 	}
@@ -230,6 +244,8 @@ const _formatError = async (
 	if (error !== fallback) {
 		return {
 			ok: false,
+			httpStatus: response.status,
+			status: response.status,
 			error,
 		};
 	}
@@ -237,6 +253,7 @@ const _formatError = async (
 	if (!replaceErrorPage) {
 		return {
 			ok: false,
+			httpStatus: response.status,
 			status: response.status,
 			error: _friendlyError(title || response.statusText || fallback, body),
 		};
@@ -253,6 +270,8 @@ const _formatError = async (
 
 	return {
 		ok: false,
+		httpStatus: response.status,
+		status: response.status,
 		error: _friendlyError(title || response.statusText || fallback, body),
 	};
 };
@@ -298,6 +317,7 @@ const postRequest = async <T extends object = Record<never, never>>(
 		headers = {},
 		signal = undefined,
 		replaceErrorPage = true,
+		autoRedirect = true,
 	}: PostOptions = {},
 ) => {
 	return _request<T>(url, {
@@ -308,6 +328,7 @@ const postRequest = async <T extends object = Record<never, never>>(
 		requestHeaders: headers,
 		signal,
 		replaceErrorPage,
+		autoRedirect,
 	});
 };
 
@@ -376,6 +397,7 @@ const _requestResponse = async (
 		requestHeaders = {},
 		acknowledgeEntities = true,
 		replaceErrorPage = true,
+		autoRedirect = true,
 		signal = undefined,
 		retryUpstream = true,
 	}: TransportOptions,
@@ -457,18 +479,34 @@ const _requestResponse = async (
 			return {
 				...(await _formatError(response, { body, replaceErrorPage: false })),
 				status: response.status,
+				httpStatus: response.status,
 			};
 		}
 
 		if (response.redirected) {
+			if (!autoRedirect) {
+				return {
+					ok: false,
+					status: 401,
+					httpStatus: 401,
+					redirect: response.url,
+					error: "Authentication required",
+				};
+			}
 			window.location.href = response.url;
 			return;
 		}
 
-		return response.ok || response.status === 304
+		return await (response.ok || response.status === 304
 			? _formatResponse(response, { acknowledgeEntities })
-			: _formatError(response, { body, replaceErrorPage });
+			: _formatError(response, { body, replaceErrorPage }));
 	} catch (error) {
+		if (signal?.aborted) {
+			return {
+				ok: false,
+				error: "Request aborted",
+			};
+		}
 		captureNetworkError(error, url, { method, body, ...config });
 		let message = "Network request failed";
 		if (typeof navigator !== "undefined" && navigator.onLine === false) {

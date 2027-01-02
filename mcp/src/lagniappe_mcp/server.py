@@ -52,7 +52,11 @@ from lagniappe_mcp.adapter import (
 from lagniappe_mcp.configuration import ConnectionConfig
 from lagniappe_mcp.catalog import ToolDefinition
 from lagniappe_mcp.errors import AdapterError, ConfigurationError
-from lagniappe_mcp.files import _preflight_contract, _preflight_requested_count
+from lagniappe_mcp.files import (
+    PrecomputedFileHash,
+    _preflight_contract,
+    _preflight_requested_count,
+)
 from .attachments import spool_attachments
 from . import terminal_files
 from lagniappe_mcp.schema import validate_value
@@ -87,6 +91,9 @@ _LOG_METHODS = {
     "notifications/initialized",
     "notifications/cancelled",
 }
+_EXECUTE_CAPABLE_TOOLS = frozenset(
+    {"submit_plan", "create_artifact", "update_artifact", "page_image"}
+)
 
 
 @dataclass(frozen=True)
@@ -351,7 +358,12 @@ class HostedAdapter(LagniappeAdapter):
                     cached = cache.lookup(execute=execute, digest=digest)
                     if cached is None:
                         await self._load_tools()
-                        if rest.metadata_verified and self.discovery is not None:
+                        verified_digest = rest.metadata_digest
+                        if (
+                            rest.metadata_verified
+                            and verified_digest
+                            and self.discovery is not None
+                        ):
                             published = self._published_metadata()
                             self._screen_metadata(
                                 self.config.api_key,
@@ -359,8 +371,14 @@ class HostedAdapter(LagniappeAdapter):
                                 published=published,
                             )
                             published_json = json.dumps(published, separators=(",", ":"))
+                            for key in [
+                                entry_key
+                                for entry_key, entry in cache.entries.items()
+                                if entry.digest != verified_digest
+                            ]:
+                                cache.entries.pop(key, None)
                             cache.entries[execute] = _ToolMetadata(
-                                digest,
+                                verified_digest,
                                 self.discovery,
                                 self.tools.copy(),
                                 published_json,
@@ -442,20 +460,36 @@ class HostedAdapter(LagniappeAdapter):
         self._enforce_result_limits(result)
         return result
 
-    async def _upload_files(self, arguments: dict[str, object]) -> AdapterResult:
+    async def _upload_files(
+        self,
+        arguments: dict[str, object],
+        *,
+        contract: Mapping[str, object] | None = None,
+        precomputed_hashes: Mapping[str, PrecomputedFileHash] | None = None,
+    ) -> AdapterResult:
         try:
             async with asyncio.timeout(UPLOAD_OPERATION_TIMEOUT_SECONDS):
                 plan_id = cast(str, arguments["plan_id"])
-                contract = await self._load_contract(plan_id, view="summary")
-                _preflight_requested_count(contract, arguments["files"])
-                max_file, max_total = _preflight_contract(contract, ())
+                summary = (
+                    contract
+                    if contract is not None
+                    else await self._load_contract(plan_id, view="summary")
+                )
+                _preflight_requested_count(summary, arguments["files"])
+                max_file, max_total = _preflight_contract(summary, ())
+                spooled_hashes: dict[str, PrecomputedFileHash] = (
+                    dict(precomputed_hashes) if precomputed_hashes is not None else {}
+                )
                 async with spool_attachments(
                     cast(list[dict[str, str]], arguments["files"]),
                     max_file_bytes=max_file,
                     max_total_bytes=max_total,
+                    hashes_out=spooled_hashes,
                 ) as files:
                     return await super()._upload_files(
-                        {"plan_id": arguments["plan_id"], "files": files}
+                        {"plan_id": arguments["plan_id"], "files": files},
+                        contract=summary,
+                        precomputed_hashes=spooled_hashes,
                     )
         except TimeoutError:
             raise AdapterError(
@@ -541,13 +575,6 @@ def create_app(
                 _reject_private_model_data(
                     tuple(item.data for item in result.media), bearer=proof
                 )
-            rest = cast(RequestREST, adapter.rest)
-            if (
-                adapter._cached_digest
-                and rest.metadata_digest
-                and rest.metadata_digest != adapter._cached_digest
-            ):
-                metadata_cache.invalidate(adapter._cached_digest)
             if params.name == "upload_files":
                 for item in (params.arguments or {}).get("files", []):
                     _reject_private_model_data(
@@ -611,6 +638,14 @@ def create_app(
                     "The remote adapter could not complete this call.",
                 )
             )
+        finally:
+            rest = cast(RequestREST, adapter.rest)
+            if (
+                adapter._cached_digest
+                and rest.metadata_digest
+                and rest.metadata_digest != adapter._cached_digest
+            ):
+                metadata_cache.invalidate(adapter._cached_digest)
 
     server = Server[dict[str, object]](
         "lagniappe",
@@ -636,6 +671,16 @@ def create_app(
                 ctx.request.state.mcp_auth_failed = True
                 raise MCPError(
                     code=-32001, message="Reconnect Lagniappe to continue."
+                ) from None
+            if error.status == 429:
+                raise MCPError(
+                    code=INTERNAL_ERROR,
+                    message="Too many requests. Try again shortly.",
+                ) from None
+            if error.status == 403:
+                raise MCPError(
+                    code=INTERNAL_ERROR,
+                    message="Access to this Lagniappe resource is forbidden.",
                 ) from None
             raise MCPError(
                 code=INTERNAL_ERROR,
@@ -825,10 +870,21 @@ def create_app(
                         if can_bypass_preflight and isinstance(params, dict)
                         else None
                     )
+                    raw_arguments = (
+                        params.get("arguments")
+                        if can_bypass_preflight and isinstance(params, dict)
+                        else None
+                    )
+                    uses_execute_args = (
+                        tool_name in _EXECUTE_CAPABLE_TOOLS
+                        and isinstance(raw_arguments, dict)
+                        and ("execute" in raw_arguments or "operation_id" in raw_arguments)
+                    )
                     warm = (
                         metadata_cache.warm_entry()
                         if tool_name is not None
                         and tool_name not in {"get_actor", "execute_plan"}
+                        and not uses_execute_args
                         else None
                     )
                     if warm is not None and tool_name in warm.tools:
@@ -868,6 +924,21 @@ def create_app(
                             + ', error="invalid_token"'
                         },
                     )(scope, receive, annotate)
+                elif error.status == 429:
+                    retry_headers = (
+                        {"Retry-After": str(min(error.retry_after, 300))}
+                        if error.retry_after is not None and error.retry_after > 0
+                        else None
+                    )
+                    await JSONResponse(
+                        {"error": "rate_limited"},
+                        429,
+                        headers=retry_headers,
+                    )(scope, receive, annotate)
+                elif error.status == 403:
+                    await JSONResponse({"error": "forbidden"}, 403)(
+                        scope, receive, annotate
+                    )
                 else:
                     await JSONResponse({"error": "upstream_unavailable"}, 503)(
                         scope, receive, annotate

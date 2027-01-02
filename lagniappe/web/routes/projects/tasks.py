@@ -80,7 +80,7 @@ def _project_model(
 
 
 @projects.route("<key>/create-model", methods=["POST"])
-@permission(Resource.PROJECT, Action.EDIT)
+@permission(Resource.PROJECT, Action.EDIT, expected=Entities.PROJECT)
 def create_model(
     key: str, **kwargs: Unpack[EntityContext[models.Project]]
 ) -> ResponseReturnValue:
@@ -110,7 +110,7 @@ def model_info(
 
 
 @projects.route("<key>/update-model/<task_key>", methods=["PUT"])
-@permission(Resource.PROJECT, Action.EDIT)
+@permission(Resource.PROJECT, Action.EDIT, expected=Entities.PROJECT)
 def update_model(
     key: str, task_key: str, **kwargs: Unpack[EntityContext[models.Project]]
 ) -> ResponseReturnValue:
@@ -131,7 +131,7 @@ def update_model(
 
 
 @projects.route("<key>/reorder-models", methods=["PUT"])
-@permission(Resource.PROJECT, Action.EDIT)
+@permission(Resource.PROJECT, Action.EDIT, expected=Entities.PROJECT)
 def reorder_models(
     key: str, **kwargs: Unpack[EntityContext[models.Project]]
 ) -> ResponseReturnValue:
@@ -156,7 +156,7 @@ def reorder_models(
 
 
 @projects.route("<key>/delete-model/<task_key>", methods=["DELETE"])
-@permission(Resource.PROJECT, Action.DELETE)
+@permission(Resource.PROJECT, Action.DELETE, expected=Entities.PROJECT)
 def delete_model(
     key: str, task_key: str, **kwargs: Unpack[EntityContext[models.Project]]
 ) -> ResponseReturnValue:

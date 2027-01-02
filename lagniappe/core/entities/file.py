@@ -263,8 +263,8 @@ class File(AssetMixin, Entity):
     def url(self) -> str:
         return url_for("files.view", key=self.urlsafe_key)
 
-    def to_ai(self, user: FieldUser = None) -> dict[str, object]:
-        values = super().to_ai(user)
+    def to_ai(self, user: FieldUser = None, *, include_document: bool = True) -> dict[str, object]:
+        values = super().to_ai(user, include_document=include_document)
         values["is_public"] = bool(self.is_public)
         if self.is_public:
             from ..tools.site.public_documents import _canonical_public_target_url

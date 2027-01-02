@@ -190,6 +190,36 @@ const PERCENT_NUMBER = new Intl.NumberFormat("en-US", {
 const INTEGER_NUMBER = new Intl.NumberFormat("en-US", {
 	maximumFractionDigits: 0,
 });
+const COMPACT_DATE_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+const FULL_DATE_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
+function getDateFormatter(
+	cache: Map<string, Intl.DateTimeFormat>,
+	timeZone: string | undefined,
+	includeTime: boolean,
+): Intl.DateTimeFormat {
+	const key = timeZone || "";
+	const cached = cache.get(key);
+	if (cached) return cached;
+	const options: Intl.DateTimeFormatOptions = includeTime
+		? {
+				month: "short",
+				day: "numeric",
+				year: "numeric",
+				hour: "numeric",
+				minute: "2-digit",
+				...(timeZone ? { timeZone } : {}),
+			}
+		: {
+				month: "short",
+				day: "numeric",
+				year: "numeric",
+				...(timeZone ? { timeZone } : {}),
+			};
+	const formatter = new Intl.DateTimeFormat("en-US", options);
+	cache.set(key, formatter);
+	return formatter;
+}
 
 export function normalizeOrdering(
 	raw: string | null | undefined,
@@ -461,28 +491,25 @@ export function formatAggregationPercent(
 	return { compact, tooltip: detail, raw: pct };
 }
 
+export function formatAggregationDateCompact(
+	epochSeconds: number,
+	timeZone?: string,
+): string {
+	return getDateFormatter(COMPACT_DATE_FORMATTERS, timeZone, false).format(
+		new Date(epochSeconds * 1000),
+	);
+}
+
 export function formatAggregationDate(
 	epochSeconds: number,
 	timeZone?: string,
 ): { compact: string; full: string } {
 	const date = new Date(epochSeconds * 1000);
-	const compactFormatter = new Intl.DateTimeFormat("en-US", {
-		month: "short",
-		day: "numeric",
-		year: "numeric",
-		...(timeZone ? { timeZone } : {}),
-	});
-	const fullFormatter = new Intl.DateTimeFormat("en-US", {
-		month: "short",
-		day: "numeric",
-		year: "numeric",
-		hour: "numeric",
-		minute: "2-digit",
-		...(timeZone ? { timeZone } : {}),
-	});
 	return {
-		compact: compactFormatter.format(date),
-		full: fullFormatter.format(date),
+		compact: getDateFormatter(COMPACT_DATE_FORMATTERS, timeZone, false).format(
+			date,
+		),
+		full: getDateFormatter(FULL_DATE_FORMATTERS, timeZone, true).format(date),
 	};
 }
 
@@ -501,8 +528,8 @@ export function formatDateSpan(
 	timeZone?: string,
 ): { compact: string; full: string } {
 	const diffSeconds = Math.max(0, latestSeconds - earliestSeconds);
-	const start = formatAggregationDate(earliestSeconds, timeZone).compact;
-	const end = formatAggregationDate(latestSeconds, timeZone).compact;
+	const start = formatAggregationDateCompact(earliestSeconds, timeZone);
+	const end = formatAggregationDateCompact(latestSeconds, timeZone);
 	const totalDays = Math.round(diffSeconds / 86_400);
 
 	let compact: string;

@@ -39,6 +39,9 @@ import {
 } from "../syncState.ts";
 import { FormRevisionModal, WholeFormRevisionModal } from "./modals.ts";
 
+const isConnected = (node: { isConnected?: boolean } | null | undefined) =>
+	Boolean(node && node.isConnected !== false);
+
 export interface MarkerRevision {
 	fingerprint: string | null;
 	modified: string | null;
@@ -69,6 +72,8 @@ interface ProbeSlot {
 	probeRunner: CoalescingRunner<ProbedRevision>;
 	pendingConflictProbe: ProbedRevision | null;
 	conflictPromise: Promise<boolean> | null;
+	resolvePromise: Promise<boolean> | null;
+	actionToken: symbol | null;
 	fallbackConflict: RemoteConflictSlice | null;
 	widget?: FormWidget;
 	facade?: FormRevisionState;
@@ -173,11 +178,23 @@ export class EditReconciler {
 				probeRunner: this._createProbeRunner(marker),
 				pendingConflictProbe: null,
 				conflictPromise: null,
+				resolvePromise: null,
+				actionToken: null,
 				fallbackConflict: null,
 			};
 			this._slots.set(marker, slot);
 		}
 		return slot;
+	}
+
+	private _isAlive(
+		marker?: RevisionMarker | null,
+		widget?: FormWidget | null,
+	): boolean {
+		if (this._destroyed || this.view._destroyed) return false;
+		if (marker && marker.isConnected === false) return false;
+		if (widget?.target && widget.target.isConnected === false) return false;
+		return true;
 	}
 
 	_widgetFor(marker: RevisionMarker): FormWidget | undefined {
@@ -926,8 +943,7 @@ export class EditReconciler {
 	) {
 		const marker =
 			widget?.target?.querySelector?.<RevisionMarker>("[lp-edited-marker]");
-		if (!marker || !response || this._destroyed || this.view._destroyed)
-			return false;
+		if (!marker || !response || !this._isAlive(marker, widget)) return false;
 		const revision = (response.entities || []).find(
 			(entity) => entity.key === (record?.target_key ?? widget.key),
 		);
@@ -936,7 +952,7 @@ export class EditReconciler {
 		this._activeSlots.add(slot);
 		const reconcile = (async () => {
 			if (slot.probeRunner.active) await slot.probeRunner.active;
-			if (this._destroyed || this.view._destroyed) return false;
+			if (!this._isAlive(marker, widget)) return false;
 			const token = slot.lifecycle.begin("conflict", {
 				cancelTransport: false,
 			});
@@ -948,7 +964,8 @@ export class EditReconciler {
 				record,
 				token,
 			});
-			if (!slot.lifecycle.isCurrent(token)) return false;
+			if (!this._isAlive(marker, widget) || !slot.lifecycle.isCurrent(token))
+				return false;
 			delete widget._offlineConflict;
 			return true;
 		})();
@@ -956,7 +973,7 @@ export class EditReconciler {
 		try {
 			return await reconcile;
 		} catch (error) {
-			this.fallback(marker, error, widget);
+			if (this._isAlive(marker, widget)) this.fallback(marker, error, widget);
 			return false;
 		} finally {
 			if (slot.conflictPromise === reconcile) {
@@ -974,7 +991,7 @@ export class EditReconciler {
 	) {
 		const marker =
 			widget?.target?.querySelector?.<RevisionMarker>("[lp-edited-marker]");
-		if (!marker) return false;
+		if (!marker || !this._isAlive(marker, widget)) return false;
 		this._slot(marker).widget = widget;
 		const conflict = this._conflictFor(marker, widget);
 		if (!conflict || !["review", "whole-review"].includes(conflict.kind)) {
@@ -992,14 +1009,45 @@ export class EditReconciler {
 	}
 
 	async resolveRevision(marker: RevisionMarker, choice: FormRevisionChoice) {
+		if (!this._isAlive(marker)) return false;
+		const slot = this._slot(marker);
+		if (slot.resolvePromise) return false;
 		const widget = this._widgetFor(marker);
 		const conflict = this._conflictFor(marker, widget);
 		if (!widget || !conflict?.response) {
 			this.fallback(marker, null, widget);
 			return false;
 		}
+		if (!this._isAlive(marker, widget)) return false;
+
+		const resolveTask = this._runResolveRevision(
+			marker,
+			widget,
+			conflict,
+			choice,
+		);
+		slot.resolvePromise = resolveTask;
+		try {
+			return await resolveTask;
+		} finally {
+			if (slot.resolvePromise === resolveTask) {
+				slot.resolvePromise = null;
+			}
+		}
+	}
+
+	private async _runResolveRevision(
+		marker: RevisionMarker,
+		widget: FormWidget,
+		conflict: RemoteConflictSlice,
+		choice: FormRevisionChoice,
+	) {
 		const response = conflict.response;
+		if (!response) return false;
 		const record = conflict.record as QueuedRevision | null;
+		const conflictIsCurrent = () =>
+			this._isAlive(marker, widget) &&
+			this._conflictFor(marker, widget) === conflict;
 
 		const fieldChoice = choice && typeof choice === "object" ? choice : null;
 		const fieldSelection = fieldChoice ? (fieldChoice.selections ?? {}) : null;
@@ -1009,11 +1057,24 @@ export class EditReconciler {
 			: choice === "local";
 
 		if (!localSelected) {
-			if (record) await this.view.offlineQueue?.cancel(record.id);
+			if (record) {
+				await this.view.offlineQueue?.cancel(record.id);
+				if (!conflictIsCurrent()) return false;
+			}
 			const commitRevision = await this._prepareRevision(widget, response);
-			await withTransition(() => commitRevision(), {
-				label: "edit-reconcile:resolve-server",
-			});
+			if (!conflictIsCurrent()) return false;
+			let committed = false;
+			await withTransition(
+				() => {
+					if (!conflictIsCurrent()) return;
+					commitRevision();
+					committed = true;
+				},
+				{
+					label: "edit-reconcile:resolve-server",
+				},
+			);
+			if (!committed) return false;
 		} else {
 			let selectedSubmission = fieldChoice?.selectedSubmission;
 			if (fieldSelection && selectedSubmission === undefined) {
@@ -1038,13 +1099,24 @@ export class EditReconciler {
 					...(record ? { draft: record } : {}),
 				},
 			);
-			await withTransition(() => commitRevision(), {
-				label: "edit-reconcile:resolve-local",
-			});
+			if (!conflictIsCurrent()) return false;
+			let committed = false;
+			await withTransition(
+				() => {
+					if (!conflictIsCurrent()) return;
+					commitRevision();
+					committed = true;
+				},
+				{
+					label: "edit-reconcile:resolve-local",
+				},
+			);
+			if (!committed) return false;
 			if (record) {
 				const resolvedMarker =
 					widget.target?.querySelector<RevisionMarker>("[lp-edited-marker]") ??
 					marker;
+				if (!this._isAlive(resolvedMarker, widget)) return false;
 				this._hide(resolvedMarker, widget);
 				const rebased = await this.view.offlineQueue?.rebaseSubmit(
 					record,
@@ -1054,6 +1126,7 @@ export class EditReconciler {
 						modified: conflict.modified,
 					},
 				);
+				if (!this._isAlive(resolvedMarker, widget)) return false;
 				if (rebased) await this.view.offlineQueue?.replay();
 			}
 		}
@@ -1061,6 +1134,7 @@ export class EditReconciler {
 		const currentMarker =
 			widget.target?.querySelector<RevisionMarker>("[lp-edited-marker]") ??
 			marker;
+		if (!this._isAlive(currentMarker, widget)) return false;
 		if (!record && response.form_state?.reviews?.length) {
 			const syncState = getFormSyncState(widget);
 			widget._reviewedOperations ??= syncState.reviewedOperations;
@@ -1102,16 +1176,25 @@ export class EditReconciler {
 			blockedAction = null,
 		}: FormRevisionReviewOptions & { refresh?: boolean } = {},
 	) {
-		if (!marker) return;
+		if (!marker || !this._isAlive(marker) || button.isConnected === false)
+			return;
 		const slot = this._slot(marker);
 		const widget = this._widgetFor(marker);
+		if (!this._isAlive(marker, widget)) return;
 		const initialConflict = this._conflictFor(marker, widget);
 
 		if (initialConflict?.kind === "reload") {
 			window.location.reload();
 			return;
 		}
-		if (button.disabled) return;
+		if (button.disabled || slot.actionToken) return;
+
+		const actionToken = Symbol("edit-reconcile:activate-action");
+		slot.actionToken = actionToken;
+		const isActionCurrent = (activeWidget = widget) =>
+			this._isAlive(marker, activeWidget) &&
+			isConnected(button) &&
+			slot.actionToken === actionToken;
 
 		const syncState = widget ? getFormSyncState(widget) : null;
 		const reviewPending =
@@ -1136,8 +1219,10 @@ export class EditReconciler {
 
 		try {
 			await slot.probeRunner.active;
+			if (!isActionCurrent()) return;
 			await slot.conflictPromise;
 			const activeWidget = widget ?? this._widgetFor(marker);
+			if (!isActionCurrent(activeWidget)) return;
 			let conflict = this._conflictFor(marker, activeWidget);
 			if (
 				(refresh || activeWidget?.target?.dataset?.formState) &&
@@ -1152,6 +1237,12 @@ export class EditReconciler {
 							replaceErrorPage: false,
 						})
 					: null;
+				if (!isActionCurrent(activeWidget)) return;
+				if (
+					slot.conflictPromise ||
+					this._conflictFor(marker, activeWidget) !== conflict
+				)
+					return;
 				if (!response?.ok)
 					throw new Error(
 						"Could not load the latest form values. Please try Review again.",
@@ -1166,6 +1257,11 @@ export class EditReconciler {
 					});
 					if (!token) return;
 					await this._stageRevision(marker, activeWidget, response, { token });
+					if (
+						!isActionCurrent(activeWidget) ||
+						!slot.lifecycle.isCurrent(token)
+					)
+						return;
 				}
 				conflict = this._conflictFor(marker, activeWidget);
 			}
@@ -1174,7 +1270,9 @@ export class EditReconciler {
 				this.fallback(marker, null, activeWidget);
 				return;
 			}
-			if (conflict.kind === "review") {
+			const resolvedConflict = conflict;
+			if (!isActionCurrent(activeWidget)) return;
+			if (resolvedConflict.kind === "review") {
 				const modal = new FormRevisionModal(
 					this,
 					marker,
@@ -1183,7 +1281,12 @@ export class EditReconciler {
 					{ blockedAction },
 				);
 				const shown = await modal.init();
-				if (!shown && conflict.record) {
+				if (
+					!isActionCurrent(activeWidget) ||
+					this._conflictFor(marker, activeWidget) !== resolvedConflict
+				)
+					return;
+				if (!shown && resolvedConflict.record) {
 					await new WholeFormRevisionModal(this, marker, activeWidget).init();
 				} else if (!shown) {
 					this._setAction(
@@ -1192,34 +1295,44 @@ export class EditReconciler {
 						"This form changed elsewhere. Reset it to load the saved version.",
 					);
 				}
-			} else if (conflict.kind === "whole-review") {
+			} else if (resolvedConflict.kind === "whole-review") {
 				await new WholeFormRevisionModal(this, marker, activeWidget).init();
 			} else {
 				await this.resolveRevision(marker, "server");
 			}
 		} catch (error) {
 			const activeWidget = widget ?? this._widgetFor(marker);
-			this.fallback(
-				activeWidget?.target?.querySelector<RevisionMarker>(
-					"[lp-edited-marker]",
-				) ?? marker,
-				error,
-				activeWidget,
-			);
+			if (
+				this._isAlive(marker, activeWidget) &&
+				slot.actionToken === actionToken
+			) {
+				this.fallback(
+					activeWidget?.target?.querySelector<RevisionMarker>(
+						"[lp-edited-marker]",
+					) ?? marker,
+					error,
+					activeWidget,
+				);
+			}
 		} finally {
-			if (syncState && reviewPending) {
-				syncState.ui.openingReview = false;
-				const rendered = renderBanner(widget, null, { flash: false });
-				if (!rendered) {
-					paintBanner(widget?.target, marker, deriveBanner(syncState));
+			if (slot.actionToken === actionToken) {
+				slot.actionToken = null;
+				if (syncState && reviewPending) {
+					syncState.ui.openingReview = false;
+					if (this._isAlive(marker, widget)) {
+						const rendered = renderBanner(widget, null, { flash: false });
+						if (!rendered) {
+							paintBanner(widget?.target, marker, deriveBanner(syncState));
+						}
+					}
+				} else if (this._isAlive(marker, widget) && isConnected(button)) {
+					if (reviewPending) {
+						button.removeAttribute?.("aria-busy");
+						const mode = this._conflictFor(marker, widget)?.kind;
+						button.textContent = mode ? ACTION_LABELS[mode] : originalLabel;
+					}
+					button.disabled = false;
 				}
-			} else {
-				if (reviewPending) {
-					button.removeAttribute?.("aria-busy");
-					const mode = this._conflictFor(marker, widget)?.kind;
-					button.textContent = mode ? ACTION_LABELS[mode] : originalLabel;
-				}
-				button.disabled = false;
 			}
 		}
 	}

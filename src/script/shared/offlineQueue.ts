@@ -166,7 +166,10 @@ type ReplayResult =
 
 function isPermanentClientError(response: RequestResult | null | undefined) {
 	if (!response || response.ok) return false;
-	const status = response.status;
+	const status =
+		typeof response.httpStatus === "number"
+			? response.httpStatus
+			: response.status;
 	if (typeof status !== "number") return false;
 	return (
 		status >= 400 &&
@@ -685,12 +688,13 @@ export class OfflineQueue {
 			return { state: REPLAY_RESULT.REBASED, record: rebased };
 		}
 		if (isPermanentClientError(response)) {
+			const status = response?.httpStatus ?? response?.status;
 			await this._flagConflict(
 				record,
 				"error",
 				response?.error ||
 					response?.message ||
-					`Could not sync this change (HTTP ${response?.status}).`,
+					`Could not sync this change (HTTP ${status}).`,
 			);
 			return { state: REPLAY_RESULT.SKIPPED };
 		}
@@ -942,6 +946,8 @@ export class OfflineQueue {
 		if (record.method === "DELETE")
 			return request.delete<ReplayResponseFields>(record.route, undefined, {
 				requestHeaders: headers,
+				replaceErrorPage: false,
+				autoRedirect: false,
 			});
 
 		const data = formDataFromRecord(record);
@@ -949,9 +955,15 @@ export class OfflineQueue {
 			return request.put<ReplayResponseFields>(record.route, data, {
 				requestHeaders: headers,
 				acknowledgeEntities: false,
+				replaceErrorPage: false,
+				autoRedirect: false,
 			});
 		}
-		return request.post<ReplayResponseFields>(record.route, data, { headers });
+		return request.post<ReplayResponseFields>(record.route, data, {
+			headers,
+			replaceErrorPage: false,
+			autoRedirect: false,
+		});
 	}
 
 	async _finalize(record: OfflineMutationRecord, response: RequestResult) {

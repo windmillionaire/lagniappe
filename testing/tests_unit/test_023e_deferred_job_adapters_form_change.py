@@ -116,3 +116,114 @@ def test_form_change_cleanup_handles_deleted_form_with_raw_reference_dict(monkey
         ("lock:form-change:deleted-form-key", "deleted-job-1"),
         ("lock:form-change:deleted-form-key-2", "deleted-job-2"),
     ]
+
+
+def test_form_change_pending_filter_cleanup_is_durable_across_retry(monkeypatch):
+    import json
+
+    from google.cloud.datastore import Entity as DatastoreEntity, Key
+    from lagniappe.core import mutations as core_mutations
+    from lagniappe.core.definitions import DeferredJobInspection, MutationOperation, MutationOutcome
+    from lagniappe.core.tools.forms import definitions, filter_impact
+
+    form_key = Key("models", "form-1", project="unit-project")
+    job_key = Key("jobs", "job-1", project="unit-project")
+    form_row = DatastoreEntity(form_key)
+    form_row.update(
+        type="form",
+        form_type="page",
+        name="Form",
+        schema=[{"id": "f_new", "type": "input", "input": "text", "title": "New"}],
+        generation=1,
+        form_draft_receipt=json.dumps({"id": "change-1"}),
+        pending_filter_cleanup=json.dumps({"id": "change-1", "source_generation": 0}),
+    )
+    form = SimpleNamespace(
+        key=form_key,
+        urlsafe_key="form-1-urlsafe",
+        db=form_row,
+        schema=list(form_row["schema"]),
+        allowed=lambda _action, user=None: True,
+    )
+    job = SimpleNamespace(
+        key=job_key,
+        urlsafe_key="job-1-urlsafe",
+        lease_token="lease-1",
+        inputs={"form": {"id": "form-1-urlsafe", "kind": "form"}},
+    )
+    context = DeferredJobContext(
+        job,
+        SimpleNamespace(key=Key("users", "actor", project="unit-project")),
+        None,
+        {"form": form},
+        {"change_id": "change-1"},
+        {},
+    )
+    context.active_check = lambda: True
+
+    monkeypatch.setattr(
+        form_change_adapter.Entities,
+        "fetch_one",
+        lambda key, *, request: form if key == form_key else None,
+    )
+    adapter = form_change_adapter.FormChangeAdapter()
+
+    # While pending_filter_cleanup is present, inspect() must NOT report APPLIED.
+    assert adapter.inspect(context) == DeferredJobInspection.NOT_APPLIED
+    adapter.authorize(context)
+    assert adapter.prepare(context) == {"validated": True}
+
+    source_schema = [{"id": "f_old", "type": "input", "input": "text", "title": "Old"}]
+    monkeypatch.setattr(
+        definitions,
+        "resolve_form_generation",
+        lambda key, generation: (
+            SimpleNamespace(schema=source_schema)
+            if key == form_key and generation == 0
+            else None
+        ),
+    )
+
+    cleanup_calls: list[tuple[object, object]] = []
+
+    def fail_then_succeed(_form, *, source_schema, target_schema):
+        cleanup_calls.append((source_schema, target_schema))
+        if len(cleanup_calls) == 1:
+            raise RuntimeError("transient datastore error")
+        return {"updated": 1, "deleted": 0}
+
+    monkeypatch.setattr(
+        filter_impact, "apply_saved_filter_cleanup", fail_then_succeed
+    )
+    marker_mutations = []
+
+    def fake_execute(plan, *, guards=None):
+        marker_mutations.append((plan, list(guards or ())))
+        return MutationOutcome(
+            MutationOperation.SAVE,
+            durable_committed=True,
+            post_commit_complete=True,
+        )
+
+    monkeypatch.setattr(core_mutations, "execute_mutation", fake_execute)
+
+    # First attempt fails transiently; durable marker must stay set.
+    with pytest.raises(RuntimeError, match="transient datastore error"):
+        adapter.apply(context)
+    assert contracts.PENDING_FILTER_CLEANUP in form.db
+    assert adapter.inspect(context) == DeferredJobInspection.NOT_APPLIED
+    assert marker_mutations == []
+
+    # Second attempt resolves source_schema from FormHistory, cleans up, clears marker.
+    result = adapter.apply(context)
+    assert result == {"form": "form-1-urlsafe", "processed": 0}
+    assert contracts.PENDING_FILTER_CLEANUP not in form.db
+    assert adapter.inspect(context) == DeferredJobInspection.APPLIED
+    assert cleanup_calls == [
+        (source_schema, form.schema),
+        (source_schema, form.schema),
+    ]
+    assert len(marker_mutations) == 1
+    _plan, guards = marker_mutations[0]
+    assert (form_key, {contracts.PENDING_FILTER_CLEANUP: json.dumps({"id": "change-1", "source_generation": 0})}) in guards
+    assert (job_key, {"lease_token": "lease-1", "status": "running"}) in guards

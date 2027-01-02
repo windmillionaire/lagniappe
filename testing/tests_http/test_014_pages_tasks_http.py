@@ -1245,6 +1245,42 @@ def test_task_history_routes_are_forbidden_without_permission(
     assert task.name not in response.get_data(as_text=True)
 
 
+def test_combine_tasks_route_returns_409_on_mutation_conflict(offline_env, monkeypatch):
+    """PUT /tasks/<key>/combine surfaces retryable MutationConflict as HTTP 409."""
+    from lagniappe.core import exceptions
+    from lagniappe.core.tools.tasks import combine as task_combine
+
+    category = Entities.CATEGORY.create({"name": "Combine Conflict Category"})
+    category.save()
+    page = Entities.PAGE.create(
+        {"name": "Combine Conflict Page", "model": category, "categories": []}
+    )
+    page.save()
+    primary = Entities.TASK.create({"name": "Primary Task", "page": page})
+    primary.save()
+    secondary = Entities.TASK.create({"name": "Secondary Task", "page": page})
+    secondary.save()
+
+    def _conflict(*_args, **_kwargs):
+        raise exceptions.MutationConflict(
+            "Saved state changed while saving; reload and retry."
+        )
+
+    owner = offline_env.create_user(
+        name="Owner", email="combine-owner@example.test", owner=True, admin=True
+    )
+    monkeypatch.setattr(task_combine, "combine_tasks", _conflict)
+    client = offline_env.client_for(owner)
+    headers = offline_env.csrf_headers(client)
+    response = client.put(
+        f"/tasks/{primary.urlsafe_key}/combine?page={page.urlsafe_key}",
+        data={"task": secondary.urlsafe_key},
+        headers=headers,
+    )
+    assert response.status_code == 409
+    assert "reload and retry" in response.get_data(as_text=True)
+
+
 def test_forged_hidden_file_key_cannot_be_linked_to_editable_task_or_page(offline_env):
     """Forged hidden File keys are rejected on both task update and page upload without mutation."""
     editable_category = Entities.CATEGORY.create({"name": "Editable Category"})

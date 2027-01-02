@@ -6,6 +6,13 @@ import { primitives } from "../primitives.ts";
 
 const NON_HISTORY_FILLABLE_TYPES = new Set(["html", "signature", "status"]);
 
+export function dispatchFieldChange(
+	control: HTMLInputElement | HTMLTextAreaElement,
+) {
+	control.dispatchEvent(new Event("input", { bubbles: true }));
+	control.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
 /** Standalone widget fields can omit the loader's type discriminator. */
 export interface ElementSchema extends Omit<FormFieldSchema, "type" | "input"> {
 	type?: FormFieldSchema["type"];

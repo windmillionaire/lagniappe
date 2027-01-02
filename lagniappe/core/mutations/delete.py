@@ -35,9 +35,10 @@ if TYPE_CHECKING:
         Task,
         TaskHistory,
         User,
+        UserGroup,
     )
     from ..mixins.related import RelatedEntityListMixin
-    from ..properties.page_related import PageUser
+    from ..properties.page_related import PageModelCategory, PageUser
 
 
 @dataclass
@@ -51,10 +52,15 @@ class Survivor:
 
 class DeleteCollector:
     def __init__(
-        self, registry: EntityRegistry, *, preserve_user_pages: bool = False
+        self,
+        registry: EntityRegistry,
+        *,
+        preserve_user_pages: bool = False,
+        skip_file_keys: Iterable[Key] = (),
     ) -> None:
         self.entities = registry
         self.preserve_user_pages = preserve_user_pages
+        self.skip_file_keys: frozenset[Key] = frozenset(skip_file_keys)
         self.to_delete: list[Entity] = []
         self.survivors: list[Survivor] = []
         self.search_deletes: list[tuple[str, Entity]] = []
@@ -120,6 +126,54 @@ class DeleteCollector:
             else None
         )
 
+    def _page_categories(self, pages: Iterable[Page]) -> list[Category]:
+        """Resolve non-users categories for deleted Pages without unloaded relation reads."""
+        loaded: dict[Key, Category] = {}
+        missing_keys: list[Key] = []
+        seen_missing: set[Key] = set()
+
+        def _collect(entity: Entity | None) -> None:
+            if (
+                entity
+                and isinstance(entity, self.entities.CATEGORY)
+                and getattr(entity, "kind", None) != "users"
+                and entity.key is not None
+            ):
+                loaded[entity.key] = entity
+
+        def _queue_key(key: Key | None) -> None:
+            if key is not None and key not in loaded and key not in seen_missing:
+                seen_missing.add(key)
+                missing_keys.append(key)
+
+        for page in pages:
+            model_relation = cast(
+                "PageModelCategory | None", page.properties.get("model")
+            )
+            if model_relation:
+                if model_relation.is_set:
+                    _collect(model_relation.value)
+                else:
+                    _queue_key(model_relation.key)
+
+            categories_relation = cast(
+                "RelatedEntityListMixin[Category] | None",
+                page.properties.get("categories"),
+            )
+            if categories_relation:
+                if categories_relation.is_set:
+                    for category in categories_relation._read_related_list():
+                        _collect(category)
+                else:
+                    for key in categories_relation.keys:
+                        _queue_key(key)
+
+        if missing_keys:
+            for entity in self.entities.fetch(*missing_keys, request=Fetch.direct()):
+                _collect(entity)
+
+        return list(loaded.values())
+
     def page(self, page: Page, *, force: bool = False) -> None:
         if force or not page.categories:
             self.page_notes(page)
@@ -128,6 +182,8 @@ class DeleteCollector:
             self.user_messages(page_user)
             self.delete(page_user)
             self.delete(page)
+            for category in self._page_categories((page,)):
+                self.repair(category, reason="page-delete-category-invalidation")
             self.page_tasks(page)
             self.page_task_references(page)
             self.page_page_references(page)
@@ -199,6 +255,8 @@ class DeleteCollector:
 
         for page in deleting:
             self.delete(page)
+        for category in self._page_categories(deleting):
+            self.repair(category, reason="page-delete-category-invalidation")
 
         if page_keys:
             task_rows = database_get.pages_tasks(page_keys)
@@ -332,10 +390,24 @@ class DeleteCollector:
                     self.delete(history)
 
     def _delete_files(self, rows: Iterable[Identifier]) -> None:
+        remaining = [
+            row
+            for row in rows
+            if not self.skip_file_keys
+            or (
+                row
+                if not hasattr(row, "key")
+                else getattr(row, "key", None)
+            )
+            not in self.skip_file_keys
+        ]
+        if not remaining:
+            return
         files = [
             entity
-            for entity in self.entities.fetch(*rows, request=Fetch.direct())
+            for entity in self.entities.fetch(*remaining, request=Fetch.direct())
             if isinstance(entity, self.entities.FILE)
+            and (not self.skip_file_keys or entity.key not in self.skip_file_keys)
         ]
         for file in files:
             self.delete(file)
@@ -776,6 +848,54 @@ class CategoryDeleteMutation(StandardDeleteMutation["Category"]):
         collector.category_pages(entity)
 
 
+class GroupDeleteMutation(StandardDeleteMutation["UserGroup"]):
+    def collect(self, entity: UserGroup, collector: DeleteCollector) -> None:
+        collector.delete(entity)
+        if entity.key is None:
+            return
+        from lagniappe.core.tools import groups as group_tools
+
+        users, repaired_restricted, scrubbed_groups = group_tools.group_delete_repairs(
+            entity
+        )
+        for user in users:
+            collector.repair(
+                user,
+                "groups",
+                "permissions",
+                "requires",
+                "invalidate_cache",
+                "cache_invalidation_revision",
+                property_updates=("requires", "modified"),
+                reason="group-delete-user-unlink",
+            )
+        for target in repaired_restricted:
+            if getattr(target, "_permission_sources_changed", False):
+                target._reconcile_restrictions = True
+            props = (
+                ("groups", "restricted_to", "requires")
+                if target.entity_kind == "page"
+                else ("groups", "restricted_to")
+            )
+            updates = (
+                ("requires", "modified")
+                if target.entity_kind == "page"
+                else ("modified",)
+            )
+            collector.repair(
+                target,
+                *props,
+                property_updates=updates,
+                reason="group-delete-restriction-repair",
+            )
+        for other_group in scrubbed_groups:
+            collector.repair(
+                other_group,
+                "permissions",
+                reason="group-delete-permission-scrub",
+            )
+
+
 STANDARD_DELETE = StandardDeleteMutation()
 DELETE_PLANNERS = {
     "user": UserDeleteMutation(),
@@ -788,7 +908,7 @@ DELETE_PLANNERS = {
     "users": CategoryDeleteMutation(),
     "page": PageDeleteMutation(),
     "task": TaskDeleteMutation(),
-    "group": STANDARD_DELETE,
+    "group": GroupDeleteMutation(),
     "public_group": STANDARD_DELETE,
     "filter": STANDARD_DELETE,
     "task_history": TaskDeleteMutation(),
@@ -868,13 +988,18 @@ def _merge_survivors(survivors: Iterable[Survivor]) -> list[Survivor]:
 
             relation = cast("RelatedEntityListMixin[Entity] | None", canonical.properties.get(property_name))
             if relation is not None and relation.is_set:
-                attached = {
-                    getattr(item, "key", None): item
-                    for copy in copies
-                    for item in (getattr(copy.entity, property_name, None) or [])
-                    if getattr(item, "key", None) in kept
-                }
-                relation.value = [attached[key] for key in ordered if key in attached]
+                attached: dict[object, Entity] = {}
+                for copy in copies:
+                    copy_relation = cast(
+                        "RelatedEntityListMixin[Entity] | None",
+                        copy.entity.properties.get(property_name),
+                    )
+                    if copy_relation is None or not copy_relation.is_set:
+                        continue
+                    for item_key, item in copy_relation._attached_entities_from_value().items():
+                        if item_key in kept:
+                            attached.setdefault(item_key, item)
+                relation._sync_attached([attached[key] for key in ordered if key in attached])
         merged.append(Survivor(
             canonical, properties, property_updates, reasons,
             any(copy.refresh_cache for copy in copies),
@@ -882,19 +1007,18 @@ def _merge_survivors(survivors: Iterable[Survivor]) -> list[Survivor]:
     return merged
 
 
-def plan_delete(
-    *entities: Entity, registry: EntityRegistry, preserve_user_pages: bool = False
-) -> MutationPlan:
-    entities = tuple(entity for entity in entities if entity)
-    builder = MutationPlanBuilder(
-        MutationOperation.DELETE,
-        entities,
-        registry=registry,
-        planner_for=planner_for,
-    )
+def collect_delete_plan(
+    builder: MutationPlanBuilder,
+    *entities: Entity,
+    registry: EntityRegistry,
+    preserve_user_pages: bool = False,
+    skip_file_keys: Iterable[Key] = (),
+) -> None:
+    """Append delete cascades, survivor repairs, and post-commit cleanups."""
     collector = DeleteCollector(
         registry,
         preserve_user_pages=preserve_user_pages,
+        skip_file_keys=skip_file_keys,
     )
     root_pages = [
         cast("Page", entity)
@@ -927,12 +1051,17 @@ def plan_delete(
     ]
 
     for survivor in survivors:
+        effect = (
+            MutationEffectType.UPSERT
+            if builder.has_write(survivor.entity)
+            else MutationEffectType.UNLINK
+        )
         builder.patch(
             survivor.entity,
             *sorted(survivor.properties),
             property_updates=tuple(sorted(survivor.property_updates)),
             reason="+".join(sorted(survivor.reasons)),
-            effect=MutationEffectType.UNLINK,
+            effect=effect,
             refresh_cache=survivor.refresh_cache,
         )
         if not survivor.refresh_cache:
@@ -982,4 +1111,22 @@ def plan_delete(
                 asset.get("visibility", "private"),
                 reason="delete-asset",
             )
+
+
+def plan_delete(
+    *entities: Entity, registry: EntityRegistry, preserve_user_pages: bool = False
+) -> MutationPlan:
+    entities = tuple(entity for entity in entities if entity)
+    builder = MutationPlanBuilder(
+        MutationOperation.DELETE,
+        entities,
+        registry=registry,
+        planner_for=planner_for,
+    )
+    collect_delete_plan(
+        builder,
+        *entities,
+        registry=registry,
+        preserve_user_pages=preserve_user_pages,
+    )
     return builder.build()

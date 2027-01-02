@@ -14,6 +14,15 @@ const LOAD_RETRY_DELAYS_MS = [500, 1500];
 const WIDTH_WAIT_FRAMES = 8;
 const RANGE_CHUNK_SIZE = 1024 * 1024;
 
+function isAbortError(error: unknown): boolean {
+	return (
+		typeof error === "object" &&
+		error !== null &&
+		"name" in error &&
+		(error as { name?: unknown }).name === "AbortError"
+	);
+}
+
 class PDFRangeTransport extends pdfjs.PDFDataRangeTransport {
 	declare url: string;
 	declare controllers: Set<AbortController>;
@@ -91,6 +100,7 @@ export class PDFPreview extends Widget {
 	declare _activeObserver: IntersectionObserver | null;
 	declare _resizeObserver: ResizeObserver | null;
 	declare _loadingTask: pdfjs.PDFDocumentLoadingTask | null;
+	declare _sizeAbortController: AbortController | null;
 	declare _renderQueue: Promise<PDFRenderResult>;
 	declare _currentPage: number;
 	declare _numPages: number;
@@ -109,6 +119,7 @@ export class PDFPreview extends Widget {
 		this._activeObserver = null;
 		this._resizeObserver = null;
 		this._loadingTask = null;
+		this._sizeAbortController = null;
 		this._renderQueue = Promise.resolve(undefined);
 		this._currentPage = 1;
 		this._numPages = 0;
@@ -319,16 +330,36 @@ export class PDFPreview extends Widget {
 		try {
 			this._setStatus("Loading preview");
 			this._pdf = await this._loadDocument();
+			if (this._destroyed || !this._pdf) return;
 			await this._preparePages();
+			if (this._destroyed) return;
 			this._observePages();
 			this._observeResize();
 		} catch (error) {
+			if (this._destroyed || isAbortError(error)) return;
 			console.error("Unable to render PDF preview", error);
 			this._showFallback();
 		}
 	}
 
-	async _loadDocument() {
+	_destroyLoadingTask(
+		task: pdfjs.PDFDocumentLoadingTask | null = this._loadingTask,
+	) {
+		if (!task) return;
+		if (this._loadingTask === task) {
+			this._loadingTask = null;
+		}
+		try {
+			const result = task.destroy?.();
+			if (result && typeof result.catch === "function") {
+				void result.catch(() => {});
+			}
+		} catch {
+			// Ignore teardown errors from failed or already-destroyed pdfjs tasks.
+		}
+	}
+
+	async _loadDocument(): Promise<pdfjs.PDFDocumentProxy | null> {
 		let lastError: unknown = null;
 
 		for (
@@ -336,17 +367,41 @@ export class PDFPreview extends Widget {
 			attempt <= LOAD_RETRY_DELAYS_MS.length;
 			attempt += 1
 		) {
+			if (this._destroyed) return null;
+			let loadingTask: pdfjs.PDFDocumentLoadingTask | null = null;
+			let rangeTransport: PDFRangeTransport | null = null;
 			try {
 				const options = await this._loadOptions();
-				this._loadingTask = pdfjs.getDocument(options);
-				return await this._loadingTask.promise;
+				if (this._destroyed || !options) return null;
+				rangeTransport = options.range ?? null;
+				loadingTask = pdfjs.getDocument(options);
+				this._loadingTask = loadingTask;
+				const pdf = await loadingTask.promise;
+				if (this._destroyed) {
+					this._destroyLoadingTask(loadingTask);
+					return null;
+				}
+				return pdf;
 			} catch (error) {
+				if (loadingTask) {
+					this._destroyLoadingTask(loadingTask);
+				} else {
+					rangeTransport?.abort();
+				}
 				lastError = error;
-				if (this._destroyed || attempt >= LOAD_RETRY_DELAYS_MS.length) break;
+				if (
+					this._destroyed ||
+					isAbortError(error) ||
+					attempt >= LOAD_RETRY_DELAYS_MS.length
+				) {
+					break;
+				}
 				await this._delay(LOAD_RETRY_DELAYS_MS[attempt]);
+				if (this._destroyed) return null;
 			}
 		}
 
+		if (this._destroyed || isAbortError(lastError)) return null;
 		throw lastError;
 	}
 
@@ -364,6 +419,7 @@ export class PDFPreview extends Widget {
 		if (this.wasmUrl) options.wasmUrl = this.wasmUrl;
 
 		const size = this.size || (await this._loadSize(url));
+		if (this._destroyed) return null;
 		if (size) {
 			options.range = new PDFRangeTransport({
 				url,
@@ -382,17 +438,29 @@ export class PDFPreview extends Widget {
 	}
 
 	async _loadSize(url: string) {
-		const response = await fetch(url, { method: "HEAD" });
-		if (!response.ok) return null;
+		this._sizeAbortController?.abort();
+		const controller = new AbortController();
+		this._sizeAbortController = controller;
+		try {
+			const response = await fetch(url, {
+				method: "HEAD",
+				signal: controller.signal,
+			});
+			if (this._destroyed || !response.ok) return null;
 
-		const size = Number.parseInt(
-			response.headers.get("content-length") || "",
-			10,
-		);
-		if (!Number.isFinite(size) || size <= 0) return null;
+			const size = Number.parseInt(
+				response.headers.get("content-length") || "",
+				10,
+			);
+			if (!Number.isFinite(size) || size <= 0) return null;
 
-		this.target.dataset.size = String(size);
-		return size;
+			this.target.dataset.size = String(size);
+			return size;
+		} finally {
+			if (this._sizeAbortController === controller) {
+				this._sizeAbortController = null;
+			}
+		}
 	}
 
 	_delay(ms: number) {
@@ -411,6 +479,7 @@ export class PDFPreview extends Widget {
 		if (!pages || !this._pdf) return;
 
 		const firstPage = await this._pdf.getPage(1);
+		if (this._destroyed || !this._pdf) return;
 		const firstViewport = firstPage.getViewport({ scale: 1 });
 		const fragment = document.createDocumentFragment();
 		this._numPages = this._pdf.numPages;
@@ -444,6 +513,7 @@ export class PDFPreview extends Widget {
 		pages.appendChild(fragment);
 		pages.dataset.visible = "true";
 		await this._nextFrame();
+		if (this._destroyed) return;
 		this._setCurrentPage(1);
 		this._updateToolbar();
 		await this._renderPage(1);
@@ -494,13 +564,16 @@ export class PDFPreview extends Widget {
 		const resizeObserver = new ResizeObserver(() => {
 			if (this._resizeTimer !== null) clearTimeout(this._resizeTimer);
 			this._resizeTimer = setTimeout(() => {
+				this._resizeTimer = null;
+				if (this._destroyed) return;
 				this._pages.forEach((entry, number) => {
+					const isVisible =
+						number === this._currentPage ||
+						this._intersections.has(number) ||
+						!this._renderObserver;
 					if (!entry.renderedWidth && entry.wrapper.clientWidth) {
-						if (
-							number === this._currentPage ||
-							this._intersections.has(number)
-						) {
-							this._renderPage(number);
+						if (isVisible) {
+							void this._renderPage(number);
 						}
 						return;
 					}
@@ -510,7 +583,12 @@ export class PDFPreview extends Widget {
 					if (Math.abs(width - entry.renderedWidth) < RERENDER_THRESHOLD_PX) {
 						return;
 					}
-					this._renderPage(number, { force: true });
+					if (isVisible) {
+						void this._renderPage(number, { force: true });
+					} else {
+						entry.renderedWidth = 0;
+						entry.wrapper.dataset.rendered = "false";
+					}
 				});
 			}, RESIZE_DELAY_MS);
 		});
@@ -520,11 +598,15 @@ export class PDFPreview extends Widget {
 	}
 
 	_updateActivePage(entries: IntersectionObserverEntry[]) {
+		if (this._destroyed) return;
 		entries.forEach((entry) => {
 			if (!(entry.target instanceof HTMLElement)) return;
 			const number = Number(entry.target.dataset.page);
 			if (entry.isIntersecting) {
 				this._intersections.set(number, entry);
+				if (this._pages.get(number)?.renderedWidth === 0) {
+					void this._renderPage(number);
+				}
 			} else {
 				this._intersections.delete(number);
 			}
@@ -590,8 +672,9 @@ export class PDFPreview extends Widget {
 	}
 
 	_onFullscreenChange() {
-		if (!this._started || !this._numPages) return;
+		if (this._destroyed || !this._started || !this._numPages) return;
 		requestAnimationFrame(() => {
+			if (this._destroyed) return;
 			void this._renderPage(this._currentPage, { force: true });
 		});
 	}
@@ -661,6 +744,7 @@ export class PDFPreview extends Widget {
 		number: number,
 		{ force = false } = {},
 	): Promise<PDFRenderResult> {
+		if (this._destroyed) return null;
 		const entry = this._pages.get(number);
 		if (!entry) return null;
 		if (!force && entry.renderedWidth) return null;
@@ -668,11 +752,13 @@ export class PDFPreview extends Widget {
 		if (pending) return pending;
 
 		const render = this._renderQueue.then(() => {
+			if (this._destroyed) return null;
 			return this._renderPageTask(number, entry, force);
 		});
 		this._renderQueue = render.catch(() => null);
 		const task = render
 			.catch((error) => {
+				if (this._destroyed || isAbortError(error)) return null;
 				console.error(`Unable to render PDF page ${number}`, error);
 				if (number === 1 && !entry.renderedWidth) this._showFallback();
 				return null;
@@ -689,10 +775,12 @@ export class PDFPreview extends Widget {
 		entry: PDFPreviewPage,
 		force: boolean,
 	): Promise<undefined> {
+		if (this._destroyed) return;
 		const page = await this._loadPage(number, entry);
-		if (!page) return;
+		if (this._destroyed || !page) return;
 
 		const cssWidth = await this._renderWidth(entry);
+		if (this._destroyed) return;
 		const context = entry.canvas.getContext("2d");
 		if (!cssWidth || !context) return;
 
@@ -719,6 +807,7 @@ export class PDFPreview extends Widget {
 			canvasContext: context,
 			viewport: renderViewport,
 		}).promise;
+		if (this._destroyed) return;
 
 		entry.renderedWidth = cssWidth;
 		entry.wrapper.dataset.rendered = "true";
@@ -727,19 +816,24 @@ export class PDFPreview extends Widget {
 
 	async _renderWidth(entry: PDFPreviewPage) {
 		for (let attempt = 0; attempt < WIDTH_WAIT_FRAMES; attempt += 1) {
+			if (this._destroyed) return 0;
 			const width = entry.wrapper.clientWidth || this.target.clientWidth;
 			if (width) return width;
 			await this._nextFrame();
 		}
+		if (this._destroyed) return 0;
 		return entry.wrapper.clientWidth || this.target.clientWidth;
 	}
 
 	async _loadPage(number: number, entry: PDFPreviewPage) {
+		if (this._destroyed) return null;
 		if (entry.page) return entry.page;
 		if (!this._pdf) return null;
 
-		entry.page = await this._pdf.getPage(number);
-		entry.viewport = entry.page.getViewport({ scale: 1 });
+		const page = await this._pdf.getPage(number);
+		if (this._destroyed) return null;
+		entry.page = page;
+		entry.viewport = page.getViewport({ scale: 1 });
 		entry.wrapper.style.aspectRatio = `${entry.viewport.width} / ${entry.viewport.height}`;
 		entry.wrapper.dataset.loaded = "true";
 		return entry.page;
@@ -758,9 +852,11 @@ export class PDFPreview extends Widget {
 		}
 		this._loadRetryResolve?.();
 		this._loadRetryResolve = null;
+		this._sizeAbortController?.abort();
+		this._sizeAbortController = null;
 		this._renderObserver = null;
 		this._activeObserver = null;
 		this._resizeObserver = null;
-		void this._loadingTask?.destroy?.();
+		this._destroyLoadingTask();
 	}
 }

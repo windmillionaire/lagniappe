@@ -8,7 +8,7 @@ import re
 from typing import TYPE_CHECKING, cast
 
 from lagniappe.core import exceptions
-from lagniappe.core.definitions import Fetch
+from lagniappe.core.definitions import Fetch, MutationOperation
 from lagniappe.core.entities import Entities
 from lagniappe.core.entities.automation import (
     MAX_CONSECUTIVE_FAILURES,
@@ -16,6 +16,7 @@ from lagniappe.core.entities.automation import (
 )
 from lagniappe.core.properties.automation import MAX_COMPLETED_SUMMARY_LENGTH
 from lagniappe.core.mutations import execute_mutation, plan_root
+from lagniappe.core.mutations.base import MutationPlanBuilder
 from lagniappe.core.tools.ai.report_history import delete_report_record
 from lagniappe.core.tools.automations import scheduler as automation_scheduler
 from lagniappe.core.tools.database import agent_api as agent_api_store
@@ -24,6 +25,8 @@ from lagniappe.core.tools.email.automations import send_automation_email
 from lagniappe.core.tools.notifications import service as notification_service
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from google.cloud.datastore import Key
     from lagniappe.core.entities.ai_report import AIReport
     from lagniappe.core.entities.automation import Automation
     from lagniappe.core.entities.user import User
@@ -179,7 +182,13 @@ def _completed_memory_summary(report: AIReport, fallback_summary: str) -> str:
 
 
 def _finish_run(
-    automation: Automation, report: AIReport, status: str, summary: str, *fields: str
+    automation: Automation,
+    report: AIReport,
+    status: str,
+    summary: str,
+    *fields: str,
+    report_mask: tuple[str, ...] = (),
+    report_expected: Mapping[str, object] | None = None,
 ) -> bool:
     """Release only this run, even if another worker starts during delivery."""
     owner = automation.active_report_key
@@ -191,17 +200,40 @@ def _finish_run(
     automation.last_report_key = report.urlsafe_key
     automation.last_run_at = datetime.now(UTC)
     automation.active_report_key = None
-    plan = plan_root(
-        automation,
-        property_mask=(
-            "last_status", "last_summary", "last_report_key", "last_run_at",
-            "active_report_key", "modified", *fields,
-        ),
-        property_updates=("modified",),
+    automation_mask = (
+        "last_status", "last_summary", "last_report_key", "last_run_at",
+        "active_report_key", "modified", *fields,
     )
     assert automation.key is not None
+    guards: list[tuple[Key, Mapping[str, object] | None]] = [
+        (automation.key, expected)
+    ]
+    report_key = getattr(report, "key", None)
+    if report_mask and report_key is not None:
+        builder = MutationPlanBuilder(MutationOperation.SAVE, (automation, report))
+        builder.add_write(
+            automation,
+            property_mask=automation_mask,
+            property_updates=("modified",),
+            reason="automation-finish-run",
+        )
+        builder.add_write(
+            report,
+            property_mask=report_mask,
+            property_updates=(),
+            reason="automation-failure-manifest",
+        )
+        plan = builder.build()
+        if report_expected is not None:
+            guards.append((report_key, report_expected))
+    else:
+        plan = plan_root(
+            automation,
+            property_mask=automation_mask,
+            property_updates=("modified",),
+        )
     try:
-        execute_mutation(plan, guards=[(automation.key, expected)])
+        execute_mutation(plan, guards=guards)
     except exceptions.MutationConflict:
         return False
     return True
@@ -303,18 +335,91 @@ def on_report_settled(report: AIReport) -> None:
     prune_automation_history(automation)
 
 
+def _notify_and_prune_failure(
+    automation: Automation,
+    user: User,
+    report: AIReport,
+    *,
+    failures: int,
+    auto_paused: bool,
+) -> bool:
+    notified = True
+    try:
+        body = (
+            f"Automation paused after {failures} consecutive failures."
+            if auto_paused
+            else "Automation failed."
+        )
+        notification_service.create_ordinary_notification(
+            user,
+            identifier=f"automation-fail-{report.urlsafe_key}",
+            body=body,
+            target=report,
+        )
+    except Exception as error:
+        notified = False
+        exceptions.capture(
+            error,
+            context={
+                "operation": "automation-fail-notify",
+                "automation_key": automation.urlsafe_key,
+            },
+        )
+    prune_automation_history(automation)
+    return notified
+
+
+def _complete_failure_side_effects(
+    automation: Automation,
+    user: User,
+    report: AIReport,
+    manifest: dict[str, object],
+    *,
+    failures: int,
+    auto_paused: bool,
+    previous_task: str | None,
+) -> None:
+    if auto_paused and previous_task:
+        automation_scheduler.cancel_scheduled_task(previous_task)
+    Entities.touch(user)
+    if _notify_and_prune_failure(
+        automation, user, report, failures=failures, auto_paused=auto_paused
+    ):
+        manifest["failure_settled"] = True
+        manifest.pop("failure_previous_task", None)
+        report.automation_manifest = manifest
+        Entities.save_root(report, property_mask=("automation_manifest",))
+
+
 def on_report_failed(report: AIReport, error_message: str) -> None:
-    """Record failure, auto-pause scheduled automations after 3 consecutive scheduled failures, and notify."""
+    """Record failure, auto-pause scheduled automations after max consecutive failures, and notify."""
     automation, user = _resolve_owner_and_automation(report)
     if not automation or not user:
         return
 
-    manifest = dict(report.automation_manifest or {})
+    prior_manifest_raw = report.db.get("automation_manifest")
+    prior_manifest = dict(report.automation_manifest or {})
+    manifest = dict(prior_manifest)
     if manifest.get("failure_recorded"):
+        if manifest.get("failure_settled"):
+            return
+        raw_previous_task = manifest.get("failure_previous_task")
+        raw_failure_count = manifest.get("failure_count")
+        failure_count = (
+            raw_failure_count
+            if isinstance(raw_failure_count, int)
+            else automation.consecutive_failures
+        )
+        _complete_failure_side_effects(
+            automation,
+            user,
+            report,
+            manifest,
+            failures=failure_count,
+            auto_paused=bool(manifest.get("failure_auto_paused")),
+            previous_task=raw_previous_task if isinstance(raw_previous_task, str) else None,
+        )
         return
-    manifest["failure_recorded"] = True
-    report.automation_manifest = manifest
-    Entities.save_root(report, property_mask=("automation_manifest",))
 
     is_scheduled_run = manifest.get("trigger_source") == "scheduled"
     failures = automation.consecutive_failures
@@ -340,30 +445,30 @@ def on_report_failed(report: AIReport, error_message: str) -> None:
         else clean_error
     )
 
-    if not _finish_run(automation, report, "failed", summary, *fields):
-        return
-    if auto_paused:
-        automation_scheduler.cancel_scheduled_task(previous_task)
-    Entities.touch(user)
+    manifest["failure_recorded"] = True
+    manifest["failure_auto_paused"] = auto_paused
+    manifest["failure_count"] = failures
+    if auto_paused and previous_task:
+        manifest["failure_previous_task"] = previous_task
+    report.automation_manifest = manifest
 
-    try:
-        body = (
-            f"Automation paused after {failures} consecutive failures."
-            if auto_paused
-            else "Automation failed."
-        )
-        notification_service.create_ordinary_notification(
-            user,
-            identifier=f"automation-fail-{report.urlsafe_key}",
-            body=body,
-            target=report,
-        )
-    except Exception as error:
-        exceptions.capture(
-            error,
-            context={
-                "operation": "automation-fail-notify",
-                "automation_key": automation.urlsafe_key,
-            },
-        )
-    prune_automation_history(automation)
+    if not _finish_run(
+        automation,
+        report,
+        "failed",
+        summary,
+        *fields,
+        report_mask=("automation_manifest",),
+        report_expected={"automation_manifest": prior_manifest_raw},
+    ):
+        report.automation_manifest = prior_manifest
+        return
+    _complete_failure_side_effects(
+        automation,
+        user,
+        report,
+        manifest,
+        failures=failures,
+        auto_paused=auto_paused,
+        previous_task=previous_task,
+    )

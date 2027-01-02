@@ -132,11 +132,11 @@ class Note(AssetMixin, Entity):
             return bool(self.parent and self.parent.allowed(Action.VIEW, user=user))
         return True
 
-    def to_ai(self, user: FieldUser = None) -> dict[str, object]:
+    def to_ai(self, user: FieldUser = None, *, include_document: bool = True) -> dict[str, object]:
         resolved_user = current_context_user(
             user._get_current_object() if isinstance(user, LocalProxy) else user
         )
-        values = super().to_ai(resolved_user)
+        values = super().to_ai(resolved_user, include_document=include_document)
         from ..tools.ai.references import hash_reference
 
         values["body"] = self.body or ""

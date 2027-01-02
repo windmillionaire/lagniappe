@@ -30,9 +30,12 @@ from .restore_support import (
     MirroredRestoreCheckpoint,
     RestorePlan,
     _bind_entities_to_client_database,
+    _bind_key_to_client_database,
     _compatible_locations,
     _confirm_mutation,
+    _get_multi_chunked,
     _hydrate_local_checkpoint,
+    _put_multi_chunked,
     _remote_restore_for_backup,
     _restore_query_pages,
     _traffic_observation,
@@ -321,17 +324,35 @@ def restore_generation_bound_assets(
             generation_by_identity[(owner["key"], owner["name"])] = new_generation
 
     client = context.datastore_client(DEFAULT_DATABASE)
+    unique_owner_keys = list(
+        dict.fromkeys(owner_key for owner_key, _name in generation_by_identity)
+    )
+    decoded_keys = [
+        _bind_key_to_client_database(client, decode_urlsafe_key(owner_key))
+        for owner_key in unique_owner_keys
+    ]
+    fetched = _get_multi_chunked(client, decoded_keys)
+    fetched_by_identity = {
+        (row.key.project, row.key.namespace, row.key.flat_path): row
+        for row in fetched
+        if row is not None and row.key is not None
+    }
     owners = {}
-    for owner_key, _name in generation_by_identity:
-        if owner_key in owners:
-            continue
-        owner_entity = client.get(decode_urlsafe_key(owner_key))
+    for owner_key, decoded_key in zip(unique_owner_keys, decoded_keys, strict=True):
+        owner_entity = fetched_by_identity.get(
+            (decoded_key.project, decoded_key.namespace, decoded_key.flat_path)
+        )
         if owner_entity is None:
             raise DataLifecycleError("A required recovery asset owner is missing after import.")
         owners[owner_key] = owner_entity
     for (owner_key, name), generation in generation_by_identity.items():
         entity = owners[owner_key]
-        if str(entity.key.kind).endswith("site") and entity.key.id_or_name == "image":
+        entity_key = entity.key
+        if (
+            entity_key is not None
+            and str(entity_key.kind).endswith("site")
+            and entity_key.id_or_name == "image"
+        ):
             generations = dict(entity.get("asset_generations") or {})
             generations[name] = generation
             entity["asset_generations"] = generations
@@ -348,8 +369,9 @@ def restore_generation_bound_assets(
             else definitions
         )
     if owners:
-        client.put_multi(
-            _bind_entities_to_client_database(client, owners.values())
+        _put_multi_chunked(
+            client,
+            _bind_entities_to_client_database(client, owners.values()),
         )
     return {"assets": len(assets), "owners": len(owners)}
 
@@ -411,7 +433,10 @@ def reconcile_scheduled_uncomplete_tasks(
             )
             queued += 1
     if changed:
-        client.put_multi(_bind_entities_to_client_database(client, changed))
+        _put_multi_chunked(
+            client,
+            _bind_entities_to_client_database(client, changed),
+        )
     return {"queued": queued, "backfilled": backfilled}
 
 

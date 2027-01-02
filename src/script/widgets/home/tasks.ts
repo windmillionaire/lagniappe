@@ -14,6 +14,7 @@ import type {
 	OfflineQueue,
 	QueueContext,
 } from "../../shared/offlineQueue.ts";
+import { QueryLifecycle } from "../../shared/queryLifecycle.ts";
 import { localStore } from "../../shared/storage.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import { newOperationId } from "../../shared/utilities.ts";
@@ -269,6 +270,7 @@ export class HomeTaskList extends BaseList {
 	declare _pendingFeedback: string | null;
 	declare _boundTarget: HTMLElement | null;
 	declare _baseRoute?: string;
+	declare _refreshLifecycle: QueryLifecycle;
 	declare storageKey: string;
 	declare scope: TaskScope;
 
@@ -282,6 +284,7 @@ export class HomeTaskList extends BaseList {
 		this._pendingUserTaskCount = null;
 		this._pendingFeedback = null;
 		this._boundTarget = null;
+		this._refreshLifecycle = new QueryLifecycle();
 		const user =
 			this.component.elt.dataset.taskUser ||
 			this.component.elt.closest<HTMLElement>("[lp-view]")?.dataset.user ||
@@ -376,6 +379,20 @@ export class HomeTaskList extends BaseList {
 		}
 	}
 
+	_matchesResponseScope(response: unknown, expectedScope: TaskScope): boolean {
+		const html = listHtml(response);
+		const nextTarget = html?.querySelector<HTMLElement>(
+			`[data-widget='${this.name}']`,
+		);
+		const responseScope = parseTaskScope(nextTarget?.dataset.scope);
+		return !responseScope || responseScope === expectedScope;
+	}
+
+	override _prepareTargetSwap(response: unknown): (() => void) | null {
+		if (!this._matchesResponseScope(response, this.scope)) return null;
+		return super._prepareTargetSwap(response);
+	}
+
 	async _selectScope(nextScope: TaskScope) {
 		if (nextScope === this.scope) return;
 		if (!this.view.online) {
@@ -384,6 +401,7 @@ export class HomeTaskList extends BaseList {
 			return;
 		}
 		this.resetPagination();
+		this._refreshLifecycle.invalidate();
 		this.scope = nextScope;
 		localStore.setJSON(this.storageKey, nextScope);
 		this._syncScopeControls();
@@ -395,18 +413,43 @@ export class HomeTaskList extends BaseList {
 			if (typeof this.view._refreshHomeWidget === "function") {
 				await this.view._refreshHomeWidget(this.component, this);
 			} else if (this.route) {
-				const response = await request.get(this.route);
-				if (response && !this._destroyed) {
-					await withTransition(() => this.refresh(response), {
-						label: "home:task-scope",
-					});
+				const route = this.route;
+				const token = this._refreshLifecycle.begin(route);
+				if (!token) return;
+				const response = await request.get(
+					route,
+					null,
+					token.signal ? { signal: token.signal } : {},
+				);
+				if (
+					token.signal?.aborted ||
+					!this._refreshLifecycle.isCurrent(token, this.route) ||
+					this._destroyed
+				) {
+					return;
+				}
+				if (response?.ok && this._matchesResponseScope(response, nextScope)) {
+					await withTransition(
+						() => {
+							if (
+								this._destroyed ||
+								!this._refreshLifecycle.isCurrent(token, this.route)
+							) {
+								return;
+							}
+							this.refresh(response);
+						},
+						{ label: "home:task-scope" },
+					);
 				}
 			}
 		} finally {
-			const liveBar = this.target?.querySelector<HTMLElement>(
-				"[data-role='task-scope-bar']",
-			);
-			liveBar?.removeAttribute("aria-busy");
+			if (this.scope === nextScope) {
+				const liveBar = this.target?.querySelector<HTMLElement>(
+					"[data-role='task-scope-bar']",
+				);
+				liveBar?.removeAttribute("aria-busy");
+			}
 		}
 	}
 
@@ -1063,6 +1106,7 @@ export class HomeTaskList extends BaseList {
 
 	destroy() {
 		if (this._destroyed) return;
+		this._refreshLifecycle.destroy();
 		this._unbindTarget();
 		this._destroyAllDropdowns();
 		super.destroy();

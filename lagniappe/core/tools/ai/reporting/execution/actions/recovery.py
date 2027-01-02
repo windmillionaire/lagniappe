@@ -97,7 +97,21 @@ def _inspect_action_applied(action, report, user, record):
     if not expected:
         return ACTION_NOT_APPLIED
     if action_type in DELETE_TARGETS or action_type == "delete_note":
-        return ACTION_APPLIED if entity is None else ACTION_NOT_APPLIED
+        if entity is None:
+            return ACTION_APPLIED
+        if action_type == "delete_page" and "categories" in expected:
+            current_categories = sorted(
+                category.urlsafe_key
+                for category in getattr(entity, "categories", ())
+                if getattr(category, "urlsafe_key", None)
+            )
+            expected_categories = sorted(expected.get("categories") or ())
+            return (
+                ACTION_APPLIED
+                if current_categories == expected_categories
+                else ACTION_NOT_APPLIED
+            )
+        return ACTION_NOT_APPLIED
     if entity is None and entity_id:
         return ACTION_DRIFTED
     if entity is not None and not _recovery_entity_allowed(entity, user):

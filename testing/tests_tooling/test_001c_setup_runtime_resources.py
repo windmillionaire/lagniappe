@@ -6829,6 +6829,82 @@ def test_delegated_handoff_rejects_owner_lockout_and_default_no_confirmation(
     assert events == []
 
 
+def test_remove_installer_project_access_verifies_returned_policy_without_reread():
+    from installer import handoff as handoff_module, iam
+
+    installer = "installer@example.test"
+    owner = "owner@example.test"
+    installer_member = iam.principal_member(installer)
+    owner_member = iam.principal_member(owner)
+
+    class _RevokingProjectClient:
+        def __init__(self, initial_policy, returned_policy):
+            self.initial_policy = initial_policy
+            self.returned_policy = returned_policy
+            self.get_calls = 0
+            self.set_calls = 0
+            self.revoked = False
+
+        def get_iam_policy(self, request):
+            assert request["options"]["requested_policy_version"] == 3
+            self.get_calls += 1
+            if self.revoked:
+                raise PermissionError("403 caller lacks permission after revocation")
+            return self.initial_policy
+
+        def set_iam_policy(self, request):
+            self.set_calls += 1
+            self.revoked = True
+            return self.returned_policy
+
+    # Returned policy removes installer and retains owner; no post-revocation read happens.
+    client = _RevokingProjectClient(
+        _handoff_policy(
+            ("roles/owner", [owner_member, installer_member]),
+            ("roles/viewer", [installer_member]),
+        ),
+        _handoff_policy(("roles/owner", [owner_member])),
+    )
+    handoff_module._remove_installer_project_access(
+        {"projects": client}, "handoff-project", installer, owner
+    )
+    assert client.get_calls == 1
+    assert client.set_calls == 1
+
+    # Returned policy still containing installer fails closed without re-reading.
+    stale_installer_client = _RevokingProjectClient(
+        _handoff_policy(("roles/owner", [owner_member, installer_member])),
+        _handoff_policy(("roles/owner", [owner_member, installer_member])),
+    )
+    with pytest.raises(RuntimeError, match="direct project IAM binding"):
+        handoff_module._remove_installer_project_access(
+            {"projects": stale_installer_client}, "handoff-project", installer, owner
+        )
+    assert stale_installer_client.get_calls == 1
+
+    # Returned policy missing owner fails closed without re-reading.
+    missing_owner_client = _RevokingProjectClient(
+        _handoff_policy(("roles/owner", [owner_member, installer_member])),
+        _handoff_policy(),
+    )
+    with pytest.raises(RuntimeError, match="Owner binding disappeared"):
+        handoff_module._remove_installer_project_access(
+            {"projects": missing_owner_client}, "handoff-project", installer, owner
+        )
+    assert missing_owner_client.get_calls == 1
+
+    # Already-removed installer skips both set_iam_policy and redundant re-read.
+    clean_client = _RevokingProjectClient(
+        _handoff_policy(("roles/owner", [owner_member])),
+        _handoff_policy(("roles/owner", [owner_member])),
+    )
+    handoff_module._remove_installer_project_access(
+        {"projects": clean_client}, "handoff-project", installer, owner
+    )
+    assert clean_client.get_calls == 1
+    assert clean_client.set_calls == 0
+
+
 # def test_setup_image_client_and_site_image_restore_helpers(monkeypatch):
 #     import installer as setup_pkg
 #     from installer import image

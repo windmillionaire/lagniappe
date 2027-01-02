@@ -81,7 +81,7 @@ def navigate_with_static_retry(
                 if browser_failures:
                     for event in browser_failures.events[event_start:]:
                         if (
-                            event.page_id == id(page)
+                            browser_failures.matches_page(event, page)
                             and event.kind == "console"
                             and event.details.get("source_url") in recovered_urls
                             and event.details.get("http_status") == "503"

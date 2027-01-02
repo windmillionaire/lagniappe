@@ -724,3 +724,216 @@ def test_saved_filter_condition_description_uses_details_and_readable_comparator
     assert _describe_saved_filter_conditions(
         SimpleNamespace(conditions=[cond_dict_or])  # type: ignore[arg-type]
     ) == [{"field": "Form", "comparator": "is", "display": "All Field Types (Page)"}]
+
+
+@pytest.mark.unit
+def test_query_workspace_filter_cursor_pagination_and_include_document(monkeypatch):
+    user = SimpleNamespace(hash="viewer-12345")
+    project, _model, _form, _hidden_form = _workspace_filter_fixture()
+    items = [
+        _Entity(
+            "page",
+            f"page-{idx}",
+            f"Page {idx}",
+            modified=datetime(2026, 7, 1 + idx, tzinfo=UTC),
+        )
+        for idx in range(3)
+    ]
+    for item in items:
+        item.to_ai = lambda _user, include_document=True, item=item: {
+            "kind": "page",
+            "hash": f"hash:{item.hash}",
+            "name": item.name,
+            **(
+                {"page_document": "Long body", "document_images": [{"id": "img-1"}]}
+                if include_document
+                else {}
+            ),
+        }
+
+    class FakeFilterCache:
+        def __init__(self, parent, user=None):
+            pass
+
+        def update(self, queue=True):
+            pass
+
+        def query(self, entity_filter):
+            return list(items)
+
+    monkeypatch.setattr(ai_query, "FilterCache", FakeFilterCache)
+
+    first = ai_query.query_workspace_filter(
+        project,
+        [{"field": "name", "comparator": "substring", "values": ["Page"]}],
+        user,
+        limit=2,
+        sort="name_asc",
+        include_document=False,
+    )
+    assert first["matched"] == 3
+    assert first["returned"] == 2
+    assert first["has_more"] is True
+    assert first["truncated"] is True
+    assert isinstance(first["next_cursor"], str)
+    assert [row["hash"] for row in first["results"]] == ["hash:page-0", "hash:page-1"]
+    assert all("page_document" not in row and "document_images" not in row for row in first["results"])
+
+    second = ai_query.query_workspace_filter(
+        project,
+        [{"field": "name", "comparator": "substring", "values": ["Page"]}],
+        user,
+        limit=2,
+        sort="name_asc",
+        include_document=False,
+        cursor=first["next_cursor"],
+    )
+    assert second["matched"] == 3
+    assert second["returned"] == 1
+    assert second["has_more"] is False
+    assert second["truncated"] is False
+    assert second["next_cursor"] is None
+    assert [row["hash"] for row in second["results"]] == ["hash:page-2"]
+
+    with pytest.raises(exceptions.ValidationError, match="Invalid filter cursor"):
+        ai_query.query_workspace_filter(
+            project,
+            [{"field": "name", "comparator": "substring", "values": ["Page"]}],
+            user,
+            cursor="not-a-valid-cursor",
+        )
+
+    # Changing include_document or underlying modified timestamp invalidates the cursor.
+    with pytest.raises(exceptions.ValidationError, match="stale"):
+        ai_query.query_workspace_filter(
+            project,
+            [{"field": "name", "comparator": "substring", "values": ["Page"]}],
+            user,
+            limit=2,
+            sort="name_asc",
+            include_document=True,
+            cursor=first["next_cursor"],
+        )
+
+    items[0].modified = datetime(2026, 8, 1, tzinfo=UTC)
+    with pytest.raises(exceptions.ValidationError, match="stale"):
+        ai_query.query_workspace_filter(
+            project,
+            [{"field": "name", "comparator": "substring", "values": ["Page"]}],
+            user,
+            limit=2,
+            sort="name_asc",
+            include_document=False,
+            cursor=first["next_cursor"],
+        )
+
+
+@pytest.mark.unit
+def test_workspace_filter_handlers_forward_cursor_and_include_document(monkeypatch):
+    user = object()
+    project, _model, _form, _hidden_form = _workspace_filter_fixture()
+    monkeypatch.setattr(
+        workspace_filter.Entities,
+        "fetch_one",
+        lambda identifier, **_kwargs: project if identifier == project.hash else None,
+    )
+    calls = []
+    monkeypatch.setattr(
+        workspace_filter,
+        "query_workspace_filter",
+        lambda parent, conditions, current_user, **options: calls.append(options) or {"results": []},
+    )
+    workspace_filter.execute_query_workspace_filter(
+        {
+            "id": project.hash,
+            "conditions": [{"field": "name", "comparator": "substring", "values": ["x"]}],
+            "cursor": "tok",
+            "include_document": "false",
+        },
+        user,
+    )
+    assert calls == [
+        {
+            "limit": None,
+            "sort": "modified_desc",
+            "include_inactive": False,
+            "cursor": "tok",
+            "include_document": False,
+        }
+    ]
+
+    saved_filter = SimpleNamespace(
+        parent=project,
+        allowed=lambda action, user=None: True,
+    )
+    saved_calls = []
+    monkeypatch.setattr(workspace_filter, "resolve_saved_filter", lambda _id: saved_filter)
+    monkeypatch.setattr(
+        workspace_filter,
+        "run_saved_filter",
+        lambda sf, current_user, **options: saved_calls.append(options) or {"results": []},
+    )
+    workspace_filter.execute_run_saved_filter(
+        {"id": "hash:sf1", "cursor": "tok2", "include_document": False},
+        user,
+    )
+    assert saved_calls == [
+        {
+            "limit": None,
+            "sort": "modified_desc",
+            "include_inactive": False,
+            "cursor": "tok2",
+            "include_document": False,
+        }
+    ]
+
+
+@pytest.mark.unit
+def test_entity_to_ai_respects_include_document_flag(monkeypatch):
+    from lagniappe.core.entities.page import Page
+
+    user = SimpleNamespace(is_authenticated=True)
+    doc_calls = []
+
+    class FakeDocProp:
+        id = "document"
+        ai_key = "page_document"
+
+        @property
+        def ai_value(self):
+            doc_calls.append("doc")
+            return "Full document text"
+
+    class FakeNameProp:
+        id = "name"
+        ai_key = "page_name"
+        ai_value = "Sample Page"
+
+    class FakeProps:
+        def implementing(self, _mixin):
+            return [FakeNameProp(), FakeDocProp()]
+
+        def get(self, _name):
+            return None
+
+    page = Page.__new__(Page)
+    monkeypatch.setattr(Page, "properties", property(lambda self: FakeProps()))
+    monkeypatch.setattr(page, "allowed", lambda action, user=None: True)
+    monkeypatch.setattr(page, "get_asset", lambda _name: None)
+    monkeypatch.setattr(page, "is_public", False, raising=False)
+    monkeypatch.setattr(Page, "url", property(lambda self: "/pages/sample"))
+    monkeypatch.setattr(
+        "lagniappe.core.tools.ai.page_document.document_image_summaries",
+        lambda _entity: doc_calls.append("images") or [{"id": "img-1"}],
+    )
+
+    omitted = page.to_ai(user, include_document=False)
+    assert omitted["page_name"] == "Sample Page"
+    assert "page_document" not in omitted
+    assert "document_images" not in omitted
+    assert doc_calls == []
+
+    full = page.to_ai(user, include_document=True)
+    assert full["page_document"] == "Full document text"
+    assert full["document_images"] == [{"id": "img-1"}]
+    assert doc_calls == ["doc", "images"]

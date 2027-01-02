@@ -24,7 +24,7 @@ def test_sw_navigation_preload_and_speculation_rules_prefetch(get_admin):
 
     # 1. Wait for the active Service Worker to finish activation and verify
     #    Navigation Preload is enabled on the registration.
-    user.page.wait_for_function("Boolean(navigator.serviceWorker.controller)")
+    user.page.wait_for_function("() => Boolean(navigator.serviceWorker.controller)")
     preload_state = user.page.evaluate(
         """async () => {
             const registration = await navigator.serviceWorker.ready;

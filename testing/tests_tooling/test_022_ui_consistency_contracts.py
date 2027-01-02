@@ -212,3 +212,63 @@ def test_post_tool_use_hook_reports_ui_violations_and_stays_silent_when_clean(
     assert "raw-details-element" in str(bad_out["overwriteResult"])
     assert "rounded-full-pill" in str(bad_out["overwriteResult"])
 
+
+def test_ui_contracts_catch_unknown_semantic_color_utilities_and_unmapped_data_kinds() -> None:
+    bad_html = """
+    <div data-kind="analytics" class="text-kind-default">View</div>
+    <div data-kind="bogus">Unknown</div>
+    <span class="text-success-default bg-page-medium">Metric</span>
+    """
+    findings = ui_contracts.scan_text("lagniappe/web/templates/x.html", bad_html)
+    assert sorted(item["kind"] for item in findings) == [
+        "unknown-semantic-color-utility",
+        "unknown-semantic-color-utility",
+        "unmapped-data-kind",
+        "unmapped-data-kind",
+    ]
+
+    good_html = """
+    <div data-kind="analytics" class="flex flex-col">
+      <span data-kind="public" class="text-kind-default">Public</span>
+      <span data-kind="task_history" class="text-kind-default">History</span>
+      <span class="text-success text-base bg-page-bg">OK</span>
+    </div>
+    """
+    assert ui_contracts.scan_text("lagniappe/web/templates/x.html", good_html) == []
+
+    bad_ts = """
+    el.className = "text-xs font-semibold text-success-dark";
+    el.dataset.kind = "bogus";
+    """
+    assert sorted(
+        item["kind"] for item in ui_contracts.scan_text("src/script/widgets/x.ts", bad_ts)
+    ) == ["unknown-semantic-color-utility", "unmapped-data-kind"]
+
+    good_ts = """
+    el.className = "text-xs font-semibold text-success";
+    el.dataset.kind = "public";
+    """
+    assert ui_contracts.scan_text("src/script/widgets/x.ts", good_ts) == []
+
+
+def test_css_cascade_layers_and_kind_token_defaults_are_wired() -> None:
+    main_css = (REPO_ROOT / "src/style/main.css").read_text(encoding="utf-8")
+    kinds_css = (REPO_ROOT / "src/style/kinds.css").read_text(encoding="utf-8")
+    tables_css = (REPO_ROOT / "src/style/tables.css").read_text(encoding="utf-8")
+    state_css = (REPO_ROOT / "src/style/state.css").read_text(encoding="utf-8")
+
+    assert main_css.startswith("@layer theme, base, components, utilities, overrides;")
+    for line in main_css.splitlines():
+        if line.startswith('@import "./'):
+            assert " layer(" in line, f"Unlayered stylesheet import in main.css: {line}"
+    assert '@import "./base.css" layer(base);' in main_css
+    assert '@import "./media.css" layer(base);' in main_css
+    assert '@import "./kinds.css" layer(components);' in main_css
+    assert '@import "./navigation.css" layer(overrides);' in main_css
+    assert '@import "./state.css" layer(overrides);' in main_css
+    assert 'data-full-width="true"' in state_css
+    assert ":root {" in kinds_css and "--kind-solid:" in kinds_css
+    assert '[data-kind="public"]' in kinds_css
+    assert '[data-kind="task_history"]' in kinds_css
+    assert '[data-kind="task_history"]' not in tables_css
+

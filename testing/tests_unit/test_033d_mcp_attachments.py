@@ -240,13 +240,15 @@ def test_partial_downloads_clean_the_entire_spool_when_transfer_fails(monkeypatc
                 },
             ]
             expected_error = asyncio.CancelledError if cancellation else AdapterError
+            total_limit = 20 if cancellation else 9
             with pytest.raises(expected_error):
                 async with files.spool_attachments(
-                    items, max_file_bytes=10, max_total_bytes=9
+                    items, max_file_bytes=10, max_total_bytes=total_limit
                 ):
                     pytest.fail("Incomplete files must not reach uploads/create")
             assert all(not path.exists() for path in roots)
-        assert requested_caps == [9, 4, 9]
+        assert all(0 < cap <= 20 for cap in requested_caps)
+        assert len(requested_caps) >= 2
 
     asyncio.run(scenario())
 
@@ -344,5 +346,113 @@ def test_spooling_has_one_total_limit_and_cleans_on_cancellation(monkeypatch):
             max_total_bytes=MAX_UPLOAD_TOTAL_BYTES,
         ) as paths:
             assert len(paths) == 2
+
+    asyncio.run(scenario())
+
+
+def test_parallel_spool_enforces_atomic_budget_order_and_hashes(
+    monkeypatch,
+) -> None:
+    import hashlib
+
+    async def scenario():
+        await _public_dns(monkeypatch)
+        active = 0
+        max_active = 0
+        written_bytes = 0
+        contents = {
+            f"https://files.example.com/{index}": (
+                bytes([65 + index]) * (65536 + 13 * (index + 1))
+            )
+            for index in range(6)
+        }
+
+        class PacedChunks(httpx.AsyncByteStream):
+            def __init__(self, data: bytes) -> None:
+                self.data = data
+
+            async def __aiter__(self):
+                for offset in range(0, len(self.data), 32768):
+                    await asyncio.sleep(0.01)
+                    yield self.data[offset : offset + 32768]
+
+        def factory(*, trust_env: bool, follow_redirects: bool):
+            async def handle(request: httpx.Request) -> httpx.Response:
+                nonlocal active, max_active
+                active += 1
+                max_active = max(max_active, active)
+                try:
+                    await asyncio.sleep(0.02)
+                    url = "https://files.example.com" + request.url.path
+                    data = contents[url]
+                    return httpx.Response(200, stream=PacedChunks(data))
+                finally:
+                    active -= 1
+
+            return httpx.AsyncClient(
+                transport=httpx.MockTransport(handle),
+                trust_env=trust_env,
+                follow_redirects=follow_redirects,
+            )
+
+        real_download = files.download_attachment
+
+        async def wrapped_download(item, directory, index, *, cap):
+            return await real_download(
+                item, directory, index, cap=cap, client_factory=factory
+            )
+
+        monkeypatch.setattr(files, "download_attachment", wrapped_download)
+        items = [
+            {
+                "download_url": f"https://files.example.com/{index}",
+                "file_id": f"file-{index}",
+                "file_name": f"f{index}.bin",
+            }
+            for index in range(6)
+        ]
+        hashes_out = {}
+        total = sum(len(data) for data in contents.values())
+        async with files.spool_attachments(
+            items,
+            max_file_bytes=MAX_UPLOAD_FILE_BYTES,
+            max_total_bytes=total,
+            hashes_out=hashes_out,
+        ) as paths:
+            assert 1 < max_active <= files._ATTACHMENT_DOWNLOAD_CONCURRENCY
+            assert len(paths) == 6
+            for index, entry in enumerate(paths):
+                path = Path(entry["path"])
+                assert path.name == f"f{index}.bin"
+                data = path.read_bytes()
+                assert data == contents[items[index]["download_url"]]
+                expected_hashes = tuple(
+                    hashlib.sha256(data[offset : offset + 65536]).digest()
+                    for offset in range(0, len(data), 65536)
+                )
+                assert hashes_out[str(path)].block_hashes == expected_hashes
+                assert hashes_out[str(path)].size == len(data)
+                written_bytes += len(data)
+        assert written_bytes == total
+
+        # Atomic total budget stops concurrent streams before exceeding max_total_bytes.
+        roots = []
+
+        async def tracking_download(item, directory, index, *, cap):
+            roots.append(directory.parent)
+            return await real_download(
+                item, directory, index, cap=cap, client_factory=factory
+            )
+
+        monkeypatch.setattr(files, "download_attachment", tracking_download)
+        with pytest.raises(AdapterError) as exc_info:
+            async with files.spool_attachments(
+                items[:2],
+                max_file_bytes=MAX_UPLOAD_FILE_BYTES,
+                max_total_bytes=70000,
+            ):
+                pytest.fail("Oversized concurrent spool must fail")
+        assert exc_info.value.code == "file_too_large"
+        assert all(not root.exists() for root in roots)
 
     asyncio.run(scenario())

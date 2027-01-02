@@ -1140,6 +1140,7 @@ def test_list_workspace_resources_caches_inventory(monkeypatch):
     class FakeCache:
         def __init__(self):
             self.redis = FakeRedis()
+            self._redis = self.redis
 
         def get(self, key):
             return self.redis.values.get(key)
@@ -1213,6 +1214,11 @@ def test_list_workspace_resources_caches_inventory(monkeypatch):
     )
     fake_cache = FakeCache()
     monkeypatch.setattr(ai_list_resources, "redis_cache", fake_cache)
+    monkeypatch.setattr(
+        ai_list_resources,
+        "_read_resource_channel_revisions",
+        lambda: ("cat-1", "proj-1", "page-1", "form-1", "user-1"),
+    )
 
     user = SimpleNamespace(hash="owner-hash", page=FakePage())
     first = ai_list_resources.execute_list_workspace_resources({}, user)
@@ -1300,6 +1306,129 @@ def test_list_workspace_resources_caches_inventory(monkeypatch):
     assert "error" in ai_list_resources.execute_list_workspace_resources(
         {"project_id": "hash:cat-contacts"}, user
     )
+
+
+@pytest.mark.unit
+def test_list_workspace_resources_validates_fingerprints_and_fails_open(monkeypatch):
+    from lagniappe.core.tools.ai.function_definitions import (
+        list_resources as ai_list_resources,
+    )
+    from lagniappe.core.tools.database import utility as database_utility
+
+    assert database_utility.Fingerprint["model"].value == "projects"
+
+    revisions = {"current": ("cat-1", "proj-1", "page-1", "form-1", "user-1")}
+    state = {"can_edit": True, "model_tasks": ["t1"], "forms": ["f1"]}
+    builds = 0
+
+    def fake_build(_user):
+        nonlocal builds
+        builds += 1
+        return {
+            "personal_page": {"kind": "page", "hash": "hash:p0"},
+            "categories": [
+                {"hash": "hash:c1", "name": "Cat", "can_edit": state["can_edit"], "forms": []}
+            ],
+            "projects": [
+                {
+                    "hash": "hash:pr1",
+                    "name": "Proj",
+                    "can_edit": state["can_edit"],
+                    "model_tasks": [{"hash": f"hash:{t}", "name": t} for t in state["model_tasks"]],
+                }
+            ],
+            "standalone_forms": [{"hash": f"hash:{f}", "name": f} for f in state["forms"]],
+        }
+
+    class FakeRedis:
+        def __init__(self):
+            self.values = {}
+            self.writes = 0
+            self.fail_get = False
+            self.fail_set = False
+
+        def set(self, key, value, *, ex=None):
+            if self.fail_set:
+                raise ConnectionError("redis write down")
+            self.values[key] = value
+            self.writes += 1
+
+    class FakeCache:
+        def __init__(self):
+            self.redis = FakeRedis()
+            self._redis = self.redis
+
+        def get(self, key):
+            if self.redis.fail_get:
+                raise ConnectionError("redis read down")
+            return self.redis.values.get(key)
+
+    fake_cache = FakeCache()
+    monkeypatch.setattr(ai_list_resources, "redis_cache", fake_cache)
+    monkeypatch.setattr(ai_list_resources, "build_workspace_resource_inventory", fake_build)
+    monkeypatch.setattr(
+        ai_list_resources,
+        "_read_resource_channel_revisions",
+        lambda: revisions["current"],
+    )
+    user = SimpleNamespace(hash="rev-user", page=None)
+
+    first = ai_list_resources.execute_list_workspace_resources({}, user)
+    second = ai_list_resources.execute_list_workspace_resources({}, user)
+    assert first == second
+    assert builds == 1
+    assert fake_cache.redis.writes == 1
+
+    # Permission revocation / can_edit change advances users channel -> immediate miss.
+    state["can_edit"] = False
+    revisions["current"] = ("cat-1", "proj-1", "page-1", "form-1", "user-2")
+    revoked = ai_list_resources.execute_list_workspace_resources({}, user)
+    assert revoked["categories"][0]["can_edit"] is False
+    assert builds == 2
+
+    # Newly created ModelTask advances projects channel -> immediately visible.
+    state["model_tasks"].append("t2")
+    revisions["current"] = ("cat-1", "proj-2", "page-1", "form-1", "user-2")
+    with_model = ai_list_resources.execute_list_workspace_resources({}, user)
+    assert [t["name"] for t in with_model["projects"][0]["model_tasks"]] == ["t1", "t2"]
+    assert builds == 3
+
+    # Newly created Form advances forms channel -> immediately visible.
+    state["forms"].append("f2")
+    revisions["current"] = ("cat-1", "proj-2", "page-1", "form-2", "user-2")
+    with_form = ai_list_resources.execute_list_workspace_resources({}, user)
+    assert [f["name"] for f in with_form["standalone_forms"]] == ["f1", "f2"]
+    assert builds == 4
+
+    # Revision change during build must not store the stale snapshot.
+    writes_before_race = fake_cache.redis.writes
+    seq = iter(
+        [
+            ("cat-1", "proj-2", "page-1", "form-3", "user-2"),
+            ("cat-1", "proj-2", "page-1", "form-4", "user-2"),
+        ]
+    )
+    monkeypatch.setattr(ai_list_resources, "_read_resource_channel_revisions", lambda: next(seq))
+    ai_list_resources.execute_list_workspace_resources({}, user)
+    assert fake_cache.redis.writes == writes_before_race
+
+    # Missing durable fingerprints bypass Redis caching completely.
+    monkeypatch.setattr(ai_list_resources, "_read_resource_channel_revisions", lambda: None)
+    ai_list_resources.execute_list_workspace_resources({}, user)
+    assert fake_cache.redis.writes == writes_before_race
+    assert builds == 6
+
+    # Redis get/set errors fail open to live inventory without crashing the AI turn.
+    monkeypatch.setattr(
+        ai_list_resources,
+        "_read_resource_channel_revisions",
+        lambda: ("cat-1", "proj-2", "page-1", "form-5", "user-2"),
+    )
+    fake_cache.redis.fail_get = True
+    fake_cache.redis.fail_set = True
+    degraded = ai_list_resources.execute_list_workspace_resources({}, user)
+    assert degraded["standalone_forms"][-1]["name"] == "f2"
+    assert builds == 7
 
 
 @pytest.fixture
@@ -2136,6 +2265,79 @@ def test_get_category_pages_reports_effective_limit_and_pagination(monkeypatch):
         "name": "Avery Rowan", "hash": "hash:averyrowan12", "kind": "page",
         "url": "/pages/avery-page-key",
     }]
+
+
+@pytest.mark.unit
+def test_get_category_pages_include_document_false_raises_limit_and_hoists_schemas(monkeypatch):
+    category = TestEntities.get(
+        "CATEGORY",
+        {"name": "Books", "hash": "books-category-ai"},
+    )
+    monkeypatch.setattr(category, "allowed", lambda action, user=None: True)
+    form_schema = [{"id": "author", "type": "input", "title": "Author"}]
+    seen_flags = []
+
+    def fake_to_ai(user, *, include_document=True):
+        seen_flags.append(include_document)
+        return {
+            "hash": "hash:book12345678",
+            "page_name": "Dune",
+            "Form": {"hash": "hash:bookform1234", "form_name": "Book", "schema": form_schema},
+            "author": "Frank Herbert",
+            **({"page_document": "Long body", "document_images": [{"id": "i1"}]} if include_document else {}),
+        }
+
+    page = SimpleNamespace(
+        allowed=lambda action, user=None: True,
+        to_ai=fake_to_ai,
+        name="Dune",
+        hash="book12345678",
+        entity_kind="page",
+        _ai_url=lambda: "/pages/dune-key",
+    )
+    user = SimpleNamespace(
+        properties=SimpleNamespace(
+            restrictions=SimpleNamespace(unrestricted_pages=lambda current: [])
+        )
+    )
+    db_calls = []
+    monkeypatch.setattr(ai_get_pages.Entities, "fetch_one", lambda identifier, request: category)
+    monkeypatch.setattr(ai_get_pages.Entities, "fetch", lambda *identifiers, request: [page])
+    monkeypatch.setattr(
+        ai_get_pages.database_get,
+        "pages",
+        lambda *args, **kwargs: db_calls.append(kwargs) or SimpleNamespace(results=["k1"], next_cursor="c2"),
+    )
+
+    default_fields = ai_get_pages.execute_get_category_pages(
+        {"id": "books-category-ai", "include_document": False},
+        user,
+    )
+    assert default_fields["effective_limit"] == ai_get_pages.FIELDS_ONLY_LIMIT == 50
+    assert db_calls[-1]["limit"] == 50
+    assert default_fields["has_more"] is True
+    assert default_fields["next_cursor"] == "c2"
+    assert default_fields["schemas"] == {"hash:bookform1234": form_schema}
+    assert default_fields["pages"][0]["author"] == "Frank Herbert"
+    assert "page_document" not in default_fields["pages"][0]
+    assert "document_images" not in default_fields["pages"][0]
+
+    max_fields = ai_get_pages.execute_get_category_pages(
+        {"id": "books-category-ai", "include_document": False, "limit": 150, "cursor": "c1"},
+        user,
+    )
+    assert max_fields["effective_limit"] == 100
+    assert db_calls[-1]["limit"] == 100
+    assert db_calls[-1]["start_cursor"] == "c1"
+    assert seen_flags == [False, False]
+
+    default_full = ai_get_pages.execute_get_category_pages(
+        {"id": "books-category-ai", "limit": 50},
+        user,
+    )
+    assert default_full["effective_limit"] == ai_get_pages.SEARCH_LIMIT == 10
+    assert "page_document" in default_full["pages"][0]
+    assert seen_flags == [False, False, True]
 
 
 @pytest.mark.unit

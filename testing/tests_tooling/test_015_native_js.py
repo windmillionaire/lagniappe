@@ -2,12 +2,21 @@
 
 import errno
 import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import threading
+import time
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
 from testing.utility import (
     native_js,
+    native_js_pytest,
     template_contracts,
     contract_common,
 )
@@ -214,3 +223,169 @@ def test_interrupted_node_launch_can_recover_once(tmp_path, monkeypatch):
 
     assert native_js.run_case(tmp_path / "test_retry.mjs", "test_ok")["type"] == "test:pass"
     assert launch.call_count == 2
+
+
+def _fake_config(base_dir: Path, args: list[str]):
+    return SimpleNamespace(
+        args=args,
+        invocation_params=SimpleNamespace(dir=base_dir),
+    )
+
+
+def _inventory_row(name: str) -> dict:
+    return {"cases": [{"name": name, "lineno": 1, "status": "test"}]}
+
+
+def test_cached_inventory_batches_directory_discovery_once(tmp_path, monkeypatch):
+    suite_dir = tmp_path / "tests_js"
+    suite_dir.mkdir()
+    paths = [suite_dir / f"test_{label}.mjs" for label in ("alpha", "beta", "gamma")]
+    for path in paths:
+        path.write_text("// stub\n")
+
+    calls: list[list[str]] = []
+
+    def fake_read(files: list[tuple[str, int, int]]) -> dict:
+        batch = [file for file, _, _ in files]
+        calls.append(batch)
+        return {file: _inventory_row(Path(file).stem) for file in batch}
+
+    monkeypatch.setattr(native_js, "_FILE_INVENTORIES", {})
+    monkeypatch.setattr(native_js, "_read_inventories", fake_read)
+    config = _fake_config(tmp_path, ["tests_js"])
+
+    results = [native_js_pytest._cached_inventory(config, path) for path in paths]
+
+    assert len(calls) == 1
+    assert [Path(file) for file in calls[0]] == [path.resolve() for path in paths]
+    assert [row["cases"][0]["name"] for row in results] == [
+        "test_alpha",
+        "test_beta",
+        "test_gamma",
+    ]
+
+
+def test_cached_inventory_falls_back_per_file_when_batch_fails(tmp_path, monkeypatch):
+    suite_dir = tmp_path / "tests_js"
+    suite_dir.mkdir()
+    good_a = suite_dir / "test_a.mjs"
+    bad = suite_dir / "test_bad.mjs"
+    good_b = suite_dir / "test_b.mjs"
+    for path in (good_a, bad, good_b):
+        path.write_text("// stub\n")
+
+    batch_calls = 0
+    single_calls: list[str] = []
+
+    def fake_read(files: list[tuple[str, int, int]]) -> dict:
+        nonlocal batch_calls
+        if len(files) > 1:
+            batch_calls += 1
+            raise ValueError("malformed syntax in test_bad.mjs")
+        file_path = files[0][0]
+        single_calls.append(file_path)
+        if file_path == str(bad.resolve()):
+            raise ValueError("malformed syntax in test_bad.mjs")
+        return {file_path: _inventory_row(Path(file_path).stem)}
+
+    monkeypatch.setattr(native_js, "_FILE_INVENTORIES", {})
+    monkeypatch.setattr(native_js, "_read_inventories", fake_read)
+    config = _fake_config(tmp_path, ["tests_js"])
+
+    assert native_js_pytest._cached_inventory(config, good_a)["cases"][0]["name"] == "test_a"
+    with pytest.raises(ValueError, match="test_bad.mjs"):
+        native_js_pytest._cached_inventory(config, bad)
+    assert native_js_pytest._cached_inventory(config, good_b)["cases"][0]["name"] == "test_b"
+
+    assert batch_calls == 1
+    assert single_calls == [str(good_a.resolve()), str(bad.resolve()), str(good_b.resolve())]
+
+
+def test_session_runner_close_cancels_active_process_group_promptly(tmp_path, monkeypatch):
+    if os.name == "nt":
+        pytest.skip("POSIX process-group killpg contract")
+
+    real_popen = subprocess.Popen
+    started = threading.Event()
+    killed: list[tuple[int, int]] = []
+    processes: list[subprocess.Popen[str]] = []
+
+    def fake_popen(_command, **kwargs):
+        process = real_popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            stdout=kwargs["stdout"],
+            stderr=kwargs["stderr"],
+            text=kwargs["text"],
+            start_new_session=kwargs["start_new_session"],
+        )
+        processes.append(process)
+        started.set()
+        return process
+
+    real_killpg = os.killpg
+
+    def spy_killpg(pgid: int, sig: int) -> None:
+        killed.append((pgid, sig))
+        real_killpg(pgid, sig)
+
+    monkeypatch.setattr(native_js, "node_binary", lambda: "/test/node")
+    monkeypatch.setattr(native_js.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(native_js.os, "killpg", spy_killpg)
+    monkeypatch.setattr(native_js, "worker_count", lambda: 2)
+
+    file_a = tmp_path / "test_a.mjs"
+    file_b = tmp_path / "test_b.mjs"
+    cleanups = []
+    items = [
+        SimpleNamespace(path=file, name="test_case", case={"status": "test"})
+        for file in (file_a, file_b)
+    ]
+    monkeypatch.setattr(native_js_pytest, "JavaScriptItem", SimpleNamespace)
+    session = SimpleNamespace(
+        items=items,
+        config=SimpleNamespace(
+            option=SimpleNamespace(maxfail=0),
+            add_cleanup=cleanups.append,
+        ),
+    )
+
+    runner = native_js_pytest._JavaScriptSessionRunner(session)
+    assert cleanups == [runner.close]
+    assert started.wait(timeout=5)
+    start = time.monotonic()
+    runner.close()
+    for future in runner._futures.values():
+        if not future.cancelled():
+            assert future.result(timeout=5) == {}
+    elapsed = time.monotonic() - start
+
+    assert elapsed < 3.0
+    assert killed
+    assert all(sig == signal.SIGKILL for _, sig in killed)
+    for process in processes:
+        assert process.poll() is not None
+
+
+def test_run_file_cases_stops_fallback_loop_when_cancelled(tmp_path, monkeypatch):
+    cancel_event = threading.Event()
+    launched_cases: list[str] = []
+
+    def fake_run_case(_path, name, **_kwargs):
+        launched_cases.append(name)
+        if name == "test_first":
+            cancel_event.set()
+            raise native_js.JavaScriptFailure("boom")
+        return {"type": "test:pass", "name": name}
+
+    monkeypatch.setattr(native_js, "batch_enabled", lambda: False)
+    monkeypatch.setattr(native_js, "run_case", fake_run_case)
+
+    outcomes = native_js.run_file_cases(
+        tmp_path / "test_fallback.mjs",
+        ["test_first", "test_second", "test_third"],
+        cancel_event=cancel_event,
+    )
+
+    assert launched_cases == ["test_first"]
+    assert list(outcomes) == ["test_first"]
+    assert isinstance(outcomes["test_first"], native_js.JavaScriptFailure)

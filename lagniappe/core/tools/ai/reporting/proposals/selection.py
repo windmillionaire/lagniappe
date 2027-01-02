@@ -11,7 +11,6 @@ if TYPE_CHECKING:
 from lagniappe.core import exceptions
 
 from .references import _referenced_action_ids
-from .validation import validate_proposal
 
 
 def toggle_proposal_action_skip(proposal: object, index: int) -> dict[str, list[int]]:
@@ -31,8 +30,13 @@ def toggle_proposal_action_indexes(
     include_dependencies: bool = True,
 ) -> dict[str, list[int]]:
     """Toggle skipped state for a display group of proposal actions."""
-    proposal = validate_proposal(proposal, preserve_document_markdown=True)
-    actions = proposal.get("actions") or []
+    if not isinstance(proposal, dict):
+        raise exceptions.AIException("Report proposal must be a JSON object.")
+    actions = proposal.get("actions")
+    if not isinstance(actions, list) or any(
+        not isinstance(action, dict) for action in actions
+    ):
+        raise exceptions.AIException("Report proposal must include actions.")
     if index < 0 or index >= len(actions):
         raise exceptions.ValidationError("Action not found.")
 

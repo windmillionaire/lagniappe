@@ -4,6 +4,7 @@ import {
 	listHtml,
 } from "../../elements/base/baseList.ts";
 import type { Modal } from "../../shared/modal.ts";
+import { QueryLifecycle } from "../../shared/queryLifecycle.ts";
 import { localStore } from "../../shared/storage.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import type Core from "../../views/base/core.ts";
@@ -279,6 +280,7 @@ export class ToolReportList extends BaseList {
 	declare view: ReportListAttributes["view"];
 	declare _listToggle: HTMLButtonElement | null;
 	declare _baseRoute?: string;
+	declare _refreshLifecycle: QueryLifecycle;
 	declare storageKey: string;
 	declare filter: ReportFilter;
 	declare showConnectorRuns: boolean;
@@ -292,6 +294,7 @@ export class ToolReportList extends BaseList {
 	constructor(attributes: ReportListAttributes) {
 		super(attributes);
 		this._listToggle = _listToggle(this.component, this.name);
+		this._refreshLifecycle = new QueryLifecycle();
 		this.storageKey = `home-report-filters:${this.component.elt.dataset.reportUser}`;
 		const saved = localStore.getJSON(this.storageKey);
 		this.filter = parseSavedReportFilter(saved);
@@ -474,10 +477,38 @@ export class ToolReportList extends BaseList {
 		return false;
 	}
 
+	_matchesResponseFilter(response: unknown): boolean {
+		const html = listHtml(response);
+		const nextTarget = html?.querySelector<HTMLElement>(
+			`[data-widget='${this.name}']`,
+		);
+		if (!nextTarget) return true;
+		const responseFilter = nextTarget.dataset.filter;
+		if (isReportFilter(responseFilter) && responseFilter !== this.filter) {
+			return false;
+		}
+		if (this.serverFiltered) {
+			const responseConnectors = nextTarget.dataset.includeConnectors;
+			if (
+				(responseConnectors === "true" || responseConnectors === "false") &&
+				(responseConnectors === "true") !== this.showConnectorRuns
+			) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	override _prepareTargetSwap(response: unknown): (() => void) | null {
+		if (!this._matchesResponseFilter(response)) return null;
+		return super._prepareTargetSwap(response);
+	}
+
 	_selectFilter(value: ReportFilter) {
 		if (value === this.filter) return;
 		this._watchedPendingKeys.clear();
 		this.resetPagination();
+		this._refreshLifecycle.invalidate();
 		this.filter = value;
 		localStore.setJSON(this.storageKey, this.filter);
 		if (this.serverFiltered && this.view.online) {
@@ -514,6 +545,7 @@ export class ToolReportList extends BaseList {
 	_toggleConnectorRuns(show: boolean) {
 		if (this.showConnectorRuns === show) return;
 		this.resetPagination();
+		this._refreshLifecycle.invalidate();
 		this.showConnectorRuns = show;
 		this.target.dataset.includeConnectors = String(show);
 		if (this.serverFiltered && this.view.online) {
@@ -915,6 +947,7 @@ export class ToolReportList extends BaseList {
 
 	destroy() {
 		if (this._destroyed) return;
+		this._refreshLifecycle.destroy();
 		this.component.elt.removeEventListener("click", this._click);
 		this.component.elt.removeEventListener("change", this._change);
 		this._deleteModal?.destroy();

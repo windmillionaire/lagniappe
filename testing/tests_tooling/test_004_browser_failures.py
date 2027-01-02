@@ -1,6 +1,7 @@
 """Tests for the E2E browser-failure collection support."""
 
 from contextlib import contextmanager
+import gc
 import json
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ import pytest
 
 from testing.utility.browser_failures import (
     BrowserFailureCollector,
+    _COLLECTORS_BY_CONTEXT_TOKEN,
     write_diagnostic_report,
 )
 
@@ -557,3 +559,96 @@ def test_diagnostic_report_preserves_expected_and_unexpected_events(tmp_path):
         True,
         False,
     ]
+
+
+def test_reused_context_and_page_addresses_keep_listeners_and_distinct_records():
+    collector = BrowserFailureCollector()
+    seen_context_ids: set[int] = set()
+    seen_page_ids: set[int] = set()
+    iterations = 40
+
+    for index in range(iterations):
+        context = FakeContext()
+        collector.monitor_context(context, label=f"User-{index}")
+        page = context.new_page(f"http://test.local/page-{index}")
+        seen_context_ids.add(id(context))
+        seen_page_ids.add(id(page))
+        url = f"http://test.local/api/{index}"
+        page.emit(
+            "response",
+            SimpleNamespace(
+                status=503,
+                url=url,
+                request=SimpleNamespace(method="GET"),
+                headers={},
+                text=lambda: "Unavailable",
+            ),
+        )
+        page.emit(
+            "console",
+            SimpleNamespace(
+                type="error",
+                text="Failed to load resource: the server responded with a status of 503 ()",
+                location={"url": url, "lineNumber": 0},
+            ),
+        )
+        assert BrowserFailureCollector.for_page(page) is collector
+        assert collector.matches_page(collector.events[-1], page)
+        assert len(collector.events) == index + 1
+        del page, context
+        gc.collect()
+
+    assert len(seen_context_ids) < iterations
+    assert len(seen_page_ids) < iterations
+    assert len({event.context_id for event in collector.events}) == iterations
+    assert len({event.page_id for event in collector.events}) == iterations
+    assert collector._contexts == {}
+    assert collector._pages == set()
+    assert collector._http_failures == {}
+    assert _COLLECTORS_BY_CONTEXT_TOKEN == {}
+
+
+def test_close_events_release_context_and_page_tracking_and_ignore_late_events():
+    collector = BrowserFailureCollector()
+    context = FakeContext()
+    collector.monitor_context(context, label="Owner")
+    page = context.new_page("http://test.local/home")
+    url = "http://test.local/api/fail"
+    page.emit(
+        "response",
+        SimpleNamespace(
+            status=503,
+            url=url,
+            request=SimpleNamespace(method="GET"),
+            headers={},
+            text=lambda: "Unavailable",
+        ),
+    )
+    page.emit(
+        "console",
+        SimpleNamespace(
+            type="error",
+            text="Failed to load resource: the server responded with a status of 503 ()",
+            location={"url": url, "lineNumber": 0},
+        ),
+    )
+
+    page.emit("close", page)
+    context.listeners["close"](context)
+
+    assert collector._pages == set()
+    assert collector._http_failures == {}
+    assert collector._contexts == {}
+    assert BrowserFailureCollector.for_page(page) is None
+    assert collector.matches_page(collector.events[0], page)
+
+    # Late console event after close must not raise KeyError.
+    page.emit(
+        "console",
+        SimpleNamespace(
+            type="error",
+            text="late after close",
+            location={"url": url, "lineNumber": 0},
+        ),
+    )
+    assert len(collector.events) == 1

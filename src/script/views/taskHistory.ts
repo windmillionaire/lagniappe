@@ -25,7 +25,7 @@ import type { TableAggregation } from "../widgets/tables/aggregation.ts";
 import {
 	type ColumnOrdering,
 	extractRawValue,
-	formatAggregationDate,
+	formatAggregationDateCompact,
 	formatAggregationNumber,
 	formatAggregationTime,
 	normalizeOrdering,
@@ -114,6 +114,7 @@ interface RadioSortOption {
 }
 
 const BACK_TO_TOP_CONTAINER_THRESHOLD = 160;
+const SEARCH_DEBOUNCE_MS = 120;
 
 interface BackToTopState {
 	sentinel: HTMLDivElement;
@@ -264,7 +265,7 @@ export function formatCellDisplay(
 	if (ordering === "date") {
 		const seconds = parseDateSeconds(rawValue);
 		if (seconds !== null) {
-			return formatAggregationDate(seconds, "UTC").compact;
+			return formatAggregationDateCompact(seconds, "UTC");
 		}
 		return String(rawValue);
 	}
@@ -344,6 +345,8 @@ export default class TaskHistoryView extends ShellView {
 	declare _dateFrom: string;
 	declare _dateTo: string;
 	declare _searchQuery: string;
+	declare _searchIndex: WeakMap<HistorySeriesRow, string>;
+	declare _searchDebounceTimer: ReturnType<typeof setTimeout> | null;
 	declare _reorderSort: { columnId: string; dir: SortDir } | null;
 	declare _columnFilters: Map<string, ColumnFilterState>;
 	declare _openSortColumnId: string | null;
@@ -376,6 +379,8 @@ export default class TaskHistoryView extends ShellView {
 		this._dateFrom = "";
 		this._dateTo = "";
 		this._searchQuery = "";
+		this._searchIndex = new WeakMap();
+		this._searchDebounceTimer = null;
 		this._reorderSort = null;
 		this._columnFilters = new Map();
 		this._openSortColumnId = null;
@@ -563,7 +568,14 @@ export default class TaskHistoryView extends ShellView {
 		this._disposables.listen(searchInput, "input", () => {
 			this._searchQuery = (searchInput?.value || "").trim().toLowerCase();
 			this._page = 1;
-			this._applyFiltersAndRender();
+			if (this._searchDebounceTimer !== null) {
+				clearTimeout(this._searchDebounceTimer);
+			}
+			this._searchDebounceTimer = setTimeout(() => {
+				this._searchDebounceTimer = null;
+				if (this._destroyed) return;
+				this._applyFiltersAndRender();
+			}, SEARCH_DEBOUNCE_MS);
 		});
 
 		this._selectBoxes.push(
@@ -610,6 +622,7 @@ export default class TaskHistoryView extends ShellView {
 				ordering: normalizeOrdering(col.ordering),
 			}));
 			this._indexCategoricalOptions();
+			this._indexSearchStrings();
 			this._loadColumnVisibility();
 			this._renderColumnsChecklist();
 			this._renderMobileControls();
@@ -1378,7 +1391,38 @@ export default class TaskHistoryView extends ShellView {
 		}
 	}
 
+	_indexSearchStrings() {
+		this._searchIndex = new WeakMap();
+		const rows = this._payload?.rows ?? [];
+		for (const row of rows) {
+			this._searchIndex.set(row, this._buildRowSearchText(row));
+		}
+	}
+
+	_buildRowSearchText(row: HistorySeriesRow): string {
+		const parts: string[] = [
+			row.completed_display,
+			row.completed_date ?? "",
+			row.completed_by,
+			row.name,
+			row.description,
+		];
+		if (row.current) parts.push("current");
+		for (const col of this._columns) {
+			if (col.kind !== "form") continue;
+			const raw = row.values[col.id];
+			if (raw === undefined || raw === null) continue;
+			const display = formatCellDisplay(raw, row, col);
+			if (display) parts.push(display);
+		}
+		return parts.join("\0").toLowerCase();
+	}
+
 	_applyFiltersAndRender() {
+		if (this._searchDebounceTimer !== null) {
+			clearTimeout(this._searchDebounceTimer);
+			this._searchDebounceTimer = null;
+		}
 		const payload = this._payload;
 		if (!payload) return;
 
@@ -1454,20 +1498,12 @@ export default class TaskHistoryView extends ShellView {
 	}
 
 	_rowMatchesQuery(row: HistorySeriesRow, query: string): boolean {
-		if (row.completed_display.toLowerCase().includes(query)) return true;
-		if (row.completed_date?.toLowerCase().includes(query)) return true;
-		if (row.completed_by.toLowerCase().includes(query)) return true;
-		if (row.name.toLowerCase().includes(query)) return true;
-		if (row.description.toLowerCase().includes(query)) return true;
-		if (row.current && "current".includes(query)) return true;
-		for (const col of this._columns) {
-			if (col.kind !== "form") continue;
-			const raw = row.values[col.id];
-			if (raw === undefined || raw === null) continue;
-			const display = formatCellDisplay(raw, row, col).toLowerCase();
-			if (display.includes(query)) return true;
+		let text = this._searchIndex.get(row);
+		if (text === undefined) {
+			text = this._buildRowSearchText(row);
+			this._searchIndex.set(row, text);
 		}
-		return false;
+		return text.includes(query);
 	}
 
 	_renderWindowSummary() {
@@ -2645,6 +2681,10 @@ export default class TaskHistoryView extends ShellView {
 	}
 
 	destroy() {
+		if (this._searchDebounceTimer !== null) {
+			clearTimeout(this._searchDebounceTimer);
+			this._searchDebounceTimer = null;
+		}
 		this._closeActiveDialog();
 		this._removeBackToTop();
 		this._cleanupColumnsPopover?.();

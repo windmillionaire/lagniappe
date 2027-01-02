@@ -381,7 +381,11 @@ test("test_task_chips_tray_toggle_and_apply_update_preserves_open_form", async (
 				FacetsBox: class {},
 				isFacetOption: () => false,
 			},
-			"../../src/script/elements/dueDate.ts": { DueDate: class {} },
+			"../../src/script/elements/dueDate.ts": {
+				DueDate: class {
+					init() {}
+				},
+			},
 			"../../src/script/elements/formatting.ts": { formatting: {} },
 			"../../src/script/elements/taskUpload.ts": { TaskUpload: class {} },
 			"../../src/script/shared/index.ts": { request: {} },
@@ -924,7 +928,11 @@ test("test_task_chips_escape_respects_body_portaled_nested_overlays", async (t) 
 				FacetsBox: class {},
 				isFacetOption: () => false,
 			},
-			"../../src/script/elements/dueDate.ts": { DueDate: class {} },
+			"../../src/script/elements/dueDate.ts": {
+				DueDate: class {
+					init() {}
+				},
+			},
 			"../../src/script/elements/formatting.ts": { formatting: {} },
 			"../../src/script/elements/taskUpload.ts": { TaskUpload: class {} },
 			"../../src/script/shared/index.ts": { request: {} },
@@ -1161,4 +1169,184 @@ test("test_entity_header_description_edit_and_metadata_sync", async (t) => {
 			payload: { schema_id: "description", value: "" },
 		},
 	]);
+});
+
+test("test_task_chips_destroys_upload_when_closed_mid_init_and_preserves_newer_session_on_stale_save", async (t) => {
+	createBrowser(t);
+	const initGate = Promise.withResolvers();
+	let uploadDestroyed = 0;
+	class FakeTaskUpload {
+		constructor(anchor) {
+			this.anchor = anchor;
+			this.target = document.createElement("div");
+			this._destroyed = false;
+			anchor.insertAdjacentElement("afterend", this.target);
+		}
+		async init() {
+			await initGate.promise;
+		}
+		destroy() {
+			this._destroyed = true;
+			uploadDestroyed += 1;
+		}
+	}
+	const putGate = Promise.withResolvers();
+	const { TaskChipController } = await esmock.strict(
+		"../../src/script/widgets/taskChips.ts",
+		{
+			"../../src/script/elements/combobox/facets.ts": {
+				FacetsBox: class {},
+				isFacetOption: () => false,
+			},
+			"../../src/script/elements/dueDate.ts": {
+				DueDate: class {
+					init() {}
+				},
+			},
+			"../../src/script/elements/formatting.ts": { formatting: {} },
+			"../../src/script/elements/taskUpload.ts": {
+				TaskUpload: FakeTaskUpload,
+			},
+			"../../src/script/shared/index.ts": {
+				request: {
+					put: () => putGate.promise,
+				},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (cb) => cb(),
+			},
+		},
+	);
+
+	document.body.innerHTML = `
+		<div lp-view>
+			<li id="task-race" data-key="task-race" data-route="/tasks/task-race" data-can-edit-chips="true" data-description="Old">
+				<div lp-nav data-nav="task-race">
+					<button data-role="chip-tray-toggle" data-active="false" aria-expanded="false">
+						<span class="icon" data-icon="plus"></span>
+					</button>
+					<button data-role="chip-close" data-visible="false"></button>
+					<div data-role="task-chips" data-tray-open="false">
+						<button data-chip="files"></button>
+						<button data-chip="description"></button>
+						<button data-chip="schedule"></button>
+					</div>
+				</div>
+				<div data-role="chip-drawer" data-visible="false"></div>
+			</li>
+		</div>
+	`;
+
+	const viewElt = document.querySelector("[lp-view]");
+	const taskRow = document.getElementById("task-race");
+	const drawer = taskRow.querySelector("[data-role='chip-drawer']");
+	const taskComponent = {
+		name: "task-race",
+		elt: taskRow,
+		widgets: {},
+		active: null,
+		activeWidget: null,
+		_destroyed: false,
+		_replaceNav(update) {
+			const nextNav = update.querySelector("[lp-nav]");
+			taskRow.querySelector("[lp-nav]").replaceWith(nextNav);
+		},
+	};
+	const controller = new TaskChipController({
+		elt: viewElt,
+		getComponent: () => taskComponent,
+	});
+
+	// 1. Closing Files chip during upload.init() destroys the orphaned upload immediately.
+	const openingFiles = controller.openChip(taskRow, "files");
+	controller.closeChip(taskRow);
+	initGate.resolve();
+	await openingFiles;
+	assert.equal(uploadDestroyed, 1);
+
+	// 2. Switching to schedule while a description PUT is in flight keeps the newer drawer session alive.
+	await controller.openChip(taskRow, "description");
+	const descData = new FormData();
+	descData.append("description", "New");
+	const savingDesc = controller._saveChip(taskRow, drawer, descData, {
+		chipField: "description",
+	});
+	await controller.openChip(taskRow, "schedule");
+	const activeSession = controller.sessions.get(taskRow);
+	assert.equal(activeSession.field, "schedule");
+	const responseHtml = new DOMParser().parseFromString(
+		`<li id="task-race" data-description="New">
+			<div lp-nav data-nav="task-race">
+				<button data-role="chip-tray-toggle" data-active="false" aria-expanded="false">
+					<span class="icon" data-icon="plus"></span>
+				</button>
+				<button data-role="chip-close" data-visible="false"></button>
+				<div data-role="task-chips" data-tray-open="false">
+					<button data-chip="files"></button>
+					<button data-chip="description"></button>
+					<button data-chip="schedule"></button>
+				</div>
+			</div>
+		</li>`,
+		"text/html",
+	);
+	putGate.resolve({ ok: true, html: responseHtml });
+	assert.equal(await savingDesc, true);
+	assert.equal(controller.sessions.get(taskRow), activeSession);
+	assert.equal(drawer.dataset.visible, "true");
+	assert.equal(drawer.dataset.chipField, "schedule");
+	assert.equal(taskRow.dataset.description, "New");
+	assert.equal(
+		taskRow.querySelector("[data-chip='schedule']").dataset.editing,
+		"true",
+	);
+	controller.closeAll();
+
+	// 3. Detached/destroyed task rejects late _saveChip update without mutating dataset/nav.
+	const detachedPut = Promise.withResolvers();
+	const { TaskChipController: DetachedController } = await esmock.strict(
+		"../../src/script/widgets/taskChips.ts",
+		{
+			"../../src/script/elements/combobox/facets.ts": {
+				FacetsBox: class {},
+				isFacetOption: () => false,
+			},
+			"../../src/script/elements/dueDate.ts": {
+				DueDate: class {
+					init() {}
+				},
+			},
+			"../../src/script/elements/formatting.ts": { formatting: {} },
+			"../../src/script/elements/taskUpload.ts": {
+				TaskUpload: FakeTaskUpload,
+			},
+			"../../src/script/shared/index.ts": {
+				request: {
+					put: () => detachedPut.promise,
+				},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (cb) => cb(),
+			},
+		},
+	);
+	const detachedController = new DetachedController({
+		elt: viewElt,
+		getComponent: () => taskComponent,
+	});
+	await detachedController.openChip(taskRow, "description");
+	const detachedSave = detachedController._saveChip(taskRow, drawer, descData, {
+		chipField: "description",
+	});
+	taskComponent._destroyed = true;
+	detachedPut.resolve({
+		ok: true,
+		html: new DOMParser().parseFromString(
+			'<li id="task-race" data-description="StaleAfterDestroy"></li>',
+			"text/html",
+		),
+	});
+	assert.equal(await detachedSave, false);
+	assert.equal(taskRow.dataset.description, "New");
+	detachedController.closeAll();
 });

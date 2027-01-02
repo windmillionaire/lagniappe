@@ -1,19 +1,21 @@
+@layer theme, base, components, utilities, overrides;
+
 @import "tailwindcss" source(none);
-@import "./fonts.css";
-@import "./editor.css";
-@import "./kinds.css";
-@import "./base.css";
-@import "./interaction.css";
-@import "./media.css";
-@import "./motion.css";
-@import "./navigation.css";
-@import "./tables.css";
-@import "./forms.css";
-@import "./state.css";
-@import "./attributes.css";
-@import "./buttons.css";
-@import "./links.css";
-@import "./content.css";
+@import "./base.css" layer(base);
+@import "./media.css" layer(base);
+@import "./kinds.css" layer(components);
+@import "./fonts.css" layer(overrides);
+@import "./editor.css" layer(overrides);
+@import "./interaction.css" layer(overrides);
+@import "./motion.css" layer(overrides);
+@import "./navigation.css" layer(overrides);
+@import "./tables.css" layer(overrides);
+@import "./forms.css" layer(overrides);
+@import "./state.css" layer(overrides);
+@import "./attributes.css" layer(overrides);
+@import "./buttons.css" layer(overrides);
+@import "./links.css" layer(overrides);
+@import "./content.css" layer(overrides);
 
 @source "./styles.yaml";
 @source "../script";
@@ -84,17 +86,17 @@
 	/* Users */
 	--color-user-bg: oklch(0.96 0.03 190);
 	--color-user-light: oklch(0.78 0.08 190);
-	--color-user-default: oklch(0.55 0.12 190);
+	--color-user-default: oklch(0.52 0.085 190);
 	--color-user-dark: oklch(0.4 0.1 190);
-	--color-user-solid: oklch(0.55 0.12 190);
+	--color-user-solid: oklch(0.52 0.085 190);
 	--color-user-solid-hover: oklch(0.4 0.1 190);
 
 	/* Notes */
 	--color-note-bg: oklch(0.96 0.05 92);
 	--color-note-light: oklch(0.85 0.14 92);
 	--color-note-default: oklch(0.72 0.16 90);
-	--color-note-dark: oklch(0.58 0.14 88);
-	--color-note-solid: oklch(0.58 0.14 88);
+	--color-note-dark: oklch(0.53 0.105 88);
+	--color-note-solid: oklch(0.53 0.105 88);
 	--color-note-solid-hover: oklch(0.48 0.12 88);
 
 	/* Files */
@@ -178,16 +180,16 @@
 
 	--user-bg-light: oklch(0.96 0.03 190);
 	--user-light-light: oklch(0.78 0.08 190);
-	--user-default-light: oklch(0.55 0.12 190);
+	--user-default-light: oklch(0.52 0.085 190);
 	--user-dark-light: oklch(0.4 0.1 190);
-	--user-solid-light: oklch(0.55 0.12 190);
+	--user-solid-light: oklch(0.52 0.085 190);
 	--user-solid-hover-light: oklch(0.4 0.1 190);
 
 	--note-bg-light: oklch(0.96 0.05 92);
 	--note-light-light: oklch(0.85 0.14 92);
 	--note-default-light: oklch(0.72 0.16 90);
-	--note-dark-light: oklch(0.58 0.14 88);
-	--note-solid-light: oklch(0.58 0.14 88);
+	--note-dark-light: oklch(0.53 0.105 88);
+	--note-solid-light: oklch(0.53 0.105 88);
 	--note-solid-hover-light: oklch(0.48 0.12 88);
 
 	--file-bg-light: oklch(0.96 0.01 255);

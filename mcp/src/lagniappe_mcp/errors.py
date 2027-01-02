@@ -62,6 +62,7 @@ class AdapterError(Exception):
     status: int | None = None
     request_id: str | None = None
     details: object = None
+    retry_after: int | None = None
 
     def __post_init__(self) -> None:
         self.message = _bounded_text(self.message, 2048)

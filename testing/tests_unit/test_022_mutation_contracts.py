@@ -1430,3 +1430,127 @@ def test_plan_delete_batches_multiple_root_pages_and_tasks(monkeypatch):
     )
     assert batched_pages == [[page_a, page_b]]
     assert batched_tasks == [[task_a, task_b]]
+
+
+def test_delete_category_preserves_surviving_normal_and_restricted_models(monkeypatch):
+    from types import SimpleNamespace
+    from lagniappe.core.tools.database import get as database_get
+
+    cat_del = TestEntities.get("CATEGORY", {"name": "Deleted extra", "hash": "catdelx"})
+    cat_keep = TestEntities.get("CATEGORY", {"name": "Kept extra", "hash": "catkeepx"})
+    normal_model = TestEntities.get("CATEGORY", {"name": "Normal model", "hash": "catnorm"})
+    restricted_model = TestEntities.get("CATEGORY", {"name": "Restricted model", "hash": "catrest"})
+    restricted_model.allowed = lambda *_a, **_kw: False
+
+    normal_page = TestEntities.get("PAGE", {"name": "Normal page", "hash": "pgnorm"})
+    normal_page.model = normal_model
+    normal_page.db["categories"] = [cat_del.key]
+    normal_page.properties.categories._value = [cat_del]
+    normal_page.properties.categories._cache_attached_entities()
+
+    restricted_page = TestEntities.get("PAGE", {"name": "Restricted page", "hash": "pgrest"})
+    restricted_page.model = restricted_model
+    restricted_page.db["categories"] = [cat_keep.key, cat_del.key]
+    restricted_page.properties.categories._value = [cat_keep, cat_del]
+    restricted_page.properties.categories._cache_attached_entities()
+
+    by_key = {
+        cat_del.key: cat_del,
+        normal_page.key: normal_page,
+        restricted_page.key: restricted_page,
+    }
+    monkeypatch.setattr(database_get, "filters", lambda _entity: [])
+    monkeypatch.setattr(
+        database_get,
+        "pages",
+        lambda *_a, **_kw: SimpleNamespace(results=[normal_page.key, restricted_page.key]),
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *items, **_kw: [
+            by_key[getattr(item, "key", item)]
+            for item in items
+            if getattr(item, "key", item) in by_key
+        ],
+    )
+    monkeypatch.setattr(
+        Entities.CATEGORY,
+        "get_uncategorized_pages",
+        classmethod(lambda cls: pytest.fail("Surviving model must not fall back to Uncategorized Pages")),
+    )
+
+    plan_mutation(MutationOperation.DELETE, cat_del, registry=Entities)
+
+    assert normal_page.model is normal_model
+    assert normal_page.db.get("model") == normal_model.key
+    assert "categories" not in normal_page.db
+    assert normal_page.categories == [normal_model]
+    assert normal_page.properties.categories.attached_entities == {}
+
+    assert restricted_page.model is restricted_model
+    assert restricted_page.db.get("model") == restricted_model.key
+    assert restricted_page.db.get("categories") == [cat_keep.key]
+    assert restricted_page.categories == [restricted_model, cat_keep]
+    assert restricted_page.properties.categories.attached_entities == {cat_keep.key: cat_keep}
+
+
+def test_delete_survivor_merge_handles_stale_duplicate_page_without_clearing_model():
+    cat_del = TestEntities.get("CATEGORY", {"name": "Deleted extra", "hash": "catdupd"})
+    cat_keep = TestEntities.get("CATEGORY", {"name": "Kept extra", "hash": "catdupk"})
+    model = TestEntities.get("CATEGORY", {"name": "Surviving model", "hash": "catdupm"})
+
+    canonical = TestEntities.get("PAGE", {"name": "Page", "hash": "pgdup1"})
+    canonical.model = model
+    canonical.db["categories"] = [cat_keep.key, cat_del.key]
+    canonical.properties.categories._value = [cat_keep, cat_del]
+    canonical.properties.categories._cache_attached_entities()
+
+    stale_copy = Entities.PAGE(testing=True)
+    stale_copy._key = canonical.key
+    stale_copy.db["categories"] = [cat_keep.key]
+    # Simulate an unloaded stale duplicate copy alongside the canonical entity.
+    assert not stale_copy.properties.categories.is_set
+
+    merged = _merge_survivors(
+        [
+            Survivor(canonical, {"categories", "model"}, {"modified"}, {"unlink-a"}),
+            Survivor(stale_copy, {"categories", "model"}, {"modified"}, {"unlink-b"}),
+        ]
+    )
+
+    assert len(merged) == 1
+    assert merged[0].entity is canonical
+    assert canonical.model is model
+    assert canonical.db.get("model") == model.key
+    assert canonical.db.get("categories") == [cat_keep.key]
+    assert canonical.categories == [model, cat_keep]
+    assert canonical.properties.categories.attached_entities == {cat_keep.key: cat_keep}
+
+
+def test_delete_survivor_merge_does_not_invoke_task_files_setter():
+    kept_file = TestEntities.get("FILE", {"name": "Kept", "hash": "filkept1"})
+    removed_file = TestEntities.get("FILE", {"name": "Removed", "hash": "filrem1"})
+
+    task_a = TestEntities.get("TASK", {"name": "Task", "hash": "tskmerge1"})
+    task_a.db["files"] = [kept_file.key, removed_file.key]
+    task_a.properties.files._value = [kept_file, removed_file]
+    task_a.properties.files._cache_attached_entities()
+
+    task_b = TestEntities.get("TASK", {"name": "Task", "hash": "tskmerge1"})
+    task_b._key = task_a.key
+    task_b.db["files"] = [kept_file.key]
+
+    merged = _merge_survivors(
+        [
+            Survivor(task_a, {"files"}, {"modified"}, {"unlink-a"}),
+            Survivor(task_b, {"files"}, {"modified"}, {"unlink-b"}),
+        ]
+    )
+
+    assert len(merged) == 1
+    assert merged[0].entity is task_a
+    assert task_a.db.get("files") == [kept_file.key]
+    assert task_a.properties.files.attached_entities == {kept_file.key: kept_file}
+    assert task_a.mutation_intents == []
+    assert "task" not in kept_file.db

@@ -33,10 +33,10 @@
         </div>
       {% endif %}
       {% for warning in result.warnings %}
-        <pre class="text-sm text-note-default whitespace-pre-wrap">{{ warning }}</pre>
+        <pre class="text-sm text-note-dark whitespace-pre-wrap">{{ warning }}</pre>
       {% endfor %}
       {% if result.history %}
-        <pre class="text-sm text-task-light whitespace-pre-wrap">History Recorded: {{ result.history[-1] }}</pre>
+        <pre class="text-sm text-task-default whitespace-pre-wrap">History Recorded: {{ result.history[-1] }}</pre>
       {% endif %}
       {% if result.errors %}
         {% for error in result.errors %}<p class="italic text-delete-default">{{ error }}</p>{% endfor %}

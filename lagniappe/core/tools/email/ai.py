@@ -1025,6 +1025,9 @@ def _trigger_email_automation(message, user, attachments, digest, config, client
 
     quick_parts = [part for part in (message.subject, message.text_body) if part]
     quick_text = "\n\n".join(quick_parts).strip() or None
+    report_key = database_utility.create_named_key(
+        "report", f"email-auto-{digest}", automation
+    )
     try:
         report, _started = automation_runner.start_automation_run(
             automation,
@@ -1032,6 +1035,7 @@ def _trigger_email_automation(message, user, attachments, digest, config, client
             trigger_source="email",
             quick_text=quick_text,
             input_files=image_files or None,
+            report_key=report_key,
         )
     except (PermissionError, exceptions.ValidationError) as error:
         raise AIEmailRejection("automation_rejected", str(error)) from error

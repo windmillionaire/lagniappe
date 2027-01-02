@@ -189,7 +189,7 @@ export class SiteMaintenance extends SiteSetting<MaintenanceEndpoints> {
 			if (feedback) {
 				feedback.dataset.visible = "true";
 				if (response?.ok) {
-					feedback.className = "text-xs font-semibold text-success-dark";
+					feedback.className = "text-xs font-semibold text-success";
 					feedback.textContent = `Test email sent to ${response.recipient || "your account email"}.`;
 				} else {
 					feedback.className = "text-xs font-semibold text-delete-default";

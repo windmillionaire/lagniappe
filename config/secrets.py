@@ -423,7 +423,11 @@ class SecretManagerRuntimeStore:
             raise SecretsBackendError(
                 "SECRETS_VERSION must be 'current' or a positive integer version."
             )
-        data = self._request("GET", f"/versions/{version}:access")
+        data = self._request(
+            "GET",
+            f"/versions/{version}:access",
+            retry_propagation=True,
+        )
         name = data.get("name")
         payload = data.get("payload")
         if not isinstance(name, str) or not isinstance(payload, dict):
@@ -494,11 +498,13 @@ class SecretManagerRuntimeStore:
         crc = _crc32c_value(raw)
         if crc is not None:
             payload["dataCrc32c"] = str(crc)
+        # addVersion is non-idempotent; retrying after an ambiguous failure can
+        # leave orphan secret versions behind.
         added = self._request(
             "POST",
             ":addVersion",
             json_body={"payload": payload},
-            retry_propagation=True,
+            retry_propagation=False,
         )
         added_name = added.get("name")
         etag = metadata.get("etag")
@@ -513,6 +519,8 @@ class SecretManagerRuntimeStore:
             raise SecretsBackendError(
                 "The new runtime secrets version failed read-back verification."
             )
+        # Guarded by etag so retries cannot overwrite concurrent alias updates
+        # (a previously applied update responds with HTTP 409 and fails fast).
         self._request(
             "PATCH",
             params={"updateMask": "version_aliases"},

@@ -12,6 +12,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from config.constants import RUNTIME_BUCKET_ROLES, RUNTIME_PROJECT_ROLES
+from config.secrets import (
+    SECRETS_BACKEND_SECRET_MANAGER,
+    SecretsBackendError,
+    normalize_secrets_config,
+)
 
 from .app_engine import ANCHOR_REVISION, _ensure_anchor, _test_bucket_names
 from .preflight import _git
@@ -48,6 +53,30 @@ HOSTED_APIS = (
 CLOUD_BUILD_IDENTITY_RETRY_DELAYS = (2, 4, 8, 16)
 
 
+def _runtime_secret_contract() -> dict[str, str]:
+    """Return the active runtime-secrets contract for hosted E2E setup."""
+    from config import SETTINGS
+
+    try:
+        normalized = normalize_secrets_config(SETTINGS.APP)
+    except SecretsBackendError as error:
+        raise HostedE2EError(str(error)) from error
+    if normalized["SECRETS_BACKEND"] == SECRETS_BACKEND_SECRET_MANAGER:
+        return {
+            "secrets_backend": SECRETS_BACKEND_SECRET_MANAGER,
+            "runtime_secret_name": normalized["SECRETS_SECRET_NAME"],
+        }
+    return {}
+
+
+def _runtime_secret_name() -> str | None:
+    """Return the configured runtime secret name when Secret Manager is active."""
+    contract = _runtime_secret_contract()
+    if contract.get("secrets_backend") == SECRETS_BACKEND_SECRET_MANAGER:
+        return contract["runtime_secret_name"]
+    return None
+
+
 def _setup_contract_fingerprint():
     """Fingerprint stable cloud requirements that setup must reconcile."""
     contract = {
@@ -56,6 +85,7 @@ def _setup_contract_fingerprint():
         "runtime_project_roles": RUNTIME_PROJECT_ROLES,
         "runtime_bucket_roles": RUNTIME_BUCKET_ROLES,
         "anchor_revision": ANCHOR_REVISION,
+        **_runtime_secret_contract(),
     }
     encoded = json.dumps(contract, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
@@ -458,6 +488,32 @@ def setup(github_repository: str | None = None) -> dict[str, object]:
             f"--project={infrastructure.project}",
             "--quiet",
         )
+    runtime_secret = _runtime_secret_name()
+    if runtime_secret:
+        if (
+            _describe(
+                [
+                    "secrets",
+                    "describe",
+                    runtime_secret,
+                    f"--project={infrastructure.project}",
+                ]
+            )
+            is None
+        ):
+            raise HostedE2EError(
+                f"Configured runtime secret '{runtime_secret}' does not exist "
+                f"in project {infrastructure.project}."
+            )
+        _gcloud(
+            "secrets",
+            "add-iam-policy-binding",
+            runtime_secret,
+            f"--member={runtime_member}",
+            "--role=roles/secretmanager.secretAccessor",
+            f"--project={infrastructure.project}",
+            "--quiet",
+        )
     _ensure_workload_identity(infrastructure, github_repository)
     _ensure_anchor(infrastructure)
 
@@ -471,6 +527,48 @@ def setup(github_repository: str | None = None) -> dict[str, object]:
     }
     _write_json(SETUP_PATH, payload)
     return payload
+
+
+def _verify_runtime_secret_access(infrastructure) -> None:
+    """Verify the hosted runtime identity can access the runtime secrets secret."""
+    runtime_secret = _runtime_secret_name()
+    if not runtime_secret:
+        return
+    metadata = _describe(
+        [
+            "secrets",
+            "describe",
+            runtime_secret,
+            f"--project={infrastructure.project}",
+        ]
+    )
+    if metadata is None:
+        raise HostedE2EError(
+            f"Configured runtime secret '{runtime_secret}' does not exist "
+            f"in project {infrastructure.project}."
+        )
+    policy = _describe(
+        [
+            "secrets",
+            "get-iam-policy",
+            runtime_secret,
+            f"--project={infrastructure.project}",
+        ]
+    )
+    runtime_member = f"serviceAccount:{infrastructure.runtime_email}"
+    bindings = (policy or {}).get("bindings") or []
+    has_accessor = any(
+        isinstance(binding, dict)
+        and binding.get("role") == "roles/secretmanager.secretAccessor"
+        and runtime_member in (binding.get("members") or [])
+        and not (binding.get("condition") or {}).get("expression")
+        for binding in bindings
+    )
+    if not has_accessor:
+        raise HostedE2EError(
+            f"Hosted E2E runtime account lacks roles/secretmanager.secretAccessor "
+            f"on '{runtime_secret}'; rerun `run.py hosted-e2e setup`."
+        )
 
 
 def _require_current_setup(infrastructure):

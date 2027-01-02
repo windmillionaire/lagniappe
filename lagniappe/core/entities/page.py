@@ -184,8 +184,8 @@ class Page(AssetMixin, SubmitterMixin, Entity):
             return {}
         return super().to_cache
 
-    def to_ai(self, user: FieldUser = None) -> dict[str, object]:
-        values = super().to_ai(user)
+    def to_ai(self, user: FieldUser = None, *, include_document: bool = True) -> dict[str, object]:
+        values = super().to_ai(user, include_document=include_document)
         if self.get_asset("image"):
             values["has_image"] = True
         values["is_public"] = bool(self.is_public)
@@ -194,10 +194,11 @@ class Page(AssetMixin, SubmitterMixin, Entity):
 
             if public_url := _canonical_public_target_url(self):
                 values["public_url"] = public_url
-        from ..tools.ai.page_document import document_image_summaries
+        if include_document:
+            from ..tools.ai.page_document import document_image_summaries
 
-        if images := document_image_summaries(self):
-            values["document_images"] = images
+            if images := document_image_summaries(self):
+                values["document_images"] = images
         return values
 
     def _get_properties(self) -> EntityProperties:

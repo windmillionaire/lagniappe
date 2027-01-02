@@ -230,7 +230,8 @@ class TaskHistory(Entity, SubmitterMixin, AssetMixin):
         elif source is not task:
             new_history.created = source.completed_on or source.modified
 
-        if overrides.get("copy_assets", not overrides or source is not task):
+        has_content_overrides = any(key != "_key" for key in overrides)
+        if overrides.get("copy_assets", not has_content_overrides or source is not task):
             new_history.copy_assets(source)
 
         return new_history

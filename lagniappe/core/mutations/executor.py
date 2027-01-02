@@ -1,6 +1,6 @@
 """Execute authoritative mutation effects in durable-first order."""
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from contextlib import suppress
 from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, cast
 
@@ -31,6 +31,47 @@ if TYPE_CHECKING:
 
 
 WRITE_EFFECTS = {MutationEffectType.UPSERT, MutationEffectType.UNLINK}
+_TEMP_PERSISTED_ATTRS = (
+    "_mutation_persisted_row",
+    "_completion_persisted_row",
+    "_completion_persisted_forms",
+)
+
+
+def collect_mutation_guards(
+    writes: Sequence[MutationEffect],
+    deletes: Collection[MutationEffect] = (),
+    *,
+    guards: Iterable[tuple[Key, Mapping[str, object] | None]] | None = None,
+) -> list[tuple[Key, Mapping[str, object] | None]]:
+    """Collect explicit, Form-change, and entity-staged guards and clean temp rows."""
+    from lagniappe.core.tools.forms.changes import (
+        mutation_guards as form_mutation_guards,
+    )
+
+    try:
+        form_change_guards = form_mutation_guards(writes, deletes)
+    finally:
+        for effect in (*writes, *deletes):
+            entity = effect.entity
+            if entity is None:
+                continue
+            for attr in _TEMP_PERSISTED_ATTRS:
+                if hasattr(entity, attr):
+                    delattr(entity, attr)
+
+    collected = list(guards) if guards is not None else []
+    collected.extend(form_change_guards)
+    for effect in writes:
+        entity = effect.entity
+        if entity is None:
+            continue
+        guard = getattr(entity, "_form_save_guard", None)
+        if guard is not None:
+            collected.append(guard)
+        for attribute in ("_completion_write_guards", "_form_additional_guards"):
+            collected.extend(getattr(entity, attribute, None) or [])
+    return collected
 
 
 class _ProjectionChanges(TypedDict):
@@ -350,31 +391,8 @@ def execute_mutation(
         effect for effect in durable if effect.effect is MutationEffectType.DELETE
     ]
 
-    from lagniappe.core.tools.forms.changes import mutation_guards
-    try:
-        form_change_guards = mutation_guards(writes, deletes)
-    finally:
-        for effect in (*writes, *deletes):
-            entity = effect.entity
-            if entity is None:
-                continue
-            for attr in (
-                "_mutation_persisted_row",
-                "_completion_persisted_row",
-                "_completion_persisted_forms",
-            ):
-                if hasattr(entity, attr):
-                    delattr(entity, attr)
-
-    explicit_guards = list(guards) if guards is not None else []
-    if writes or (deletes and (explicit_guards or form_change_guards)):
-        mutation_guards = [*explicit_guards, *form_change_guards]
-        for effect in writes:
-            guard = getattr(effect.entity, "_form_save_guard", None)
-            if guard is not None:
-                mutation_guards.append(guard)
-            for attribute in ("_completion_write_guards", "_form_additional_guards"):
-                mutation_guards.extend(getattr(effect.entity, attribute, None) or [])
+    mutation_guards = collect_mutation_guards(writes, deletes, guards=guards)
+    if writes or (deletes and mutation_guards):
         options: _WriteOptions = {"guards": mutation_guards} if mutation_guards else {}
         form_deletes = deletes if mutation_guards else [effect for effect in deletes if _subject(effect).entity_kind == "form"]
         if form_deletes:

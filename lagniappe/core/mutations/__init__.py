@@ -7,6 +7,7 @@ from .base import MutationPlanBuilder, RootMutation, StandardMutation
 from .delete import DELETE_PLANNERS, plan_delete
 from .document import plan_document_checkpoint, plan_document_parent_touch
 from .executor import (
+    collect_mutation_guards,
     consume_mutation_intents,
     execute_mutation,
     execute_post_commit,
@@ -74,5 +75,6 @@ __all__ = [
     "planner_for",
     "prepare_durable_writes",
     "registered_kinds",
+    "collect_mutation_guards",
     "consume_mutation_intents",
 ]

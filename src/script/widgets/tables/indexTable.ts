@@ -506,7 +506,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			this._destroyed ||
 			this._filtered ||
 			!this._continuationRoute ||
-			!this.target.hasAttribute("loaded") ||
+			(!this.target.hasAttribute("loaded") && !this._continuationError) ||
 			!this.target.isConnected
 		) {
 			this._removeContinuationBar();
@@ -517,12 +517,16 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 
 		const plural = this._kindNoun(2);
 		const busy = this._loadingMore || this._drainingAll;
+		const initialLoadFailed =
+			!this.target.hasAttribute("loaded") && Boolean(this._continuationError);
+		const count =
+			loadedCount ?? this.target.querySelectorAll("tr[lp-entity]").length;
 
 		if (this._loadingMore && !this._drainingAll) {
 			els.status.textContent = `Loading more ${plural}…`;
+		} else if (initialLoadFailed && count === 0) {
+			els.status.textContent = `Could not load ${plural}`;
 		} else {
-			const count =
-				loadedCount ?? this.target.querySelectorAll("tr[lp-entity]").length;
 			els.status.textContent = this._drainingAll
 				? `Loading remaining ${plural}… (${count} loaded)`
 				: `Showing ${count}+ ${this._kindNoun(count)}`;
@@ -530,6 +534,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 
 		els.loadMore.disabled = busy;
 		els.loadAll.disabled = busy;
+		els.loadAll.hidden = initialLoadFailed && count === 0;
 		els.loadMore.setAttribute("aria-disabled", busy ? "true" : "false");
 		els.loadAll.setAttribute("aria-disabled", busy ? "true" : "false");
 		els.loadMore.setAttribute(
@@ -538,7 +543,11 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		);
 		els.loadAll.setAttribute("aria-busy", this._drainingAll ? "true" : "false");
 		els.loadMore.textContent =
-			this._loadingMore && !this._drainingAll ? "Loading…" : "Load more";
+			this._loadingMore && !this._drainingAll
+				? "Loading…"
+				: initialLoadFailed && count === 0
+					? "Retry"
+					: "Load more";
 		els.loadAll.textContent = this._drainingAll ? "Loading all…" : "Load all";
 
 		if (this._continuationError) {
@@ -629,6 +638,8 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 					if (onDrainProgress) {
 						onDrainProgress(rowCount);
 					} else {
+						this.loaded = true;
+						this.target.setAttribute("loaded", "");
 						this.setEmptyRowVisibility(rowCount);
 						this._notifyRowsCommitted({ rowsChanged: addedCount > 0 });
 					}
@@ -725,7 +736,11 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 					epoch === this._continuationEpoch
 				) {
 					const endCount = this.target.querySelectorAll("tr[lp-entity]").length;
-					this.setEmptyRowVisibility(endCount);
+					if (ok || endCount > 0) {
+						this.loaded = true;
+						this.target.setAttribute("loaded", "");
+						this.setEmptyRowVisibility(endCount);
+					}
 					if (endCount !== startCount) {
 						this._notifyRowsCommitted({ rowsChanged: true });
 					}
@@ -1184,8 +1199,9 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		}
 	}
 
-	async clearFilteredRows() {
-		if (!this._filtered) return;
+	async clearFilteredRows(): Promise<boolean> {
+		if (!this._filtered) return !this._destroyed;
+		if (this._destroyed) return false;
 		this._filtered = false;
 		this._continuationEpoch += 1;
 		const epoch = this._continuationEpoch;
@@ -1218,7 +1234,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			this.target.setAttribute("loaded", "");
 			this.setEmptyRowVisibility();
 			this._notifyRowsCommitted({ rowsChanged: true });
-			return;
+			return true;
 		}
 
 		this._setContinuationRoute(null);
@@ -1235,57 +1251,88 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			this.loaded = true;
 			this.target.setAttribute("loaded", "");
 			this.setEmptyRowVisibility();
-			return;
+			this._notifyRowsCommitted({ rowsChanged: true });
+			return true;
 		}
 
-		const { request } = await import("../../shared/request.ts");
-		let nextLazyRoute: string | null = null;
-		while (route) {
-			const response: RequestResult | undefined = await request.get(route);
-			if (
-				this._filtered ||
-				!this.target.isConnected ||
-				epoch !== this._continuationEpoch
-			) {
-				return;
-			}
-			const html: Document | null = asDocument(response?.html);
-			if (!html) break;
-
-			const incomingRows = Array.from(
-				html.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
-			);
-			if (incomingRows.length) {
-				this.target.append(...incomingRows);
-			} else if (!this.target.querySelector("tr[lp-entity]")) {
-				const emptyRow = html.querySelector<HTMLTableRowElement>(
-					"tr[data-role='empty']",
-				);
-				if (emptyRow) this.target.append(emptyRow);
-			}
-
-			const continuation: HTMLTableRowElement | null =
-				html.querySelector<HTMLTableRowElement>("tr[lp-load]");
-			if (continuation?.dataset.lazy === "true") {
-				nextLazyRoute = continuation.dataset.route || null;
-				break;
-			}
-			route = continuation?.dataset.route || null;
-		}
-
-		if (
+		const plural = this._kindNoun(2);
+		const isStale = () =>
+			this._destroyed ||
 			this._filtered ||
 			!this.target.isConnected ||
-			epoch !== this._continuationEpoch
-		) {
-			return;
+			epoch !== this._continuationEpoch;
+		let nextLazyRoute: string | null = null;
+		let failedRoute: string | null = null;
+		let failedError: string | null = null;
+		try {
+			const { request } = await import("../../shared/request.ts");
+			if (isStale()) return false;
+			while (route) {
+				const response: RequestResult | undefined = await request.get(route);
+				if (isStale()) return false;
+				const html: Document | null = response?.ok
+					? asDocument(response.html)
+					: null;
+				if (!html) {
+					failedRoute = route;
+					failedError =
+						response?.error || `Could not load ${plural}. Try again.`;
+					break;
+				}
+
+				const incomingRows = Array.from(
+					html.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
+				);
+				if (incomingRows.length) {
+					this.target.append(...incomingRows);
+				} else if (!this.target.querySelector("tr[lp-entity]")) {
+					const emptyRow = html.querySelector<HTMLTableRowElement>(
+						"tr[data-role='empty']",
+					);
+					if (emptyRow) this.target.append(emptyRow);
+				}
+
+				const continuation: HTMLTableRowElement | null =
+					html.querySelector<HTMLTableRowElement>("tr[lp-load]");
+				if (continuation?.dataset.lazy === "true") {
+					nextLazyRoute = continuation.dataset.route || null;
+					break;
+				}
+				route = continuation?.dataset.route || null;
+			}
+		} catch (error) {
+			if (isStale()) return false;
+			failedRoute = route;
+			failedError = `Could not load ${plural}. Try again.`;
+			captureError(error);
+		}
+
+		if (isStale()) return false;
+		this.loading = false;
+		if (failedRoute) {
+			this._setContinuationRoute(failedRoute);
+			this._continuationError = failedError;
+			const hasRows = Boolean(this.target.querySelector("tr[lp-entity]"));
+			if (hasRows) {
+				this.loaded = true;
+				this.target.setAttribute("loaded", "");
+			} else {
+				this.loaded = false;
+				this.target.removeAttribute("loaded");
+			}
+			this._clearLoadingState();
+			this._syncRowCount();
+			this._syncContinuationBar();
+			this._syncBackToTop();
+			this._notifyRowsCommitted({ rowsChanged: true });
+			return false;
 		}
 		this._setContinuationRoute(nextLazyRoute);
-		this.loading = false;
 		this.loaded = true;
 		this.target.setAttribute("loaded", "");
 		this.setEmptyRowVisibility();
 		this._notifyRowsCommitted({ rowsChanged: true });
+		return true;
 	}
 
 	async prereconcile() {

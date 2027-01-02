@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field, replace
 import ast
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -18,7 +19,13 @@ from collections.abc import Iterable
 import yaml
 from yaml.nodes import MappingNode, ScalarNode
 
-from testing.utility import contract_common, icon_traceability, style_candidates, style_registry
+from testing.utility import (
+    contract_common,
+    icon_traceability,
+    style_candidates,
+    style_registry,
+    ui_contracts,
+)
 from testing.utility.artifacts import write_markdown_report
 from testing.utility.contract_common import (
     actionable_findings,
@@ -51,6 +58,21 @@ CSS_IMPORT_RE = re.compile(r"@import\s+(?:url\()?\s*(['\"])(?P<path>[^'\"]+)\1")
 CSS_SOURCE_RE = re.compile(r"@source\s+(['\"])(?P<path>[^'\"]+)\1")
 CSS_ENTRY_IMPORT_RE = re.compile(r"\bimport\s+(['\"])(?P<path>[^'\"]+\.css)\1")
 CSS_STYLE_OWNER_RE = re.compile(r"@style\s+(?P<ids>[A-Za-z0-9_.\s]+)")
+OKLCH_SCHEME_TOKEN_RE = re.compile(
+    r"(--[a-z0-9-]+-(?:light|dark)):\s*oklch\(\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s*\)"
+)
+WCAG_AA_TEXT_RATIO = 4.5
+CONTRAST_KIND_FAMILIES = (
+    "project",
+    "page",
+    "form",
+    "category",
+    "delete",
+    "task",
+    "user",
+    "note",
+    "file",
+)
 CSS_OWNERSHIP_KINDS = {
     "pipeline",
     "structural",
@@ -1097,6 +1119,95 @@ def _pipeline_inventory(
     )
 
 
+def _oklch_to_linear_srgb(lightness: float, chroma: float, hue_deg: float) -> tuple[float, float, float]:
+    hue = math.radians(hue_deg)
+    a = chroma * math.cos(hue)
+    b = chroma * math.sin(hue)
+    l_ = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    m_ = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3
+    s_ = (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3
+    return (
+        4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_,
+        -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_,
+        -0.0041960863 * l_ - 0.7034186147 * m_ + 1.7076147010 * s_,
+    )
+
+
+def _contrast_ratio(rgb1: tuple[float, float, float], rgb2: tuple[float, float, float]) -> float:
+    def _lum(rgb: tuple[float, float, float]) -> float:
+        r, g, b = (max(0.0, min(1.0, channel)) for channel in rgb)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    l1, l2 = _lum(rgb1), _lum(rgb2)
+    return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+
+
+def _oklch_contrast_issues(repo_root: Path) -> list[dict[str, str]]:
+    """Verify WCAG AA (>= 4.5:1) contrast for light/dark OKLCH semantic tokens."""
+    main_css_path = repo_root / "src/style/main.css"
+    if not main_css_path.is_file():
+        return []
+    text = main_css_path.read_text(encoding="utf-8")
+    tokens = {
+        match.group(1): _oklch_to_linear_srgb(
+            float(match.group(2)), float(match.group(3)), float(match.group(4))
+        )
+        for match in OKLCH_SCHEME_TOKEN_RE.finditer(text)
+    }
+    if not tokens:
+        return []
+    white = (1.0, 1.0, 1.0)
+    issues: list[dict[str, str]] = []
+    for mode in ("light", "dark"):
+        surface = tokens.get(f"--surface-{mode}")
+        base_bg = tokens.get(f"--base-bg-{mode}")
+        if surface is None or base_bg is None:
+            continue
+        pairs: list[tuple[str, tuple[float, float, float], str, tuple[float, float, float]]] = []
+        for step in ("medium", "default", "dark"):
+            fg = tokens.get(f"--base-{step}-{mode}")
+            if fg is None:
+                continue
+            pairs.append((f"--base-{step}-{mode}", fg, f"--surface-{mode}", surface))
+            if step == "medium":
+                pairs.append((f"--base-{step}-{mode}", fg, f"--base-bg-{mode}", base_bg))
+        for family in CONTRAST_KIND_FAMILIES:
+            bg = tokens.get(f"--{family}-bg-{mode}")
+            fg_default = tokens.get(f"--{family}-default-{mode}")
+            fg_dark = tokens.get(f"--{family}-dark-{mode}")
+            solid = tokens.get(f"--{family}-solid-{mode}")
+            solid_hover = tokens.get(f"--{family}-solid-hover-{mode}")
+            if fg_dark is not None:
+                pairs.append((f"--{family}-dark-{mode}", fg_dark, f"--surface-{mode}", surface))
+                pairs.append((f"--{family}-dark-{mode}", fg_dark, f"--base-bg-{mode}", base_bg))
+                if bg is not None:
+                    pairs.append((f"--{family}-dark-{mode}", fg_dark, f"--{family}-bg-{mode}", bg))
+            # Light-mode note-default is reserved for non-text accents/icons; text uses note-dark.
+            if fg_default is not None and not (family == "note" and mode == "light"):
+                pairs.append((f"--{family}-default-{mode}", fg_default, f"--surface-{mode}", surface))
+                if bg is not None:
+                    pairs.append((f"--{family}-default-{mode}", fg_default, f"--{family}-bg-{mode}", bg))
+            if solid is not None:
+                pairs.append(("white", white, f"--{family}-solid-{mode}", solid))
+            if solid_hover is not None:
+                pairs.append(("white", white, f"--{family}-solid-hover-{mode}", solid_hover))
+        for fg_name, fg_rgb, bg_name, bg_rgb in pairs:
+            ratio = _contrast_ratio(fg_rgb, bg_rgb)
+            if ratio < WCAG_AA_TEXT_RATIO:
+                issues.append(
+                    {
+                        "kind": "wcag-contrast-failure",
+                        "severity": "error",
+                        "location": "src/style/main.css",
+                        "message": (
+                            f"{fg_name} on {bg_name} has contrast {ratio:.2f}:1 "
+                            f"(minimum {WCAG_AA_TEXT_RATIO:.1f}:1)"
+                        ),
+                    }
+                )
+    return issues
+
+
 def _validate_compiled_candidates(
     repo_root: Path,
     pipeline: StylePipeline,
@@ -1539,6 +1650,8 @@ def build_manifest(
     ]
     inputs = _manifest_inputs(repo_root, styles_path, source_roots)
     pipeline = _pipeline_inventory(repo_root, styles_path)
+    pipeline.issues.extend(ui_contracts.check_semantic_color_and_kind_tokens(repo_root))
+    pipeline.issues.extend(_oklch_contrast_issues(repo_root))
     _validate_compiled_candidates(repo_root, pipeline, definitions)
     selectors = _selector_inventory(repo_root, pipeline.authored_stylesheets)
     issues = _registry_issues(styles, selectors)

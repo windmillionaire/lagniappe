@@ -208,7 +208,7 @@ def _delete_file_if_unreferenced(file):
 
 
 @tasks.route("<key>/files/<file_key>", methods=["DELETE"])
-@permission(Resource.TASK, Action.EDIT)
+@permission(Resource.TASK, Action.EDIT, expected=Entities.TASK)
 def delete_file(
     key: str, file_key: str, **kwargs: Unpack[EntityContext[models.Task]]
 ) -> ResponseReturnValue:

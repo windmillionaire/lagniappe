@@ -910,7 +910,10 @@ export default class Core extends ShellView {
 							paginate?(
 								direction: "previous" | "next",
 								route: string,
-								load: (url: string) => Promise<unknown>,
+								load: (
+									url: string,
+									options?: { signal?: AbortSignal },
+								) => Promise<unknown>,
 							): Promise<boolean>;
 					  })
 					| undefined;
@@ -918,7 +921,9 @@ export default class Core extends ShellView {
 				if (typeof loaded.paginate === "function") {
 					button.disabled = true;
 					try {
-						await loaded.paginate(control, route, (url) => request.get(url));
+						await loaded.paginate(control, route, (url, options) =>
+							request.get(url, null, options),
+						);
 					} finally {
 						if (button.isConnected) button.disabled = false;
 					}
@@ -1073,9 +1078,13 @@ export default class Core extends ShellView {
 	async load(
 		component: ViewComponent,
 		route?: string | URL | null,
+		options: { signal?: AbortSignal } = {},
 	): Promise<RequestResult | null> {
 		if (!route) return null;
-		const response = await request.get(route);
+		const { signal } = options;
+		if (signal?.aborted) return null;
+		const response = await request.get(route, null, signal ? { signal } : {});
+		if (signal?.aborted) return null;
 
 		if (!response || !this.successfulResponse(response, component)) return null;
 		// Ordinary rendering is authoritative and completely independent of

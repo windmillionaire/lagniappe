@@ -12,10 +12,13 @@ import re
 import shutil
 import signal
 import subprocess
+import threading
+import time
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 JS_HELPERS = Path("testing/utility/js")
 DEFAULT_MAX_WORKERS = 8
+_CANCEL_POLL_INTERVAL = 0.05
 _FILE_INVENTORIES: dict[tuple, dict] = {}
 
 
@@ -134,6 +137,10 @@ class JavaScriptLaunchError(Exception):
     """The operating system could not start the selected Node test process."""
 
 
+class JavaScriptCancelled(Exception):
+    """Execution was cancelled before the Node test process completed."""
+
+
 type CaseOutcome = dict | JavaScriptFailure | JavaScriptLaunchError
 
 
@@ -234,6 +241,20 @@ def interpret_file_results(
     return verified, fallback
 
 
+def _terminate_process_group(process: subprocess.Popen[str]) -> None:
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+            capture_output=True,
+            check=False,
+        )
+    else:
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+    with suppress(subprocess.TimeoutExpired):
+        process.communicate(timeout=5)
+
+
 def _run_node_command(
     path: Path,
     pattern: str,
@@ -241,7 +262,10 @@ def _run_node_command(
     timeout: float,
     case_timeout_ms: int | None = None,
     repo_root: Path = REPO_ROOT,
+    cancel_event: threading.Event | None = None,
 ) -> tuple[str, str, int]:
+    if cancel_event is not None and cancel_event.is_set():
+        raise JavaScriptCancelled(f"Cancelled Node run for {pattern} in {path}")
     command = [
         node_binary(),
         "--test",
@@ -266,6 +290,8 @@ def _run_node_command(
     )
     attempt = 1
     while True:
+        if cancel_event is not None and cancel_event.is_set():
+            raise JavaScriptCancelled(f"Cancelled Node run for {pattern} in {path}")
         try:
             process = subprocess.Popen(
                 command, cwd=repo_root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -282,24 +308,48 @@ def _run_node_command(
                 f"(attempt {attempt}): {error}"
             ) from error
     try:
-        stdout, stderr = process.communicate(timeout=timeout)
-    except BaseException:
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                capture_output=True,
-                check=False,
-            )
+        if cancel_event is None:
+            stdout, stderr = process.communicate(timeout=timeout)
         else:
-            with suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-        process.communicate()
+            deadline = time.monotonic() + timeout
+            while True:
+                if cancel_event.is_set():
+                    raise JavaScriptCancelled(
+                        f"Cancelled Node run for {pattern} in {path}"
+                    )
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                try:
+                    stdout, stderr = process.communicate(
+                        timeout=min(_CANCEL_POLL_INTERVAL, remaining)
+                    )
+                    break
+                except subprocess.TimeoutExpired as error:
+                    if cancel_event.is_set():
+                        raise JavaScriptCancelled(
+                            f"Cancelled Node run for {pattern} in {path}"
+                        ) from error
+                    if time.monotonic() >= deadline:
+                        raise subprocess.TimeoutExpired(
+                            command,
+                            timeout,
+                            output=error.output,
+                            stderr=error.stderr,
+                        ) from error
+    except BaseException:
+        _terminate_process_group(process)
         raise
     return stdout, stderr, process.returncode
 
 
 def run_case(
-    path: Path, name: str, *, timeout: float = 30, repo_root: Path = REPO_ROOT
+    path: Path,
+    name: str,
+    *,
+    timeout: float = 30,
+    repo_root: Path = REPO_ROOT,
+    cancel_event: threading.Event | None = None,
 ) -> dict:
     try:
         stdout, stderr, returncode = _run_node_command(
@@ -307,6 +357,7 @@ def run_case(
             f"^{re.escape(name)}$",
             timeout=timeout,
             repo_root=repo_root,
+            cancel_event=cancel_event,
         )
     except subprocess.TimeoutExpired as error:
         out = error.stdout.decode() if isinstance(error.stdout, bytes) else (error.stdout or "")
@@ -324,6 +375,7 @@ def run_file_cases(
     timeout: float | None = None,
     case_timeout: float = 30,
     repo_root: Path = REPO_ROOT,
+    cancel_event: threading.Event | None = None,
 ) -> dict[str, CaseOutcome]:
     """Run selected cases from one file in a single Node process with isolated fallback."""
     ordered = list(dict.fromkeys(names))
@@ -331,6 +383,9 @@ def run_file_cases(
         return {}
 
     outcomes: dict[str, CaseOutcome] = {}
+    if cancel_event is not None and cancel_event.is_set():
+        return outcomes
+
     batched = len(ordered) > 1 and batch_enabled()
     if not batched:
         fallback = ordered
@@ -348,7 +403,10 @@ def run_file_cases(
                 timeout=batch_timeout,
                 case_timeout_ms=int(case_timeout * 1000),
                 repo_root=repo_root,
+                cancel_event=cancel_event,
             )
+        except JavaScriptCancelled:
+            return outcomes
         except JavaScriptLaunchError as error:
             return dict.fromkeys(ordered, error)
         except subprocess.TimeoutExpired:
@@ -362,10 +420,18 @@ def run_file_cases(
         fallback = [name for name in ordered if name in fallback_set]
 
     for name in fallback:
+        if cancel_event is not None and cancel_event.is_set():
+            break
         try:
             outcomes[name] = run_case(
-                path, name, timeout=case_timeout, repo_root=repo_root
+                path,
+                name,
+                timeout=case_timeout,
+                repo_root=repo_root,
+                cancel_event=cancel_event,
             )
+        except JavaScriptCancelled:
+            break
         except (JavaScriptFailure, JavaScriptLaunchError) as failure:
             if batched and isinstance(failure, JavaScriptLaunchError):
                 failure.add_note(f"Isolated fallback from {len(ordered)} selected cases: {', '.join(ordered)}")

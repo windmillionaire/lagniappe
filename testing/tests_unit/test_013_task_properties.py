@@ -1213,3 +1213,550 @@ def test_combine_tasks_rejects_cross_page_assigned_or_linked_tasks():
     assert combine_tools._compatible(foreign, primary, page_a) is False
     assert combine_tools._compatible(primary, foreign, page_a) is False
     assert combine_tools._compatible(primary, sibling, page_a) is True
+
+
+@pytest.mark.unit
+def test_combine_tasks_commits_single_guarded_plan_preserving_reparented_files(
+    monkeypatch,
+):
+    from copy import deepcopy
+    from datetime import UTC, datetime
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.definitions import MutationEffectType
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.database import get as db_get
+    from lagniappe.core.tools.database import utility as db_util
+    from lagniappe.core.tools.forms import definitions as form_definitions
+    from lagniappe.core.tools.tasks import combine as combine_tools
+
+    def _key(kind: str, name: str, parent=None) -> Key:
+        return Key(kind, name, parent=parent, project="test-project")
+
+    page_row = DatastoreEntity(key=_key("instances", "page-a"))
+    page_row.update(type="page", name="Page A", hash="pagea")
+    page = Entities.PAGE(page_row)
+
+    model_row = DatastoreEntity(key=_key("models", "model-1"))
+    model_row.update(type="model", name="Model 1", hash="mod1")
+    model = Entities.MODEL_TASK(model_row)
+
+    main_row = DatastoreEntity(key=_key("instances", "t-main"))
+    main_row.update(
+        type="task",
+        name="Main",
+        hash="tmain",
+        page=page.key,
+        model=model.key,
+        modified=datetime(2026, 5, 2, tzinfo=UTC),
+        created=datetime(2026, 5, 1, tzinfo=UTC),
+    )
+    removed_row = DatastoreEntity(key=_key("instances", "t-old"))
+    removed_row.update(
+        type="task",
+        name="Old",
+        hash="told",
+        page=page.key,
+        model=model.key,
+        modified=datetime(2026, 5, 1, tzinfo=UTC),
+        created=datetime(2026, 5, 1, tzinfo=UTC),
+    )
+    hist_row = DatastoreEntity(key=_key("task_history", "h-1", parent=removed_row.key))
+    hist_row.update(
+        type="task_history",
+        name="Old History",
+        task=removed_row.key,
+        page=page.key,
+        completed_on=datetime(2026, 4, 1, tzinfo=UTC),
+        created=datetime(2026, 4, 1, tzinfo=UTC),
+    )
+    file_row = DatastoreEntity(key=_key("files", "f-1"))
+    file_row.update(
+        type="file",
+        name="Attachment",
+        hash="file1",
+        task=removed_row.key,
+        task_page=page.key,
+    )
+
+    main = Entities.TASK(deepcopy(main_row))
+    removed = Entities.TASK(deepcopy(removed_row))
+    old_history = Entities.TASK_HISTORY(deepcopy(hist_row))
+    owned_file = Entities.FILE(deepcopy(file_row))
+    for task in (main, removed):
+        task.properties.page.attach({page.key: page})
+        task.properties.model.attach({model.key: model})
+    old_history.properties.task.attach({removed.key: removed})
+    old_history.properties.page.attach({page.key: page})
+    owned_file.properties.task.attach({removed.key: removed})
+    owned_file.properties.task_page.attach({page.key: page})
+
+    by_key = {
+        page.key: page,
+        model.key: model,
+        main.key: main,
+        removed.key: removed,
+        old_history.key: old_history,
+        owned_file.key: owned_file,
+    }
+    by_str = {e.urlsafe_key: e for e in by_key.values()}
+    raw_by_key = {e.key: deepcopy(e.db) for e in by_key.values()}
+
+    class _Admin:
+        is_authenticated = True
+        is_admin = True
+
+        def has_permission(self, *_args, **_kwargs):
+            return True
+
+    def fake_fetch(*identifiers, request=None):
+        result = []
+        for ident in identifiers:
+            if isinstance(ident, str) and ident in by_str:
+                result.append(by_str[ident])
+            elif ident in by_key:
+                result.append(by_key[ident])
+            elif hasattr(ident, "key") and ident.key in by_key:
+                result.append(by_key[ident.key])
+        return result
+
+    def fake_fetch_one(identifier, request=None):
+        items = fake_fetch(identifier, request=request)
+        return items[0] if items else None
+
+    monkeypatch.setattr(Entities, "fetch", staticmethod(fake_fetch))
+    monkeypatch.setattr(Entities, "fetch_one", staticmethod(fake_fetch_one))
+    monkeypatch.setattr(
+        Entities,
+        "save",
+        staticmethod(lambda *_a, **_kw: pytest.fail("combine_tasks must not call Entities.save")),
+    )
+    monkeypatch.setattr(
+        Entities,
+        "delete",
+        staticmethod(lambda *_a, **_kw: pytest.fail("combine_tasks must not call Entities.delete")),
+    )
+    monkeypatch.setattr(combine_tools, "page_task_roots", lambda _p: [main, removed])
+    monkeypatch.setattr(db_get, "task_history", lambda t: [old_history.key] if t.key == removed.key else [])
+    monkeypatch.setattr(db_get, "tasks_history", lambda keys: [old_history.key] if removed.key in keys else [])
+    monkeypatch.setattr(db_get, "task_files", lambda k: [owned_file.key] if k == removed.key else [])
+    monkeypatch.setattr(db_get, "tasks_files", lambda keys: [owned_file.key] if removed.key in keys else [])
+    monkeypatch.setattr(db_get, "file_references", lambda _k: [])
+    monkeypatch.setattr(db_get, "entity", lambda k: deepcopy(raw_by_key.get(k)))
+    monkeypatch.setattr(db_get, "entities", lambda *keys: [deepcopy(raw_by_key[k]) for k in keys if k in raw_by_key])
+    monkeypatch.setattr(form_definitions.database_get, "entities", lambda *keys: [deepcopy(raw_by_key[k]) for k in keys if k in raw_by_key])
+    monkeypatch.setattr(
+        db_util,
+        "create_named_key",
+        lambda kind, name, parent=None: _key(kind, name, parent=getattr(parent, "key", parent)),
+    )
+
+    captured = {}
+
+    def fake_execute(plan, *, guards=None):
+        captured["plan"] = plan
+        captured["guards"] = list(guards or ())
+
+    monkeypatch.setattr(combine_tools, "execute_mutation", fake_execute)
+
+    result = combine_tools.combine_tasks(main, [removed.urlsafe_key], page, _Admin())
+    assert result.main.key == main.key
+    assert [t.key for t in result.removed] == [removed.key]
+    assert len(result.histories) == 2
+
+    plan = captured["plan"]
+    durable_writes = [
+        e for e in plan.effects if e.effect in {MutationEffectType.UPSERT, MutationEffectType.UNLINK}
+    ]
+    durable_deletes = [
+        e for e in plan.effects if e.effect is MutationEffectType.DELETE
+    ]
+    write_keys = [e.entity.key for e in durable_writes]
+    delete_keys = {e.entity.key for e in durable_deletes}
+
+    assert len(write_keys) == len(set(write_keys))
+    assert main.key in write_keys
+    assert owned_file.key in write_keys
+    assert owned_file.key not in delete_keys
+    assert owned_file.properties.task.key == main.key
+    assert all(h.key in write_keys for h in result.histories)
+    assert delete_keys == {removed.key, old_history.key}
+
+    guard_map = dict(captured["guards"])
+    assert set(guard_map) == {main.key, removed.key, old_history.key, owned_file.key}
+    assert all(isinstance(v, db_util.ExactEntityState) for v in guard_map.values())
+    assert guard_map[main.key].get("history") is None
+    assert guard_map[owned_file.key]["task"] == removed.key
+
+
+@pytest.mark.unit
+def test_overlapping_combine_tasks_aborts_with_conflict_and_preserves_migrated_state(
+    monkeypatch,
+):
+    from copy import deepcopy
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.exceptions import MutationConflict
+    from lagniappe.core.tools.database import get as db_get
+    from lagniappe.core.tools.database import utility as db_util
+    from lagniappe.core.tools.forms import definitions as form_definitions
+    from lagniappe.core.tools.tasks import combine as combine_tools
+
+    def _key(kind: str, name: str, parent=None) -> Key:
+        return Key(kind, name, parent=parent, project="test-project")
+
+    page_key = _key("instances", "page-a")
+    model_key = _key("models", "model-1")
+    key_a = _key("instances", "task-a")
+    key_b = _key("instances", "task-b")
+    key_c = _key("instances", "task-c")
+    file_c_key = _key("files", "file-c")
+
+    def _raw(key: Key, **fields):
+        row = DatastoreEntity(key=key)
+        row.update(fields)
+        return row
+
+    store: dict[Key, DatastoreEntity] = {
+        page_key: _raw(page_key, type="page", name="Page A", hash="pagea"),
+        model_key: _raw(model_key, type="model", name="Model 1", hash="mod1"),
+        key_a: _raw(
+            key_a,
+            type="task",
+            name="A",
+            hash="ta",
+            page=page_key,
+            model=model_key,
+            modified=datetime(2026, 5, 3, tzinfo=UTC),
+            created=datetime(2026, 5, 1, tzinfo=UTC),
+        ),
+        key_b: _raw(
+            key_b,
+            type="task",
+            name="B",
+            hash="tb",
+            page=page_key,
+            model=model_key,
+            modified=datetime(2026, 5, 2, tzinfo=UTC),
+            created=datetime(2026, 5, 1, tzinfo=UTC),
+        ),
+        key_c: _raw(
+            key_c,
+            type="task",
+            name="C",
+            hash="tc",
+            page=page_key,
+            model=model_key,
+            modified=datetime(2026, 5, 1, tzinfo=UTC),
+            created=datetime(2026, 5, 1, tzinfo=UTC),
+        ),
+        file_c_key: _raw(
+            file_c_key,
+            type="file",
+            name="File C",
+            hash="filec",
+            task=key_c,
+            task_page=page_key,
+        ),
+    }
+
+    class _Tx:
+        def __init__(self):
+            self.ops = []
+            self.mutations = []
+
+        def __enter__(self):
+            self.ops = []
+            self.mutations = []
+            return self
+
+        def __exit__(self, exc_type, *_args):
+            if exc_type is None:
+                for op, target in self.ops:
+                    if op == "put" and target.key is not None:
+                        store[target.key] = deepcopy(target)
+                    elif op == "delete":
+                        store.pop(target, None)
+            return False
+
+        def put(self, entity):
+            self.ops.append(("put", entity))
+            self.mutations.append(
+                SimpleNamespace(upsert=entity, update=None, property_mask=SimpleNamespace(paths=[]))
+            )
+
+        def delete(self, key):
+            self.ops.append(("delete", key))
+
+    class _DS:
+        def transaction(self):
+            return _Tx()
+
+        def entity(self, key):
+            return DatastoreEntity(key=key)
+
+        def key(self, *parts):
+            return Key(*parts, project="test-project")
+
+        def get(self, key, transaction=None):
+            return deepcopy(store.get(key))
+
+        def get_multi(self, keys, missing=None, transaction=None):
+            found = []
+            for key in keys:
+                if key in store:
+                    found.append(deepcopy(store[key]))
+                elif missing is not None:
+                    missing.append(DatastoreEntity(key=key))
+            return found
+
+    fake_data = SimpleNamespace(datastore=_DS())
+    monkeypatch.setattr(db_util, "DATA", fake_data)
+    monkeypatch.setattr(db_get, "DATA", fake_data)
+    monkeypatch.setattr(db_util, "update_site_fingerprints", lambda *_a: [])
+
+    class _Admin:
+        is_authenticated = True
+        is_admin = True
+
+        def has_permission(self, *_args, **_kwargs):
+            return True
+
+    def _hydrate(key: Key):
+        row = deepcopy(store.get(key))
+        if row is None:
+            return None
+        kind = row.get("type")
+        if kind == "page":
+            return Entities.PAGE(row)
+        if kind == "model":
+            return Entities.MODEL_TASK(row)
+        if kind == "task":
+            entity = Entities.TASK(row)
+            if page_key in store:
+                entity.properties.page.attach({page_key: Entities.PAGE(deepcopy(store[page_key]))})
+            if model_key in store:
+                entity.properties.model.attach({model_key: Entities.MODEL_TASK(deepcopy(store[model_key]))})
+            return entity
+        if kind == "file":
+            entity = Entities.FILE(row)
+            owner_key = row.get("task")
+            if owner_key in store:
+                entity.properties.task.attach({owner_key: _hydrate(owner_key)})
+            if page_key in store:
+                entity.properties.task_page.attach({page_key: Entities.PAGE(deepcopy(store[page_key]))})
+            return entity
+        if kind == "task_history":
+            return Entities.TASK_HISTORY(row)
+        return None
+
+    key_by_str = {
+        _hydrate(k).urlsafe_key: k for k in (key_a, key_b, key_c)
+    }
+
+    def fake_fetch(*identifiers, request=None):
+        found = []
+        for ident in identifiers:
+            if isinstance(ident, str):
+                target_key = key_by_str.get(ident)
+            elif hasattr(ident, "key"):
+                target_key = ident.key
+            else:
+                target_key = ident
+            if target_key is not None and (entity := _hydrate(target_key)) is not None:
+                found.append(entity)
+        return found
+
+    monkeypatch.setattr(Entities, "fetch", staticmethod(fake_fetch))
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        staticmethod(lambda ident, request=None: (fake_fetch(ident, request=request) or [None])[0]),
+    )
+    monkeypatch.setattr(combine_tools, "page_task_roots", lambda _p: fake_fetch(key_a, key_b, key_c))
+    monkeypatch.setattr(
+        db_get,
+        "task_history",
+        lambda t: [k for k, v in store.items() if v.get("type") == "task_history" and k.parent == t.key],
+    )
+    monkeypatch.setattr(
+        db_get,
+        "tasks_history",
+        lambda keys: [k for k, v in store.items() if v.get("type") == "task_history" and k.parent in keys],
+    )
+    monkeypatch.setattr(
+        db_get,
+        "task_files",
+        lambda k: [fk for fk, v in store.items() if v.get("type") == "file" and v.get("task") == k],
+    )
+    monkeypatch.setattr(
+        db_get,
+        "tasks_files",
+        lambda keys: [fk for fk, v in store.items() if v.get("type") == "file" and v.get("task") in keys],
+    )
+    monkeypatch.setattr(db_get, "file_references", lambda _k: [])
+    monkeypatch.setattr(db_get, "entity", lambda k: deepcopy(store.get(k)))
+    monkeypatch.setattr(db_get, "entities", lambda *keys: [deepcopy(store[k]) for k in keys if k in store])
+    monkeypatch.setattr(form_definitions.database_get, "entities", lambda *keys: [deepcopy(store[k]) for k in keys if k in store])
+    monkeypatch.setattr(
+        db_util,
+        "create_named_key",
+        lambda kind, name, parent=None: _key(kind, name, parent=getattr(parent, "key", parent)),
+    )
+    monkeypatch.setattr("lagniappe.core.mutations.executor.execute_post_commit", lambda _plan: ([], []))
+
+    cleaned = []
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.executor.cleanup_rejected_attempt",
+        lambda owner: cleaned.append(owner.key),
+    )
+
+    page = _hydrate(page_key)
+    task_a = _hydrate(key_a)
+    task_b = _hydrate(key_b)
+    task_c = _hydrate(key_c)
+    original_execute = combine_tools.execute_mutation
+    interleaved = {"done": False}
+
+    def interleave_execute(plan, *, guards=None):
+        if not interleaved["done"]:
+            interleaved["done"] = True
+            # Commit overlapping {B, C} before {A, B}'s guarded transaction executes.
+            bc_result = combine_tools.combine_tasks(task_b, [task_c.urlsafe_key], page, _Admin())
+            assert bc_result.main.key == key_b
+        return original_execute(plan, guards=guards)
+
+    monkeypatch.setattr(combine_tools, "execute_mutation", interleave_execute)
+
+    with pytest.raises(MutationConflict):
+        combine_tools.combine_tasks(task_a, [task_b.urlsafe_key], page, _Admin())
+
+    # {A, B} failed cleanly while {B, C}'s migrated history and reparented file remain intact.
+    assert key_a in store
+    assert key_b in store
+    assert key_c not in store
+    assert store[file_c_key]["task"] == key_b
+    b_histories = [v for k, v in store.items() if v.get("type") == "task_history" and k.parent == key_b]
+    assert len(b_histories) == 1
+    assert cleaned
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("rejection", ["unexpected_delete", "batch_limit"])
+def test_combine_tasks_rejects_racing_deletes_and_oversized_batches(
+    monkeypatch, rejection
+):
+    from copy import deepcopy
+    from datetime import UTC, datetime
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from google.cloud.datastore import Key
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.exceptions import MutationConflict
+    from lagniappe.core.tools.database import assets as db_assets
+    from lagniappe.core.tools.database import get as db_get
+    from lagniappe.core.tools.database import utility as db_util
+    from lagniappe.core.tools.forms import definitions as form_definitions
+    from lagniappe.core.tools.tasks import combine as combine_tools
+
+    def _key(kind: str, name: str, parent=None) -> Key:
+        return Key(kind, name, parent=parent, project="test-project")
+
+    page_row = DatastoreEntity(key=_key("instances", "page-a"))
+    page_row.update(type="page", name="Page A", hash="pagea")
+    page = Entities.PAGE(page_row)
+    main_row = DatastoreEntity(key=_key("instances", "t-main"))
+    main_row.update(
+        type="task",
+        name="Main",
+        hash="tmain",
+        page=page.key,
+        modified=datetime(2026, 5, 2, tzinfo=UTC),
+    )
+    old_row = DatastoreEntity(key=_key("instances", "t-old"))
+    old_row.update(
+        type="task",
+        name="Old",
+        hash="told",
+        page=page.key,
+        modified=datetime(2026, 5, 1, tzinfo=UTC),
+    )
+    racing_file_row = DatastoreEntity(key=_key("files", "f-race"))
+    racing_file_row.update(type="file", name="Late", hash="frace", task=old_row.key, task_page=page.key)
+
+    main = Entities.TASK(deepcopy(main_row))
+    old = Entities.TASK(deepcopy(old_row))
+    racing_file = Entities.FILE(deepcopy(racing_file_row))
+    for task in (main, old):
+        task.properties.page.attach({page.key: page})
+    racing_file.properties.task.attach({old.key: old})
+    racing_file.properties.task_page.attach({page.key: page})
+
+    by_key = {page.key: page, main.key: main, old.key: old, racing_file.key: racing_file}
+    by_str = {e.urlsafe_key: e for e in by_key.values()}
+    raw_by_key = {e.key: deepcopy(e.db) for e in by_key.values()}
+
+    class _Admin:
+        is_authenticated = True
+        is_admin = True
+
+        def has_permission(self, *_args, **_kwargs):
+            return True
+
+    def fake_fetch(*identifiers, request=None):
+        found = []
+        for ident in identifiers:
+            if isinstance(ident, str) and ident in by_str:
+                found.append(by_str[ident])
+            elif ident in by_key:
+                found.append(by_key[ident])
+            elif hasattr(ident, "key") and ident.key in by_key:
+                found.append(by_key[ident.key])
+        return found
+
+    file_calls = {"count": 0}
+
+    def fake_task_files(key):
+        file_calls["count"] += 1
+        if rejection == "unexpected_delete" and key == old.key and file_calls["count"] > 1:
+            return [racing_file.key]
+        return []
+
+    monkeypatch.setattr(Entities, "fetch", staticmethod(fake_fetch))
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        staticmethod(lambda ident, request=None: (fake_fetch(ident, request=request) or [None])[0]),
+    )
+    monkeypatch.setattr(combine_tools, "page_task_roots", lambda _p: [main, old])
+    monkeypatch.setattr(db_get, "task_history", lambda _t: [])
+    monkeypatch.setattr(db_get, "task_files", fake_task_files)
+    monkeypatch.setattr(db_get, "file_references", lambda _k: [])
+    monkeypatch.setattr(db_get, "entity", lambda k: deepcopy(raw_by_key.get(k)))
+    monkeypatch.setattr(db_get, "entities", lambda *keys: [deepcopy(raw_by_key[k]) for k in keys if k in raw_by_key])
+    monkeypatch.setattr(form_definitions.database_get, "entities", lambda *keys: [deepcopy(raw_by_key[k]) for k in keys if k in raw_by_key])
+    monkeypatch.setattr(
+        db_util,
+        "create_named_key",
+        lambda kind, name, parent=None: _key(kind, name, parent=getattr(parent, "key", parent)),
+    )
+    if rejection == "batch_limit":
+        monkeypatch.setattr(
+            db_util,
+            "plan_guarded_mutation_units",
+            lambda *_a, **_kw: [object(), object()],
+        )
+
+    cleaned = []
+    monkeypatch.setattr(db_assets, "cleanup_rejected_attempt", lambda owner: cleaned.append(owner.key))
+    monkeypatch.setattr(
+        combine_tools,
+        "execute_mutation",
+        lambda *_a, **_kw: pytest.fail("execute_mutation must not run"),
+    )
+
+    with pytest.raises(MutationConflict):
+        combine_tools.combine_tasks(main, [old.urlsafe_key], page, _Admin())
+    assert cleaned

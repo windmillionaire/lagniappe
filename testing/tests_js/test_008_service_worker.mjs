@@ -1998,6 +1998,112 @@ test("test_pdfjs_wasm_assets_match_static_cache_and_bust_on_deploy", () => {
 	assert.equal(context.isStatic("/pdfjs/wasm/openjpeg.js"), true);
 });
 
+test("test_is_static_excludes_dynamic_json_and_private_ico_assets", async () => {
+	const { context, fetchCalls, listeners, staticCache, responseCache } =
+		createServiceWorkerContext();
+	assert.equal(context.isStatic("/fonts/inter.woff2"), true);
+	assert.equal(context.isStatic("/images/logo.png"), true);
+	assert.equal(context.isStatic("/chunks/sync.js"), true);
+	assert.equal(context.isStatic("/pdfjs/worker.mjs"), true);
+	assert.equal(context.isStatic("/offline"), true);
+	assert.equal(context.isStatic("/l/speculation-rules.json"), true);
+	assert.equal(context.isStatic("/script.js"), true);
+	assert.equal(context.isStatic("/style.css"), true);
+	assert.equal(context.isStatic("/manifest.json"), true);
+	assert.equal(context.isStatic("/favicon.ico"), true);
+	assert.equal(context.isStatic("/third-party-licenses.txt"), true);
+
+	assert.equal(context.isStatic("/robots.txt"), false);
+	assert.equal(context.isStatic("/analytics/ai/operations/abc.json"), false);
+	assert.equal(context.isStatic("/assets/page-1/icon.ico"), false);
+	assert.equal(context.isStatic("/assets/page-1/export.json"), false);
+
+	// Verify fetch listener routes diagnostic JSON through handleCacheable (no static-cache write, respects no-store)
+	// and routes private .ico ImageAssets through asset-cache instead of static-cache.
+	const assetCache = {
+		entries: new Map(),
+		puts: 0,
+		async match(req) {
+			const url = typeof req === "string" ? req : req.url;
+			return this.entries.get(url);
+		},
+		async put(req, res) {
+			this.puts += 1;
+			const url = typeof req === "string" ? req : req.url;
+			this.entries.set(url, res);
+		},
+		async delete(req) {
+			const url = typeof req === "string" ? req : req.url;
+			return this.entries.delete(url);
+		},
+		async keys() {
+			return [...this.entries.keys()].map((url) => new Request(url));
+		},
+	};
+	const origOpen = context.caches.open;
+	context.caches.open = async (name) =>
+		name === "asset-cache" ? assetCache : origOpen(name);
+	context.fetch = async (req) => {
+		fetchCalls.push(req);
+		if (new URL(req.url).pathname.startsWith("/analytics/")) {
+			return new Response(JSON.stringify({ status: "running" }), {
+				status: 200,
+				headers: {
+					"Content-Type": "application/json",
+					"Cache-Control": "no-store",
+				},
+			});
+		}
+		return new Response("ico-bytes", {
+			status: 200,
+			headers: {
+				"Content-Type": "image/x-icon",
+				"Cache-Control": "private, no-cache",
+				ETag: '"ico-v1"',
+			},
+		});
+	};
+
+	const fetchHandler = listeners.get("fetch");
+	const dispatch = async (url) => {
+		let responded;
+		const waitUntil = [];
+		fetchHandler({
+			request: new Request(url),
+			preloadResponse: undefined,
+			respondWith: (p) => {
+				responded = p;
+			},
+			waitUntil: (p) => {
+				waitUntil.push(Promise.resolve(p));
+			},
+		});
+		const response = await responded;
+		await Promise.all(waitUntil);
+		return response;
+	};
+
+	const diagUrl = "https://example.test/analytics/ai/operations/abc.json";
+	const diagRes = await dispatch(diagUrl);
+	assert.equal(diagRes.status, 200);
+	assert.equal(staticCache.entries.has(diagUrl), false);
+	assert.equal(responseCache.entries.has(diagUrl), false);
+	assert.equal(assetCache.entries.has(diagUrl), false);
+
+	const icoUrl = "https://example.test/assets/page-1/icon.ico";
+	const icoRes = await dispatch(icoUrl);
+	assert.equal(icoRes.status, 200);
+	assert.equal(staticCache.entries.has(icoUrl), false);
+	assert.equal(responseCache.entries.has(icoUrl), false);
+	assert.equal(assetCache.entries.has(icoUrl), true);
+
+	// Private .ico asset is evicted from asset-cache on 403 revocation.
+	context.fetch = async () => new Response("forbidden", { status: 403 });
+	const deniedRes = await dispatch(icoUrl);
+	assert.equal(deniedRes.status, 403);
+	assert.equal(assetCache.entries.has(icoUrl), false);
+});
+
 test("test_activate_claims_before_bounded_precaching_and_cleans_obsolete_caches", async () => {
 	const { cacheNames, context, deletedCaches, listeners, staticCache, vm } =
 		createServiceWorkerContext();

@@ -810,6 +810,55 @@ def test_deferred_job_recovery_claim_is_compare_and_set(monkeypatch):
     assert recent["dispatch_state"] == "pending"
 
 
+def test_begin_deferred_job_dispatch_requires_unclaimed_queued_pending_job(monkeypatch):
+    now = datetime(2026, 7, 19, tzinfo=UTC)
+    entity = {
+        "status": "queued",
+        "status_revision": 1,
+        "dispatch_state": "pending",
+        "start_completed": False,
+    }
+    datastore = FakeDatastore(entity)
+    monkeypatch.setattr(deferred_database, "_deferred_job_key", lambda key: key)
+    monkeypatch.setattr(
+        deferred_database,
+        "DATA",
+        SimpleNamespace(datastore=datastore),
+    )
+
+    assert deferred_database.begin_deferred_job_dispatch("job", 1, now) is True
+    assert entity["start_completed"] is True
+    assert entity["dispatch_state"] == "dispatching"
+    assert entity["dispatched_at"] == now
+    assert entity["status_revision"] == 2
+
+    # Second call sees bumped revision and dispatching state.
+    assert deferred_database.begin_deferred_job_dispatch("job", 1, now) is False
+
+    for blocked in (
+        {"status": "cancelled", "dispatch_state": "pending", "status_revision": 1},
+        {"status": "superseded", "dispatch_state": "pending", "status_revision": 1},
+        {"status": "running", "dispatch_state": "pending", "status_revision": 1},
+        {"status": "queued", "dispatch_state": "dispatched", "status_revision": 1},
+        {"status": "queued", "dispatch_state": "pending", "status_revision": 2},
+        {
+            "status": "queued",
+            "dispatch_state": "pending",
+            "status_revision": 1,
+            "lease_token": "worker-lease",
+        },
+        {
+            "status": "queued",
+            "dispatch_state": "pending",
+            "status_revision": 1,
+            "lease_expires": now + timedelta(minutes=5),
+        },
+    ):
+        datastore.transaction_instance.entity = dict(blocked)
+        assert deferred_database.begin_deferred_job_dispatch("job", 1, now) is False
+        assert datastore.transaction_instance.entity == blocked
+
+
 def test_recovery_redispatches_committed_autofill_without_failing_it(monkeypatch):
     now = datetime(2026, 7, 19, tzinfo=UTC)
     entity = {

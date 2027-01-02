@@ -60,6 +60,8 @@ class Groups(RelatedEntityListMixin["UserGroup"], FilterMixin, ColumnMixin, DBPr
         for group in value:
             if not getattr(group, "key", None):
                 raise ValueError("Value must have a key")
+            if getattr(group, "entity_kind", None) not in {"group", "public_group"}:
+                raise ValueError("Value must be a user group")
 
         existing = [g.key for g in self._read_related_list()]
         new = [g.key for g in value]
@@ -72,6 +74,8 @@ class Groups(RelatedEntityListMixin["UserGroup"], FilterMixin, ColumnMixin, DBPr
     def add(self, value: UserGroup) -> bool | None:
         if not getattr(value, "key", None):
             raise ValueError("Value must have a key")
+        if getattr(value, "entity_kind", None) not in {"group", "public_group"}:
+            raise ValueError("Value must be a user group")
 
         if self.entity.is_public:
             existing_value = self._read_related_list()
@@ -136,10 +140,13 @@ class UserPage(RelatedEntityMixin["Page"], DBProperty["Page", "User"]):
     @value.setter
     def value(self, value: Page | None) -> None:
         page = value
+        existing_owner_key = page.db.get("user") if page is not None else None
+        if existing_owner_key is not None and existing_owner_key != self.entity.key:
+            raise ValueError("Selected page is already assigned to another user.")
         promoted_existing_page = bool(
             page is not None
             and getattr(page, "key", None) is not None
-            and not page.db.get("user")
+            and not existing_owner_key
         )
         user_model = self._user_model(page)
         if not page:

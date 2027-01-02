@@ -2,6 +2,7 @@ import { STYLES } from "../generated/styles.mjs";
 import { areEqual } from "../shared/utilities.ts";
 import {
 	BaseElement,
+	dispatchFieldChange,
 	type ElementRenderer,
 	type ElementSchema,
 } from "./base/baseElement.ts";
@@ -198,7 +199,10 @@ export class LinkElement extends BaseElement {
 		}
 		this.submission = null;
 		this.edit.querySelectorAll("input").forEach((input) => {
-			input.value = "";
+			if (input.value !== "") {
+				input.value = "";
+				dispatchFieldChange(input);
+			}
 		});
 	}
 }

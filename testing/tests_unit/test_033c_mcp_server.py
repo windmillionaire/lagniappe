@@ -309,7 +309,206 @@ def test_remote_attachment_uses_shared_upload_and_preserves_pending_failure(
         assert paths.count("/api/v1/plans/plan-1/uploads/finalize") == (
             0 if storage_failure else 1
         )
+        if not terminal and not storage_failure:
+            # Pre-upload summary contract is reused instead of fetched twice;
+            # only the post-finalization lifecycle context read runs afterward.
+            assert paths.count("/api/v1/plans/plan-1/contract") == 2
         assert not any(path.endswith("/submit") for path in paths)
+
+    asyncio.run(scenario())
+
+
+def test_hosted_upload_files_reuses_download_hashes_without_rehash(monkeypatch):
+    import socket
+    from lagniappe_mcp import files as mcp_files
+    from lagniappe_mcp.limits import CONTRACT_VERSION_MAX, MIN_UPLOAD_CHUNK_BYTES
+
+    async def scenario():
+        requests, revoked = [], set()
+        content = b"z" * (64 * 1024 + 512)
+        batch_id = "batch-bbbbbbbbbbbbbbbb"
+        session_url = (
+            "https://storage.googleapis.com/upload/storage/v1/b/bucket/o"
+            "?uploadType=resumable&upload_id=private-hash"
+        )
+        attachment = {
+            "download_url": "https://files.example.com/hashed.bin",
+            "file_id": "file-hash-1",
+            "file_name": "hashed.bin",
+            "mime_type": "application/octet-stream",
+        }
+        plan_url = CONFIG.audience + "/plans/plan-1"
+        finalized = False
+        capture_calls = 0
+
+        async def resolve(*_args, **_kwargs):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolve)
+
+        def client_factory(*, trust_env, follow_redirects):
+            return httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda _req: httpx.Response(200, content=content)
+                ),
+                trust_env=trust_env,
+                follow_redirects=follow_redirects,
+            )
+
+        real_download = hosted_files.download_attachment
+
+        async def fake_dns_download(item, directory, index, *, cap):
+            return await real_download(
+                item, directory, index, cap=cap, client_factory=client_factory
+            )
+
+        monkeypatch.setattr(hosted_files, "download_attachment", fake_dns_download)
+
+        original_capture = mcp_files._capture_descriptor_hashes
+
+        async def counting_capture(*args, **kwargs):
+            nonlocal capture_calls
+            capture_calls += 1
+            return await original_capture(*args, **kwargs)
+
+        monkeypatch.setattr(mcp_files, "_capture_descriptor_hashes", counting_capture)
+
+        def inventory():
+            return (
+                [
+                    {
+                        "ref": "hash:abcdefghijkl",
+                        "name": "hashed.bin",
+                        "filename": "hashed.bin",
+                        "mimetype": "application/octet-stream",
+                        "size": len(content),
+                    }
+                ]
+                if finalized
+                else []
+            )
+
+        def override(request):
+            nonlocal finalized
+            path = request.url.path
+            if path.endswith("/contract"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "contract_version": CONTRACT_VERSION_MAX,
+                        "current_date": "2026-09-05",
+                        "timezone": "UTC",
+                        "personal_page": {},
+                        "file_usage_schema": {"type": "array"},
+                        "proposal_schema": None,
+                        "schema_scope": "summary",
+                        "schema_actions": [],
+                        "schema_instructions": "Request schemas.",
+                        "permissions": {},
+                        "required_file_refs": [item["ref"] for item in inventory()],
+                        "file_checklist": [],
+                        "guidance_requirements": {},
+                        "uploads_supported": True,
+                        "workflow_rules": [],
+                        "reference_rules": [],
+                        "payload_sizes": {},
+                        "limits": {
+                            "max_files": 10,
+                            "max_file_bytes": len(content) + 1024,
+                            "max_total_file_bytes": len(content) + 1024,
+                        },
+                        "upload_inventory": {
+                            "status": "finalized",
+                            "authoritative": True,
+                            "count": len(inventory()),
+                            "files": inventory(),
+                        },
+                        "submission_format": {
+                            "method": "POST",
+                            "url": plan_url + "/submit",
+                            "contract_version": CONTRACT_VERSION_MAX,
+                            "body": {
+                                "contract_version": CONTRACT_VERSION_MAX,
+                                "proposal": {},
+                                "file_usage": [],
+                            },
+                            "rule": "Review first.",
+                        },
+                    },
+                )
+            if path.endswith("/uploads"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "plan_id": "plan-1",
+                        "upload_batch_id": batch_id,
+                        "uploads": [
+                            {
+                                "index": 0,
+                                "filename": "hashed.bin",
+                                "session_url": session_url,
+                                "chunk_size": MIN_UPLOAD_CHUNK_BYTES,
+                            }
+                        ],
+                    },
+                )
+            if path.endswith("/uploads/finalize"):
+                finalized = True
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "plan-1",
+                        "status": "draft",
+                        "name": "Hashed plan",
+                        "instructions": "Done.",
+                        "files": inventory(),
+                        "uploads_pending": False,
+                        "contract_version": CONTRACT_VERSION_MAX,
+                        "upload_batch_id": batch_id,
+                        "preview_url": CONFIG.issuer + "/tools/api-plan/abcdefghijkl",
+                        "review_url": CONFIG.issuer + "/tools/reports/abcdefghijkl",
+                        "status_url": plan_url,
+                        "submit_url": plan_url + "/submit",
+                        "contract_url": plan_url + "/contract",
+                    },
+                )
+
+        async def storage(request):
+            data = await request.aread()
+            assert data == content
+            return httpx.Response(200)
+
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(storage)
+        ) as storage_client:
+            app = hosted.create_app(
+                CONFIG,
+                adapter_factory=lambda token: _adapter(
+                    token,
+                    requests,
+                    revoked,
+                    override,
+                    proof="workload-proof",
+                    storage=storage_client,
+                ),
+            )
+            async with app.router.lifespan_context(app), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url=CONFIG.origin
+            ) as client:
+                response = await _rpc(
+                    client,
+                    "tools/call",
+                    params={
+                        "name": "upload_files",
+                        "arguments": {"plan_id": "plan-1", "files": [attachment]},
+                    },
+                )
+                assert response.status_code == 200
+                assert response.json()["result"]["isError"] is False, response.text
+
+        assert capture_calls == 0
+        paths = [path for _, path in requests]
+        assert paths.count("/api/v1/plans/plan-1/contract") == 2
 
     asyncio.run(scenario())
 
@@ -480,6 +679,97 @@ def test_hosted_configuration_and_public_discovery_are_exact():
             assert (
                 await _rpc(client, "ping", token="lgn_existing-key")
             ).status_code == 401
+
+    asyncio.run(scenario())
+
+
+def test_preflight_and_metadata_preserve_429_retry_after_and_403_status():
+    async def scenario():
+        requests, revoked = [], set()
+        me_response = None
+        tools_response = None
+
+        def override(request):
+            if request.url.path == "/api/v1/me" and me_response is not None:
+                return me_response
+            if request.url.path == "/api/v1/tools" and tools_response is not None:
+                return tools_response
+            return None
+
+        app = hosted.create_app(
+            CONFIG,
+            adapter_factory=lambda token: _adapter(token, requests, revoked, override),
+        )
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=CONFIG.origin
+        ) as client:
+            # 429 with out-of-range positive Retry-After is clamped to 300.
+            me_response = httpx.Response(
+                429,
+                headers={"Retry-After": "900"},
+                json={"error": {"code": "rate_limited", "message": "secret-upstream"}},
+            )
+            res = await _rpc(client, "ping")
+            assert res.status_code == 429
+            assert res.json() == {"error": "rate_limited"}
+            assert res.headers["retry-after"] == "300"
+            assert "secret-upstream" not in res.text
+
+            # 429 with invalid/non-numeric Retry-After omits the header.
+            me_response = httpx.Response(
+                429,
+                headers={"Retry-After": "not-a-number"},
+                json={"error": {"code": "rate_limited", "message": "secret-upstream"}},
+            )
+            res = await _rpc(client, "ping")
+            assert res.status_code == 429
+            assert res.json() == {"error": "rate_limited"}
+            assert "retry-after" not in res.headers
+
+            # 403 maps cleanly to HTTP 403 forbidden without reflecting upstream text.
+            me_response = httpx.Response(
+                403,
+                json={"error": {"code": "external_ai_disabled", "message": "secret-policy"}},
+            )
+            res = await _rpc(client, "ping")
+            assert res.status_code == 403
+            assert res.json() == {"error": "forbidden"}
+            assert "secret-policy" not in res.text
+
+            # 503 remains upstream_unavailable.
+            me_response = httpx.Response(
+                503,
+                headers={"Retry-After": "12"},
+                json={"error": {"code": "unavailable", "message": "secret-outage"}},
+            )
+            res = await _rpc(client, "ping")
+            assert res.status_code == 503
+            assert res.json() == {"error": "upstream_unavailable"}
+            assert "retry-after" not in res.headers
+
+            # chatgpt_metadata returns distinct fixed messages for 429 and 403.
+            me_response = None
+            tools_response = httpx.Response(
+                429,
+                headers={"Retry-After": "15"},
+                json={"error": {"code": "rate_limited", "message": "secret-upstream"}},
+            )
+            rate_limited = await _rpc(client, "tools/list")
+            assert rate_limited.status_code == 200
+            msg_429 = rate_limited.json()["error"]["message"]
+            assert msg_429 == "Too many requests. Try again shortly."
+            assert "secret-upstream" not in rate_limited.text
+
+            tools_response = httpx.Response(
+                403,
+                json={"error": {"code": "forbidden", "message": "secret-policy"}},
+            )
+            forbidden = await _rpc(client, "tools/list")
+            assert forbidden.status_code == 200
+            msg_403 = forbidden.json()["error"]["message"]
+            assert msg_403 == "Access to this Lagniappe resource is forbidden."
+            assert "secret-policy" not in forbidden.text
+            assert msg_429 != msg_403
 
     asyncio.run(scenario())
 
@@ -726,6 +1016,263 @@ def test_warm_cache_skips_actor_preflight_enforces_revocation_and_evicts_on_drif
                 params={"name": "get_entity", "arguments": {"hash": "hash:0123456789ab"}},
             )
             assert refreshed.status_code == 200
+            assert (TOKEN_A, "/api/v1/me") in requests
+            assert (TOKEN_A, "/api/v1/tools") in requests
+            assert (TOKEN_A, "/api/v1/tools/get_entity") in requests
+
+    asyncio.run(scenario())
+
+
+def test_warm_cache_handles_mixed_tiers_rollout_digests_and_output_validation_errors():
+    from lagniappe_mcp.limits import CONTRACT_VERSION_MAX
+
+    async def scenario():
+        requests, revoked = [], set()
+        async with _adapter(TOKEN_A, [], set()) as probe:
+            discovery, _, catalog_v1 = await probe.rest.startup()
+        catalog_v2 = {
+            **catalog_v1,
+            "tools": [
+                *catalog_v1["tools"],
+                {
+                    "name": "get_entities",
+                    "description": "Read multiple entities.",
+                    "input_schema": {
+                        "type": "object",
+                        "required": ["ids"],
+                        "properties": {
+                            "ids": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "additionalProperties": False,
+                    },
+                    "output_schema": {
+                        "type": "object",
+                        "required": ["results"],
+                        "properties": {
+                            "results": {"type": "array", "items": {"type": "object"}},
+                        },
+                        "additionalProperties": False,
+                    },
+                    "result_paths": {},
+                },
+            ],
+            "selected_count": 2,
+        }
+
+        def digest(doc):
+            wire = "\n".join(
+                json.dumps(part, sort_keys=True, separators=(",", ":"))
+                for part in (discovery, doc)
+            )
+            return sha256(wire.encode()).hexdigest()
+
+        current_catalog = catalog_v1
+        revision = digest(current_catalog)
+        bad_output = False
+        entity_digest_override = None
+
+        def receipt(plan_id="plan12345678"):
+            return {
+                "id": plan_id,
+                "status": "ready",
+                "preview_url": f"{CONFIG.issuer}/tools/api-plan/{plan_id}",
+                "review_url": f"{CONFIG.issuer}/tools/reports/{plan_id}",
+                "status_url": f"{CONFIG.issuer}/api/v1/plans/{plan_id}",
+                "contract_version": CONTRACT_VERSION_MAX,
+                "proposal_fingerprint": "f" * 64,
+                "execution": {"started": True},
+                "operation": {"id": "op-1", "status": "queued"},
+            }
+
+        def factory(token):
+            def upstream(request):
+                if request.url.path.endswith("/me"):
+                    actor = _actor(token)
+                    # TOKEN_A is standard; TOKEN_B can execute plans.
+                    actor["capabilities"]["execute_plan"] = token == TOKEN_B
+                    return httpx.Response(
+                        200, json=actor, headers={"X-Lagniappe-MCP-Metadata": revision}
+                    )
+                if request.url.path.endswith("/tools"):
+                    return httpx.Response(
+                        200,
+                        json=current_catalog,
+                        headers={"X-Lagniappe-MCP-Metadata": revision},
+                    )
+                if request.url.path.endswith("/tools/get_entity"):
+                    payload = (
+                        {"result": {"wrong_field": 1}}
+                        if bad_output
+                        else {"result": {"name": "Alice's record"}}
+                    )
+                    header_digest = entity_digest_override or revision
+                    return httpx.Response(
+                        200,
+                        json=payload,
+                        headers={"X-Lagniappe-MCP-Metadata": header_digest},
+                    )
+                if request.url.path.endswith("/plans/plan12345678/submit"):
+                    return httpx.Response(
+                        200,
+                        json=receipt(),
+                        headers={"X-Lagniappe-MCP-Metadata": revision},
+                    )
+                if request.url.path.endswith("/plans/plan12345678/artifacts"):
+                    return httpx.Response(
+                        200,
+                        json=receipt(),
+                        headers={"X-Lagniappe-MCP-Metadata": revision},
+                    )
+                if request.url.path.endswith("/plans/plan12345678/page-image"):
+                    return httpx.Response(
+                        200,
+                        json=receipt(),
+                        headers={"X-Lagniappe-MCP-Metadata": revision},
+                    )
+                return None
+
+            return _adapter(token, requests, revoked, upstream)
+
+        app = hosted.create_app(CONFIG, adapter_factory=factory)
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=CONFIG.origin,
+        ) as client:
+            # 1. Standard user warms entries[False] first.
+            listed = await _rpc(client, "tools/list", token=TOKEN_A)
+            assert listed.status_code == 200
+
+            # Privileged user's execute/operation_id calls on all 4 lifecycle tools
+            # force /api/v1/me preflight instead of hydrating entries[False].
+            execute_calls = (
+                (
+                    "submit_plan",
+                    {
+                        "plan_id": "plan12345678",
+                        "contract_version": CONTRACT_VERSION_MAX,
+                        "proposal": {"title": "Run"},
+                        "file_usage": [],
+                        "execute": True,
+                        "operation_id": "op-1",
+                    },
+                ),
+                (
+                    "create_artifact",
+                    {
+                        "plan_id": "plan12345678",
+                        "page": "hash:aabbccddeeff",
+                        "name": "Widget",
+                        "html": "<p>Hi</p>",
+                        "execute": True,
+                        "operation_id": "op-1",
+                    },
+                ),
+                (
+                    "update_artifact",
+                    {
+                        "plan_id": "plan12345678",
+                        "file": "hash:artifact1234",
+                        "html": "<p>Updated</p>",
+                        "execute": True,
+                        "operation_id": "op-1",
+                    },
+                ),
+                (
+                    "page_image",
+                    {
+                        "plan_id": "plan12345678",
+                        "operation": "add",
+                        "page": "hash:aabbccddeeff",
+                        "file": "hash:112233445566",
+                        "execute": True,
+                        "operation_id": "op-1",
+                    },
+                ),
+            )
+            for name, arguments in execute_calls:
+                requests.clear()
+                res = await _rpc(
+                    client,
+                    "tools/call",
+                    token=TOKEN_B,
+                    params={"name": name, "arguments": arguments},
+                )
+                assert res.status_code == 200
+                assert res.json()["result"]["isError"] is False, (name, res.text)
+                assert requests[0] == (TOKEN_B, "/api/v1/me")
+
+            # Non-execute lifecycle call still uses the warm-cache bypass.
+            requests.clear()
+            non_exec = await _rpc(
+                client,
+                "tools/call",
+                token=TOKEN_B,
+                params={
+                    "name": "submit_plan",
+                    "arguments": {
+                        "plan_id": "plan12345678",
+                        "contract_version": CONTRACT_VERSION_MAX,
+                        "proposal": {"title": "Review"},
+                        "file_usage": [],
+                    },
+                },
+            )
+            assert non_exec.status_code == 200
+            assert non_exec.json()["result"]["isError"] is False
+            assert requests == [(TOKEN_B, "/api/v1/plans/plan12345678/submit")]
+
+            # 2. Mixed-digest rollout: privileged user verifies catalog_v2 (D2),
+            # evicting entries[False] still holding catalog_v1 (D1).
+            current_catalog = catalog_v2
+            revision = digest(catalog_v2)
+            requests.clear()
+            refreshed_b = await _rpc(client, "tools/list", token=TOKEN_B)
+            assert refreshed_b.status_code == 200
+            assert any(
+                tool["name"] == "get_entities"
+                for tool in refreshed_b.json()["result"]["tools"]
+            )
+            # Warm read now serves D2 (get_entities exists) instead of stale D1.
+            requests.clear()
+            warm_read = await _rpc(
+                client,
+                "tools/call",
+                token=TOKEN_A,
+                params={"name": "get_entities", "arguments": {"ids": ["hash:0123456789ab"]}},
+            )
+            assert warm_read.status_code == 200
+            # Upstream mock returns 404 for get_entities, so we confirm it was NOT rejected
+            # locally as an unknown tool (which would have triggered a /api/v1/me fallback).
+            assert requests[0] == (TOKEN_A, "/api/v1/tools/get_entities")
+
+            # 3. 2xx response with new digest that fails output validation still evicts.
+            current_catalog = catalog_v1
+            revision = digest(catalog_v1)
+            await _rpc(client, "tools/list", token=TOKEN_A)
+            requests.clear()
+            bad_output = True
+            entity_digest_override = "d" * 64
+            failed_output = await _rpc(
+                client,
+                "tools/call",
+                token=TOKEN_A,
+                params={"name": "get_entity", "arguments": {"hash": "hash:0123456789ab"}},
+            )
+            assert failed_output.status_code == 200
+            assert failed_output.json()["result"]["isError"] is True
+            assert requests == [(TOKEN_A, "/api/v1/tools/get_entity")]
+
+            # Next call sees the evicted cache and preflights /api/v1/me + /api/v1/tools.
+            bad_output = False
+            entity_digest_override = None
+            requests.clear()
+            recovered = await _rpc(
+                client,
+                "tools/call",
+                token=TOKEN_A,
+                params={"name": "get_entity", "arguments": {"hash": "hash:0123456789ab"}},
+            )
+            assert recovered.status_code == 200
+            assert recovered.json()["result"]["isError"] is False
             assert (TOKEN_A, "/api/v1/me") in requests
             assert (TOKEN_A, "/api/v1/tools") in requests
             assert (TOKEN_A, "/api/v1/tools/get_entity") in requests

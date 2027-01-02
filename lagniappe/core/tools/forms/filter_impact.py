@@ -6,12 +6,19 @@ from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 import json
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
-from ...definitions import Action, Fetch
+from ...definitions import Action, Fetch, MutationOperation
 from ...entities import Entities
+from ...exceptions import MutationConflict
+from ...mutations import execute_mutation
+from ...mutations.base import MutationPlanBuilder
 from ..database import get as database_get
-from ..filters.contract import FilterContractError, parse_filter_request
+from ..filters.contract import (
+    FilterContractError,
+    parse_filter_request,
+    source_matches_id,
+)
 from .conversions import CHOICE, _columns, _options, field_kind
 
 if TYPE_CHECKING:
@@ -112,7 +119,6 @@ def evaluate_filter_for_schema(
         source_schema if source_schema is not None else (form.schema or [])
     )
     new_fields = _schema_field_map(target_schema)
-    form_hash = form.hash
 
     next_conditions: list[dict[str, object]] = []
     dropped_fields: list[str] = []
@@ -120,7 +126,7 @@ def evaluate_filter_for_schema(
     changed = False
 
     for cond in conditions:
-        if cond.get("source_id") != form_hash:
+        if not source_matches_id(form, cond.get("source_id")):
             next_conditions.append(cond)
             continue
 
@@ -265,52 +271,85 @@ def apply_saved_filter_cleanup(
     *,
     source_schema: Sequence[FieldDefinition],
     target_schema: Sequence[FieldDefinition],
+    max_attempts: int = 3,
 ) -> dict[str, int]:
     """Update or delete Saved Filters affected after a Form migration publishes."""
-    saved_filters = _load_referencing_filters(form)
-    if not saved_filters:
-        return {"updated": 0, "deleted": 0}
+    attempts = max(1, int(max_attempts))
+    for attempt in range(attempts):
+        saved_filters = _load_referencing_filters(form)
+        if not saved_filters:
+            return {"updated": 0, "deleted": 0}
 
-    updated: list[Filter] = []
-    deleted: list[Filter] = []
-    touched_parent_keys: dict[Key, Key] = {}
+        updated: list[Filter] = []
+        deleted: list[Filter] = []
+        guards: list[tuple[Key, Mapping[str, object] | None]] = []
+        touched_parent_keys: dict[Key, Key] = {}
 
-    for saved in saved_filters:
-        plan = evaluate_filter_for_schema(
-            saved,
-            form,
-            target_schema,
-            source_schema=source_schema,
+        for saved in saved_filters:
+            plan = evaluate_filter_for_schema(
+                saved,
+                form,
+                target_schema,
+                source_schema=source_schema,
+            )
+            if plan.action == "unchanged":
+                continue
+            if saved.key is not None:
+                guards.append((saved.key, {"definitions": saved.db.get("definitions")}))
+            parent_key = saved.properties.parent.key
+            if parent_key is not None:
+                touched_parent_keys[parent_key] = parent_key
+            if plan.action == "delete":
+                deleted.append(saved)
+            elif plan.action == "update" and plan.updated_contract is not None:
+                saved.db["definitions"] = json.dumps(plan.updated_contract)
+                saved._compiled_filters = {}
+                saved._definitions = None
+                saved._conditions = None
+                updated.append(saved)
+
+        if not updated and not deleted:
+            return {"updated": 0, "deleted": 0}
+
+        parents = [
+            parent
+            for parent in (
+                Entities.fetch(*touched_parent_keys.values(), request=Fetch.direct())
+                if touched_parent_keys
+                else []
+            )
+            if isinstance(parent, (Entities.CATEGORY, Entities.PROJECT))
+        ]
+        builder = MutationPlanBuilder(
+            MutationOperation.SAVE,
+            (*updated, *deleted, *parents),
+            registry=Entities,
         )
-        if plan.action == "unchanged":
+        for saved in updated:
+            builder.patch(
+                saved,
+                "definitions",
+                property_updates=("modified",),
+                refresh_cache=True,
+                reason="form-migration-filter-cleanup",
+            )
+        for saved in deleted:
+            builder.delete(saved, reason="form-migration-filter-cleanup")
+        for parent in parents:
+            builder.touch(
+                parent,
+                refresh_cache=True,
+                reason="form-migration-filter-cleanup",
+            )
+        try:
+            outcome = execute_mutation(builder.build(), guards=guards)
+        except MutationConflict:
+            if attempt + 1 >= attempts:
+                raise
             continue
-        parent_key = saved.properties.parent.key
-        if parent_key is not None:
-            touched_parent_keys[parent_key] = parent_key
-        if plan.action == "delete":
-            deleted.append(saved)
-        elif plan.action == "update" and plan.updated_contract is not None:
-            saved.db["definitions"] = json.dumps(plan.updated_contract)
-            saved._compiled_filters = {}
-            saved._definitions = None
-            saved._conditions = None
-            updated.append(saved)
-
-    if not updated and not deleted:
-        return {"updated": 0, "deleted": 0}
-
-    parents = [
-        parent
-        for parent in (
-            Entities.fetch(*touched_parent_keys.values(), request=Fetch.direct())
-            if touched_parent_keys
-            else []
-        )
-        if isinstance(parent, (Entities.CATEGORY, Entities.PROJECT))
-    ]
-    if deleted:
-        Entities.delete(*deleted)
-    to_save: list[Filter | Category | Project] = [*updated, *parents]
-    if to_save:
-        Entities.save(*cast("Sequence[Filter]", to_save))
-    return {"updated": len(updated), "deleted": len(deleted)}
+        if not outcome.post_commit_complete:
+            raise RuntimeError(
+                "Saved filters were updated; their display refresh needs retrying."
+            )
+        return {"updated": len(updated), "deleted": len(deleted)}
+    return {"updated": 0, "deleted": 0}

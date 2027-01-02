@@ -88,7 +88,9 @@ class AIReportAdapter(DeferredJobAdapter):
         }
         prior = (
             ExactEntityState(deepcopy(dict(report.db)))
-            if automation.active_report_key == report.urlsafe_key else None
+            if automation.active_report_key == report.urlsafe_key
+            or bool(spec.parameters.get("resume_existing"))
+            else None
         )
         report.deferred_job = _job_reference(job)
         automation.active_report_key = report.urlsafe_key

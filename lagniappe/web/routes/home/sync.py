@@ -24,7 +24,7 @@ from lagniappe.core.tools.document_updates import (
 from lagniappe.core.tools.mentions import service as mentions
 from lagniappe.core.tools.polling.forms import validate_sync_payload
 from lagniappe.web import responses
-from lagniappe.web.auth import authenticated_user, logged_in
+from lagniappe.web.auth import _is_local_identifier, authenticated_user, logged_in
 
 from . import internal
 
@@ -44,7 +44,13 @@ def _sync_context() -> dict[str, object]:
         # Authentication still precedes reporting a malformed sync payload.
         return {}
     g.sync_payload = payload
-    keys = tuple(dict.fromkeys(update["key"] for update in payload["updates"]))
+    keys = tuple(
+        dict.fromkeys(
+            update["key"]
+            for update in payload["updates"]
+            if _is_local_identifier(update["key"])
+        )
+    )
     if not keys:
         return {}
     return {"context_entity_keys": keys}
@@ -76,7 +82,12 @@ def sync() -> ResponseReturnValue:
     fetched_entities = (
         [prefetched[key] for key in keys if key in prefetched]
         if prefetched is not None
-        else list(Entities.fetch(*keys, request=Fetch.direct()))
+        else list(
+            Entities.fetch(
+                *(key for key in keys if _is_local_identifier(key)),
+                request=Fetch.direct(),
+            )
+        )
     )
     entities = {
         entity.urlsafe_key: entity

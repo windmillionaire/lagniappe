@@ -49,19 +49,21 @@ class Project(Entity, AssetMixin):
     def url(self) -> str:
         return url_for("projects.view", key=self.urlsafe_key)
 
-    def to_ai(self, user: FieldUser = None) -> dict[str, object]:
-        values = super().to_ai(user)
+    def to_ai(self, user: FieldUser = None, *, include_document: bool = True) -> dict[str, object]:
+        values = super().to_ai(user, include_document=include_document)
         values["is_public"] = bool(self.is_public)
         if self.is_public:
             from ..tools.site.public_documents import _canonical_public_target_url
 
             if public_url := _canonical_public_target_url(self):
                 values["public_url"] = public_url
-        from ..tools.ai.page_document import document_image_summaries
         from ..tools.ai.references import hash_reference
 
-        if images := document_image_summaries(self):
-            values["document_images"] = images
+        if include_document:
+            from ..tools.ai.page_document import document_image_summaries
+
+            if images := document_image_summaries(self):
+                values["document_images"] = images
         model_tasks_prop = self.properties.model_tasks
         if model_tasks_prop.is_set or not self._testing:
             values["model_tasks"] = [

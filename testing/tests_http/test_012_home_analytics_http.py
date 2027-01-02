@@ -456,6 +456,7 @@ def test_analytics_ai_operation_diagnostics_and_clear_all(
         f"/analytics/ai/operations/{execution_job_id}.json"
     )
     assert execution_resp.status_code == 200
+    assert "no-store" in execution_resp.headers.get("Cache-Control", "")
     execution_data = execution_resp.get_json()
     assert execution_data["operation"]["status"] == "succeeded"
     assert execution_data["ai_generations"] == []

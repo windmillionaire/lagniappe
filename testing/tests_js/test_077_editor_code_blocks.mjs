@@ -429,3 +429,96 @@ test("test_prompt_inline_code_decorations_and_mod_e_shortcut", async (t) => {
 		editor.destroy();
 	}
 });
+
+test("test_code_block_incremental_syntax_highlight_skips_untouched_blocks", async (t) => {
+	createBrowser(t, { url: "https://app.test/projects/p1" });
+	installDomStubs(t);
+	const { default: hljs } = await import("highlight.js/lib/core");
+	const highlighted = [];
+	const originalHighlight = hljs.highlight.bind(hljs);
+	t.mock.method(hljs, "highlight", (code, options) => {
+		highlighted.push({ code, language: options?.language });
+		return originalHighlight(code, options);
+	});
+	const { CustomCodeBlock, CODE_SYNTAX_PLUGIN_KEY } = await import(
+		"../../src/script/elements/editor/extensions/codeBlock.ts"
+	);
+	const { Editor } = await import("@tiptap/core");
+	const { StarterKit } = await import("@tiptap/starter-kit");
+
+	const host = document.body.appendChild(document.createElement("div"));
+	const editor = new Editor({
+		element: host,
+		injectCSS: false,
+		extensions: [StarterKit.configure({ codeBlock: false }), CustomCodeBlock],
+		content:
+			'<p>Intro</p><pre><code class="language-python">def one():\n    return 1</code></pre><pre><code class="language-javascript">const two = 2;</code></pre>',
+	});
+
+	try {
+		await flushMicrotasks(8);
+		assert.equal(highlighted.length, 2);
+		highlighted.length = 0;
+
+		// 1. Typing in a plain paragraph outside code blocks must not re-highlight any code block
+		//    and must keep existing decorations shifted accurately via mapping.
+		const before = CODE_SYNTAX_PLUGIN_KEY.getState(editor.state)?.find();
+		assert.ok(before && before.length > 0);
+		editor.view.dispatch(editor.state.tr.insertText("XYZ ", 1));
+		assert.deepEqual(highlighted, []);
+		const after = CODE_SYNTAX_PLUGIN_KEY.getState(editor.state)?.find();
+		assert.equal(after?.length, before.length);
+		assert.equal(after[0].from, before[0].from + 4);
+
+		// 2. Editing inside the first code block re-highlights only the first code block.
+		let firstCodePos = -1;
+		let secondCodePos = -1;
+		editor.state.doc.descendants((node, pos) => {
+			if (node.type.name === "codeBlock") {
+				if (firstCodePos === -1) firstCodePos = pos;
+				else secondCodePos = pos;
+			}
+		});
+		editor.view.dispatch(
+			editor.state.tr.insertText("# note\n", firstCodePos + 1),
+		);
+		assert.equal(highlighted.length, 1);
+		assert.equal(highlighted[0].language, "python");
+		highlighted.length = 0;
+
+		// 3. Changing language on the second code block re-highlights only that block.
+		secondCodePos = -1;
+		editor.state.doc.descendants((node, pos) => {
+			if (node.type.name === "codeBlock") secondCodePos = pos;
+		});
+		const secondNode = editor.state.doc.nodeAt(secondCodePos);
+		editor.view.dispatch(
+			editor.state.tr.setNodeMarkup(secondCodePos, undefined, {
+				...secondNode.attrs,
+				language: "typescript",
+			}),
+		);
+		assert.equal(highlighted.length, 1);
+		assert.equal(highlighted[0].language, "typescript");
+		highlighted.length = 0;
+
+		// 4. Converting a code block back to a paragraph clears its stale highlight decorations.
+		const refreshedSecond = editor.state.doc.nodeAt(secondCodePos);
+		editor.view.dispatch(
+			editor.state.tr.setNodeMarkup(
+				secondCodePos,
+				editor.state.schema.nodes.paragraph,
+				{},
+			),
+		);
+		assert.equal(highlighted.length, 0);
+		assert.ok(refreshedSecond);
+		const remaining = CODE_SYNTAX_PLUGIN_KEY.getState(editor.state)?.find(
+			secondCodePos,
+			secondCodePos + editor.state.doc.nodeAt(secondCodePos).nodeSize,
+		);
+		assert.deepEqual(remaining, []);
+	} finally {
+		editor.destroy();
+	}
+});

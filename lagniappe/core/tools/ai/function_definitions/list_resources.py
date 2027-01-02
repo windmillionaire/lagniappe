@@ -1,12 +1,11 @@
 """Function declaration and handler for listing workspace model resources."""
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, TypedDict, cast
 
 if TYPE_CHECKING:
     from lagniappe.core.entities.user import User
 
-import json
 from collections import defaultdict
 from datetime import timedelta
 
@@ -19,9 +18,12 @@ from lagniappe.core.tools.cache.core import cache as redis_cache
 from lagniappe.core.tools.cache.keys import Keys
 from ..references import hash_reference, personal_page_reference
 from ..task_lists import user_cache_key_id
+from .my_tasks import read_cached_json, read_channel_revisions, write_cached_json
 
 
 RESOURCE_CACHE_TTL = int(timedelta(minutes=5).total_seconds())
+RESOURCE_CACHE_SCHEMA_VERSION = 1
+RESOURCE_CACHE_CHANNELS = ("categories", "projects", "pages", "forms", "users")
 
 
 LIST_WORKSPACE_RESOURCES = types.FunctionDeclaration(
@@ -56,19 +58,44 @@ LIST_WORKSPACE_RESOURCES = types.FunctionDeclaration(
 )
 
 
+def _read_resource_channel_revisions() -> tuple[str, ...] | None:
+    return read_channel_revisions(RESOURCE_CACHE_CHANNELS)
+
+
 def execute_list_workspace_resources(args: Mapping[str, object], user: User) -> Mapping[str, object]:
-    """Return a cached, permission-filtered inventory of model resources."""
+    """Return a revision-checked, permission-filtered inventory of model resources."""
+    revisions_before = _read_resource_channel_revisions()
     cache_key = _resource_cache_key(user)
-    cached = redis_cache.get(cache_key)
-    if cached:
-        inventory = json.loads(cached)
+    cached = (
+        read_cached_json(cache_key, cache_client=redis_cache)
+        if revisions_before is not None
+        else None
+    )
+    cached_inventory = cached.get("inventory") if cached is not None else None
+    if (
+        revisions_before is not None
+        and cached is not None
+        and cached.get("schema_version") == RESOURCE_CACHE_SCHEMA_VERSION
+        and cached.get("revisions") == list(revisions_before)
+        and isinstance(cached_inventory, dict)
+    ):
+        inventory = cast("WorkspaceResourceInventory", cached_inventory)
     else:
         inventory = build_workspace_resource_inventory(user)
-        redis_cache.redis.set(
-            cache_key,
-            json.dumps(inventory, default=str),
-            ex=RESOURCE_CACHE_TTL,
-        )
+        if (
+            revisions_before is not None
+            and _read_resource_channel_revisions() == revisions_before
+        ):
+            write_cached_json(
+                cache_key,
+                {
+                    "schema_version": RESOURCE_CACHE_SCHEMA_VERSION,
+                    "revisions": list(revisions_before),
+                    "inventory": inventory,
+                },
+                ttl=RESOURCE_CACHE_TTL,
+                cache_client=redis_cache,
+            )
     if args.get("category_id") or args.get("project_id"):
         selected = {
             "personal_page": inventory["personal_page"],

@@ -357,16 +357,38 @@ class FakeTransaction:
 class FakeDatastore:
     def __init__(self, entity):
         self.transaction_instance = FakeTransaction(entity)
+        self.records = {}
 
     def transaction(self):
         return self.transaction_instance
 
-    def get(self, _key, transaction=None):
-        assert transaction is self.transaction_instance
-        return deepcopy(self.transaction_instance.entity)
+    def get(self, key, transaction=None):
+        if transaction is not None:
+            assert transaction is self.transaction_instance
+        if key == "ingress" or key == getattr(self.transaction_instance.entity, "key", None):
+            return deepcopy(self.transaction_instance.entity)
+        return deepcopy(self.records.get(key))
+
+    def get_multi(self, keys, missing=None, transaction=None):
+        from google.cloud.datastore import Entity as DatastoreEntity
+
+        if transaction is not None:
+            assert transaction is self.transaction_instance
+        found = []
+        for key in keys:
+            row = self.get(key, transaction=transaction)
+            if row is None:
+                if missing is not None:
+                    missing.append(DatastoreEntity(key=key))
+            else:
+                found.append(row)
+        return found
 
 
 def _database(monkeypatch, execution):
+    from lagniappe.core.tools.database import get as database_get
+    from lagniappe.core.tools.database import utility as database_utility
+
     entity = {
         "type": "ingress",
         "ingress_format": 1,
@@ -374,11 +396,10 @@ def _database(monkeypatch, execution):
         "execution": json.dumps(execution),
     }
     datastore = FakeDatastore(entity)
-    monkeypatch.setattr(
-        database_ingress,
-        "DATA",
-        SimpleNamespace(datastore=datastore),
-    )
+    fake_data = SimpleNamespace(datastore=datastore)
+    monkeypatch.setattr(database_ingress, "DATA", fake_data)
+    monkeypatch.setattr(database_get, "DATA", fake_data)
+    monkeypatch.setattr(database_utility, "DATA", fake_data)
     monkeypatch.setattr(database_ingress, "_ingress_key", lambda _value: "ingress")
     monkeypatch.setattr(
         database_ingress,
@@ -447,7 +468,7 @@ def stored_import(monkeypatch):
         lambda self, row: IngressMutationPlan(self.row_index, str(self.row_index), row),
     )
     return SimpleNamespace(
-        worker=worker, transaction=transaction, objects=objects,
+        worker=worker, transaction=transaction, datastore=database, objects=objects,
         uploads=uploads, reads=reads, retired=retired,
     )
 
@@ -1324,3 +1345,188 @@ def test_combine_history_appends_to_existing_open_task_and_safe_delete(monkeypat
     assert all(isinstance(e, Entities.TASK_HISTORY) for e in deleted_entities)
     assert existing_task not in deleted_entities
     assert ingress_entity.results == []
+
+
+def test_ingress_commit_rejects_active_form_migration_and_cleans_temp_attrs(
+    stored_import, monkeypatch,
+):
+    from google.cloud import datastore
+    from lagniappe.core.exceptions import ValidationError
+
+    store = stored_import
+    form_key = datastore.Key("models", "migrating-form", project="test")
+    page_key = datastore.Key("instances", "page-1", project="test")
+    persisted_form = datastore.Entity(key=form_key)
+    persisted_form.update(
+        type="form",
+        hash="form1",
+        name="Survey",
+        generation=1,
+        pending_form_change=json.dumps({"id": "chg-1", "phase": "applying"}),
+    )
+    store.datastore.records[form_key] = persisted_form
+
+    planned_page = {}
+
+    def plan(planner, row):
+        raw = datastore.Entity(key=page_key)
+        raw.update(
+            type="page",
+            hash="page1",
+            name="Garden",
+            form=form_key,
+            generation=1,
+            submission=json.dumps({"field": "value"}),
+        )
+        page = Entities.PAGE(raw)
+        page._mutation_persisted_row = None
+        page._completion_persisted_row = None
+        page._completion_persisted_forms = {form_key: persisted_form}
+        planned_page["entity"] = page
+        return IngressMutationPlan(planner.row_index, "row:0", row, (page,))
+
+    monkeypatch.setattr(ingress_tools.IngressMutationPlanner, "plan", plan)
+    rows = [{"row": "first"}]
+    worker = store.worker(rows)
+
+    with pytest.raises(ValidationError, match="being updated"):
+        worker.run_batch()
+
+    page = planned_page["entity"]
+    assert not hasattr(page, "_mutation_persisted_row")
+    assert not hasattr(page, "_completion_persisted_row")
+    assert not hasattr(page, "_completion_persisted_forms")
+    assert worker.cursor == 0
+    assert worker.run_status == "failed"
+    assert not store.objects
+    assert not any(e.get("type") == "page" for e in store.transaction.saved)
+    assert json.loads(store.transaction.entity["execution"])["cursor"] == 0
+
+
+@pytest.mark.parametrize("race_kind", ["form_generation", "completed_task_edit"])
+def test_ingress_commit_checks_guards_in_transaction_and_discards_block(
+    stored_import, monkeypatch, race_kind,
+):
+    from google.cloud import datastore
+    from lagniappe.core.exceptions import MutationConflict
+    from lagniappe.core.tools.database import assets
+    from lagniappe.core.tools.forms import definitions as form_definitions
+
+    store = stored_import
+    form_key = datastore.Key("models", "task-form", project="test")
+    page_key = datastore.Key("instances", "page-1", project="test")
+    task_key = datastore.Key("instances", "grouped-task", project="test")
+
+    persisted_form = datastore.Entity(key=form_key)
+    persisted_form.update(type="form", hash="f1", name="Daily", generation=1)
+    persisted_page = datastore.Entity(key=page_key)
+    persisted_page.update(type="page", hash="p1", name="Maya")
+    persisted_task = datastore.Entity(key=task_key)
+    persisted_task.update(
+        type="task",
+        hash="t1",
+        name="Daily Routine",
+        page=page_key,
+        form=form_key,
+        generation=1,
+        completed=False,
+        submission=json.dumps({"sleep": 7}),
+    )
+    store.datastore.records[form_key] = persisted_form
+    store.datastore.records[page_key] = persisted_page
+    store.datastore.records[task_key] = persisted_task
+
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        lambda ident, **_kw: (
+            Entities.TASK(deepcopy(store.datastore.records[ident]))
+            if ident == task_key
+            else ident
+        ),
+    )
+    monkeypatch.setattr(
+        form_definitions.database_get,
+        "entities",
+        lambda *keys: [
+            deepcopy(store.datastore.records[k])
+            for k in keys
+            if k in store.datastore.records
+        ],
+    )
+
+    discarded_attempts = []
+    monkeypatch.setattr(
+        assets,
+        "delete_file_generation",
+        lambda path, visibility, generation: (
+            discarded_attempts.append((path, generation))
+            or store.objects.pop(path, None) is not None
+        ),
+    )
+
+    planned_task = {}
+
+    def plan(planner, row):
+        form = Entities.FORM(deepcopy(persisted_form))
+        page = Entities.PAGE(deepcopy(persisted_page))
+        task = Entities.TASK(deepcopy(persisted_task))
+        task.properties.form.attach({form_key: form})
+        task.properties.page.attach({page_key: page})
+        task._form_attempt_assets = [
+            {"path": "attempt/file.png", "visibility": "private", "generation": "99"}
+        ]
+        if race_kind == "completed_task_edit":
+            task.db["submission"] = json.dumps({"sleep": 8})
+        planned_task["entity"] = task
+        return IngressMutationPlan(planner.row_index, "row:0", row, (task,))
+
+    monkeypatch.setattr(ingress_tools.IngressMutationPlanner, "plan", plan)
+
+    original_commit_row = database_ingress.commit_ingress_row
+
+    def racing_commit(*args, **kwargs):
+        if race_kind == "form_generation":
+            store.datastore.records[form_key]["generation"] = 2
+        else:
+            store.datastore.records[task_key]["completed"] = True
+            store.datastore.records[task_key]["submission"] = json.dumps({"sleep": 9})
+        return original_commit_row(*args, **kwargs)
+
+    monkeypatch.setattr(database_ingress, "commit_ingress_row", racing_commit)
+
+    worker = store.worker([{"row": "entry"}])
+    with pytest.raises(MutationConflict):
+        worker.run_batch()
+
+    assert worker.cursor == 0
+    assert worker.run_status == "failed"
+    assert not store.objects
+    assert ("attempt/file.png", "99") in discarded_attempts
+    assert not hasattr(planned_task["entity"], "_mutation_persisted_row")
+    assert json.loads(store.transaction.entity["execution"])["cursor"] == 0
+    assert not any(e.get("type") == "task" for e in store.transaction.saved)
+
+
+def test_ingress_run_batch_discards_block_on_conflict_even_if_cursor_advanced(
+    stored_import, monkeypatch,
+):
+    from lagniappe.core.exceptions import MutationConflict
+
+    store = stored_import
+
+    def conflict_commit(*_args, **_kwargs):
+        # Simulate another worker advancing the cursor before fail_run reads it.
+        store.transaction.entity["execution"] = json.dumps(
+            {"cursor": 1, "status": "queued", "total_rows": 1}
+        )
+        raise MutationConflict("Saved state changed while saving; reload and retry.")
+
+    monkeypatch.setattr(database_ingress, "commit_ingress_row", conflict_commit)
+    worker = store.worker([{"row": "entry"}])
+
+    with pytest.raises(MutationConflict):
+        worker.run_batch()
+
+    assert worker.cursor == 1
+    assert not store.objects

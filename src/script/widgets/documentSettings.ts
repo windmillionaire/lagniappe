@@ -259,7 +259,7 @@ export class DocumentSettings extends FormWidget {
 			analyticsLink.href = analyticsUrl;
 			analyticsLink.title = "View in Analytics";
 			analyticsLink.className =
-				"action-button inline-flex min-h-9 items-center gap-1.5 rounded-md border border-base-light/70 bg-surface px-3 py-1.5 text-sm font-semibold text-base-dark hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default";
+				"action-button-secondary inline-flex min-h-9 items-center gap-1.5 rounded-md bg-surface px-3 py-1.5 text-sm font-semibold text-kind-default shadow-xs";
 			const analyticsIcon = document.createElement("span");
 			setIcon(analyticsIcon, "analytics", "icon-sm");
 			const analyticsLabel = document.createElement("span");
@@ -273,7 +273,7 @@ export class DocumentSettings extends FormWidget {
 		copyButton.dataset.role = "copy-public-link";
 		copyButton.dataset.kind = this.kind;
 		copyButton.className =
-			"action-button inline-flex min-h-9 items-center gap-1.5 rounded-md border border-base-light/70 bg-surface px-3 py-1.5 text-sm font-semibold text-base-dark hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default";
+			"action-button-secondary inline-flex min-h-9 items-center gap-1.5 rounded-md bg-surface px-3 py-1.5 text-sm font-semibold text-kind-default shadow-xs";
 		const copyIcon = document.createElement("span");
 		setIcon(copyIcon, "copy", "icon-sm");
 		const copyLabel = document.createElement("span");

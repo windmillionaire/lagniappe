@@ -445,7 +445,7 @@ def test_file_migration_normalizes_history_and_preserves_conflicts():
 
 def test_restrictions_migration_only_persists_local_sources():
     from testing.tests_unit.test_018b_database_migrations import _Datastore, _entity
-    group = _entity(KINDS.users.value, "group", {"type": "group", "hash": "group"})
+    group = _entity(KINDS.models.value, "group", {"type": "group", "hash": "group"})
     form = _entity(KINDS.models.value, "form", {"type": "form", "groups": [group.key]})
     inherited = _entity(KINDS.instances.value, "page", {"type": "page", "form": form.key})
     owner = _entity(KINDS.instances.value, "owner", {"type": "page", "restricted_to": ["owner"], "groups": [group.key]})

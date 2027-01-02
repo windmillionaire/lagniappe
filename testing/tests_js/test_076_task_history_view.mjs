@@ -423,20 +423,27 @@ test("test_task_history_view_windowed_paging_full_window_aggregation_and_filters
 			"185",
 		);
 
-		// Quick search narrows to "Great" rows (indices 0, 3, 6, ..., 30 -> 11 rows)
+		// Quick search is debounced and narrows to "Great" rows (indices 0, 3, 6, ..., 30 -> 11 rows)
 		const search = document.querySelector("input[data-role='history-search']");
 		search.value = "Great";
 		search.dispatchEvent(new Event("input", { bubbles: true }));
+		assert.equal(
+			view.getActiveWindowState().rows.length,
+			31,
+			"search input should be debounced rather than filtering synchronously",
+		);
+		await new Promise((resolve) => setTimeout(resolve, 160));
 		assert.equal(view.getActiveWindowState().rows.length, 11);
 		assert.equal(
 			view._tableAggregation.getResult("f_weight")?.formatted,
 			"185",
 		);
 
-		// Clearing search & switching back to All restores 60 rows; Next page shows 51-60
+		// Clearing search & switching back to All cancels any pending debounce and restores 60 rows; Next page shows 51-60
 		search.value = "";
 		search.dispatchEvent(new Event("input", { bubbles: true }));
 		document.querySelector("button[data-period='all']").click();
+		assert.equal(view._searchDebounceTimer, null);
 		assert.equal(view.getActiveWindowState().rows.length, 60);
 		document.querySelector("button[data-role='history-next-page']").click();
 		assert.equal(
@@ -495,4 +502,70 @@ test("test_task_history_view_windowed_paging_full_window_aggregation_and_filters
 		null,
 		"Back-to-top button should be removed on destroy",
 	);
+});
+
+test("test_task_history_search_coalesces_keystrokes_caches_rows_and_clears_timer_on_destroy", async (t) => {
+	createBrowser(t, {
+		url: "https://lagniappe.test/tasks/task-1/history/view",
+		html: historyViewHtml(),
+	});
+
+	const payload = buildPayload(30);
+	const { request } = await import("../../src/script/shared/request.ts");
+	const originalGet = request.get;
+	request.get = async (route) => {
+		if (route === "/tasks/task-1/history/data") return payload;
+		return { schema: [], submission: {}, html_fields: {} };
+	};
+	t.after(() => {
+		request.get = originalGet;
+	});
+
+	const { default: TaskHistoryView } = await import(
+		"../../src/script/views/taskHistory.ts"
+	);
+	const root = document.querySelector("[lp-view]");
+	const view = new TaskHistoryView(root);
+	await view.init();
+
+	let renders = 0;
+	const originalApply = view._applyFiltersAndRender.bind(view);
+	view._applyFiltersAndRender = () => {
+		renders += 1;
+		return originalApply();
+	};
+
+	const cached = view._searchIndex.get(payload.rows[0]);
+	assert.ok(cached?.includes("great"));
+	assert.ok(cached?.includes("current"));
+	assert.ok(!cached?.includes("ownergreat"), "fields should stay separated");
+
+	const search = document.querySelector("input[data-role='history-search']");
+	search.value = "g";
+	search.dispatchEvent(new Event("input", { bubbles: true }));
+	search.value = "gr";
+	search.dispatchEvent(new Event("input", { bubbles: true }));
+	search.value = "great";
+	search.dispatchEvent(new Event("input", { bubbles: true }));
+
+	assert.equal(renders, 0, "rapid keystrokes should coalesce before debounce");
+	await new Promise((resolve) => setTimeout(resolve, 160));
+	assert.equal(renders, 1, "coalesced keystrokes should render exactly once");
+	assert.equal(view.getActiveWindowState().rows.length, 10);
+
+	// Reloading search index invalidates stale cached entries on updated rows
+	payload.rows[0].description = "Updated keyword";
+	view._indexSearchStrings();
+	assert.ok(
+		view._searchIndex.get(payload.rows[0])?.includes("updated keyword"),
+	);
+
+	// destroy() clears any pending debounce timer so no post-destroy render runs
+	search.value = "good";
+	search.dispatchEvent(new Event("input", { bubbles: true }));
+	assert.notEqual(view._searchDebounceTimer, null);
+	view.destroy();
+	assert.equal(view._searchDebounceTimer, null);
+	await new Promise((resolve) => setTimeout(resolve, 160));
+	assert.equal(renders, 1, "destroyed view must not run debounced render");
 });

@@ -10,9 +10,17 @@ if TYPE_CHECKING:
     from .contract import CompiledFilter, FilterParent
 
 from contextlib import suppress
+import hashlib
+import json
+
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import Action, Fetch, FetchReason
 from lagniappe.core.entities import Entities
+from lagniappe.core.tools.ai.task_lists import (
+    decode_snapshot_cursor,
+    encode_snapshot_cursor,
+    user_cache_key_id,
+)
 from lagniappe.core.tools.auth.context import acting_as_user
 from lagniappe.core.tools.database import get as database_get
 
@@ -66,6 +74,8 @@ def query_workspace_filter(
     limit: object = DEFAULT_LIMIT,
     sort: object = "modified_desc",
     include_inactive: bool = False,
+    cursor: object = None,
+    include_document: bool = True,
 ) -> dict[str, object]:
     """Warm a shared parent cache and return permission-filtered AI records."""
     compiled = compile_filter_contract(
@@ -81,6 +91,8 @@ def query_workspace_filter(
         limit=limit,
         sort=sort,
         include_inactive=include_inactive,
+        cursor=cursor,
+        include_document=include_document,
     )
 
 
@@ -92,8 +104,22 @@ def _execute_compiled_filter(
     limit: object = DEFAULT_LIMIT,
     sort: object = "modified_desc",
     include_inactive: bool = False,
+    cursor: object = None,
+    include_document: bool = True,
 ) -> dict[str, object]:
     """Execute one already-compiled filter contract through the shared cache."""
+    cursor_pair: tuple[str, int] | None = None
+    if cursor is not None and not (isinstance(cursor, str) and not cursor.strip()):
+        if not isinstance(cursor, str) or len(cursor) > 512:
+            raise exceptions.ValidationError(
+                "Invalid filter cursor. Restart this query without a cursor."
+            )
+        cursor_pair = decode_snapshot_cursor(cursor.strip())
+        if cursor_pair is None:
+            raise exceptions.ValidationError(
+                "Invalid filter cursor. Restart this query without a cursor."
+            )
+
     cache = FilterCache(parent, user=user)
     cache.update(queue=False)
     results = cache.query(compiled)
@@ -104,8 +130,38 @@ def _execute_compiled_filter(
         and (include_inactive or getattr(result, "active", True))
     ]
     visible = _sort_results(visible, sort)
+    snapshot = hashlib.sha256(
+        json.dumps(
+            [
+                f"hash:{getattr(parent, 'hash', None) or getattr(parent, 'urlsafe_key', '')}",
+                user_cache_key_id(user),
+                str(sort),
+                bool(include_inactive),
+                bool(include_document),
+                [
+                    (
+                        getattr(item, "hash", None) or getattr(item, "urlsafe_key", ""),
+                        str(getattr(item, "modified", "")),
+                    )
+                    for item in visible
+                ],
+            ],
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
+    start = 0
+    if cursor_pair is not None:
+        cursor_snapshot, offset = cursor_pair
+        if cursor_snapshot != snapshot or offset >= len(visible):
+            raise exceptions.ValidationError(
+                "Filter cursor is stale because matching results changed. Restart this query without a cursor."
+            )
+        start = offset
     result_limit = _result_limit(limit)
-    selected = visible[:result_limit]
+    selected = visible[start : start + result_limit]
+    next_offset = start + len(selected)
+    has_more = next_offset < len(visible)
+    next_cursor = encode_snapshot_cursor(snapshot, next_offset) if has_more else None
     task_pages = []
     for result in selected:
         if not isinstance(result, Entities.TASK):
@@ -131,13 +187,20 @@ def _execute_compiled_filter(
                 ),
             )
     schemas: dict[str, list[dict[str, object]]] = {}
-    serialized, serialization_errors = _serialize_results(selected, user, schemas=schemas)
+    serialized, serialization_errors = _serialize_results(
+        selected,
+        user,
+        schemas=schemas,
+        include_document=include_document,
+    )
     return {
         "parent": _entity_reference(parent),
         "result_kind": "task" if parent.kind == "project" else "page",
         "matched": len(visible),
         "returned": len(serialized),
-        "truncated": len(visible) > len(selected),
+        "truncated": has_more,
+        "has_more": has_more,
+        "next_cursor": next_cursor,
         "results": serialized,
         **({"schemas": schemas} if schemas else {}),
         **(
@@ -317,6 +380,8 @@ def run_saved_filter(
     limit: object = DEFAULT_LIMIT,
     sort: object = "modified_desc",
     include_inactive: bool = False,
+    cursor: object = None,
+    include_document: bool = True,
 ) -> dict[str, object]:
     """Compile and execute an existing saved filter with live permission checks."""
     parent = saved_filter.parent
@@ -333,6 +398,8 @@ def run_saved_filter(
             limit=limit,
             sort=sort,
             include_inactive=include_inactive,
+            cursor=cursor,
+            include_document=include_document,
         )
         conditions = _describe_saved_filter_conditions(saved_filter)
     explicit_name = (saved_filter.name or "").strip()
@@ -345,7 +412,7 @@ def run_saved_filter(
     return payload
 
 
-def _serialize_results(results, user, schemas=None):
+def _serialize_results(results, user, schemas=None, *, include_document: bool = True):
     """Serialize rows independently so one legacy record cannot hide all matches."""
     from lagniappe.core.tools.ai.function_definitions.get_entity import (
         hoist_entity_form_schema,
@@ -356,7 +423,11 @@ def _serialize_results(results, user, schemas=None):
     omitted_errors = 0
     for result in results:
         try:
-            row = result.to_ai(user)
+            row = (
+                result.to_ai(user)
+                if include_document
+                else result.to_ai(user, include_document=False)
+            )
             if schemas is not None:
                 row = hoist_entity_form_schema(row, schemas)
             serialized.append(row)

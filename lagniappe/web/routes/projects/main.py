@@ -94,7 +94,7 @@ def create_update_data(form: MultiDict[str, str]) -> ProjectData:
 
 
 @projects.route("/<key>/patch", methods=["PATCH"])
-@permission(Resource.PROJECT, Action.EDIT)
+@permission(Resource.PROJECT, Action.EDIT, expected=Entities.PROJECT)
 def patch(
     key: str, **kwargs: Unpack[EntityContext[models.Project]]
 ) -> ResponseReturnValue:
@@ -232,7 +232,7 @@ def create() -> ResponseReturnValue:
 
 
 @projects.route("<key>/delete", methods=["DELETE"])
-@permission(Resource.PROJECT, Action.DELETE)
+@permission(Resource.PROJECT, Action.DELETE, expected=Entities.PROJECT)
 def delete(
     key: str, **kwargs: Unpack[EntityContext[models.Project]]
 ) -> ResponseReturnValue:

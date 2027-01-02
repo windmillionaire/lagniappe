@@ -736,6 +736,7 @@ def test_offline_home_mutations_replay_when_online(get_admin, get_user, browser_
 
 # @template home/notes.html::note_item
 # @template notes.html::note_item
+@pytest.mark.e2e_group("home_shared_notes")
 def test_home_note_inline_edit_and_non_destructive_promote(get_admin):
     user = get_admin()
     home = user.go(SitePages.HOME)

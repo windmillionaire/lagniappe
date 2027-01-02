@@ -134,6 +134,7 @@ class PageCategories(
         ]
 
         self._value = stored_categories
+        self._cache_attached_entities()
         if stored_categories:
             self.entity.db[self.id] = [c.key for c in stored_categories]
         else:

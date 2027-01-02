@@ -242,6 +242,7 @@ def _apply_file_visibility(
 @permission(
     Resource.FILE,
     Action.PUBLISH,
+    expected=Entities.FILE,
     context_keys=public_visibility.public_pages_context_keys,
 )
 def visibility(
@@ -380,9 +381,9 @@ def public_download(public_id: str) -> ResponseReturnValue:
 
 
 @files.route("/<key>/delete", methods=["DELETE"])
-@permission(Resource.FILE, Action.DELETE)
+@permission(Resource.FILE, Action.DELETE, expected=(Entities.FILE, Entities.INGRESS))
 def delete(
-    key: str, **kwargs: Unpack[EntityContext[models.File]]
+    key: str, **kwargs: Unpack[EntityContext[models.File | models.Ingress]]
 ) -> ResponseReturnValue:
     abort_public_user_action()
 
@@ -392,7 +393,7 @@ def delete(
 
 
 @files.route("/<key>/update", methods=["PUT"])
-@permission(Resource.FILE, Action.EDIT)
+@permission(Resource.FILE, Action.EDIT, expected=Entities.FILE)
 def update(
     key: str, **kwargs: Unpack[EntityContext[models.File]]
 ) -> ResponseReturnValue:
@@ -483,7 +484,7 @@ def get_html(
 
 
 @files.route("/<key>/upload", methods=["POST"])
-@permission(Resource.PAGE, Action.EDIT)
+@permission(Resource.PAGE, Action.EDIT, expected=Entities.PAGE)
 def upload(
     key: str, **kwargs: Unpack[EntityContext[models.Page]]
 ) -> ResponseReturnValue:
@@ -527,7 +528,7 @@ def upload(
 
 
 @files.route("/<key>/upload/direct-upload", methods=["POST"])
-@permission(Resource.PAGE, Action.EDIT)
+@permission(Resource.PAGE, Action.EDIT, expected=Entities.PAGE)
 def upload_direct(key: str, **kwargs: object) -> ResponseReturnValue:
     abort_public_user_action()
 

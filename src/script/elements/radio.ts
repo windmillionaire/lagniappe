@@ -114,10 +114,14 @@ export class RadioElement extends BaseElement {
 			this.combobox.clear();
 		}
 		this.submission = null;
-		this.edit
-			?.querySelectorAll<HTMLInputElement>('input[type="radio"]')
-			.forEach((radio) => {
-				radio.checked = false;
-			});
+		const radios = Array.from(
+			this.edit?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ??
+				[],
+		);
+		const checked = radios.find((radio) => radio.checked) ?? null;
+		for (const radio of radios) {
+			radio.checked = false;
+		}
+		checked?.dispatchEvent(new Event("change", { bubbles: true }));
 	}
 }

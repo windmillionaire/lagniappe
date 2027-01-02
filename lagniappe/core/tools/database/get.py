@@ -1,6 +1,6 @@
 """Datastore read queries for all entity types."""
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime, timedelta, UTC
 from typing import Literal, Protocol, TypedDict, Unpack, cast, overload
 
@@ -30,6 +30,97 @@ class TaskFilters(TypedDict, total=False):
 
 def _empty_results() -> Results[Entity]:
     return Results([], None)
+
+
+_SCAN_CURSOR_PREFIX = "scan:"
+_SCAN_MAX_ROUNDS = 10
+_SCAN_MAX_ROWS = 500
+
+
+def _dedupe_hashes(hashes: QueryHashes | None) -> list[str] | None:
+    if hashes is None or Restriction.is_unrestricted(hashes):
+        return None
+    return list(dict.fromkeys(hashes))
+
+
+def _row_requires_any(row: Entity, hash_set: frozenset[str]) -> bool:
+    return any(item in hash_set for item in (row.get("requires") or ()))
+
+
+def _sort_rows_by_order(rows: list[Entity], order: str) -> list[Entity]:
+    descending = order.startswith("-")
+    field = order[1:] if descending else order
+    present = [row for row in rows if row.get(field) is not None]
+    missing = [row for row in rows if row.get(field) is None]
+    present.sort(key=lambda row: row[field], reverse=descending)
+    return present + missing if descending else missing + present
+
+
+def _scan_fetch_paginated(
+    kind: KINDS,
+    base_filter: Filter,
+    predicate: Callable[[Entity], bool],
+    *,
+    order: str,
+    limit: int,
+    start_cursor: str | None,
+) -> Results[Entity]:
+    """Paginate an oversized permission set via a bounded scoped Datastore scan."""
+    ds_cursor = (
+        start_cursor[len(_SCAN_CURSOR_PREFIX) :]
+        if start_cursor and start_cursor.startswith(_SCAN_CURSOR_PREFIX)
+        else None
+    )
+    matched: list[Entity] = []
+    scanned = 0
+    rounds = 0
+    while True:
+        remaining = limit - len(matched)
+        if remaining <= 0 or scanned >= _SCAN_MAX_ROWS:
+            break
+        if rounds >= _SCAN_MAX_ROUNDS and matched:
+            break
+        batch = (
+            Query(kind)
+            .filter(base_filter)
+            .order(order)
+            .limit(remaining)
+            .cursor(ds_cursor)
+            .fetch()
+        )
+        if not batch.results:
+            ds_cursor = None
+            break
+        scanned += len(batch.results)
+        rounds += 1
+        matched.extend(row for row in batch.results if predicate(row))
+        ds_cursor = batch.next_cursor
+        if not ds_cursor or len(batch.results) < remaining:
+            ds_cursor = None
+            break
+    next_cursor = f"{_SCAN_CURSOR_PREFIX}{ds_cursor}" if ds_cursor else None
+    return Results(matched, next_cursor)
+
+
+def _chunked_fetch_all(
+    kind: KINDS,
+    filter_builder: Callable[[list[str]], Filter],
+    hashes: list[str],
+    *,
+    chunk_size: int,
+    order: str | None = None,
+) -> list[Entity]:
+    seen: dict[Key, Entity] = {}
+    for offset in range(0, len(hashes), chunk_size):
+        chunk = hashes[offset : offset + chunk_size]
+        q = Query(kind).filter(filter_builder(chunk))
+        if order:
+            q.order(order)
+        for row in q.fetch_all():
+            if row.key is not None:
+                seen[row.key] = row
+    rows = list(seen.values())
+    return _sort_rows_by_order(rows, order) if order else rows
 
 
 # --- Keys ---
@@ -137,9 +228,30 @@ def users(start_cursor: str | None = None, hashes: QueryHashes | None = Restrict
     if Restriction.is_denied(hashes):
         return _empty_results()
 
+    hash_list = _dedupe_hashes(hashes)
+    if hash_list is not None and len(hash_list) > IN_QUERY_CHUNK_SIZE:
+        if not limit:
+            rows = _chunked_fetch_all(
+                KINDS.users,
+                lambda chunk: Filter().contains("hash", chunk),
+                hash_list,
+                chunk_size=IN_QUERY_CHUNK_SIZE,
+                order="-modified",
+            )
+            return Results(rows, None)
+        hash_set = frozenset(hash_list)
+        return _scan_fetch_paginated(
+            KINDS.users,
+            Filter(),
+            lambda row: row.get("hash") in hash_set,
+            order="-modified",
+            limit=limit,
+            start_cursor=start_cursor,
+        )
+
     f = Filter()
-    if hashes is not None and not Restriction.is_unrestricted(hashes):
-        f.contains("hash", hashes)
+    if hash_list is not None:
+        f.contains("hash", hash_list)
     elif group:
         f.eq("groups", group)
 
@@ -155,9 +267,19 @@ def users(start_cursor: str | None = None, hashes: QueryHashes | None = Restrict
 
 def groups(hashes: QueryHashes = Restriction.UNRESTRICTED) -> list[Entity]:
     """Fetch all group models, optionally restricted to the given hashes."""
+    if Restriction.is_denied(hashes):
+        return []
+    hash_list = _dedupe_hashes(hashes)
+    if hash_list is not None and len(hash_list) > IN_QUERY_CHUNK_SIZE:
+        return _chunked_fetch_all(
+            KINDS.models,
+            lambda chunk: Filter().eq("type", "group").requires(chunk),
+            hash_list,
+            chunk_size=IN_QUERY_CHUNK_SIZE,
+        )
     return (
         Query(KINDS.models)
-        .filter(Filter().eq("type", "group").requires(hashes))
+        .filter(Filter().eq("type", "group").requires(hash_list if hash_list is not None else hashes))
         .fetch_all()
     )
 
@@ -204,7 +326,29 @@ def models(
     if Restriction.is_denied(hashes):
         return _empty_results() if limit else []
 
-    f = Filter().eq("type", model_type).eq("active", True).requires(hashes)
+    hash_list = _dedupe_hashes(hashes)
+    if hash_list is not None and len(hash_list) > IN_QUERY_CHUNK_SIZE:
+        if not limit:
+            rows = _chunked_fetch_all(
+                KINDS.models,
+                lambda chunk: Filter().eq("type", model_type).eq("active", True).requires(chunk),
+                hash_list,
+                chunk_size=IN_QUERY_CHUNK_SIZE,
+            )
+            return [e for e in rows if not e.get("reserved")]
+        hash_set = frozenset(hash_list)
+        return _scan_fetch_paginated(
+            KINDS.models,
+            Filter().eq("type", model_type).eq("active", True),
+            lambda row: _row_requires_any(row, hash_set),
+            order="-modified",
+            limit=limit,
+            start_cursor=start_cursor,
+        )
+
+    f = Filter().eq("type", model_type).eq("active", True).requires(
+        hash_list if hash_list is not None else hashes
+    )
 
     if not limit:
         return [
@@ -229,9 +373,35 @@ def recent_pages(start_cursor: str | None = None, limit: int = 10,
     if Restriction.is_denied(hashes):
         return _empty_results()
 
+    hash_list = _dedupe_hashes(hashes)
+    if hash_list is not None and len(hash_list) > IN_QUERY_CHUNK_SIZE:
+        if not limit:
+            rows = _chunked_fetch_all(
+                KINDS.instances,
+                lambda chunk: Filter().eq("type", "page").eq("active", True).requires(chunk),
+                hash_list,
+                chunk_size=IN_QUERY_CHUNK_SIZE,
+                order="-modified",
+            )
+            return Results(rows, None)
+        hash_set = frozenset(hash_list)
+        return _scan_fetch_paginated(
+            KINDS.instances,
+            Filter().eq("type", "page").eq("active", True),
+            lambda row: _row_requires_any(row, hash_set),
+            order="-modified",
+            limit=limit,
+            start_cursor=start_cursor,
+        )
+
     return (
         Query(KINDS.instances)
-        .filter(Filter().eq("type", "page").eq("active", True).requires(hashes))
+        .filter(
+            Filter()
+            .eq("type", "page")
+            .eq("active", True)
+            .requires(hash_list if hash_list is not None else hashes)
+        )
         .order("-modified")
         .limit(limit)
         .cursor(start_cursor)
@@ -338,23 +508,45 @@ def pages(
         )
 
     category_key = datastore_key(category_key)
+    form_key = form.key if form else None
 
-    f = (
-        Filter()
-        .any_of(
+    def _base_filter() -> Filter:
+        return Filter().any_of(
             Filter()
             .eq("active", True)
             .eq("type", "page")
-            .eq("form", form.key if form else None)
+            .eq("form", form_key)
             .eq("categories", category_key),
             Filter()
             .eq("active", True)
             .eq("type", "page")
             .eq("model", category_key)
-            .eq("form", form.key if form else None),
+            .eq("form", form_key),
         )
-        .requires(hashes)
-    )
+
+    hash_list = _dedupe_hashes(hashes)
+    page_hash_budget = IN_QUERY_CHUNK_SIZE // 2
+    if hash_list is not None and len(hash_list) > page_hash_budget:
+        if not limit:
+            rows = _chunked_fetch_all(
+                KINDS.instances,
+                lambda chunk: _base_filter().requires(chunk),
+                hash_list,
+                chunk_size=page_hash_budget,
+                order="-modified",
+            )
+            return Results(rows, None)
+        hash_set = frozenset(hash_list)
+        return _scan_fetch_paginated(
+            KINDS.instances,
+            _base_filter(),
+            lambda row: _row_requires_any(row, hash_set),
+            order="-modified",
+            limit=limit,
+            start_cursor=start_cursor,
+        )
+
+    f = _base_filter().requires(hash_list if hash_list is not None else hashes)
 
     return (
         Query(KINDS.instances)
@@ -453,6 +645,48 @@ def _tasks_filter(
     return f
 
 
+def _chunked_tasks_fetch(
+    hash_list: list[str],
+    *,
+    project: Identifier = None,
+    model: Identifier = None,
+    completed: bool = False,
+    assigned_to_key: Key | None = None,
+    apply_bounds: Callable[[Filter], object] | None = None,
+    order: str | None = None,
+) -> list[Entity]:
+    chunks: list[tuple[list[str], Key | None]] = []
+    if assigned_to_key is not None:
+        first_limit = IN_QUERY_CHUNK_SIZE - 1
+        chunks.append((hash_list[:first_limit], assigned_to_key))
+        offset = first_limit
+    else:
+        offset = 0
+    while offset < len(hash_list):
+        chunks.append((hash_list[offset : offset + IN_QUERY_CHUNK_SIZE], None))
+        offset += IN_QUERY_CHUNK_SIZE
+
+    seen: dict[Key, Entity] = {}
+    for chunk, chunk_assigned in chunks:
+        f = _tasks_filter(
+            project,
+            model,
+            chunk,
+            completed,
+            chunk_assigned,
+        )
+        if apply_bounds is not None:
+            apply_bounds(f)
+        q = Query(KINDS.instances).filter(f)
+        if order:
+            q.order(order)
+        for row in q.fetch_all():
+            if row.key is not None:
+                seen[row.key] = row
+    rows = list(seen.values())
+    return _sort_rows_by_order(rows, order) if order else rows
+
+
 def _fetch_tasks(
     start_cursor: str | None,
     limit: int | None,
@@ -463,26 +697,68 @@ def _fetch_tasks(
     due_after: datetime | None = None,
     due_before: datetime | None = None,
 ) -> Results[Entity]:
-    if (
-        Restriction.is_denied(kwargs.get("hashes"))
-        and kwargs.get("assigned_to") is None
-    ):
+    hashes = kwargs.get("hashes")
+    assigned_to_key = datastore_key(kwargs.get("assigned_to"))
+    if Restriction.is_denied(hashes) and assigned_to_key is None:
         return _empty_results()
+
+    def _apply_bounds(target: Filter) -> None:
+        if due_date == "present":
+            lower = due_after if due_after is not None else _TASK_DUE_MIN
+            target.ge("due_date", lower)
+            if due_before is not None:
+                target.lt("due_date", due_before)
+        elif due_date == "missing":
+            target.is_null("due_date")
+
+    hash_list = _dedupe_hashes(hashes)
+    task_hash_budget = (
+        IN_QUERY_CHUNK_SIZE - 1 if assigned_to_key is not None else IN_QUERY_CHUNK_SIZE
+    )
+    if hash_list is not None and len(hash_list) > task_hash_budget:
+        if not limit:
+            rows = _chunked_tasks_fetch(
+                hash_list,
+                project=kwargs.get("project"),
+                model=kwargs.get("model"),
+                completed=kwargs.get("completed", False),
+                assigned_to_key=assigned_to_key,
+                apply_bounds=_apply_bounds,
+                order=order,
+            )
+            return Results(rows, None)
+        base_filter = _tasks_filter(
+            kwargs.get("project"),
+            kwargs.get("model"),
+            hashes=None,
+            completed=kwargs.get("completed", False),
+            assigned_to=None,
+        )
+        _apply_bounds(base_filter)
+        hash_set = frozenset(hash_list)
+        return _scan_fetch_paginated(
+            KINDS.instances,
+            base_filter,
+            lambda row: (
+                _row_requires_any(row, hash_set)
+                or (
+                    assigned_to_key is not None
+                    and row.get("assigned_to") == assigned_to_key
+                )
+            ),
+            order=order,
+            limit=limit,
+            start_cursor=start_cursor,
+        )
 
     f = _tasks_filter(
         kwargs.get("project"),
         kwargs.get("model"),
-        kwargs.get("hashes"),
+        hash_list if hash_list is not None else hashes,
         kwargs.get("completed", False),
         kwargs.get("assigned_to"),
     )
-    if due_date == "present":
-        lower = due_after if due_after is not None else _TASK_DUE_MIN
-        f.ge("due_date", lower)
-        if due_before is not None:
-            f.lt("due_date", due_before)
-    elif due_date == "missing":
-        f.is_null("due_date")
+    _apply_bounds(f)
 
     q = Query(KINDS.instances).filter(f).order(order)
     if limit:
@@ -641,13 +917,28 @@ def due_tasks(
     before: datetime | None = None,
 ) -> list[Entity]:
     """Fetch incomplete active tasks due on or before ``before`` (default: next 7 days)."""
-    if Restriction.is_denied(hashes) and assigned_to is None:
+    assigned_to_key = datastore_key(assigned_to)
+    if Restriction.is_denied(hashes) and assigned_to_key is None:
         return []
 
     cutoff = before if before is not None else datetime.now(UTC) + timedelta(days=7)
+    hash_list = _dedupe_hashes(hashes)
+    task_hash_budget = (
+        IN_QUERY_CHUNK_SIZE - 1 if assigned_to_key is not None else IN_QUERY_CHUNK_SIZE
+    )
+    if hash_list is not None and len(hash_list) > task_hash_budget:
+        return _chunked_tasks_fetch(
+            hash_list,
+            completed=False,
+            assigned_to_key=assigned_to_key,
+            apply_bounds=lambda target: target.ge("due_date", _TASK_DUE_MIN).le(
+                "due_date", cutoff
+            ),
+            order="due_date",
+        )
 
     f = _tasks_filter(
-        hashes=hashes,
+        hashes=hash_list if hash_list is not None else hashes,
         completed=False,
         assigned_to=assigned_to,
     )
@@ -661,10 +952,21 @@ def open_assigned_tasks(
     assigned_to: Identifier = None,
 ) -> list[Entity]:
     """Fetch all incomplete active tasks assigned to a user page (with or without due dates)."""
-    if Restriction.is_denied(hashes) and assigned_to is None:
+    assigned_to_key = datastore_key(assigned_to)
+    if Restriction.is_denied(hashes) and assigned_to_key is None:
         return []
+    hash_list = _dedupe_hashes(hashes)
+    task_hash_budget = (
+        IN_QUERY_CHUNK_SIZE - 1 if assigned_to_key is not None else IN_QUERY_CHUNK_SIZE
+    )
+    if hash_list is not None and len(hash_list) > task_hash_budget:
+        return _chunked_tasks_fetch(
+            hash_list,
+            completed=False,
+            assigned_to_key=assigned_to_key,
+        )
     f = _tasks_filter(
-        hashes=hashes,
+        hashes=hash_list if hash_list is not None else hashes,
         completed=False,
         assigned_to=assigned_to,
     )

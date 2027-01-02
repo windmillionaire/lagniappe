@@ -1018,3 +1018,190 @@ def test_complete_long_text_and_late_decision_survive_mcp_presentation():
     assert rendered["content"][0]["type"] == "text"
     assert json.loads(rendered["content"][0]["text"]) == structured
     assert raw["content"] == full_text
+
+
+def test_opened_batch_skips_rehash_only_for_matching_private_spool(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hashlib
+
+    spool_dir = tmp_path / "spool"
+    spool_dir.mkdir(mode=0o700)
+    spool_file = spool_dir / "attachment.bin"
+    payload = b"hello world" * 10
+    spool_file.write_bytes(payload)
+    meta = os.stat(spool_file, follow_symlinks=False)
+    precomputed = file_module.PrecomputedFileHash(
+        device=meta.st_dev,
+        inode=meta.st_ino,
+        mode=meta.st_mode,
+        size=meta.st_size,
+        modified_ns=meta.st_mtime_ns,
+        changed_ns=meta.st_ctime_ns,
+        link_count=meta.st_nlink,
+        block_hashes=(hashlib.sha256(payload).digest(),),
+    )
+
+    calls = 0
+    original_capture = file_module._capture_descriptor_hashes
+
+    async def counting_capture(*args: Any, **kwargs: Any) -> tuple[bytes, ...]:
+        nonlocal calls
+        calls += 1
+        return await original_capture(*args, **kwargs)
+
+    monkeypatch.setattr(file_module, "_capture_descriptor_hashes", counting_capture)
+
+    # Matching 0o700 spool skips _capture_descriptor_hashes completely.
+    with asyncio.run(
+        OpenedFileBatch.open(
+            [{"path": str(spool_file)}],
+            precomputed_hashes={str(spool_file): precomputed},
+        )
+    ) as batch:
+        assert batch.files[0].block_hashes == precomputed.block_hashes
+    assert calls == 0
+
+    # Local-path caller (no precomputed_hashes) still runs full TOCTOU hashing.
+    with asyncio.run(OpenedFileBatch.open([{"path": str(spool_file)}])) as batch:
+        assert batch.files[0].block_hashes == precomputed.block_hashes
+    assert calls == 1
+
+    # Non-0o700 parent directory falls back to full TOCTOU hashing.
+    os.chmod(spool_dir, 0o755)
+    with asyncio.run(
+        OpenedFileBatch.open(
+            [{"path": str(spool_file)}],
+            precomputed_hashes={str(spool_file): precomputed},
+        )
+    ) as batch:
+        assert batch.files[0].block_hashes == precomputed.block_hashes
+    assert calls == 2
+
+    # Metadata mismatch falls back to full TOCTOU hashing.
+    os.chmod(spool_dir, 0o700)
+    stale = file_module.PrecomputedFileHash(
+        device=meta.st_dev,
+        inode=meta.st_ino,
+        mode=meta.st_mode,
+        size=meta.st_size + 1,
+        modified_ns=meta.st_mtime_ns,
+        changed_ns=meta.st_ctime_ns,
+        link_count=meta.st_nlink,
+        block_hashes=(),
+    )
+    with asyncio.run(
+        OpenedFileBatch.open(
+            [{"path": str(spool_file)}],
+            precomputed_hashes={str(spool_file): stale},
+        )
+    ) as batch:
+        assert batch.files[0].block_hashes == precomputed.block_hashes
+    assert calls == 3
+
+
+def test_upload_local_files_bound_parallelizes_uploads_and_cancels_on_failure(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "approved"
+    root.mkdir()
+    files = []
+    for index in range(6):
+        path = root / f"file-{index}.bin"
+        path.write_bytes(f"data-{index}".encode())
+        files.append({"path": str(path)})
+
+    contract = _contract()
+    contract["limits"]["max_files"] = 6
+
+    class ParallelStorage(_StorageClient):
+        def __init__(self, *, fail_url_suffix: str | None = None) -> None:
+            super().__init__([])
+            self.active = 0
+            self.max_active = 0
+            self.fail_url_suffix = fail_url_suffix
+            self.cancelled = 0
+
+        async def send(
+            self,
+            request: httpx.Request,
+            *,
+            stream: bool,
+            auth: object,
+            follow_redirects: bool,
+        ) -> httpx.Response:
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+            try:
+                body = b"".join([chunk async for chunk in request.stream])
+                await asyncio.sleep(0.02)
+                if self.fail_url_suffix and str(request.url).endswith(self.fail_url_suffix):
+                    return httpx.Response(500, request=request)
+                self.requests.append({"url": str(request.url), "body": body})
+                return httpx.Response(200, request=request)
+            except asyncio.CancelledError:
+                self.cancelled += 1
+                raise
+            finally:
+                self.active -= 1
+
+    storage = ParallelStorage()
+    rest = _RESTClient(storage, chunk_size=16)
+    result = asyncio.run(
+        upload_local_files(
+            rest,
+            plan_id="plan-1",
+            file_items=files,
+            contract=contract,
+        )
+    )
+    assert len(result["upload_inventory"]) == 6
+    assert 1 < storage.max_active <= file_module._UPLOAD_CONCURRENCY
+
+    failing_storage = ParallelStorage(fail_url_suffix="opaque-1")
+    failing_rest = _RESTClient(failing_storage, chunk_size=16)
+    with pytest.raises(TransportError) as error:
+        asyncio.run(
+            upload_local_files(
+                failing_rest,
+                plan_id="plan-1",
+                file_items=files,
+                contract=contract,
+            )
+        )
+    assert error.value.code == "upload_failed"
+    assert [target for _, target, _ in failing_rest.calls] == ["plans/plan-1/uploads"]
+    assert failing_storage.active == 0
+
+
+def test_descriptor_chunk_stream_yields_between_blocks(tmp_path: Path) -> None:
+    payload = b"a" * (file_module._READ_BLOCK_BYTES * 2 + 17)
+    target = tmp_path / "large.bin"
+    target.write_bytes(payload)
+
+    async def scenario() -> tuple[bytes, int]:
+        other_ticks = 0
+        stop = False
+
+        async def ticker() -> None:
+            nonlocal other_ticks
+            while not stop:
+                other_ticks += 1
+                await asyncio.sleep(0)
+
+        with await OpenedFileBatch.open([{"path": str(target)}]) as batch:
+            stream = file_module._DescriptorChunkStream(
+                batch.files[0], 0, len(payload), index=0
+            )
+            task = asyncio.create_task(ticker())
+            received = bytearray()
+            async for chunk in stream:
+                received.extend(chunk)
+            stop = True
+            await task
+            return bytes(received), other_ticks
+
+    received, other_ticks = asyncio.run(scenario())
+    assert received == payload
+    assert other_ticks >= 2

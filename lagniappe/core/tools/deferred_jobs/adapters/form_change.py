@@ -1,11 +1,12 @@
 """One resumable form change with deterministic or prepared AI conversion batches."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 import json
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
+    from lagniappe.core.properties.base_schema import FieldDefinition
     from lagniappe.core.entities.form import Form
     from lagniappe.core.tools.ai.form_conversion import ConversionRequest
     from lagniappe.core.entities.entity import Entity
@@ -37,6 +38,24 @@ from .base import DeferredJobAdapter
 from ..locks import deferred_job_lock_key
 
 
+def _pending_filter_cleanup(form: Form | None, change_id: str) -> dict[str, object] | None:
+    if form is None:
+        return None
+    marker = contracts.json_value(form.db, contracts.PENDING_FILTER_CLEANUP)
+    return marker if marker.get("id") == change_id else None
+
+
+def _is_post_publish_cleanup_pending(form: Form | None, change_id: str) -> bool:
+    if form is None:
+        return False
+    receipt = contracts.json_value(form.db, "form_draft_receipt")
+    return (
+        receipt.get("id") == change_id
+        and not form.db.get(contracts.PENDING)
+        and _pending_filter_cleanup(form, change_id) is not None
+    )
+
+
 class FormChangeAdapter(DeferredJobAdapter):
     job_type = DeferredJobType.FORM_CHANGE
     required_ai_access = None
@@ -66,10 +85,17 @@ class FormChangeAdapter(DeferredJobAdapter):
         )
 
     def authorize(self, context: DeferredJobContext) -> None:
-        if self.inspect(context) == DeferredJobInspection.APPLIED:
+        form = cast(
+            "Form | None",
+            Entities.fetch_one(required_input(context, "form").key, request=Fetch.direct()),
+        )
+        change_id = context.parameters["change_id"]
+        if (
+            self.inspect(context) == DeferredJobInspection.APPLIED
+            or _is_post_publish_cleanup_pending(form, change_id)
+        ):
             from lagniappe.core.definitions import Action
 
-            form = Entities.fetch_one(required_input(context, "form").key, request=Fetch.direct())
             if form is None or not form.allowed(Action.EDIT, user=context.actor):
                 raise ValidationError(
                     "You no longer have permission to update this Form."
@@ -99,6 +125,12 @@ class FormChangeAdapter(DeferredJobAdapter):
         return bool(context.checkpoint.get("validated"))
 
     def prepare(self, context: DeferredJobContext) -> Mapping[str, object] | None:
+        existing = cast(
+            "Form | None",
+            Entities.fetch_one(required_input(context, "form").key, request=Fetch.root()),
+        )
+        if _is_post_publish_cleanup_pending(existing, context.parameters["change_id"]):
+            return {**context.checkpoint, "validated": True}
         form, change = changes.owned_change(context)
         if not context.checkpoint and (resume_checkpoint := change.get("resume_checkpoint")):
             context.checkpoint_stage("resuming", resume_checkpoint)
@@ -186,18 +218,36 @@ class FormChangeAdapter(DeferredJobAdapter):
                 )
 
     def inspect(self, context: DeferredJobContext) -> DeferredJobInspection:
-        form = Entities.fetch_one(required_input(context, "form").key, request=Fetch.root())
+        form = cast(
+            "Form | None",
+            Entities.fetch_one(required_input(context, "form").key, request=Fetch.root()),
+        )
         receipt = contracts.json_value(form.db, "form_draft_receipt") if form else {}
+        change_id = context.parameters["change_id"]
         return (
             DeferredJobInspection.APPLIED
-            if form is not None and receipt.get("id") == context.parameters["change_id"]
+            if form is not None
+            and receipt.get("id") == change_id
             and not form.db.get(contracts.PENDING)
+            and _pending_filter_cleanup(form, change_id) is None
             else DeferredJobInspection.NOT_APPLIED
         )
 
     def apply(self, context: DeferredJobContext) -> Mapping[str, object] | None:
         from lagniappe.core.mutations import execute_mutation
         from lagniappe.core.mutations.base import RootMutation
+
+        existing = cast(
+            "Form | None",
+            Entities.fetch_one(required_input(context, "form").key, request=Fetch.root()),
+        )
+        if _is_post_publish_cleanup_pending(existing, context.parameters["change_id"]):
+            assert existing is not None
+            self.complete_filter_cleanup(context, form=existing)
+            return {
+                "form": existing.urlsafe_key,
+                "processed": context.checkpoint.get("processed", 0),
+            }
 
         form, change = changes.owned_change(context)
         self.verify_scope(context, form, change)
@@ -365,10 +415,7 @@ class FormChangeAdapter(DeferredJobAdapter):
 
     def publish(self, context: DeferredJobContext) -> None:
         from lagniappe.core.mutations import execute_mutation, plan_mutation
-        from lagniappe.core.tools.forms import (
-            drafts as form_drafts,
-            filter_impact,
-        )
+        from lagniappe.core.tools.forms import drafts as form_drafts
 
         form, change = changes.owned_change(context)
         source_schema = deepcopy(form.schema or [])
@@ -386,6 +433,12 @@ class FormChangeAdapter(DeferredJobAdapter):
                 "image_urls": change["image_urls"],
             }
         )
+        target.db[contracts.PENDING_FILTER_CLEANUP] = json.dumps(
+            {
+                "id": change["id"],
+                "source_generation": change["source_generation"],
+            }
+        )
         context.ensure_active()
         outcome = execute_mutation(
             plan,
@@ -400,10 +453,72 @@ class FormChangeAdapter(DeferredJobAdapter):
             raise RuntimeError(
                 "The Form was updated; its display refresh needs retrying."
             )
-        filter_impact.apply_saved_filter_cleanup(
-            target,
+        self.complete_filter_cleanup(
+            context,
+            form=target,
             source_schema=source_schema,
-            target_schema=target.schema or [],
+        )
+
+    def complete_filter_cleanup(
+        self,
+        context: DeferredJobContext,
+        *,
+        form: Form | None = None,
+        source_schema: Sequence[FieldDefinition] | None = None,
+    ) -> None:
+        from lagniappe.core.mutations import execute_mutation
+        from lagniappe.core.mutations.base import RootMutation
+        from lagniappe.core.tools.forms import filter_impact
+
+        current = (
+            form
+            if form is not None
+            else cast(
+                "Form | None",
+                Entities.fetch_one(required_input(context, "form").key, request=Fetch.root()),
+            )
+        )
+        if current is None:
+            return
+        marker = _pending_filter_cleanup(current, context.parameters["change_id"])
+        if marker is None:
+            return
+        resolved_source_schema = source_schema
+        if resolved_source_schema is None:
+            source_generation = marker.get("source_generation")
+            if not isinstance(source_generation, int) or isinstance(source_generation, bool):
+                raise RuntimeError(
+                    "The pending Saved Filter cleanup marker is missing source generation metadata."
+                )
+            archived = definitions.resolve_form_generation(current.key, source_generation)
+            if archived is None:
+                raise RuntimeError(
+                    "The archived Form schema needed for Saved Filter cleanup is unavailable."
+                )
+            resolved_source_schema = archived.schema or []
+
+        filter_impact.apply_saved_filter_cleanup(
+            current,
+            source_schema=resolved_source_schema,
+            target_schema=current.schema or [],
+        )
+        expected = current.db.pop(contracts.PENDING_FILTER_CLEANUP, None)
+        current._form_change_write = True
+        context.ensure_active()
+        execute_mutation(
+            RootMutation.plan(
+                current, property_mask=(contracts.PENDING_FILTER_CLEANUP,)
+            ),
+            guards=[
+                (
+                    contracts.persisted_key(current),
+                    {contracts.PENDING_FILTER_CLEANUP: expected},
+                ),
+                (
+                    contracts.persisted_key(context.job),
+                    {"lease_token": context.job.lease_token, "status": "running"},
+                ),
+            ],
         )
 
     def before_cancel(self, job: DeferredJob) -> None:

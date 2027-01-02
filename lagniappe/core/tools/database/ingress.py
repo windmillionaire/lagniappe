@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 
@@ -12,7 +12,12 @@ from google.cloud.datastore import Key
 
 from .core import DATA
 from .transactions import retry_aborted
-from .utility import _put_mutation, update_site_fingerprints
+from .utility import (
+    PageSubmissionState,
+    _put_mutation,
+    check_mutation_guards,
+    update_site_fingerprints,
+)
 
 if TYPE_CHECKING:
     from lagniappe.core.entities.entity import Entity as DomainEntity
@@ -111,13 +116,23 @@ def commit_ingress_row(
     ingress_entity: DomainEntity,
     writes: Iterable[tuple[DomainEntity, Iterable[str] | None]],
     now: datetime,
+    *,
+    guards: Iterable[tuple[Key, Mapping[str, object] | None]] | None = None,
 ) -> RowCommit:
     """Freeze the row plan once so a transaction retry can replay every write."""
     planned = tuple(
         (entity, tuple(mask) if mask is not None else None)
         for entity, mask in writes
     )
-    return _commit_ingress_row(identifier, expected_cursor, ingress_entity, planned, now)
+    planned_guards = tuple(guards) if guards is not None else ()
+    return _commit_ingress_row(
+        identifier,
+        expected_cursor,
+        ingress_entity,
+        planned,
+        now,
+        guards=planned_guards,
+    )
 
 
 @retry_aborted
@@ -127,6 +142,8 @@ def _commit_ingress_row(
     ingress_entity: DomainEntity,
     writes: tuple[tuple[DomainEntity, tuple[str, ...] | None], ...],
     now: datetime,
+    *,
+    guards: tuple[tuple[Key, Mapping[str, object] | None], ...] = (),
 ) -> RowCommit:
     key = _ingress_key(identifier)
     if key is None:
@@ -161,6 +178,8 @@ def _commit_ingress_row(
                 "execution": stored_execution,
             }
 
+        guarded_pages = check_mutation_guards(transaction, guards) if guards else {}
+
         candidate = ingress_entity.db
         candidate_execution = _ingress_execution(candidate)
         candidate_execution["cursor"] = expected_cursor + 1
@@ -169,7 +188,9 @@ def _commit_ingress_row(
         candidate["execution"] = json.dumps(candidate_execution)
         candidate["modified"] = now
 
-        for raw, property_mask in raw_writes.values():
+        for write_key, (raw, property_mask) in raw_writes.items():
+            if property_mask is None and (current := guarded_pages.get(write_key)) is not None:
+                raw = PageSubmissionState.with_current_note_hint(raw, current)
             _put_mutation(transaction, raw, property_mask)
         for fingerprint in fingerprints:
             transaction.put(fingerprint)

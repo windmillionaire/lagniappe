@@ -28,6 +28,7 @@ type AssetsChangedDetail = {
 type ActiveChipSession = {
 	field: TaskChipField;
 	drawer: HTMLElement;
+	disposed: boolean;
 	destroy: () => void;
 };
 
@@ -99,6 +100,7 @@ export async function applyTaskChipUpdate(
 		keepTrayOpen?: boolean;
 	} = {},
 ) {
+	if (task._destroyed || !task.elt?.isConnected) return;
 	const html = response.html || null;
 	const update = html?.querySelector<HTMLElement>(`[id='${task.name}']`);
 	if (!update) return;
@@ -169,10 +171,12 @@ export async function applyTaskChipUpdate(
 			task.elt.append(nextForm);
 			if (options.openForm || wasFormActive) {
 				const activated = await task.activate("TaskForm");
+				if (task._destroyed || !task.elt?.isConnected) return;
 				await task.prepareRender(activated);
+				if (task._destroyed || !task.elt?.isConnected) return;
 				await withTransition(
 					() => {
-						if (task._destroyed) return;
+						if (task._destroyed || !task.elt?.isConnected) return;
 						task.render(activated);
 					},
 					{ label: `${task.name}:open-attached-form` },
@@ -215,6 +219,7 @@ export class TaskChipController {
 		document.dispatchEvent(new CustomEvent("lp:close-date-picker"));
 		const existing = this.sessions.get(taskRow);
 		if (existing) {
+			existing.disposed = true;
 			existing.destroy();
 			this.sessions.delete(taskRow);
 		}
@@ -260,6 +265,7 @@ export class TaskChipController {
 		setTaskTrayOpen(taskRow, true);
 		setChipHeaderControls(taskRow, true);
 		this._markEditingChips(taskRow, field);
+		drawer.removeAttribute("aria-busy");
 		drawer.dataset.chipField = field;
 		drawer.dataset.visible = "true";
 
@@ -275,11 +281,17 @@ export class TaskChipController {
 		drawer.addEventListener("keydown", onKeydown);
 
 		let cleanupInner: (() => void) | null = null;
-		const destroy = () => {
-			drawer.removeEventListener("keydown", onKeydown);
-			cleanupInner?.();
+		const session: ActiveChipSession = {
+			field,
+			drawer,
+			disposed: false,
+			destroy: () => {
+				session.disposed = true;
+				drawer.removeEventListener("keydown", onKeydown);
+				cleanupInner?.();
+			},
 		};
-		this.sessions.set(taskRow, { field, drawer, destroy });
+		this.sessions.set(taskRow, session);
 
 		if (field === "project" || field === "form" || field === "assigned_to") {
 			cleanupInner = this._mountComboboxDrawer(taskRow, chips, drawer, field);
@@ -288,7 +300,21 @@ export class TaskChipController {
 		} else if (field === "description") {
 			cleanupInner = this._mountDescriptionDrawer(taskRow, drawer);
 		} else if (field === "files") {
-			cleanupInner = await this._mountFilesDrawer(taskRow, chips, drawer);
+			const cleanup = await this._mountFilesDrawer(
+				taskRow,
+				chips,
+				drawer,
+				session,
+			);
+			if (
+				session.disposed ||
+				this.sessions.get(taskRow) !== session ||
+				!drawer.isConnected
+			) {
+				cleanup?.();
+				return;
+			}
+			cleanupInner = cleanup;
 		}
 	}
 
@@ -644,7 +670,10 @@ export class TaskChipController {
 		taskRow: HTMLLIElement,
 		chips: HTMLElement,
 		drawer: HTMLElement,
+		session: ActiveChipSession,
 	) {
+		const isCurrentSession = () =>
+			!session.disposed && this.sessions.get(taskRow) === session;
 		const errorEl = this._drawerErrorElement();
 
 		const host = document.createElement("div");
@@ -669,10 +698,15 @@ export class TaskChipController {
 			readonly: false,
 		});
 		await upload.init();
+		if (!isCurrentSession() || !drawer.isConnected || !host.isConnected) {
+			upload.destroy();
+			return null;
+		}
 		upload.target.dataset.visible = "true";
 		upload.target.classList.remove("mt-2");
 
 		const onAssetsChanged = (e: Event) => {
+			if (!isCurrentSession()) return;
 			const detail =
 				e instanceof CustomEvent ? (e.detail as AssetsChangedDetail) : null;
 			if (!detail) return;
@@ -691,7 +725,7 @@ export class TaskChipController {
 					chipField: "files",
 					keepDrawerOpen: true,
 				}).then((saved) => {
-					if (!saved) return;
+					if (!saved || upload._destroyed || !isCurrentSession()) return;
 					const updatedPreload = taskRow.querySelector<HTMLElement>(
 						"[data-role='task-chips']",
 					)?.dataset.filesPreload;
@@ -731,7 +765,16 @@ export class TaskChipController {
 	) {
 		const route = taskRow.dataset.route;
 		const task = this.view.getComponent(taskRow) as Task | null;
-		if (!route || !task) return false;
+		if (!route || !task || task._destroyed || !task.elt?.isConnected) {
+			return false;
+		}
+		const startedSession = this.sessions.get(taskRow) ?? null;
+		const isCurrentSession = () =>
+			Boolean(
+				startedSession &&
+					!startedSession.disposed &&
+					this.sessions.get(taskRow) === startedSession,
+			);
 
 		this._showDrawerError(drawer, "");
 		drawer.setAttribute("aria-busy", "true");
@@ -744,15 +787,23 @@ export class TaskChipController {
 
 		const response = await request.put<RequestResult>(route, data);
 
-		drawer.removeAttribute("aria-busy");
+		if (isCurrentSession()) {
+			drawer.removeAttribute("aria-busy");
+		}
 		if (!response?.ok) {
-			buttons.forEach((btn) => {
-				btn.disabled = false;
-			});
-			this._showDrawerError(
-				drawer,
-				response?.error || "Could not update task. Please try again.",
-			);
+			if (isCurrentSession()) {
+				buttons.forEach((btn) => {
+					btn.disabled = false;
+				});
+				this._showDrawerError(
+					drawer,
+					response?.error || "Could not update task. Please try again.",
+				);
+			}
+			return false;
+		}
+
+		if (task._destroyed || !task.elt?.isConnected) {
 			return false;
 		}
 
@@ -762,6 +813,19 @@ export class TaskChipController {
 			formChanged: options.formChanged,
 			keepTrayOpen: true,
 		});
+
+		if (task._destroyed || !task.elt?.isConnected) {
+			return true;
+		}
+
+		if (!isCurrentSession()) {
+			const activeSession = this.sessions.get(taskRow);
+			if (activeSession && !activeSession.disposed) {
+				setChipHeaderControls(taskRow, true);
+				this._markEditingChips(taskRow, activeSession.field);
+			}
+			return true;
+		}
 
 		if (options.keepDrawerOpen) {
 			if (
@@ -774,7 +838,8 @@ export class TaskChipController {
 					"[data-role='task-chips']",
 				);
 				const session = this.sessions.get(taskRow);
-				if (liveChips && session) {
+				if (liveChips && session && session === startedSession) {
+					session.disposed = true;
 					session.destroy();
 					const onKeydown = (e: KeyboardEvent) => {
 						if (e.key !== "Escape") return;
@@ -790,14 +855,17 @@ export class TaskChipController {
 						drawer,
 						options.chipField,
 					);
-					this.sessions.set(taskRow, {
+					const nextSession: ActiveChipSession = {
 						field: options.chipField,
 						drawer,
+						disposed: false,
 						destroy: () => {
+							nextSession.disposed = true;
 							drawer.removeEventListener("keydown", onKeydown);
 							cleanupInner();
 						},
-					});
+					};
+					this.sessions.set(taskRow, nextSession);
 				}
 			} else {
 				buttons.forEach((btn) => {
